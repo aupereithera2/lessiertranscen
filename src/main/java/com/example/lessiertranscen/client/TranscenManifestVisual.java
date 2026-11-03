@@ -5,10 +5,15 @@ import com.example.lessiertranscen.nativecore.TranscenAllReturn;
 import com.example.lessiertranscen.network.TranscenPackets;
 import com.mojang.blaze3d.systems.RenderSystem;
 import com.mojang.blaze3d.vertex.VertexSorting;
+import com.mojang.blaze3d.vertex.BufferUploader;
+import com.mojang.blaze3d.vertex.DefaultVertexFormat;
+import com.mojang.blaze3d.vertex.Tesselator;
+import com.mojang.blaze3d.vertex.VertexFormat;
 import java.util.*;
 import net.minecraft.ChatFormatting;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphics;
+import net.minecraft.client.renderer.GameRenderer;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraftforge.api.distmarker.Dist;
@@ -17,10 +22,11 @@ import net.minecraftforge.event.TickEvent;
 import net.minecraftforge.eventbus.api.SubscribeEvent;
 import net.minecraftforge.fml.common.Mod;
 import org.joml.Matrix4f;
+import org.lwjgl.opengl.GL11;
 
 @Mod.EventBusSubscriber(modid=TranscenMod.MODID,value=Dist.CLIENT)
 public final class TranscenManifestVisual {
-    private record TranscenView(ResourceLocation world,int phase,long since){}
+    private record TranscenView(ResourceLocation world,int phase,long since,long clock){}
     private static final Map<UUID,TranscenView> TRANSCEN_FORMS=new HashMap<>();
     private static final ResourceLocation TRANSCEN_SIGNAL=new ResourceLocation(TranscenMod.MODID,"textures/gui/signal_loss.png");
     public static final ResourceLocation TRANSCEN_BARS=new ResourceLocation(TranscenMod.MODID,"textures/gui/manifestation_bars.png");
@@ -33,7 +39,8 @@ public final class TranscenManifestVisual {
         if(packet.phase()==-1){TranscenAllReturn.transcenSet(true,packet.since()!=0);if(packet.since()==0)TRANSCEN_FORMS.values().removeIf(form->form.phase()==3);return;}
         var old=TRANSCEN_FORMS.get(packet.owner());
         if(packet.phase()==0){TRANSCEN_FORMS.remove(packet.owner());TRANSCEN_SPOKEN.remove(packet.owner());TranscenAllReturn.transcenSet(true,TRANSCEN_FORMS.values().stream().anyMatch(form->form.phase()==3));return;}
-        TRANSCEN_FORMS.put(packet.owner(),new TranscenView(packet.world(),packet.phase(),packet.since()));
+        long clock=old!=null&&old.phase()==packet.phase()&&old.since()==packet.since()?old.clock():System.nanoTime();
+        TRANSCEN_FORMS.put(packet.owner(),new TranscenView(packet.world(),packet.phase(),packet.since(),clock));
         if(packet.phase()==3)TranscenAllReturn.transcenSet(true,true);
         var mc=Minecraft.getInstance();if(mc.level==null||!mc.level.dimension().location().equals(packet.world()))return;
         if(packet.phase()==1&&(old==null||old.phase()!=1)){transcenSignalUntil=Math.max(transcenSignalUntil,System.nanoTime()+1_000_000_000L);}
@@ -41,8 +48,8 @@ public final class TranscenManifestVisual {
     }
     public static boolean transcenPresent(){var mc=Minecraft.getInstance();return mc.level!=null&&mc.player!=null&&TRANSCEN_FORMS.values().stream().anyMatch(form->form.phase()==3&&form.world().equals(mc.level.dimension().location()));}
     public static boolean transcenForm(UUID owner){var state=TRANSCEN_FORMS.get(owner);return state!=null&&state.phase()==3;}
-    private static long transcenAge(UUID owner){var state=TRANSCEN_FORMS.get(owner);var world=Minecraft.getInstance().level;return state==null||world==null?0:Math.max(0,world.getGameTime()-state.since());}
-    public static int transcenColor(UUID owner){return TRANSCEN_COLORS[(int)(transcenAge(owner)/8%5)];}
+    private static long transcenAge(UUID owner){var state=TRANSCEN_FORMS.get(owner);return state==null?0:Math.max(0,System.nanoTime()-state.clock());}
+    public static int transcenColor(UUID owner){return TRANSCEN_COLORS[(int)(transcenAge(owner)/400_000_000L%5)];}
     public static void transcenClear(){TranscenManifestMusic.transcenStop();TRANSCEN_FORMS.clear();TRANSCEN_SPOKEN.clear();transcenSignalUntil=0;transcenDialogue=0;TranscenAllReturn.transcenSet(true,false);}
     @SubscribeEvent public static void transcenWorldUnload(net.minecraftforge.event.level.LevelEvent.Unload event){
         if(event.getLevel() instanceof net.minecraft.client.multiplayer.ClientLevel world){TRANSCEN_FORMS.values().removeIf(form->form.world().equals(world.dimension().location()));transcenSignalUntil=0;transcenDialogue=0;TranscenManifestMusic.transcenStop();}
@@ -61,12 +68,43 @@ public final class TranscenManifestVisual {
         if(event.getStage()!=RenderLevelStageEvent.Stage.AFTER_SKY)return;
         var mc=Minecraft.getInstance();if(mc.level==null)return;
         var state=TRANSCEN_FORMS.values().stream().filter(form->form.phase()==3&&form.world().equals(mc.level.dimension().location())).findFirst().orElse(null);if(state==null)return;
-        int color=TRANSCEN_SKY[(int)(Math.max(0,mc.level.getGameTime()-state.since())/40%5)];
-        RenderSystem.clearColor((color>>16&255)/255F,(color>>8&255)/255F,(color&255)/255F,1);
-        RenderSystem.clear(16384,Minecraft.ON_OSX);
+        int color=TRANSCEN_SKY[(int)(Math.max(0,System.nanoTime()-state.clock())/2_000_000_000L%5)];
+        // A far-plane background draw never clears the framebuffer or alters world lighting.
+        boolean depth=GL11.glIsEnabled(GL11.GL_DEPTH_TEST),blend=GL11.glIsEnabled(GL11.GL_BLEND),cull=GL11.glIsEnabled(GL11.GL_CULL_FACE);
+        boolean depthWrite=GL11.glGetBoolean(GL11.GL_DEPTH_WRITEMASK);int depthFunction=GL11.glGetInteger(GL11.GL_DEPTH_FUNC);
+        var previousColor=RenderSystem.getShaderColor().clone();var previousShader=RenderSystem.getShader();
+        RenderSystem.backupProjectionMatrix();var model=RenderSystem.getModelViewStack();model.pushPose();
+        try{
+            RenderSystem.setProjectionMatrix(new Matrix4f(),VertexSorting.ORTHOGRAPHIC_Z);model.setIdentity();RenderSystem.applyModelViewMatrix();
+            RenderSystem.enableDepthTest();RenderSystem.depthFunc(GL11.GL_LEQUAL);RenderSystem.depthMask(false);RenderSystem.disableBlend();RenderSystem.disableCull();
+            RenderSystem.setShader(GameRenderer::getPositionColorShader);RenderSystem.setShaderColor(1,1,1,1);
+            var buffer=Tesselator.getInstance().getBuilder();buffer.begin(VertexFormat.Mode.QUADS,DefaultVertexFormat.POSITION_COLOR);
+            int r=color>>16&255,g=color>>8&255,b=color&255;
+            buffer.vertex(-1,-1,1).color(r,g,b,255).endVertex();buffer.vertex(1,-1,1).color(r,g,b,255).endVertex();
+            buffer.vertex(1,1,1).color(r,g,b,255).endVertex();buffer.vertex(-1,1,1).color(r,g,b,255).endVertex();
+            BufferUploader.drawWithShader(buffer.end());
+        }finally{
+            RenderSystem.setShaderColor(previousColor[0],previousColor[1],previousColor[2],previousColor[3]);RenderSystem.setShader(()->previousShader);
+            RenderSystem.depthMask(depthWrite);RenderSystem.depthFunc(depthFunction);
+            if(depth)RenderSystem.enableDepthTest();else RenderSystem.disableDepthTest();
+            if(blend)RenderSystem.enableBlend();else RenderSystem.disableBlend();
+            if(cull)RenderSystem.enableCull();else RenderSystem.disableCull();
+            model.popPose();RenderSystem.applyModelViewMatrix();RenderSystem.restoreProjectionMatrix();
+        }
+    }
+    public static void transcenBar(GuiGraphics graphics,int x,int y,int width,int color){
+        graphics.flush();RenderSystem.disableDepthTest();graphics.blit(TRANSCEN_BARS,x,y,0,0,182,5);graphics.flush();RenderSystem.disableDepthTest();if(width<=0)return;
+        width=Math.min(182,width);
+        RenderSystem.setShader(GameRenderer::getPositionTexColorShader);RenderSystem.setShaderTexture(0,TRANSCEN_BARS);RenderSystem.setShaderColor(1,1,1,1);
+        var buffer=Tesselator.getInstance().getBuilder();buffer.begin(VertexFormat.Mode.QUADS,DefaultVertexFormat.POSITION_TEX_COLOR);
+        int r=color>>16&255,g=color>>8&255,b=color&255;float u=width/256F,v0=5/256F,v1=10/256F;
+        buffer.vertex(x,y+5,0).uv(0,v1).color(r,g,b,255).endVertex();buffer.vertex(x+width,y+5,0).uv(u,v1).color(r,g,b,255).endVertex();
+        buffer.vertex(x+width,y,0).uv(u,v0).color(r,g,b,255).endVertex();buffer.vertex(x,y,0).uv(0,v0).color(r,g,b,255).endVertex();
+        BufferUploader.drawWithShader(buffer.end());
     }
     /** Called at the protected final GUI tail, including when GUI is hidden. */
     public static void transcenFrame(){
+        TranscenManifestMusic.transcenTick();
         var mc=Minecraft.getInstance();if(mc.level==null||mc.player==null||System.nanoTime()>=transcenSignalUntil)return;
         RenderSystem.backupProjectionMatrix();var model=RenderSystem.getModelViewStack();model.pushPose();var color=RenderSystem.getShaderColor().clone();
         try{

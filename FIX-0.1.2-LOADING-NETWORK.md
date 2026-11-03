@@ -30,3 +30,12 @@ The user explicitly authorized targeting GeckoLib because its animation/renderin
 The final ASM writer now reuses its input reader's constant pool, retaining existing indices for copied attributes rather than constructing an unrelated pool. Native retransformation diagnostics retain the actual per-thread JVMTI error code and error name for any future failed class instead of reporting only a boolean. This is diagnostics, not a new interception mechanism.
 
 Validation: compilation only, no tests or game launch.
+
+## Sky-only drawing, visible color cycling and audible boss music
+The previous AFTER_SKY handler cleared the entire color framebuffer and left its clear color modified. Replace it with an opaque far-plane quad: depth LEQUAL at depth 1, depth writes off, then restore projection/model-view, shader/color, depth/cull/blend state. It never clears any framebuffer or changes fog/lighting. Previously drawn terrain/entities retain their depth protection; later terrain/entities render over the sky as usual.
+
+Boss fill color is now encoded directly in texture vertices (same original bar texture) and uses a stable monotonic client clock: red/yellow/green/blue/purple every 400 ms. Repeated state heartbeats do not reset the phase. This continues when world time is frozen or moved backward. Sky color uses the same independent clock with the original two-second interval. Names remain red.
+
+Read-only inspection of this user's options found music=0.0, record=0.0, master=1.0, hostile=1.0. The previous BGM used the muted MUSIC category. The boss-specific streaming loop now uses HOSTILE, honoring master and hostile volume without changing options.txt. It is driven from the protected render tail as well as client ticks, throttled, and restarts if its sound channel disappears. Egg clearing/world exit still stop it.
+
+Compiled only; no tests or game launches.

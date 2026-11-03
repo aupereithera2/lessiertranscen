@@ -36,9 +36,7 @@ public final class TranscenBossGuard {
                 float progress=net.minecraft.util.Mth.clamp(TranscenBossRegistry.transcenHealth(bar)/300F,0,1);
                 boolean form=TranscenManifestVisual.transcenForm(bar.owner());
                 if(form){
-                    graphics.blit(TranscenManifestVisual.TRANSCEN_BARS,x,y,0,0,182,5);graphics.flush();
-                    int color=TranscenManifestVisual.transcenColor(bar.owner());RenderSystem.setShaderColor((color>>16&255)/255F,(color>>8&255)/255F,(color&255)/255F,1);
-                    int width=(int)(182*progress);if(width>0)graphics.blit(TranscenManifestVisual.TRANSCEN_BARS,x,y,0,5,width,5);graphics.flush();RenderSystem.setShaderColor(1,1,1,1);
+                    TranscenManifestVisual.transcenBar(graphics,x,y,(int)(182*progress),TranscenManifestVisual.transcenColor(bar.owner()));
                 }else{graphics.blit(TRANSCEN_TEXTURE,x,y,0,20,182,5);int width=(int)(183*progress);if(width>0)graphics.blit(TRANSCEN_TEXTURE,x,y,0,25,width,5);}
                 var name=form?TranscenMod.manifestationName():TranscenMod.avatarName();graphics.drawString(mc.font,name,graphics.guiWidth()/2-mc.font.width(name)/2,y-9,0xFFFFFF);
                 y+=19;
