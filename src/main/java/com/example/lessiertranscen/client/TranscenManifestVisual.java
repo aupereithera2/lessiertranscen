@@ -65,7 +65,9 @@ public final class TranscenManifestVisual {
         }
     }
     @SubscribeEvent public static void transcenSky(RenderLevelStageEvent event){
-        if(event.getStage()!=RenderLevelStageEvent.Stage.AFTER_SKY)return;
+        if(event.getStage()!=RenderLevelStageEvent.Stage.AFTER_SKY)return;transcenSkyDirect();
+    }
+    public static void transcenSkyDirect(){
         var mc=Minecraft.getInstance();if(mc.level==null)return;
         var state=TRANSCEN_FORMS.values().stream().filter(form->form.phase()==3&&form.world().equals(mc.level.dimension().location())).findFirst().orElse(null);if(state==null)return;
         int color=TRANSCEN_SKY[(int)(Math.max(0,System.nanoTime()-state.clock())/2_000_000_000L%5)];

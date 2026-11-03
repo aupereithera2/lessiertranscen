@@ -39,3 +39,15 @@ Boss fill color is now encoded directly in texture vertices (same original bar t
 Read-only inspection of this user's options found music=0.0, record=0.0, master=1.0, hostile=1.0. The previous BGM used the muted MUSIC category. The boss-specific streaming loop now uses HOSTILE, honoring master and hostile volume without changing options.txt. It is driven from the protected render tail as well as client ticks, throttled, and restarts if its sound channel disappears. Egg clearing/world exit still stop it.
 
 Compiled only; no tests or game launches.
+
+## Expanded allReturn and event-independent execution (reference c5aa7d7)
+Compared the user-supplied agent AllReturnTransformer and server sweep entry points. Its exclusion list preserves vanilla health/removal/tick lifecycle contracts. Our previous implementation instead returned from those contracts; it also rejected an entire mixed gameplay class for one client-shaped method, and rejected runtime subclasses of Forge's startup-layer event-bus API. These are significant behavioral differences. Read-only inspection confirms the target mod uses both a living proxy and a separate logical owner plus a replacement EventBus; none of those foreign identifiers are compiled into this mod.
+
+- Preserve MC-mapped/SRG health, damage, removal, tick and synchronized-data lifecycle contracts, while guarding the called custom behavior/helpers. Preserve compiler-generated accessors and byte-serialization safety.
+- Apply the client-signature exemption per method, not per mixed gameplay class. Keep actual vanilla renderer subclasses and explicitly authorized GeckoLib compatibility.
+- Allow game-visible child loaders and Forge/Minecraft API inheritance without categorizing the mod subclass as startup tooling. Actual independent startup tool types remain excluded.
+- Add a final vanilla MinecraftServer.tickServer hook for the same silent sweep and anchor maintenance, deduplicated by server identity and server tick count. It remains active if Forge events are suppressed. Add vanilla server shutdown reset.
+- During manifestation, reject ordinary new entity registration at the vanilla PersistentEntitySectionManager entry points (including the without-event path), preventing repeated proxy insertion. Avatar entities, transformation lightning and normal player login remain allowed. The existing global sweep handles players through their ordinary death/respawn connection lifecycle. Egg reset disables this gate along with allReturn.
+- Add a vanilla LevelRenderer sky-tail path and a protected GUI-tail attack-key path so the sky and egg reset still function when the event bus is suppressed. Retain sky-only drawing, independent bar color clock and boss BGM.
+
+This update keeps CFLH. No Java Agent fallback was necessary for these identified coverage/entry-point differences. No foreign entity class, field, method or registration ID is hardcoded. No foreign jar was modified. No native/instrumentation/Mixin interception was added. Only compilation is performed; actual defeat of the named mob is NOT runtime-verified.

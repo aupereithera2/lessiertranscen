@@ -14,7 +14,7 @@ public final class TranscenBossGuard {
     private static final ResourceLocation TRANSCEN_TEXTURE=new ResourceLocation("minecraft","textures/gui/bars.png");
     private TranscenBossGuard(){}
     public static int transcenOffset(int original){var mc=Minecraft.getInstance();return mc.level==null?original:original+19*(TranscenBossRegistry.transcenBars(mc.level).size()+TranscenZeroBars.transcenBars(mc.level).size());}
-    public static void transcenFrame(){transcenDraw();TranscenManifestVisual.transcenFrame();}
+    public static void transcenFrame(){TranscenEggInput.transcenFrame();transcenDraw();TranscenManifestVisual.transcenFrame();}
     private static void transcenDraw(){
         var mc=Minecraft.getInstance();
         if(mc.level==null||mc.player==null){TranscenBossRegistry.transcenClear();TranscenZeroBars.transcenClear();return;}

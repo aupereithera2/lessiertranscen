@@ -21,7 +21,7 @@ public final class TranscenWeave {
         if(!TranscenNative.install(TranscenWeave.class))throw new IllegalStateException("Native class-load health protection unavailable");
         transcenInstalled=true;System.out.println("[lessiertranscen] Native AES-GCM health and class-load guards active");TranscenNative.retransform(Entity.class);transcenEnsure(TranscenZombieAvatar.class);transcenEnsure(LivingEntity.class);
         var loaded=TranscenNative.loadedClasses();
-        for(var type:loaded){String name=type.getName();if(name.equals("net.minecraft.client.renderer.GameRenderer")||name.equals("net.minecraft.client.gui.components.BossHealthOverlay"))TranscenNative.retransform(type);}
+        for(var type:loaded){String name=type.getName();if(name.equals("net.minecraft.client.renderer.GameRenderer")||name.equals("net.minecraft.client.gui.components.BossHealthOverlay")||name.equals("net.minecraft.server.MinecraftServer")||name.equals("net.minecraft.client.renderer.LevelRenderer")||name.equals("net.minecraft.world.level.entity.PersistentEntitySectionManager"))TranscenNative.retransform(type);}
         var worker=new Thread(()->{try{transcenRecheck(loaded);TRANSCEN_BOOT.complete(null);}catch(Throwable failure){TRANSCEN_BOOT.completeExceptionally(failure);System.err.println("[lessiertranscen] Class guard preparation failed");failure.printStackTrace();}},"LessierTranscen-class-guards");
         worker.setDaemon(true);worker.setPriority(Thread.NORM_PRIORITY-1);worker.start();
     }
@@ -82,6 +82,18 @@ public final class TranscenWeave {
         byte[] sans=HealthClampAgent.rewrite(bytes,new ClassReader(bytes).getClassName().replace('/','.'),loader);
         var reader=new ClassReader(sans==null?bytes:sans);var node=new ClassNode();reader.accept(node,0);boolean changed=sans!=null;
         for(var method:node.methods){
+            if(node.name.equals("net/minecraft/world/level/entity/PersistentEntitySectionManager")&&(method.access&Opcodes.ACC_STATIC)==0&&(method.desc.equals("(Lnet/minecraft/world/level/entity/EntityAccess;)Z")||method.desc.equals("(Lnet/minecraft/world/level/entity/EntityAccess;Z)Z"))&&!transcenHasHook(method,"transcenAllowAdd")){
+                var patch=new InsnList();var resume=new LabelNode();patch.add(new VarInsnNode(Opcodes.ALOAD,1));patch.add(new MethodInsnNode(Opcodes.INVOKESTATIC,"com/example/lessiertranscen/entity/TranscenManifestation","transcenAllowAdd","(Lnet/minecraft/world/level/entity/EntityAccess;)Z",false));patch.add(new JumpInsnNode(Opcodes.IFNE,resume));patch.add(new InsnNode(Opcodes.ICONST_0));patch.add(new InsnNode(Opcodes.IRETURN));patch.add(resume);patch.add(new FrameNode(Opcodes.F_SAME,0,null,0,null));method.instructions.insert(patch);changed=true;
+            }
+            if(node.name.equals("net/minecraft/client/renderer/LevelRenderer")&&method.desc.equals("(Lcom/mojang/blaze3d/vertex/PoseStack;Lorg/joml/Matrix4f;FLnet/minecraft/client/Camera;ZLjava/lang/Runnable;)V")&&!transcenHasHook(method,"transcenSkyDirect")){
+                for(var instruction:method.instructions.toArray())if(instruction.getOpcode()==Opcodes.RETURN)method.instructions.insertBefore(instruction,new MethodInsnNode(Opcodes.INVOKESTATIC,"com/example/lessiertranscen/client/TranscenManifestVisual","transcenSkyDirect","()V",false));changed=true;
+            }
+            if(node.name.equals("net/minecraft/server/MinecraftServer")&&method.desc.equals("(Ljava/util/function/BooleanSupplier;)V")&&(method.name.equals("tickServer")||method.name.equals("m_5705_"))&&!transcenHasHook(method,"transcenServer")){
+                for(var instruction:method.instructions.toArray())if(instruction.getOpcode()==Opcodes.RETURN){var patch=new InsnList();patch.add(new VarInsnNode(Opcodes.ALOAD,0));patch.add(new MethodInsnNode(Opcodes.INVOKESTATIC,"com/example/lessiertranscen/entity/TranscenManifestation","transcenServer","(Lnet/minecraft/server/MinecraftServer;)V",false));method.instructions.insertBefore(instruction,patch);}changed=true;
+            }
+            if(node.name.equals("net/minecraft/server/MinecraftServer")&&method.desc.equals("()V")&&(method.name.equals("stopServer")||method.name.equals("m_7041_"))&&!transcenHasHook(method,"transcenEnd")){
+                method.instructions.insert(new MethodInsnNode(Opcodes.INVOKESTATIC,"com/example/lessiertranscen/entity/TranscenManifestation","transcenEnd","()V",false));changed=true;
+            }
             for(var instruction:method.instructions.toArray())if(instruction instanceof FieldInsnNode field&&field.getOpcode()==Opcodes.PUTFIELD&&field.desc.equals("F")&&(field.owner.equals("net/minecraft/world/entity/Entity")||field.owner.equals("net/minecraft/world/entity/LivingEntity")||field.owner.equals("com/example/lessiertranscen/entity/TranscenZombieAvatar"))){
                 String rotation=switch(field.name){case "yRot","f_19857_"->"transcenYaw";case "xRot","f_19858_"->"transcenPitch";case "yHeadRot","f_20885_"->"transcenHead";case "yBodyRot","f_20883_"->"transcenBody";case "yRotO","f_19859_"->"transcenOldYaw";case "xRotO","f_19860_"->"transcenOldPitch";case "yHeadRotO","f_20886_"->"transcenOldHead";case "yBodyRotO","f_20884_"->"transcenOldBody";default->null;};
                 if(rotation!=null){method.instructions.set(field,new MethodInsnNode(Opcodes.INVOKESTATIC,"com/example/lessiertranscen/nativecore/TranscenTopology",rotation,"(Lnet/minecraft/world/entity/Entity;F)V",false));changed=true;}

@@ -16,6 +16,9 @@ import net.minecraftforge.fml.common.Mod;
 @Mod.EventBusSubscriber(modid=TranscenMod.MODID)
 public final class TranscenManifestation {
     private final Map<UUID,Long> transcenLocks=new LinkedHashMap<>();
+    private static net.minecraft.server.MinecraftServer transcenServerOwner;
+    private static int transcenServerTick=Integer.MIN_VALUE;
+    private static boolean transcenSweeping;
     private int transcenPhase;
     private long transcenSince;
     public int transcenPhase(){return transcenPhase;}
@@ -49,7 +52,16 @@ public final class TranscenManifestation {
     }
     @SubscribeEvent public static void transcenSweep(TickEvent.ServerTickEvent event){
         if(event.phase!=TickEvent.Phase.END)return;
-        var server=net.minecraftforge.server.ServerLifecycleHooks.getCurrentServer();if(server==null)return;
+        transcenServer(net.minecraftforge.server.ServerLifecycleHooks.getCurrentServer());
+    }
+    /** Vanilla-server tail fallback: independent of a replaced/cancelled Forge event bus. */
+    public static void transcenServer(net.minecraft.server.MinecraftServer server){
+        if(server==null||transcenSweeping||transcenServerOwner==server&&transcenServerTick==server.getTickCount())return;
+        transcenServerOwner=server;transcenServerTick=server.getTickCount();transcenSweeping=true;
+        try{transcenCore(server);}finally{transcenSweeping=false;}
+    }
+    private static void transcenCore(net.minecraft.server.MinecraftServer server){
+        for(var world:server.getAllLevels())TranscenAnchor.transcenMaintain(world);
         boolean active=false;
         for(var world:server.getAllLevels())if(TranscenPresence.transcenAll(world).stream().anyMatch(avatar->avatar.transcenManifested()&&!avatar.transcenDismissed()&&avatar.getHealth()>0)){active=true;break;}
         TranscenAllReturn.transcenSet(false,active);if(server.getTickCount()%20==0)TranscenPackets.transcenAllState(active);if(!active)return;
@@ -71,5 +83,9 @@ public final class TranscenManifestation {
             TranscenExecution.transcenEraseBatch(world,erased);
         }
     }
-    @SubscribeEvent public static void transcenStopped(ServerStoppedEvent event){TranscenAllReturn.transcenSet(false,false);}
+    public static boolean transcenAllowAdd(net.minecraft.world.level.entity.EntityAccess value){
+        return !TranscenAllReturn.transcenServerActive()||!(value instanceof Entity entity)||entity.level().isClientSide||entity instanceof TranscenZombieAvatar||entity instanceof LessierTranscenLightning||entity instanceof net.minecraft.world.entity.player.Player;
+    }
+    public static void transcenEnd(){transcenServerOwner=null;transcenServerTick=Integer.MIN_VALUE;TranscenAllReturn.transcenSet(false,false);}
+    @SubscribeEvent public static void transcenStopped(ServerStoppedEvent event){transcenEnd();}
 }

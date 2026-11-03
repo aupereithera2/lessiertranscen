@@ -14,15 +14,25 @@ public final class TranscenAllReturn {
     private static volatile Set<String> transcenClasses=Set.of();
     private static final Set<String> TRANSCEN_STARTUP_TYPES=java.util.concurrent.ConcurrentHashMap.newKeySet();
     private static final StackWalker TRANSCEN_STACK=StackWalker.getInstance();
+    private static final Set<String> TRANSCEN_LIFECYCLE=Set.of(
+        "getHealth","m_21223_","getMaxHealth","m_21233_","isAlive","m_6084_","isDeadOrDying","m_21224_",
+        "hurt","m_6469_","setHealth","m_21153_","heal","m_5634_","die","m_6667_",
+        "remove","m_142687_","setRemoved","m_142467_","isRemoved","m_213877_","discard","m_146870_",
+        "removeAfterChangingDimensions","m_6089_","tick","m_8119_","baseTick","m_6153_","tickServer","m_5705_",
+        "renderLevel","m_109599_","defineSynchedData","m_8097_");
     private static final String TRANSCEN_OWNER="com/example/lessiertranscen/nativecore/TranscenAllReturn";
     private TranscenAllReturn(){}
     /** Explicitly authorized GeckoLib compatibility: animation/model library, not mod entities. */
     public static boolean transcenVisualLibrary(String name){return name.startsWith("software/bernie/geckolib/");}
     /** Startup/service-layer transformers cannot link game-layer handlers. */
-    public static boolean transcenGameLoader(ClassLoader loader){return loader!=null&&loader==TranscenAllReturn.class.getClassLoader();}
+    public static boolean transcenGameLoader(ClassLoader loader){
+        for(ClassLoader current=loader;current!=null;current=current.getParent())if(current==TranscenAllReturn.class.getClassLoader())return true;
+        return false;
+    }
     private static boolean transcenStartupApi(Class<?> type){
         if(type.getClassLoader()==null)return false;
-        var module=type.getModule();String name=module.getName();
+        String owner=type.getName();if(owner.startsWith("net.minecraft.")||owner.startsWith("net.minecraftforge."))return false;
+        var module=type.getModule();if(!module.isNamed()&&transcenGameLoader(type.getClassLoader()))return false;String name=module.getName();
         if(name!=null&&(name.startsWith("java.")||name.startsWith("jdk.")))return false;
         return module.getLayer()!=TranscenAllReturn.class.getModule().getLayer();
     }
@@ -33,6 +43,7 @@ public final class TranscenAllReturn {
         return true;
     }
     public static void transcenStartupType(String name){TRANSCEN_STARTUP_TYPES.add(name);}
+    public static boolean transcenServerActive(){return transcenServer;}
     public static void transcenSet(boolean client,boolean value){
         if(value)TranscenWeave.transcenAwait();
         if(client)transcenClient=value;else transcenServer=value;transcenActive=transcenServer||transcenClient;
@@ -77,11 +88,13 @@ public final class TranscenAllReturn {
     public static boolean transcenGuard(ClassNode node){
         if(!transcenForeign(node.name)||transcenPicture(node.superName)||node.interfaces.stream().anyMatch(TranscenAllReturn::transcenPicture))return false;
         if(TRANSCEN_STARTUP_TYPES.contains(node.name)||(node.superName!=null&&TRANSCEN_STARTUP_TYPES.contains(node.superName))||node.interfaces.stream().anyMatch(TRANSCEN_STARTUP_TYPES::contains))return false;
-        // Rendering types are recognized through vanilla contracts, not foreign class/member names.
-        for(var method:node.methods)if(method.desc.contains("Lnet/minecraft/client/")||method.desc.contains("Lcom/mojang/blaze3d/"))return false;
+        // A mixed gameplay/client helper no longer exempts its entire class.
+        // Only that method's vanilla rendering signature is preserved.
         boolean changed=false;
         boolean channel=node.fields.stream().anyMatch(field->field.desc.startsWith("Lnet/minecraftforge/network/"));
         for(var method:node.methods){
+            if(method.desc.contains("Lnet/minecraft/client/")||method.desc.contains("Lcom/mojang/blaze3d/"))continue;
+            if(TRANSCEN_LIFECYCLE.contains(method.name)||method.name.startsWith("access$"))continue;
             if(method.name.startsWith("<")||(method.access&(Opcodes.ACC_ABSTRACT|Opcodes.ACC_NATIVE))!=0||method.instructions.size()==0)continue;
             if(Set.of("equals","hashCode","toString","clone","finalize").contains(method.name))continue;
             int sort=Type.getReturnType(method.desc).getSort();if(sort>=Type.ARRAY)continue;
