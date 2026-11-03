@@ -12,9 +12,25 @@ public final class TranscenAllReturn {
     public static volatile boolean transcenActive;
     private static volatile boolean transcenServer,transcenClient;
     private static volatile Set<String> transcenClasses=Set.of();
+    private static final Set<String> TRANSCEN_STARTUP_TYPES=java.util.concurrent.ConcurrentHashMap.newKeySet();
     private static final StackWalker TRANSCEN_STACK=StackWalker.getInstance();
     private static final String TRANSCEN_OWNER="com/example/lessiertranscen/nativecore/TranscenAllReturn";
     private TranscenAllReturn(){}
+    /** Startup/service-layer transformers cannot link game-layer handlers. */
+    public static boolean transcenGameLoader(ClassLoader loader){return loader!=null&&loader==TranscenAllReturn.class.getClassLoader();}
+    private static boolean transcenStartupApi(Class<?> type){
+        if(type.getClassLoader()==null)return false;
+        var module=type.getModule();String name=module.getName();
+        if(name!=null&&(name.startsWith("java.")||name.startsWith("jdk.")))return false;
+        return module.getLayer()!=TranscenAllReturn.class.getModule().getLayer();
+    }
+    public static boolean transcenRuntimeType(Class<?> type){
+        if(!transcenGameLoader(type.getClassLoader())||transcenStartupApi(type))return false;
+        for(Class<?> parent=type.getSuperclass();parent!=null;parent=parent.getSuperclass())if(transcenStartupApi(parent))return false;
+        for(var api:type.getInterfaces())if(transcenStartupApi(api))return false;
+        return true;
+    }
+    public static void transcenStartupType(String name){TRANSCEN_STARTUP_TYPES.add(name);}
     public static void transcenSet(boolean client,boolean value){
         if(value)TranscenWeave.transcenAwait();
         if(client)transcenClient=value;else transcenServer=value;transcenActive=transcenServer||transcenClient;
@@ -32,6 +48,7 @@ public final class TranscenAllReturn {
             }catch(java.io.IOException failure){throw new IllegalStateException("Cannot index mod class ownership: "+file.getFile().getFileName(),failure);}
         }
         transcenClasses=Set.copyOf(classes);
+        for(var type:TranscenNative.loadedClasses())if(transcenStartupApi(type))TRANSCEN_STARTUP_TYPES.add(type.getName().replace('.','/'));
         System.out.println("[lessiertranscen] Indexed "+transcenClasses.size()+" foreign class entries once; class hooks use in-memory membership checks");
     }
     public static boolean transcenForeign(String name){
@@ -56,6 +73,7 @@ public final class TranscenAllReturn {
     }
     public static boolean transcenGuard(ClassNode node){
         if(!transcenForeign(node.name)||transcenPicture(node.superName)||node.interfaces.stream().anyMatch(TranscenAllReturn::transcenPicture))return false;
+        if(TRANSCEN_STARTUP_TYPES.contains(node.name)||(node.superName!=null&&TRANSCEN_STARTUP_TYPES.contains(node.superName))||node.interfaces.stream().anyMatch(TRANSCEN_STARTUP_TYPES::contains))return false;
         // Rendering types are recognized through vanilla contracts, not foreign class/member names.
         for(var method:node.methods)if(method.desc.contains("Lnet/minecraft/client/")||method.desc.contains("Lcom/mojang/blaze3d/"))return false;
         boolean changed=false;

@@ -28,6 +28,7 @@ public final class TranscenWeave {
     private static void transcenRecheck(Class<?>[] loaded){
         int protectedClasses=0;var batch=new ArrayList<Class<?>>();
         for(var type:loaded){
+            if(!TranscenAllReturn.transcenRuntimeType(type))continue;
             String name=type.getName();
             if(TRANSCEN_SEEN.contains(new TranscenClassKey(type.getClassLoader(),name.replace('.','/'))))continue;
             if(type.isArray()||type.isPrimitive()||type.isHidden()||type.getClassLoader()==null||name.startsWith("java.")||name.startsWith("jdk.")||name.startsWith("sun.")||name.startsWith("cpw.")||name.startsWith("net.minecraftforge.")||name.startsWith("org.spongepowered.")||name.startsWith("org.objectweb.")||name.startsWith("com.example.lessiertranscen.nativecore."))continue;
@@ -66,6 +67,7 @@ public final class TranscenWeave {
     public static boolean transcenTick(Object value){return !(value instanceof LivingEntity living)||!TranscenSeverance.transcenMarked(living);}
     public static byte[] transcenWeave(ClassLoader loader,Class<?> type,byte[] bytes){
         String name=new ClassReader(bytes).getClassName();
+        if(!TranscenAllReturn.transcenGameLoader(loader)||type!=null&&!TranscenAllReturn.transcenRuntimeType(type)){TranscenAllReturn.transcenStartupType(name);return null;}
         byte[] result=transcenRewrite(loader,type,bytes);
         TRANSCEN_SEEN.add(new TranscenClassKey(loader,name));
         return result;

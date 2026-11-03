@@ -14,3 +14,10 @@ Changes:
 - Add the supplied body's original BGM to this mod's own assets as music/manifestation.ogg (streamed, one looping instance per client). Play only with a completed manifestation in the current dimension; stop on egg reset, disappearance, dimension unload or logout. Suppress vanilla background music while the loop is active.
 
 Version remains 0.1.2. Validation is compilation only: no tests or game launches, following the user's standing instruction. The performance change and disconnect fix have not been runtime-verified in the user's modpack.
+
+## Additional 05:47:54 server crash: startup tooling
+The new crash report records an initialization failure: Cannot prepare existing class guard, naming a foreign bytecode visitor. The background preparation failed and its future was rethrown from the entity/world readiness barrier. This is distinct from the earlier malformed-packet disconnect. The boolean native API does not expose the exact JVMTI rejection code, so that lower-level reason is not established by the report.
+
+Fixed eligibility at both preparation and CFLH entry: compare actual class-loader identity and Java module-layer ownership. Types in startup/service loaders, and visitor/plugin types based on non-JDK startup-layer APIs, are not game-runtime candidates. Identify these structurally from loaded Class/Module objects, with no hardcoded foreign mod/class/member names. Apply the same exclusion for future class definitions using dynamically recorded startup API names. This keeps the gameplay entity, item, tick, attack and defense allReturn contracts; it does not add interception of Mixin/native/instrumentation infrastructure. Keep the readiness barrier and retain fatal diagnostics for unexpected game-layer preparation failures instead of silently enabling partial coverage.
+
+Compiled only; no tests or game launch.
