@@ -23,6 +23,7 @@ public final class TranscenFlightGoal extends Goal {
     public boolean requiresUpdateEveryTick(){return true;}
     public void stop(){avatar.setDeltaMovement(Vec3.ZERO);waypoint=null;stagedTarget=null;staged=false;transcenIdleCenter=null;}
     public void tick(){
+        if(avatar.transcenManifested()){avatar.setDeltaMovement(Vec3.ZERO);return;}
         LivingEntity target=avatar.getTarget();if(target==null||!TranscenCombat.enemy(target,avatar)){transcenIdle();return;}
         transcenIdleCenter=null;
         if(!java.util.Objects.equals(stagedTarget,target.getUUID())){stagedTarget=target.getUUID();staged=false;waypoint=null;}

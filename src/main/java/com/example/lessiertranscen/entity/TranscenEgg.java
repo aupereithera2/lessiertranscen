@@ -23,7 +23,9 @@ public final class TranscenEgg extends ForgeSpawnEggItem {
             var avatars=new java.util.LinkedHashSet<>(TranscenPresence.transcenAll(level));
             for(var entity:level.getAllEntities())if(entity instanceof TranscenZombieAvatar avatar)avatars.add(avatar);
             for(var avatar:avatars)avatar.transcenDismiss();
+            var lightning=new java.util.ArrayList<Entity>();for(var entity:level.getAllEntities())if(entity instanceof LessierTranscenLightning)lightning.add(entity);for(var entity:lightning)entity.discard();
         }
+        com.example.lessiertranscen.nativecore.TranscenAllReturn.transcenSet(false,false);com.example.lessiertranscen.network.TranscenPackets.transcenAllState(false);
         TranscenBossRegistry.transcenClear();TranscenZeroBars.transcenClear();com.example.lessiertranscen.network.TranscenPackets.transcenBossReset();
     }
     public boolean onLeftClickEntity(ItemStack stack,Player player,Entity entity){transcenClear(player);return true;}

@@ -18,6 +18,9 @@ public final class TranscenZombieAvatar extends Zombie {
     private static final EntityDataAccessor<Integer> TRANSCEN_SNAPSHOT=SynchedEntityData.defineId(TranscenZombieAvatar.class,EntityDataSerializers.INT);
     private final ServerBossEvent transcenBoss = new ServerBossEvent(TranscenMod.avatarName(),BossEvent.BossBarColor.RED,BossEvent.BossBarOverlay.PROGRESS);
     private final TranscenRain transcenRain=new TranscenRain();
+    private final TranscenManifestation transcenManifestation=new TranscenManifestation();
+    private static final EntityDataAccessor<Integer> TRANSCEN_FORM=SynchedEntityData.defineId(TranscenZombieAvatar.class,EntityDataSerializers.INT);
+    public boolean transcenManifested(){return entityData.get(TRANSCEN_FORM)==3;}
     private boolean transcenDamageWindow;
     private boolean transcenAnchored;
     private boolean transcenMovement;
@@ -39,6 +42,7 @@ public final class TranscenZombieAvatar extends Zombie {
     public boolean transcenRegistered(){return transcenAnchored;}
     public boolean transcenPositionAllowed(){return !transcenAnchored||transcenMovement||transcenDismissed;}
     public void transcenDismiss(){
+        if(!level().isClientSide)com.example.lessiertranscen.network.TranscenPackets.transcenForm(this,0,0);
         transcenDismissed=true;TranscenPresence.transcenRelease(this);TranscenBossRegistry.transcenForget(getUUID());
         if(!level().isClientSide)for(var player:java.util.List.copyOf(transcenBoss.getPlayers()))com.example.lessiertranscen.network.TranscenPackets.transcenBoss(this,transcenBoss,player,false);
         transcenBoss.removeAllPlayers();
@@ -61,7 +65,7 @@ public final class TranscenZombieAvatar extends Zombie {
             .add(Attributes.ARMOR_TOUGHNESS,32767).add(Attributes.KNOCKBACK_RESISTANCE,32767)
             .add(Attributes.ATTACK_DAMAGE,0).add(Attributes.FOLLOW_RANGE,256).add(Attributes.MOVEMENT_SPEED,.3);
     }
-    protected void defineSynchedData(){super.defineSynchedData();entityData.define(TRANSCEN_SNAPSHOT,300);}
+    protected void defineSynchedData(){super.defineSynchedData();entityData.define(TRANSCEN_SNAPSHOT,300);entityData.define(TRANSCEN_FORM,0);}
     protected void registerGoals(){
         goalSelector.addGoal(1,new TranscenFlightGoal(this));
         targetSelector.addGoal(1,new TranscenTargetGoal(this));
@@ -131,8 +135,8 @@ public final class TranscenZombieAvatar extends Zombie {
         super.onAddedToWorld();
         TranscenPresence.transcenEnroll(this);
         var transcenPlayer=level().getNearestPlayer(this,-1D);
-        if(transcenPlayer!=null)transcenRelocate(transcenPlayer.getX(),transcenPlayer.getY(),transcenPlayer.getZ());
-        if(!level().isClientSide&&getTarget()==null){double floor=level().getHeight(net.minecraft.world.level.levelgen.Heightmap.Types.MOTION_BLOCKING_NO_LEAVES,getBlockX(),getBlockZ())+10D;if(getY()<floor)transcenRelocate(getX(),floor,getZ());}
+        if(!transcenManifested()&&transcenPlayer!=null)transcenRelocate(transcenPlayer.getX(),transcenPlayer.getY(),transcenPlayer.getZ());
+        if(!transcenManifested()&&!level().isClientSide&&getTarget()==null){double floor=level().getHeight(net.minecraft.world.level.levelgen.Heightmap.Types.MOTION_BLOCKING_NO_LEAVES,getBlockX(),getBlockZ())+10D;if(getY()<floor)transcenRelocate(getX(),floor,getZ());}
         transcenAnchored=true;
         TranscenSight.transcenBind(level(),level().getEntities());
         TranscenAnchor.transcenCapture(this);TranscenNative.activate(this);
@@ -141,7 +145,7 @@ public final class TranscenZombieAvatar extends Zombie {
     public void invalidateCaps(){if(!com.example.lessiertranscen.nativecore.TranscenTopology.transcenProtected(this))super.invalidateCaps();}
     public boolean removeWhenFarAway(double distance){return false;}
     public boolean canChangeDimensions(){return false;}
-    public Component getName(){return TranscenMod.avatarName();}
+    public Component getName(){return transcenManifested()?TranscenMod.manifestationName():TranscenMod.avatarName();}
     public Component getDisplayName(){return getName();}
     public float getHealth(){lastDamageSource=null;return TranscenNative.read(this);}
     public void onSyncedDataUpdated(EntityDataAccessor<?> key){super.onSyncedDataUpdated(key);if(key==TRANSCEN_SNAPSHOT&&level().isClientSide)TranscenNative.mirror(this,entityData.get(TRANSCEN_SNAPSHOT));}
@@ -170,7 +174,8 @@ public final class TranscenZombieAvatar extends Zombie {
     protected void tickDeath(){if(getHealth()<=0)super.tickDeath();}
     public void travel(Vec3 input){
         if(com.example.lessiertranscen.block.EternalIceBlock.isFrozen(this)){setDeltaMovement(Vec3.ZERO);return;}
-        if(isEffectiveAi()){transcenAdvance(getDeltaMovement());}
+        if(transcenManifested()){setDeltaMovement(Vec3.ZERO);}
+        else if(isEffectiveAi()){transcenAdvance(getDeltaMovement());}
         else super.travel(input);
         calculateEntityAnimation(false);
     }
@@ -181,31 +186,32 @@ public final class TranscenZombieAvatar extends Zombie {
         if(level().isClientSide){transcenMovement=true;try{super.tick();}finally{transcenMovement=false;}}
         else super.tick();
         if(!level().isClientSide){
+            if(getHealth()>0){transcenManifestation.transcenTick(this);entityData.set(TRANSCEN_FORM,transcenManifestation.transcenPhase());}
             transcenBoss.setProgress(getHealth()/300F);
             if(getHealth()>0&&tickCount%20==0){
-                transcenBoss.setVisible(true);transcenBoss.setName(TranscenMod.avatarName());transcenBoss.setColor(BossEvent.BossBarColor.RED);transcenBoss.setOverlay(BossEvent.BossBarOverlay.PROGRESS);
+                transcenBoss.setVisible(true);transcenBoss.setName(getName());transcenBoss.setColor(BossEvent.BossBarColor.RED);transcenBoss.setOverlay(BossEvent.BossBarOverlay.PROGRESS);
                 for(var player:java.util.List.copyOf(transcenBoss.getPlayers()))com.example.lessiertranscen.network.TranscenPackets.transcenBoss(this,transcenBoss,player,true);
             }
-            if(getHealth()<=0){transcenBoss.removeAllPlayers();TranscenPresence.transcenRelease(this);}
-            if(getHealth()>0){TranscenCombat.tick(this);transcenRain.transcenTick(this,getTarget());}
+            if(getHealth()<=0){com.example.lessiertranscen.network.TranscenPackets.transcenForm(this,0,0);transcenBoss.removeAllPlayers();TranscenPresence.transcenRelease(this);}
+            if(getHealth()>0&&transcenManifestation.transcenPhase()<2){TranscenCombat.tick(this);transcenRain.transcenTick(this,getTarget());}
             if(transcenSentYaw!=getYRot()||transcenSentPitch!=getXRot()||transcenSentHead!=getYHeadRot()||transcenSentBody!=yBodyRot){
                 transcenSentYaw=getYRot();transcenSentPitch=getXRot();transcenSentHead=getYHeadRot();transcenSentBody=yBodyRot;
                 com.example.lessiertranscen.network.TranscenPackets.transcenOrientation(this);
             }
         }
     }
-    public void startSeenByPlayer(ServerPlayer player){super.startSeenByPlayer(player);com.example.lessiertranscen.network.TranscenPackets.transcenBoss(this,transcenBoss,player,getHealth()>0&&!transcenDismissed);com.example.lessiertranscen.network.TranscenPackets.transcenOrientation(this,player);transcenBoss.addPlayer(player);}
+    public void startSeenByPlayer(ServerPlayer player){super.startSeenByPlayer(player);com.example.lessiertranscen.network.TranscenPackets.transcenBoss(this,transcenBoss,player,getHealth()>0&&!transcenDismissed);com.example.lessiertranscen.network.TranscenPackets.transcenOrientation(this,player);transcenBoss.addPlayer(player);transcenManifestation.transcenSend(this);}
     public void stopSeenByPlayer(ServerPlayer player){
         if(!transcenDismissed&&getHealth()>0&&player.level()==level()&&distanceToSqr(player)<=2048D*2048)return;
         com.example.lessiertranscen.network.TranscenPackets.transcenBoss(this,transcenBoss,player,false);super.stopSeenByPlayer(player);transcenBoss.removePlayer(player);
     }
     public void addAdditionalSaveData(CompoundTag tag){
-        super.addAdditionalSaveData(tag);var uuid=getUUID();tag.putByteArray("TranscenNativeHealth",TranscenNative.save(this,uuid.getMostSignificantBits(),uuid.getLeastSignificantBits()));
+        super.addAdditionalSaveData(tag);transcenManifestation.transcenSave(tag);var uuid=getUUID();tag.putByteArray("TranscenNativeHealth",TranscenNative.save(this,uuid.getMostSignificantBits(),uuid.getLeastSignificantBits()));
         tag.remove("TranscenTrueHealth");
         tag.putLong("TranscenClearEpoch",transcenEpoch);
     }
     public void readAdditionalSaveData(CompoundTag tag){
-        super.readAdditionalSaveData(tag);
+        super.readAdditionalSaveData(tag);transcenManifestation.transcenLoad(tag);entityData.set(TRANSCEN_FORM,transcenManifestation.transcenPhase());
         if(tag.contains("TranscenNativeHealth")){var uuid=getUUID();TranscenNative.restore(this,tag.getByteArray("TranscenNativeHealth"),uuid.getMostSignificantBits(),uuid.getLeastSignificantBits());}
         RawHealth.set(this,TranscenNative.read(this));entityData.set(TRANSCEN_SNAPSHOT,TranscenNative.read(this));setNoGravity(true);noPhysics=true;setBaby(false);
         if(level() instanceof ServerLevel server&&tag.getLong("TranscenClearEpoch")<TranscenClearData.transcenCurrent(server))transcenDismiss();

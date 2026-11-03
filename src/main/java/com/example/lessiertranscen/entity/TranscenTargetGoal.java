@@ -9,6 +9,7 @@ public final class TranscenTargetGoal extends Goal {
     public boolean canUse(){return true;}
     public boolean requiresUpdateEveryTick(){return true;}
     public void tick(){
+        if(transcenAvatar.transcenManifested()){transcenAvatar.setTarget(null);return;}
         LivingEntity current=transcenAvatar.getTarget();
         if(current!=null&&TranscenCombat.enemy(current,transcenAvatar)&&transcenAvatar.level().getEntity(current.getId())==current&&transcenAvatar.distanceToSqr(current)<=256D*256)return;
         LivingEntity candidate=transcenAvatar.getLastHurtByMob();

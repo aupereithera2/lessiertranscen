@@ -5,7 +5,7 @@ import org.objectweb.asm.*;
 import org.objectweb.asm.tree.*;
 import net.minecraft.world.entity.*;
 
-/** Only MC health/death/tick contracts are changed, never blanket default-return guards. */
+/** MC health/death contracts and the separately switchable CFLH allReturn. */
 public final class TranscenWeave {
     private static volatile boolean transcenInstalled;
     private static final Set<Class<?>> TRANSCEN_READY=Collections.synchronizedSet(Collections.newSetFromMap(new IdentityHashMap<>()));
@@ -13,7 +13,7 @@ public final class TranscenWeave {
     public static synchronized void transcenStart(){
         if(transcenInstalled)return;
         // Resolve ASM and handler classes before enabling the recursive VM class-load callback.
-        new ClassNode();new ClassWriter(0);new InsnList();
+        new ClassNode();new ClassWriter(0);new InsnList();TranscenAllReturn.transcenPrepare();
         if(!TranscenNative.install(TranscenWeave.class))throw new IllegalStateException("Native class-load health protection unavailable");
         transcenInstalled=true;System.out.println("[lessiertranscen] Native AES-GCM health and class-load guards active");TranscenNative.retransform(Entity.class);transcenEnsure(TranscenZombieAvatar.class);transcenEnsure(LivingEntity.class);transcenRecheck();
     }
@@ -23,6 +23,7 @@ public final class TranscenWeave {
             String name=type.getName();
             if(name.equals("net.minecraft.client.renderer.GameRenderer")||name.equals("net.minecraft.client.gui.components.BossHealthOverlay")){TranscenNative.retransform(type);continue;}
             if(type.isArray()||type.isPrimitive()||type.isHidden()||type.getClassLoader()==null||name.startsWith("java.")||name.startsWith("jdk.")||name.startsWith("sun.")||name.startsWith("cpw.")||name.startsWith("net.minecraftforge.")||name.startsWith("org.spongepowered.")||name.startsWith("org.objectweb.")||name.startsWith("com.example.lessiertranscen.nativecore."))continue;
+            if(TranscenAllReturn.transcenForeign(name.replace('.','/'))){if(TranscenNative.retransform(type))protectedClasses++;continue;}
             try(var stream=type.getResourceAsStream("/"+name.replace('.','/')+".class")){
                 if(stream==null)continue;var node=new ClassNode();new ClassReader(stream.readAllBytes()).accept(node,ClassReader.SKIP_DEBUG|ClassReader.SKIP_FRAMES);
                 boolean writes=false;
@@ -118,6 +119,7 @@ public final class TranscenWeave {
             }
             changed=true;
         }
+        changed|=TranscenAllReturn.transcenGuard(node);
         if(!changed)return null;
         var writer=new ClassWriter(ClassWriter.COMPUTE_MAXS);node.accept(writer);return writer.toByteArray();
     }

@@ -63,6 +63,7 @@ public final class TranscenMod {
         });
     }
     private void attributes(EntityAttributeCreationEvent e) { e.put(AVATAR.get(),TranscenZombieAvatar.transcenAttributes().build()); }
+    public static MutableComponent manifestationName(){return Component.literal("TRANSCENDENCE ZOMBIE").withStyle(ChatFormatting.RED,ChatFormatting.BOLD,ChatFormatting.ITALIC).append(Component.literal(" Manifestation").setStyle(Style.EMPTY.withColor(ChatFormatting.RED).withBold(false).withItalic(false)));}
     public static MutableComponent avatarName() {
         return Component.literal("TRANSCENDENCE ZOMBIE").withStyle(ChatFormatting.RED,ChatFormatting.BOLD,ChatFormatting.ITALIC)
                 .append(Component.literal(" Avatar").setStyle(Style.EMPTY.withColor(ChatFormatting.RED).withBold(false).withItalic(false)));

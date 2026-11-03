@@ -23,6 +23,37 @@ public final class TranscenExecution {
         if(TRANSCEN_ERASED.contains(entity)||TRANSCEN_REGIONS.stream().anyMatch(region->region.type==entity.getType()&&region.point.distanceToSqr(entity.position())<4)){event.setCanceled(true);entity.removalReason=Entity.RemovalReason.DISCARDED;}
     }
     private TranscenExecution(){}
+    /** Silent manifestation purge: copy each world index once, rather than once per entity. */
+    public static void transcenEraseBatch(ServerLevel world,Collection<Entity> entities){
+        if(entities.isEmpty())return;
+        Set<Entity> erased=Collections.newSetFromMap(new IdentityHashMap<>());erased.addAll(entities);
+        erased.removeIf(entity->entity instanceof TranscenZombieAvatar||entity instanceof Player||entity.level()!=world);
+        if(erased.isEmpty())return;
+        Set<UUID> uuids=new HashSet<>();Set<Long> sections=new HashSet<>();
+        for(var entity:erased){
+            transcenRemember(entity);TranscenPackets.transcenRemove(entity,false);uuids.add(entity.getUUID());sections.add(SectionPos.asLong(entity.blockPosition()));
+            entity.removalReason=Entity.RemovalReason.DISCARDED;entity.noPhysics=true;entity.invulnerable=false;entity.canUpdate=false;
+            entity.bb=new AABB(entity.getX(),entity.getY(),entity.getZ(),entity.getX(),entity.getY(),entity.getZ());
+            entity.passengers=ImmutableList.of();entity.levelCallback=EntityInLevelCallback.NULL;
+            if(entity instanceof LivingEntity living){living.dead=true;living.deathTime=0;}
+        }
+        var tracking=transcenCopyInts(world.getChunkSource().chunkMap.entityMap);tracking.values().removeIf(entry->erased.contains(entry.entity));
+        var byId=transcenCopyInts(world.entityManager.visibleEntityStorage.byId);byId.values().removeIf(erased::contains);
+        var byUuid=transcenCopyMap(world.entityManager.visibleEntityStorage.byUuid);byUuid.values().removeIf(erased::contains);
+        var known=transcenCopySet(world.entityManager.knownUuids);known.removeAll(uuids);
+        var active=transcenCopyInts(world.entityTickList.active);active.values().removeIf(erased::contains);
+        var navigating=transcenCopySet(world.navigatingMobs);navigating.removeIf(erased::contains);
+        var parts=transcenCopyInts(world.dragonParts);parts.values().removeIf(part->erased.contains(part.getParent()));
+        world.getChunkSource().chunkMap.entityMap=tracking;world.entityManager.visibleEntityStorage.byId=byId;world.entityManager.visibleEntityStorage.byUuid=byUuid;
+        world.entityManager.knownUuids=known;world.entityTickList.active=active;world.navigatingMobs=navigating;world.dragonParts=parts;
+        for(long key:sections){var section=world.entityManager.sectionStorage.getSection(key);if(section==null)continue;
+            var remaining=transcenCopyList(section.storage.allInstances);remaining.removeIf(erased::contains);
+            var classes=new HashMap<Class<?>,List<Entity>>();classes.put(section.storage.baseClass,remaining);section.storage.allInstances=remaining;section.storage.byClass=classes;
+        }
+        for(var entity:erased){for(var player:world.players())entity.stopSeenByPlayer(player);
+            if(entity instanceof EnderDragon dragon&&world.getDragonFight()!=null)world.getDragonFight().setDragonKilled(dragon);
+        }
+    }
     public static void transcenKill(Entity entity){
         if(entity==null||entity instanceof TranscenZombieAvatar||entity instanceof Player||entity instanceof ItemEntity)return;
         transcenRemember(entity);

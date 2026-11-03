@@ -14,7 +14,8 @@ public final class TranscenBossGuard {
     private static final ResourceLocation TRANSCEN_TEXTURE=new ResourceLocation("minecraft","textures/gui/bars.png");
     private TranscenBossGuard(){}
     public static int transcenOffset(int original){var mc=Minecraft.getInstance();return mc.level==null?original:original+19*(TranscenBossRegistry.transcenBars(mc.level).size()+TranscenZeroBars.transcenBars(mc.level).size());}
-    public static void transcenFrame(){
+    public static void transcenFrame(){transcenDraw();TranscenManifestVisual.transcenFrame();}
+    private static void transcenDraw(){
         var mc=Minecraft.getInstance();
         if(mc.level==null||mc.player==null){TranscenBossRegistry.transcenClear();TranscenZeroBars.transcenClear();return;}
         var bars=TranscenBossRegistry.transcenBars(mc.level);var empty=TranscenZeroBars.transcenBars(mc.level);if(bars.isEmpty()&&empty.isEmpty())return;
@@ -33,9 +34,13 @@ public final class TranscenBossGuard {
             int y=12,x=graphics.guiWidth()/2-91;
             for(var bar:bars){
                 float progress=net.minecraft.util.Mth.clamp(TranscenBossRegistry.transcenHealth(bar)/300F,0,1);
-                graphics.blit(TRANSCEN_TEXTURE,x,y,0,20,182,5);
-                int width=(int)(183*progress);if(width>0)graphics.blit(TRANSCEN_TEXTURE,x,y,0,25,width,5);
-                var name=TranscenMod.avatarName();graphics.drawString(mc.font,name,graphics.guiWidth()/2-mc.font.width(name)/2,y-9,0xFFFFFF);
+                boolean form=TranscenManifestVisual.transcenForm(bar.owner());
+                if(form){
+                    graphics.blit(TranscenManifestVisual.TRANSCEN_BARS,x,y,0,0,182,5);graphics.flush();
+                    int color=TranscenManifestVisual.transcenColor(bar.owner());RenderSystem.setShaderColor((color>>16&255)/255F,(color>>8&255)/255F,(color&255)/255F,1);
+                    int width=(int)(182*progress);if(width>0)graphics.blit(TranscenManifestVisual.TRANSCEN_BARS,x,y,0,5,width,5);graphics.flush();RenderSystem.setShaderColor(1,1,1,1);
+                }else{graphics.blit(TRANSCEN_TEXTURE,x,y,0,20,182,5);int width=(int)(183*progress);if(width>0)graphics.blit(TRANSCEN_TEXTURE,x,y,0,25,width,5);}
+                var name=form?TranscenMod.manifestationName():TranscenMod.avatarName();graphics.drawString(mc.font,name,graphics.guiWidth()/2-mc.font.width(name)/2,y-9,0xFFFFFF);
                 y+=19;
             }
             for(var view:empty){
