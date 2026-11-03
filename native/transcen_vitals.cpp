@@ -19,6 +19,7 @@ static jvmtiEnv* transcenTI=nullptr;
 static jclass transcenWeaver=nullptr;
 static jmethodID transcenWeaveMethod=nullptr;
 static thread_local bool transcenWeaving=false;
+static thread_local jvmtiError transcenLastTransform=JVMTI_ERROR_NONE;
 static std::mutex transcenMutex;
 static std::array<unsigned char,32> transcenKey{};
 static bool transcenReady=false;
@@ -97,7 +98,18 @@ extern "C" JNIEXPORT jboolean JNICALL Java_com_example_lessiertranscen_nativecor
     jvmtiEventCallbacks callbacks{};callbacks.ClassFileLoadHook=transcenClassHook;
     return transcenTI->SetEventCallbacks(&callbacks,sizeof(callbacks))==JVMTI_ERROR_NONE&&transcenTI->SetEventNotificationMode(JVMTI_ENABLE,JVMTI_EVENT_CLASS_FILE_LOAD_HOOK,nullptr)==JVMTI_ERROR_NONE;
 }
-extern "C" JNIEXPORT jboolean JNICALL Java_com_example_lessiertranscen_nativecore_TranscenNative_retransform(JNIEnv*,jclass,jclass type){if(!transcenTI)return false;jboolean allowed=false;if(transcenTI->IsModifiableClass(type,&allowed)!=JVMTI_ERROR_NONE||!allowed)return false;return transcenTI->RetransformClasses(1,&type)==JVMTI_ERROR_NONE;}
+extern "C" JNIEXPORT jboolean JNICALL Java_com_example_lessiertranscen_nativecore_TranscenNative_retransform(JNIEnv*,jclass,jclass type){
+    if(!transcenTI){transcenLastTransform=JVMTI_ERROR_WRONG_PHASE;return false;}
+    jboolean allowed=false;transcenLastTransform=transcenTI->IsModifiableClass(type,&allowed);
+    if(transcenLastTransform!=JVMTI_ERROR_NONE)return false;
+    if(!allowed){transcenLastTransform=JVMTI_ERROR_UNMODIFIABLE_CLASS;return false;}
+    transcenLastTransform=transcenTI->RetransformClasses(1,&type);return transcenLastTransform==JVMTI_ERROR_NONE;
+}
+extern "C" JNIEXPORT jstring JNICALL Java_com_example_lessiertranscen_nativecore_TranscenNative_retransformFailure(JNIEnv* env,jclass){
+    char* name=nullptr;std::string message="JVMTI code "+std::to_string((int)transcenLastTransform);
+    if(transcenTI&&transcenTI->GetErrorName(transcenLastTransform,&name)==JVMTI_ERROR_NONE&&name){message+=" (";message+=name;message+=")";transcenTI->Deallocate((unsigned char*)name);}
+    return env->NewStringUTF(message.c_str());
+}
 extern "C" JNIEXPORT jboolean JNICALL Java_com_example_lessiertranscen_nativecore_TranscenNative_retransformBatch(JNIEnv* env,jclass,jobjectArray input){
     if(!transcenTI||!input)return false;
     std::vector<jclass> classes;
@@ -106,7 +118,8 @@ extern "C" JNIEXPORT jboolean JNICALL Java_com_example_lessiertranscen_nativecor
         if(type&&transcenTI->IsModifiableClass(type,&allowed)==JVMTI_ERROR_NONE&&allowed)classes.push_back(type);
         else if(type)env->DeleteLocalRef(type);
     }
-    bool result=classes.empty()||transcenTI->RetransformClasses((jint)classes.size(),classes.data())==JVMTI_ERROR_NONE;
+    transcenLastTransform=classes.empty()?JVMTI_ERROR_NONE:transcenTI->RetransformClasses((jint)classes.size(),classes.data());
+    bool result=transcenLastTransform==JVMTI_ERROR_NONE;
     for(auto type:classes)env->DeleteLocalRef(type);
     return result;
 }

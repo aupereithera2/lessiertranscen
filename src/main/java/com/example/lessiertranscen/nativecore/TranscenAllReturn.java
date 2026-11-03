@@ -16,6 +16,8 @@ public final class TranscenAllReturn {
     private static final StackWalker TRANSCEN_STACK=StackWalker.getInstance();
     private static final String TRANSCEN_OWNER="com/example/lessiertranscen/nativecore/TranscenAllReturn";
     private TranscenAllReturn(){}
+    /** Explicitly authorized GeckoLib compatibility: animation/model library, not mod entities. */
+    public static boolean transcenVisualLibrary(String name){return name.startsWith("software/bernie/geckolib/");}
     /** Startup/service-layer transformers cannot link game-layer handlers. */
     public static boolean transcenGameLoader(ClassLoader loader){return loader!=null&&loader==TranscenAllReturn.class.getClassLoader();}
     private static boolean transcenStartupApi(Class<?> type){
@@ -38,7 +40,7 @@ public final class TranscenAllReturn {
     public static void transcenPrepare(){
         var classes=new HashSet<String>();
         for(var file:ModList.get().getModFiles()){
-            if(file.getMods().stream().anyMatch(mod->mod.getModId().equals(TranscenMod.MODID)||mod.getModId().equals("minecraft")||mod.getModId().equals("forge")))continue;
+            if(file.getMods().stream().anyMatch(mod->mod.getModId().equals(TranscenMod.MODID)||mod.getModId().equals("minecraft")||mod.getModId().equals("forge")||mod.getModId().equals("geckolib")))continue;
             Path root=file.getFile().findResource("");
             try(var paths=Files.walk(root)){
                 paths.filter(path->path.getFileName()!=null&&path.getFileName().toString().endsWith(".class")).forEach(path->{
@@ -52,6 +54,7 @@ public final class TranscenAllReturn {
         System.out.println("[lessiertranscen] Indexed "+transcenClasses.size()+" foreign class entries once; class hooks use in-memory membership checks");
     }
     public static boolean transcenForeign(String name){
+        if(transcenVisualLibrary(name))return false;
         if(name.startsWith("com/example/lessiertranscen/")||name.startsWith("net/minecraft/")||name.startsWith("net/minecraftforge/"))return false;
         return transcenClasses.contains(name);
     }

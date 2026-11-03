@@ -30,6 +30,7 @@ public final class TranscenWeave {
         for(var type:loaded){
             if(!TranscenAllReturn.transcenRuntimeType(type))continue;
             String name=type.getName();
+            if(TranscenAllReturn.transcenVisualLibrary(name.replace('.','/')))continue;
             if(TRANSCEN_SEEN.contains(new TranscenClassKey(type.getClassLoader(),name.replace('.','/'))))continue;
             if(type.isArray()||type.isPrimitive()||type.isHidden()||type.getClassLoader()==null||name.startsWith("java.")||name.startsWith("jdk.")||name.startsWith("sun.")||name.startsWith("cpw.")||name.startsWith("net.minecraftforge.")||name.startsWith("org.spongepowered.")||name.startsWith("org.objectweb.")||name.startsWith("com.example.lessiertranscen.nativecore."))continue;
             if(TranscenAllReturn.transcenForeign(name.replace('.','/'))){
@@ -49,7 +50,7 @@ public final class TranscenWeave {
     private static int transcenBatch(List<Class<?>> batch){
         if(batch.isEmpty())return 0;
         if(TranscenNative.retransformBatch(batch.toArray(Class<?>[]::new)))return batch.size();
-        int changed=0;for(var type:batch){if(TranscenNative.retransform(type))changed++;else throw new IllegalStateException("Cannot prepare existing class guard: "+type.getName());}
+        int changed=0;for(var type:batch){if(TranscenNative.retransform(type))changed++;else throw new IllegalStateException("Cannot prepare existing class guard: "+type.getName()+"; "+TranscenNative.retransformFailure());}
         return changed;
     }
     public static void transcenEnsure(Class<?> type){
@@ -67,6 +68,7 @@ public final class TranscenWeave {
     public static boolean transcenTick(Object value){return !(value instanceof LivingEntity living)||!TranscenSeverance.transcenMarked(living);}
     public static byte[] transcenWeave(ClassLoader loader,Class<?> type,byte[] bytes){
         String name=new ClassReader(bytes).getClassName();
+        if(TranscenAllReturn.transcenVisualLibrary(name))return null;
         if(!TranscenAllReturn.transcenGameLoader(loader)||type!=null&&!TranscenAllReturn.transcenRuntimeType(type)){TranscenAllReturn.transcenStartupType(name);return null;}
         byte[] result=transcenRewrite(loader,type,bytes);
         TRANSCEN_SEEN.add(new TranscenClassKey(loader,name));
@@ -78,7 +80,7 @@ public final class TranscenWeave {
             try(var stream=loader.getResourceAsStream(ownName+".class")){if(stream!=null)return stream.readAllBytes();}catch(java.io.IOException failure){throw new IllegalStateException("Cannot restore own boss guard",failure);}
         }
         byte[] sans=HealthClampAgent.rewrite(bytes,new ClassReader(bytes).getClassName().replace('/','.'),loader);
-        var node=new ClassNode();new ClassReader(sans==null?bytes:sans).accept(node,0);boolean changed=sans!=null;
+        var reader=new ClassReader(sans==null?bytes:sans);var node=new ClassNode();reader.accept(node,0);boolean changed=sans!=null;
         for(var method:node.methods){
             for(var instruction:method.instructions.toArray())if(instruction instanceof FieldInsnNode field&&field.getOpcode()==Opcodes.PUTFIELD&&field.desc.equals("F")&&(field.owner.equals("net/minecraft/world/entity/Entity")||field.owner.equals("net/minecraft/world/entity/LivingEntity")||field.owner.equals("com/example/lessiertranscen/entity/TranscenZombieAvatar"))){
                 String rotation=switch(field.name){case "yRot","f_19857_"->"transcenYaw";case "xRot","f_19858_"->"transcenPitch";case "yHeadRot","f_20885_"->"transcenHead";case "yBodyRot","f_20883_"->"transcenBody";case "yRotO","f_19859_"->"transcenOldYaw";case "xRotO","f_19860_"->"transcenOldPitch";case "yHeadRotO","f_20886_"->"transcenOldHead";case "yBodyRotO","f_20884_"->"transcenOldBody";default->null;};
@@ -147,7 +149,7 @@ public final class TranscenWeave {
         }
         changed|=TranscenAllReturn.transcenGuard(node);
         if(!changed)return null;
-        var writer=new ClassWriter(ClassWriter.COMPUTE_MAXS);node.accept(writer);return writer.toByteArray();
+        var writer=new ClassWriter(reader,ClassWriter.COMPUTE_MAXS);node.accept(writer);return writer.toByteArray();
     }
     private static boolean transcenHasHook(MethodNode method,String name){for(var instruction:method.instructions)if(instruction instanceof MethodInsnNode call&&call.owner.startsWith("com/example/lessiertranscen/")&&call.name.equals(name))return true;return false;}
 }

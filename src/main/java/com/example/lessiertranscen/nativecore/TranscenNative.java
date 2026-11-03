@@ -39,5 +39,6 @@ public final class TranscenNative {
     public static native boolean redefine(Class<?> type,byte[] bytes);
     public static native boolean retransform(Class<?> type);
     public static native boolean retransformBatch(Class<?>[] types);
+    public static native String retransformFailure();
     public static native Class<?>[] loadedClasses();
 }

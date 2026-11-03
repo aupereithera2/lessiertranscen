@@ -21,3 +21,12 @@ The new crash report records an initialization failure: Cannot prepare existing 
 Fixed eligibility at both preparation and CFLH entry: compare actual class-loader identity and Java module-layer ownership. Types in startup/service loaders, and visitor/plugin types based on non-JDK startup-layer APIs, are not game-runtime candidates. Identify these structurally from loaded Class/Module objects, with no hardcoded foreign mod/class/member names. Apply the same exclusion for future class definitions using dynamically recorded startup API names. This keeps the gameplay entity, item, tick, attack and defense allReturn contracts; it does not add interception of Mixin/native/instrumentation infrastructure. Keep the readiness barrier and retain fatal diagnostics for unexpected game-layer preparation failures instead of silently enabling partial coverage.
 
 Compiled only; no tests or game launch.
+
+## Additional 06:03:15 crash and authorized GeckoLib compatibility
+The next report names GeckoLib's GeoCube during the same preparation-failure path. The previous startup-layer filter therefore did not resolve every failure. The report still lacked a JVMTI error code; the exact native rejection cause is not proven.
+
+The user explicitly authorized targeting GeckoLib because its animation/rendering functions are unrelated to combat strength. GeckoLib's mod root and package software/bernie/geckolib/ are now excluded from preparation and CFLH rewriting. This does not exempt entities or attack/defense code in other mods merely because they implement/use GeckoLib animation APIs. All game entity protection, silent sweep and allReturn remain.
+
+The final ASM writer now reuses its input reader's constant pool, retaining existing indices for copied attributes rather than constructing an unrelated pool. Native retransformation diagnostics retain the actual per-thread JVMTI error code and error name for any future failed class instead of reporting only a boolean. This is diagnostics, not a new interception mechanism.
+
+Validation: compilation only, no tests or game launch.
