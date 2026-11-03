@@ -14,3 +14,6 @@
 Validation: compiled with `gradlew.bat jar --offline`; no tests or game launches were run, as requested. Actual modpack behavior is not runtime-verified.
 
 TV static asset: GravelTravel22, [Television static.gif](https://commons.wikimedia.org/wiki/File:Television_static.gif), [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/). Converted its five original frames into a vertical PNG atlas without redrawing; the derivative atlas remains CC BY-SA 4.0. This asset's license does not change the source-code license.
+
+## Loading / connection fix and BGM
+See FIX-0.1.2-LOADING-NETWORK.md for the observed thread/log evidence, startup indexing and batched CFLH preparation, constructor/codec integrity handling, and the looping original-body BGM. Full gameplay allReturn selection and entity defenses remain. The BGM stops with all transformation rendering on the egg's left-click reset. This update was compiled only, without tests or a game launch.

@@ -39,17 +39,19 @@ public final class TranscenManifestVisual {
         if(packet.phase()==1&&(old==null||old.phase()!=1)){transcenSignalUntil=Math.max(transcenSignalUntil,System.nanoTime()+1_000_000_000L);}
         if(packet.phase()==2&&old!=null&&old.phase()==1&&TRANSCEN_SPOKEN.add(packet.owner()))transcenDialogue++;
     }
+    public static boolean transcenPresent(){var mc=Minecraft.getInstance();return mc.level!=null&&mc.player!=null&&TRANSCEN_FORMS.values().stream().anyMatch(form->form.phase()==3&&form.world().equals(mc.level.dimension().location()));}
     public static boolean transcenForm(UUID owner){var state=TRANSCEN_FORMS.get(owner);return state!=null&&state.phase()==3;}
     private static long transcenAge(UUID owner){var state=TRANSCEN_FORMS.get(owner);var world=Minecraft.getInstance().level;return state==null||world==null?0:Math.max(0,world.getGameTime()-state.since());}
     public static int transcenColor(UUID owner){return TRANSCEN_COLORS[(int)(transcenAge(owner)/8%5)];}
-    public static void transcenClear(){TRANSCEN_FORMS.clear();TRANSCEN_SPOKEN.clear();transcenSignalUntil=0;transcenDialogue=0;TranscenAllReturn.transcenSet(true,false);}
+    public static void transcenClear(){TranscenManifestMusic.transcenStop();TRANSCEN_FORMS.clear();TRANSCEN_SPOKEN.clear();transcenSignalUntil=0;transcenDialogue=0;TranscenAllReturn.transcenSet(true,false);}
     @SubscribeEvent public static void transcenWorldUnload(net.minecraftforge.event.level.LevelEvent.Unload event){
-        if(event.getLevel() instanceof net.minecraft.client.multiplayer.ClientLevel world){TRANSCEN_FORMS.values().removeIf(form->form.world().equals(world.dimension().location()));transcenSignalUntil=0;transcenDialogue=0;}
+        if(event.getLevel() instanceof net.minecraft.client.multiplayer.ClientLevel world){TRANSCEN_FORMS.values().removeIf(form->form.world().equals(world.dimension().location()));transcenSignalUntil=0;transcenDialogue=0;TranscenManifestMusic.transcenStop();}
     }
     @SubscribeEvent public static void transcenLogout(ClientPlayerNetworkEvent.LoggingOut event){transcenClear();}
     @SubscribeEvent public static void transcenTick(TickEvent.ClientTickEvent event){
         if(event.phase!=TickEvent.Phase.END)return;
         var mc=Minecraft.getInstance();if(mc.level==null||mc.player==null){transcenClear();return;}
+        TranscenManifestMusic.transcenTick();
         if(System.nanoTime()>=transcenSignalUntil&&transcenDialogue>0){
             while(transcenDialogue-->0)mc.gui.getChat().addMessage(Component.literal("TRANSCENDENCE ZOMBIE").withStyle(ChatFormatting.RED,ChatFormatting.BOLD).append(Component.literal(": You are interesting.").withStyle(style->style.withColor(ChatFormatting.WHITE).withBold(false).withItalic(false))));
             transcenDialogue=0;

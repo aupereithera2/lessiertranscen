@@ -132,6 +132,7 @@ public final class TranscenZombieAvatar extends Zombie {
     }
     public void onAddedToWorld(){
         if(transcenDismissed){super.remove(RemovalReason.DISCARDED);return;}
+        TranscenWeave.transcenAwait();
         super.onAddedToWorld();
         TranscenPresence.transcenEnroll(this);
         var transcenPlayer=level().getNearestPlayer(this,-1D);

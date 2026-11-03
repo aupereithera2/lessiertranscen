@@ -17,3 +17,6 @@ https://creativecommons.org/licenses/by-sa/4.0/
 Changes: decoded the five GIF frames and arranged them in one vertical PNG texture atlas.
 assets/lessiertranscen/textures/gui/signal_loss.png remains licensed CC BY-SA 4.0.
 The manifestation boss-bar texture is the original body's supplied texture, reused at the user's request.
+
+## Manifestation BGM (0.1.2 update)
+Original body's assets/transcenmod/sounds/music/hell_river.ogg, taken from the user-supplied local baseline archive at the user's request. The audio bytes are unchanged and are bundled under this independent mod's own music/manifestation resource name. No other mod jar was modified.

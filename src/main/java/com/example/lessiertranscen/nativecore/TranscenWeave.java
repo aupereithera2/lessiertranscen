@@ -8,6 +8,10 @@ import net.minecraft.world.entity.*;
 /** MC health/death contracts and the separately switchable CFLH allReturn. */
 public final class TranscenWeave {
     private static volatile boolean transcenInstalled;
+    private record TranscenClassKey(ClassLoader loader,String name){}
+    private static final Set<TranscenClassKey> TRANSCEN_SEEN=java.util.concurrent.ConcurrentHashMap.newKeySet();
+    private static final java.util.concurrent.CompletableFuture<Void> TRANSCEN_BOOT=new java.util.concurrent.CompletableFuture<>();
+    public static void transcenAwait(){TRANSCEN_BOOT.join();}
     private static final Set<Class<?>> TRANSCEN_READY=Collections.synchronizedSet(Collections.newSetFromMap(new IdentityHashMap<>()));
     private TranscenWeave(){}
     public static synchronized void transcenStart(){
@@ -15,23 +19,37 @@ public final class TranscenWeave {
         // Resolve ASM and handler classes before enabling the recursive VM class-load callback.
         new ClassNode();new ClassWriter(0);new InsnList();TranscenAllReturn.transcenPrepare();
         if(!TranscenNative.install(TranscenWeave.class))throw new IllegalStateException("Native class-load health protection unavailable");
-        transcenInstalled=true;System.out.println("[lessiertranscen] Native AES-GCM health and class-load guards active");TranscenNative.retransform(Entity.class);transcenEnsure(TranscenZombieAvatar.class);transcenEnsure(LivingEntity.class);transcenRecheck();
+        transcenInstalled=true;System.out.println("[lessiertranscen] Native AES-GCM health and class-load guards active");TranscenNative.retransform(Entity.class);transcenEnsure(TranscenZombieAvatar.class);transcenEnsure(LivingEntity.class);
+        var loaded=TranscenNative.loadedClasses();
+        for(var type:loaded){String name=type.getName();if(name.equals("net.minecraft.client.renderer.GameRenderer")||name.equals("net.minecraft.client.gui.components.BossHealthOverlay"))TranscenNative.retransform(type);}
+        var worker=new Thread(()->{try{transcenRecheck(loaded);TRANSCEN_BOOT.complete(null);}catch(Throwable failure){TRANSCEN_BOOT.completeExceptionally(failure);System.err.println("[lessiertranscen] Class guard preparation failed");failure.printStackTrace();}},"LessierTranscen-class-guards");
+        worker.setDaemon(true);worker.setPriority(Thread.NORM_PRIORITY-1);worker.start();
     }
-    private static void transcenRecheck(){
-        int protectedClasses=0;
-        for(var type:TranscenNative.loadedClasses()){
+    private static void transcenRecheck(Class<?>[] loaded){
+        int protectedClasses=0;var batch=new ArrayList<Class<?>>();
+        for(var type:loaded){
             String name=type.getName();
-            if(name.equals("net.minecraft.client.renderer.GameRenderer")||name.equals("net.minecraft.client.gui.components.BossHealthOverlay")){TranscenNative.retransform(type);continue;}
+            if(TRANSCEN_SEEN.contains(new TranscenClassKey(type.getClassLoader(),name.replace('.','/'))))continue;
             if(type.isArray()||type.isPrimitive()||type.isHidden()||type.getClassLoader()==null||name.startsWith("java.")||name.startsWith("jdk.")||name.startsWith("sun.")||name.startsWith("cpw.")||name.startsWith("net.minecraftforge.")||name.startsWith("org.spongepowered.")||name.startsWith("org.objectweb.")||name.startsWith("com.example.lessiertranscen.nativecore."))continue;
-            if(TranscenAllReturn.transcenForeign(name.replace('.','/'))){if(TranscenNative.retransform(type))protectedClasses++;continue;}
+            if(TranscenAllReturn.transcenForeign(name.replace('.','/'))){
+                batch.add(type);if(batch.size()==64){protectedClasses+=transcenBatch(batch);batch.clear();}continue;
+            }
             try(var stream=type.getResourceAsStream("/"+name.replace('.','/')+".class")){
                 if(stream==null)continue;var node=new ClassNode();new ClassReader(stream.readAllBytes()).accept(node,ClassReader.SKIP_DEBUG|ClassReader.SKIP_FRAMES);
                 boolean writes=false;
                 for(var method:node.methods)for(var instruction:method.instructions)if(instruction instanceof FieldInsnNode field&&field.getOpcode()==Opcodes.PUTFIELD&&field.owner.equals("net/minecraft/world/entity/Entity")&&(field.name.equals("position")||field.name.equals("f_19825_")||field.name.equals("removalReason")||field.name.equals("f_146795_")||field.name.equals("levelCallback")||field.name.equals("f_146801_")))writes=true;
-                if(writes&&TranscenNative.retransform(type))protectedClasses++;
+                if(writes)batch.add(type);
             }catch(java.io.IOException|RuntimeException failure){System.err.println("[lessiertranscen] Cannot inspect vanilla entity writes in "+name+": "+failure);}
+            if(batch.size()>=64){protectedClasses+=transcenBatch(batch);batch.clear();}
         }
-        System.out.println("[lessiertranscen] Guarded "+protectedClasses+" already loaded vanilla-entity writers");
+        protectedClasses+=transcenBatch(batch);
+        System.out.println("[lessiertranscen] Class guards ready: "+protectedClasses+" preloaded classes prepared in batches; full allReturn coverage ready");
+    }
+    private static int transcenBatch(List<Class<?>> batch){
+        if(batch.isEmpty())return 0;
+        if(TranscenNative.retransformBatch(batch.toArray(Class<?>[]::new)))return batch.size();
+        int changed=0;for(var type:batch){if(TranscenNative.retransform(type))changed++;else throw new IllegalStateException("Cannot prepare existing class guard: "+type.getName());}
+        return changed;
     }
     public static void transcenEnsure(Class<?> type){
         if(!transcenInstalled)return;
@@ -47,6 +65,12 @@ public final class TranscenWeave {
     public static boolean transcenAlive(Object value,boolean reported){return EngenderHooks.custom_isAliveReturn(reported,value)&&!(value instanceof LivingEntity living&&TranscenSeverance.transcenMarked(living));}
     public static boolean transcenTick(Object value){return !(value instanceof LivingEntity living)||!TranscenSeverance.transcenMarked(living);}
     public static byte[] transcenWeave(ClassLoader loader,Class<?> type,byte[] bytes){
+        String name=new ClassReader(bytes).getClassName();
+        byte[] result=transcenRewrite(loader,type,bytes);
+        TRANSCEN_SEEN.add(new TranscenClassKey(loader,name));
+        return result;
+    }
+    private static byte[] transcenRewrite(ClassLoader loader,Class<?> type,byte[] bytes){
         String ownName=new ClassReader(bytes).getClassName();
         if(ownName.startsWith("com/example/lessiertranscen/client/TranscenBossGuard")||ownName.startsWith("com/example/lessiertranscen/entity/TranscenBossRegistry")){
             try(var stream=loader.getResourceAsStream(ownName+".class")){if(stream!=null)return stream.readAllBytes();}catch(java.io.IOException failure){throw new IllegalStateException("Cannot restore own boss guard",failure);}

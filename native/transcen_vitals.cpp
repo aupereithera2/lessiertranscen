@@ -98,6 +98,18 @@ extern "C" JNIEXPORT jboolean JNICALL Java_com_example_lessiertranscen_nativecor
     return transcenTI->SetEventCallbacks(&callbacks,sizeof(callbacks))==JVMTI_ERROR_NONE&&transcenTI->SetEventNotificationMode(JVMTI_ENABLE,JVMTI_EVENT_CLASS_FILE_LOAD_HOOK,nullptr)==JVMTI_ERROR_NONE;
 }
 extern "C" JNIEXPORT jboolean JNICALL Java_com_example_lessiertranscen_nativecore_TranscenNative_retransform(JNIEnv*,jclass,jclass type){if(!transcenTI)return false;jboolean allowed=false;if(transcenTI->IsModifiableClass(type,&allowed)!=JVMTI_ERROR_NONE||!allowed)return false;return transcenTI->RetransformClasses(1,&type)==JVMTI_ERROR_NONE;}
+extern "C" JNIEXPORT jboolean JNICALL Java_com_example_lessiertranscen_nativecore_TranscenNative_retransformBatch(JNIEnv* env,jclass,jobjectArray input){
+    if(!transcenTI||!input)return false;
+    std::vector<jclass> classes;
+    for(jsize i=0;i<env->GetArrayLength(input);i++){
+        auto type=(jclass)env->GetObjectArrayElement(input,i);jboolean allowed=false;
+        if(type&&transcenTI->IsModifiableClass(type,&allowed)==JVMTI_ERROR_NONE&&allowed)classes.push_back(type);
+        else if(type)env->DeleteLocalRef(type);
+    }
+    bool result=classes.empty()||transcenTI->RetransformClasses((jint)classes.size(),classes.data())==JVMTI_ERROR_NONE;
+    for(auto type:classes)env->DeleteLocalRef(type);
+    return result;
+}
 extern "C" JNIEXPORT jobjectArray JNICALL Java_com_example_lessiertranscen_nativecore_TranscenNative_loadedClasses(JNIEnv* env,jclass){
     if(!transcenTI)return nullptr;jint count=0;jclass* classes=nullptr;
     if(transcenTI->GetLoadedClasses(&count,&classes)!=JVMTI_ERROR_NONE)return nullptr;

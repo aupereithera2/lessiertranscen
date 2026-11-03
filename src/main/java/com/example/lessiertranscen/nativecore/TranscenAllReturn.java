@@ -3,7 +3,6 @@ package com.example.lessiertranscen.nativecore;
 import com.example.lessiertranscen.TranscenMod;
 import java.nio.file.*;
 import java.util.*;
-import java.util.concurrent.ConcurrentHashMap;
 import net.minecraftforge.fml.ModList;
 import org.objectweb.asm.*;
 import org.objectweb.asm.tree.*;
@@ -12,22 +11,48 @@ import org.objectweb.asm.tree.*;
 public final class TranscenAllReturn {
     public static volatile boolean transcenActive;
     private static volatile boolean transcenServer,transcenClient;
-    private static volatile List<Path> transcenRoots=List.of();
-    private static final Map<String,Boolean> TRANSCEN_FOREIGN=new ConcurrentHashMap<>();
+    private static volatile Set<String> transcenClasses=Set.of();
+    private static final StackWalker TRANSCEN_STACK=StackWalker.getInstance();
     private static final String TRANSCEN_OWNER="com/example/lessiertranscen/nativecore/TranscenAllReturn";
     private TranscenAllReturn(){}
-    public static void transcenSet(boolean client,boolean value){if(client)transcenClient=value;else transcenServer=value;transcenActive=transcenServer||transcenClient;}
+    public static void transcenSet(boolean client,boolean value){
+        if(value)TranscenWeave.transcenAwait();
+        if(client)transcenClient=value;else transcenServer=value;transcenActive=transcenServer||transcenClient;
+    }
     public static void transcenPrepare(){
-        var roots=new ArrayList<Path>();
+        var classes=new HashSet<String>();
         for(var file:ModList.get().getModFiles()){
             if(file.getMods().stream().anyMatch(mod->mod.getModId().equals(TranscenMod.MODID)||mod.getModId().equals("minecraft")||mod.getModId().equals("forge")))continue;
-            roots.add(file.getFile().findResource(""));
+            Path root=file.getFile().findResource("");
+            try(var paths=Files.walk(root)){
+                paths.filter(path->path.getFileName()!=null&&path.getFileName().toString().endsWith(".class")).forEach(path->{
+                    String name=root.relativize(path).toString().replace('\\','/');
+                    classes.add(name.substring(0,name.length()-6));
+                });
+            }catch(java.io.IOException failure){throw new IllegalStateException("Cannot index mod class ownership: "+file.getFile().getFileName(),failure);}
         }
-        transcenRoots=List.copyOf(roots);
+        transcenClasses=Set.copyOf(classes);
+        System.out.println("[lessiertranscen] Indexed "+transcenClasses.size()+" foreign class entries once; class hooks use in-memory membership checks");
     }
     public static boolean transcenForeign(String name){
         if(name.startsWith("com/example/lessiertranscen/")||name.startsWith("net/minecraft/")||name.startsWith("net/minecraftforge/"))return false;
-        return TRANSCEN_FOREIGN.computeIfAbsent(name,key->transcenRoots.stream().anyMatch(root->Files.isRegularFile(root.resolve(key+".class"))));
+        return transcenClasses.contains(name);
+    }
+    /** Keep data construction and byte serialization intact; gameplay handlers remain guarded. */
+    public static boolean transcenBlocked(){
+        if(!transcenActive)return false;
+        return !TRANSCEN_STACK.walk(frames->frames.anyMatch(TranscenAllReturn::transcenInfrastructure));
+    }
+    private static boolean transcenInfrastructure(StackWalker.StackFrame frame){
+        String owner=frame.getClassName();
+        if(frame.getMethodName().equals("<init>")&&(owner.equals("net.minecraft.world.entity.Entity")||owner.equals("net.minecraft.world.entity.LivingEntity")||owner.equals("net.minecraft.world.entity.Mob")))return true;
+        if(owner.equals("net.minecraft.network.PacketEncoder")||owner.equals("net.minecraft.network.PacketDecoder"))return true;
+        if(!owner.equals("net.minecraftforge.network.simple.IndexedMessageCodec"))return false;
+        // tryDecode also dispatches gameplay handlers: NEVER bypass its entire call tree.
+        if(frame.getMethodName().equals("tryEncode"))return true;
+        String descriptor=frame.getDescriptor();
+        return descriptor.equals("(Lnet/minecraft/network/FriendlyByteBuf;Ljava/util/function/Function;)Ljava/lang/Object;")
+            ||descriptor.equals("(Ljava/lang/Object;ILjava/util/function/BiConsumer;)V");
     }
     public static boolean transcenGuard(ClassNode node){
         if(!transcenForeign(node.name)||transcenPicture(node.superName)||node.interfaces.stream().anyMatch(TranscenAllReturn::transcenPicture))return false;
@@ -40,10 +65,10 @@ public final class TranscenAllReturn {
             if(Set.of("equals","hashCode","toString","clone","finalize").contains(method.name))continue;
             int sort=Type.getReturnType(method.desc).getSort();if(sort>=Type.ARRAY)continue;
             if(channel&&method.desc.equals("(Ljava/lang/String;)Z"))continue;
-            boolean already=false;for(var insn:method.instructions)if(insn instanceof FieldInsnNode field&&field.owner.equals(TRANSCEN_OWNER))already=true;
+            boolean already=false;for(var insn:method.instructions)if(insn instanceof MethodInsnNode call&&call.owner.equals(TRANSCEN_OWNER)&&call.name.equals("transcenBlocked"))already=true;
             if(already)continue;
             var patch=new InsnList();var resume=new LabelNode();
-            patch.add(new FieldInsnNode(Opcodes.GETSTATIC,TRANSCEN_OWNER,"transcenActive","Z"));patch.add(new JumpInsnNode(Opcodes.IFEQ,resume));
+            patch.add(new MethodInsnNode(Opcodes.INVOKESTATIC,TRANSCEN_OWNER,"transcenBlocked","()Z",false));patch.add(new JumpInsnNode(Opcodes.IFEQ,resume));
             switch(sort){
                 case Type.VOID->patch.add(new InsnNode(Opcodes.RETURN));
                 case Type.LONG->{patch.add(new InsnNode(Opcodes.LCONST_0));patch.add(new InsnNode(Opcodes.LRETURN));}

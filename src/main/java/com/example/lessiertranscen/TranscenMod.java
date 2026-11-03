@@ -23,6 +23,7 @@ public final class TranscenMod {
     public static final DeferredRegister<EntityType<?>> ENTITIES = DeferredRegister.create(ForgeRegistries.ENTITY_TYPES, MODID);
     public static final DeferredRegister<net.minecraft.sounds.SoundEvent> TRANSCEN_SOUNDS=DeferredRegister.create(ForgeRegistries.SOUND_EVENTS,MODID);
     public static final RegistryObject<net.minecraft.sounds.SoundEvent> TRANSCEN_DANG=TRANSCEN_SOUNDS.register("avatar_dang",()->net.minecraft.sounds.SoundEvent.createVariableRangeEvent(new net.minecraft.resources.ResourceLocation(MODID,"avatar_dang")));
+    public static final RegistryObject<net.minecraft.sounds.SoundEvent> TRANSCEN_MANIFEST_MUSIC=TRANSCEN_SOUNDS.register("manifestation_music",()->net.minecraft.sounds.SoundEvent.createVariableRangeEvent(new net.minecraft.resources.ResourceLocation(MODID,"manifestation_music")));
     public static final DeferredRegister<net.minecraft.world.entity.ai.attributes.Attribute> ATTRIBUTES=DeferredRegister.create(ForgeRegistries.ATTRIBUTES,MODID);
     public static final net.minecraft.world.entity.ai.attributes.Attribute KARMA=new net.minecraft.world.entity.ai.attributes.RangedAttribute("attribute.lessiertranscen.karma",0,0,Double.MAX_VALUE).setSyncable(true);
     public static final RegistryObject<net.minecraft.world.entity.ai.attributes.Attribute> ATTR_KARMA=ATTRIBUTES.register("karma",()->KARMA);

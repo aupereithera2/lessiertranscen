@@ -7,5 +7,13 @@
         "stream": false
       }
     ]
+  },
+  "manifestation_music": {
+    "sounds": [
+      {
+        "name": "lessiertranscen:music/manifestation",
+        "stream": true
+      }
+    ]
   }
 }
