@@ -1,0 +1,11 @@
+{
+  "avatar_dang": {
+    "subtitle": "subtitles.lessiertranscen.avatar_dang",
+    "sounds": [
+      {
+        "name": "lessiertranscen:entity/avatar/dang",
+        "stream": false
+      }
+    ]
+  }
+}

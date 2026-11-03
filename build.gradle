@@ -1,0 +1,62 @@
+plugins { id 'net.minecraftforge.gradle' version '[6.0,6.2)' }
+version = '0.1.1'
+group = 'com.example.lessiertranscen'
+base { archivesName = 'lessiertranscen' }
+java.toolchain.languageVersion = JavaLanguageVersion.of(17)
+sourceSets { gamecheck }
+minecraft {
+    mappings channel: 'official', version: '1.20.1'
+    accessTransformer = file('src/main/resources/META-INF/accesstransformer.cfg')
+    runs {
+        configureEach { workingDirectory project.file('run'); mods { lessiertranscen { source sourceSets.main } } }
+        client {}
+        server { args '--nogui' }
+        gameTestServer {
+            workingDirectory project.file(findProperty('transcenCheckRun') ?: "run-native-check")
+            property 'forge.enabledGameTestNamespaces',findProperty('transcenTestNamespace') ?: 'lessiertranscen'
+            mods { lessiertranscen { source sourceSets.gamecheck } }
+        }
+    }
+}
+sourceSets.gamecheck {
+    compileClasspath += sourceSets.main.output + sourceSets.main.compileClasspath
+    runtimeClasspath += output + compileClasspath
+}
+dependencies { minecraft 'net.minecraftforge:forge:1.20.1-47.4.26' }
+
+tasks.withType(JavaCompile).configureEach { options.encoding = 'UTF-8' }
+jar {
+    manifest { attributes 'Implementation-Version': project.version }
+    finalizedBy 'reobfJar'
+}
+
+sourceSets.main.resources.srcDir(layout.buildDirectory.dir('generated/native'))
+tasks.register('transcenNative',Exec) {
+    inputs.files('native/transcen_vitals.cpp','native/build-native.ps1','native/pack-native.cjs')
+    outputs.file(layout.buildDirectory.file('generated/native/META-INF/native/transcen-vitals.bin'))
+    commandLine 'powershell.exe','-NoProfile','-ExecutionPolicy','Bypass','-File',file('native/build-native.ps1').absolutePath
+}
+tasks.named('processResources').configure { dependsOn 'transcenNative' }
+// Inline our complete replacement renderer, including the real EntityRenderer.render calls
+// TES injects into. No other mod's archive or mixin is edited.
+tasks.named('processResources').configure {
+    dependsOn 'compileJava'
+    inputs.file(layout.buildDirectory.file('classes/java/main/com/example/lessiertranscen/client/TranscenSeverRender.class'))
+    exclude '**/zh_cn.json'
+    filesMatching('transcen_presence.js') {
+        filter { line -> line.replace('__TRANSCEN_RENDER_BODY__', Base64.encoder.encodeToString(layout.buildDirectory.file('classes/java/main/com/example/lessiertranscen/client/TranscenSeverRender.class').get().asFile.bytes)) }
+    }
+}
+afterEvaluate { tasks.named('reobfJar').configure {
+    doLast {
+        def archive=tasks.named('jar').get().archiveFile.get().asFile.toPath()
+        def zip=java.nio.file.FileSystems.newFileSystem(archive,(ClassLoader)null)
+        try {
+            def renderer=java.nio.file.Files.readAllBytes(zip.getPath('/com/example/lessiertranscen/client/TranscenSeverRender.class'))
+            def script=zip.getPath('/transcen_presence.js')
+            def text=java.nio.file.Files.readString(script)
+            text=text.replaceAll("decode\\('[A-Za-z0-9+/=]+'\\)","decode('"+Base64.encoder.encodeToString(renderer)+"')")
+            java.nio.file.Files.writeString(script,text)
+        } finally { zip.close() }
+    }
+} }

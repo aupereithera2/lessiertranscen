@@ -1,0 +1,10 @@
+.gradle/
+build/
+run*/
+delivery*/
+release/
+audio-reference/
+reference/
+*.log
+freeze-*.txt
+artwork/

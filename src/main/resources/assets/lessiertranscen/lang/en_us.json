@@ -1,0 +1,13 @@
+{
+  "item.lessiertranscen.transcendence_zombie_avatar_spawn_egg": "Transcendence Zombie Avatar Spawn Egg",
+  "entity.lessiertranscen.transcendence_zombie_avatar": "TRANSCENDENCE ZOMBIE Avatar",
+  "block.lessiertranscen.eternal_ice": "Eternal Ice",
+  "death.attack.lessiertranscen.super_damage": "%1$s was transcended",
+  "death.attack.lessiertranscen.super_damage.player": "%1$s was transcended by %2$s",
+  "subtitles.lessiertranscen.avatar_dang": "Metal clang",
+  "item.lessiertranscen.killer_potion": "Killer Potion",
+  "effect.lessiertranscen.killer": "Killer",
+  "entity.lessiertranscen.killer_potion": "Killer Potion",
+  "entity.lessiertranscen.transcen_arrow": "TranscenArrow",
+  "death.attack.sans": "%1$s was erased by transcendence"
+}

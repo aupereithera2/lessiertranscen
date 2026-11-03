@@ -1,0 +1,21 @@
+modLoader="javafml"
+loaderVersion="[47,)"
+license="All Rights Reserved"
+[[mods]]
+modId="lessiertranscen"
+version="0.1.1"
+displayName="LessierTranscen"
+authors="AuperEithera"
+description='''Transcendence Zombie Avatar.'''
+[[dependencies.lessiertranscen]]
+modId="forge"
+mandatory=true
+versionRange="[47,)"
+ordering="NONE"
+side="BOTH"
+[[dependencies.lessiertranscen]]
+modId="minecraft"
+mandatory=true
+versionRange="[1.20.1,1.21)"
+ordering="NONE"
+side="BOTH"
