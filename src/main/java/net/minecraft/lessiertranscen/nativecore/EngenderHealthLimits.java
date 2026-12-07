@@ -4,8 +4,10 @@ package net.minecraft.lessiertranscen.nativecore;
  * Sans' health channels. Only the values Sans actually uses are carried over from the fork; the
  * numeric values are copied verbatim from {@code EngenderHealthLimits} of the 1.12.2 source.
  */
-public final class EngenderHealthLimits {
-   private EngenderHealthLimits() {
+public final class EngenderHealthLimits
+{
+   private EngenderHealthLimits()
+   {
    }
 
    /** Sans 命中时扣目标最大生命的 5% 真血，并把这 5% 累加进污染值。 */

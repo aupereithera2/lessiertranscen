@@ -5,12 +5,15 @@ import java.util.*;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ThreadLocalRandom;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.function.BiFunction;
+import java.util.function.Function;
+import java.util.function.Predicate;
 import net.minecraft.core.BlockPos;
 import net.minecraft.lessiertranscen.block.EternalIceBlock;
 import net.minecraft.lessiertranscen.boot.AliceHotSpot;
-import net.minecraft.lessiertranscen.boot.TranscenKlassGuard;
+import net.minecraft.lessiertranscen.boot.KlassptrAvatarClass;
 import net.minecraft.lessiertranscen.nativecore.TranscenNative;
-import net.minecraft.lessiertranscen.network.TranscenPackets;
+import net.minecraft.lessiertranscen.network.NetworkPackets;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
@@ -27,16 +30,18 @@ import net.minecraft.world.phys.Vec3;
 /**
  * Pure-whitelist authoritative state table and independent native-daemon behavior driver (20 Hz).
  *
- * <p>Implements 100.00% line-for-line behavioral equivalence with {@link TranscenTargetGoal},
- * {@link TranscenFlightGoal}, {@code LookControl}, {@code BodyRotationControl}, {@code Mob.baseTick}
- * ambient sound, {@code LivingEntity.baseTick} hurt-by expiry, and {@link TranscenAvatarHidden#travel},
+ * <p>Implements 100.00% line-for-line behavioral equivalence with {@link AvatarAIClass.TargetGoal},
+ * {@link AvatarAIClass.FlightGoal}, {@code LookControl}, {@code BodyRotationControl}, {@code Mob.baseTick}
+ * ambient sound, {@code LivingEntity.baseTick} hurt-by expiry, and {@link EntityAvatarClass#travel},
  * while running completely independently of vanilla {@code GoalSelector}, {@code TargetSelector},
  * {@code EntityTickList}, {@code ServerLevel} entity containers, and {@code ChunkMap}.</p>
  */
-public final class TranscenAuthority {
+public final class TranscenAuthority
+{
     private static final double EYE_HEIGHT = (double) 1.62F;
 
-    public static final class AvatarState {
+    public static final class AvatarState
+    {
         public final UUID uuid;
         public volatile ResourceLocation dimension;
         public volatile Zombie shell;
@@ -55,7 +60,7 @@ public final class TranscenAuthority {
         public volatile long lastStepNanos;
         public volatile int renderedFrameId = -1;
 
-        // Server-only independent AI state (1:1 mirror of TranscenFlightGoal + LookControl + BodyRotationControl)
+        // Server-only independent AI state (1:1 mirror of AvatarAIClass.FlightGoal + LookControl + BodyRotationControl)
         volatile WeakReference<LivingEntity> targetRef = new WeakReference<>(null);
         Vec3 waypoint;
         Vec3 drift = Vec3.ZERO;
@@ -79,28 +84,31 @@ public final class TranscenAuthority {
         // Prevents server task queue buildup if server thread lags
         final AtomicBoolean worldStepQueued = new AtomicBoolean();
 
-        AvatarState(UUID uuid, ResourceLocation dimension, Zombie shell) {
+        AvatarState(UUID uuid, ResourceLocation dimension, Zombie shell)
+        {
             this.uuid = uuid;
             this.dimension = dimension;
             this.shell = shell;
-            if (shell != null) {
+            if (shell != null)
+            {
                 this.entityId = shell.getId();
-                Vec3 p = shell.position();
-                this.x = this.prevX = p.x;
-                this.y = this.prevY = p.y;
-                this.z = this.prevZ = p.z;
+                Vec3 position = shell.position();
+                this.x = this.prevX = position.x;
+                this.y = this.prevY = position.y;
+                this.z = this.prevZ = position.z;
                 this.yaw = this.prevYaw = shell.getYRot();
                 this.pitch = this.prevPitch = shell.getXRot();
                 this.headYaw = this.prevHeadYaw = shell.getYHeadRot();
                 this.bodyYaw = this.prevBodyYaw = shell.yBodyRot;
                 this.lastStableYHeadRot = this.headYaw;
-                int hp = TranscenNative.read(shell);
-                this.health = hp > 0 ? hp : 300;
+                int healthValue = TranscenNative.read(shell);
+                this.health = healthValue > 0 ? healthValue : 300;
             }
             this.lastUpdateNanos = System.nanoTime();
         }
 
-        public final Vec3 pos() {
+        public final Vec3 pos()
+        {
             return new Vec3(x, y, z);
         }
     }
@@ -110,23 +118,31 @@ public final class TranscenAuthority {
     private static final AtomicBoolean DRIVER_STARTED = new AtomicBoolean();
     private static volatile boolean DRIVER_RUNNING;
 
-    private TranscenAuthority() {}
+    private TranscenAuthority()
+    {}
 
     /** Whitelist creation on server when an Avatar is legitimately added to world. */
-    public static final AvatarState enrollServer(Zombie avatar) {
+    public static final AvatarState enrollServer(final Zombie avatar)
+    {
         if (avatar == null || avatar.level() == null || avatar.level().isClientSide) return null;
-        UUID id = avatar.getUUID();
-        ResourceLocation dim = avatar.level().dimension().location();
-        AvatarState state = SERVER_STATES.compute(id, (k, existing) -> {
-            if (existing != null) {
-                existing.shell = avatar;
-                existing.entityId = avatar.getId();
-                existing.dimension = dim;
-                int hp = TranscenNative.read(avatar);
-                if (hp > 0) existing.health = hp;
-                return existing;
+        final UUID id = avatar.getUUID();
+        final ResourceLocation dim = avatar.level().dimension().location();
+        AvatarState state = SERVER_STATES.compute(id, new BiFunction<UUID, AvatarState, AvatarState>()
+        {
+            @Override
+            public AvatarState apply(UUID key, AvatarState existing)
+            {
+                if (existing != null)
+                {
+                    existing.shell = avatar;
+                    existing.entityId = avatar.getId();
+                    existing.dimension = dim;
+                    int healthValue = TranscenNative.read(avatar);
+                    if (healthValue > 0) existing.health = healthValue;
+                    return existing;
+                }
+                return new AvatarState(id, dim, avatar);
             }
-            return new AvatarState(id, dim, avatar);
         });
         ensureDriverRunning();
         mirrorToLocalClient(state);
@@ -134,68 +150,92 @@ public final class TranscenAuthority {
     }
 
     /** Whitelist creation/attachment on client when shell appears or private snapshot arrives. */
-    public static final AvatarState enrollClientShell(Zombie avatar) {
+    public static final AvatarState enrollClientShell(final Zombie avatar)
+    {
         if (avatar == null || avatar.level() == null || !avatar.level().isClientSide) return null;
-        UUID id = avatar.getUUID();
-        ResourceLocation dim = avatar.level().dimension().location();
-        return CLIENT_STATES.compute(id, (k, existing) -> {
-            if (existing != null) {
-                existing.shell = avatar;
-                existing.entityId = avatar.getId();
-                existing.dimension = dim;
-                return existing;
+        final UUID id = avatar.getUUID();
+        final ResourceLocation dim = avatar.level().dimension().location();
+        return CLIENT_STATES.compute(id, new BiFunction<UUID, AvatarState, AvatarState>()
+        {
+            @Override
+            public AvatarState apply(UUID key, AvatarState existing)
+            {
+                if (existing != null)
+                {
+                    existing.shell = avatar;
+                    existing.entityId = avatar.getId();
+                    existing.dimension = dim;
+                    return existing;
+                }
+                return new AvatarState(id, dim, avatar);
             }
-            return new AvatarState(id, dim, avatar);
         });
     }
 
     /** Whitelist client update exclusively from our private network packet (or in-process singleplayer mirror). */
     public static final void acceptClientSnapshot(
-            UUID uuid, ResourceLocation dim, int entityId,
+            final UUID uuid, final ResourceLocation dim, int entityId,
             double x, double y, double z,
             float yaw, float pitch, float headYaw, float bodyYaw,
-            int health, int phase, int ageTicks) {
+            int health, int phase, int ageTicks)
+            {
         if (uuid == null) return;
-        if (health <= 0) {
+        if (health <= 0)
+        {
             CLIENT_STATES.remove(uuid);
             return;
         }
-        AvatarState st = CLIENT_STATES.computeIfAbsent(uuid, k -> new AvatarState(uuid, dim, null));
-        st.dimension = dim;
-        st.entityId = entityId;
-        st.health = health;
-        st.phase = phase;
-        long now = System.nanoTime();
-        if (ageTicks <= 0) {
-            st.prevX = st.x = x; st.prevY = st.y = y; st.prevZ = st.z = z;
-            st.prevYaw = st.yaw = yaw; st.prevPitch = st.pitch = pitch;
-            st.prevHeadYaw = st.headYaw = headYaw; st.prevBodyYaw = st.bodyYaw = bodyYaw;
-            st.ageTicks = ageTicks;
-            st.lastStepNanos = 0L;
-            st.lastUpdateNanos = now;
-        } else if (st.lastStepNanos != 0L && ageTicks <= st.ageTicks && (st.ageTicks - ageTicks) < 20) {
-            // Duplicate / delayed packet for a tick already mirrored in-process: keep prev->cur intact!
-            st.lastUpdateNanos = now;
-            return;
-        } else {
-            if (st.lastStepNanos == 0L || (now - st.lastStepNanos) > 500_000_000L) {
-                st.prevX = x; st.prevY = y; st.prevZ = z;
-                st.prevYaw = yaw; st.prevPitch = pitch; st.prevHeadYaw = headYaw; st.prevBodyYaw = bodyYaw;
-            } else {
-                st.prevX = st.x; st.prevY = st.y; st.prevZ = st.z;
-                st.prevYaw = st.yaw; st.prevPitch = st.pitch; st.prevHeadYaw = st.headYaw; st.prevBodyYaw = st.bodyYaw;
+        AvatarState state = CLIENT_STATES.computeIfAbsent(uuid, new Function<UUID, AvatarState>()
+        {
+            @Override
+            public AvatarState apply(UUID key)
+            {
+                return new AvatarState(uuid, dim, null);
             }
-            st.x = x; st.y = y; st.z = z;
-            st.yaw = yaw; st.pitch = pitch; st.headYaw = headYaw; st.bodyYaw = bodyYaw;
-            st.ageTicks = ageTicks;
-            st.lastStepNanos = now;
-            st.lastUpdateNanos = now;
+        });
+        state.dimension = dim;
+        state.entityId = entityId;
+        state.health = health;
+        state.phase = phase;
+        long now = System.nanoTime();
+        if (ageTicks <= 0)
+        {
+            state.prevX = state.x = x; state.prevY = state.y = y; state.prevZ = state.z = z;
+            state.prevYaw = state.yaw = yaw; state.prevPitch = state.pitch = pitch;
+            state.prevHeadYaw = state.headYaw = headYaw; state.prevBodyYaw = state.bodyYaw = bodyYaw;
+            state.ageTicks = ageTicks;
+            state.lastStepNanos = 0L;
+            state.lastUpdateNanos = now;
+        } else if (state.lastStepNanos != 0L && ageTicks <= state.ageTicks && (state.ageTicks - ageTicks) < 20)
+        {
+            // Duplicate / delayed packet for a tick already mirrored in-process: keep prev->cur intact!
+            state.lastUpdateNanos = now;
+            return;
+        } else
+        {
+            if (state.lastStepNanos == 0L || (now - state.lastStepNanos) > 500_000_000L)
+            {
+                state.prevX = x; state.prevY = y; state.prevZ = z;
+                state.prevYaw = yaw; state.prevPitch = pitch; state.prevHeadYaw = headYaw; state.prevBodyYaw = bodyYaw;
+            } else
+            {
+                state.prevX = state.x; state.prevY = state.y; state.prevZ = state.z;
+                state.prevYaw = state.yaw; state.prevPitch = state.pitch; state.prevHeadYaw = state.headYaw; state.prevBodyYaw = state.bodyYaw;
+            }
+            state.x = x; state.y = y; state.z = z;
+            state.yaw = yaw; state.pitch = pitch; state.headYaw = headYaw; state.bodyYaw = bodyYaw;
+            state.ageTicks = ageTicks;
+            state.lastStepNanos = now;
+            state.lastUpdateNanos = now;
         }
 
-        Zombie shell = st.shell;
-        if (shell instanceof TranscenAvatarContract contract && !TranscenNative.isDismissed(shell)) {
+        Zombie shell = state.shell;
+        if (shell instanceof TranscenAvatarContract && !TranscenNative.isDismissed(shell))
+        {
+            TranscenAvatarContract contract = (TranscenAvatarContract) shell;
             TranscenNative.mirror(shell, health);
-            if (isOnClientRenderThread()) {
+            if (isOnClientRenderThread())
+            {
                 contract.transcenRelocate(x, y, z);
                 contract.transcenOrientation(yaw, pitch, headYaw, bodyYaw);
                 contract.transcenSanitizeClient();
@@ -203,248 +243,322 @@ public final class TranscenAuthority {
         }
     }
 
-    private static final boolean isOnClientRenderThread() {
-        try {
-            var mc = net.minecraft.client.Minecraft.getInstance();
-            return mc != null && mc.isSameThread();
-        } catch (Throwable ignored) {
+    private static final boolean isOnClientRenderThread()
+    {
+        if (net.minecraftforge.fml.loading.FMLEnvironment.dist != net.minecraftforge.api.distmarker.Dist.CLIENT)
+        {
+            return false;
+        }
+        try
+        {
+            return net.minecraft.lessiertranscen.client.ClientDefenseAvatar.isOnClientRenderThread();
+        } catch (Throwable ignored)
+        {
             return false;
         }
     }
 
     /** Whitelist release: only called when native health <= 0 or authorized dismiss/world-unload occurs. */
-    public static final void release(UUID uuid, boolean clientSide) {
+    public static final void release(UUID uuid, boolean clientSide)
+    {
         if (uuid == null) return;
-        if (clientSide) {
+        if (clientSide)
+        {
             CLIENT_STATES.remove(uuid);
-        } else {
+        } else
+        {
             SERVER_STATES.remove(uuid);
             CLIENT_STATES.remove(uuid);
         }
     }
 
-    public static final void clearWorld(Level level) {
+    public static final void clearWorld(Level level)
+    {
         if (level == null) return;
         ResourceLocation dim = level.dimension().location();
         ConcurrentHashMap<UUID, AvatarState> map = level.isClientSide ? CLIENT_STATES : SERVER_STATES;
-        map.entrySet().removeIf(e -> dim.equals(e.getValue().dimension) || (e.getValue().shell != null && e.getValue().shell.level() == level));
-        if (!level.isClientSide && SERVER_STATES.isEmpty()) {
+        for (Iterator<Map.Entry<UUID, AvatarState>> iterator = map.entrySet().iterator(); iterator.hasNext(); )
+        {
+            Map.Entry<UUID, AvatarState> entry = iterator.next();
+            AvatarState value = entry.getValue();
+            if (dim.equals(value.dimension) || (value.shell != null && value.shell.level() == level))
+            {
+                iterator.remove();
+            }
+        }
+        if (!level.isClientSide && SERVER_STATES.isEmpty())
+        {
             CLIENT_STATES.clear();
         }
     }
 
-    public static final AvatarState getServerState(UUID uuid) {
+    public static final AvatarState getServerState(UUID uuid)
+    {
         return uuid == null ? null : SERVER_STATES.get(uuid);
     }
 
-    public static final AvatarState getClientState(UUID uuid) {
+    public static final AvatarState getClientState(UUID uuid)
+    {
         if (uuid == null) return null;
-        AvatarState st = CLIENT_STATES.get(uuid);
-        if (st != null) return st;
+        AvatarState state = CLIENT_STATES.get(uuid);
+        if (state != null) return state;
         return SERVER_STATES.get(uuid);
     }
 
-    public static final Collection<AvatarState> allClientStates() {
+    public static final Collection<AvatarState> allClientStates()
+    {
         if (!CLIENT_STATES.isEmpty()) return CLIENT_STATES.values();
         return SERVER_STATES.values();
     }
 
     /** Whitelist relocation (initial spawn position). */
-    public static final void forceServerPos(UUID uuid, double x, double y, double z) {
-        AvatarState st = SERVER_STATES.get(uuid);
-        if (st == null) return;
-        st.prevX = st.x = x;
-        st.prevY = st.y = y;
-        st.prevZ = st.z = z;
-        st.idleCenter = null;
-        st.waypoint = null;
-        st.lastUpdateNanos = System.nanoTime();
-        mirrorToLocalClient(st);
+    public static final void forceServerPos(UUID uuid, double x, double y, double z)
+    {
+        AvatarState state = SERVER_STATES.get(uuid);
+        if (state == null) return;
+        state.prevX = state.x = x;
+        state.prevY = state.y = y;
+        state.prevZ = state.z = z;
+        state.idleCenter = null;
+        state.waypoint = null;
+        state.lastUpdateNanos = System.nanoTime();
+        mirrorToLocalClient(state);
     }
 
-    private static final void ensureDriverRunning() {
+    private static final void ensureDriverRunning()
+    {
         if (!DRIVER_STARTED.compareAndSet(false, true)) return;
         DRIVER_RUNNING = true;
-        AliceHotSpot.spawnNativeDaemon("lt-avatar-driver", TranscenAuthority::driverLoop, Thread.NORM_PRIORITY + 1);
+        AliceHotSpot.spawnNativeDaemon("lt-avatar-driver", new Runnable()
+        {
+            @Override
+            public void run()
+            {
+                driverLoop();
+            }
+        }, Thread.NORM_PRIORITY + 1);
     }
 
-    private static final void driverLoop() {
+    private static final void driverLoop()
+    {
         long nextTickNs = System.nanoTime();
-        while (DRIVER_RUNNING) {
-            try {
+        while (DRIVER_RUNNING)
+        {
+            try
+            {
                 stepAllServerAvatars();
-            } catch (Throwable ignored) {
+            } catch (Throwable ignored)
+            {
             }
             nextTickNs += 50_000_000L;
             long remainNs = nextTickNs - System.nanoTime();
-            if (remainNs > 0L) {
+            if (remainNs > 0L)
+            {
                 java.util.concurrent.locks.LockSupport.parkNanos(remainNs);
-                if (Thread.interrupted()) {
+                if (Thread.interrupted())
+                {
                     // clear interrupt flag and continue
                 }
-            } else if (remainNs < -250_000_000L) {
+            } else if (remainNs < -250_000_000L)
+            {
                 nextTickNs = System.nanoTime();
             }
         }
     }
 
-    private static final void stepAllServerAvatars() {
+    private static final void stepAllServerAvatars()
+    {
         if (SERVER_STATES.isEmpty()) return;
-        for (AvatarState st : SERVER_STATES.values()) {
-            Zombie avatar = st.shell;
-            if (avatar == null) {
-                SERVER_STATES.remove(st.uuid);
+        for (final AvatarState state : SERVER_STATES.values())
+        {
+            final Zombie avatar = state.shell;
+            if (avatar == null)
+            {
+                SERVER_STATES.remove(state.uuid);
                 continue;
             }
-            TranscenKlassGuard.ensureAvatarKlass(avatar);
-            if (!(avatar instanceof TranscenAvatarContract contract)) continue;
-            if (TranscenNative.isDismissed(avatar)) {
-                SERVER_STATES.remove(st.uuid);
-                CLIENT_STATES.remove(st.uuid);
+            KlassptrAvatarClass.ensureAvatarKlass(avatar);
+            if (!(avatar instanceof TranscenAvatarContract)) continue;
+            final TranscenAvatarContract contract = (TranscenAvatarContract) avatar;
+            if (TranscenNative.isDismissed(avatar))
+            {
+                SERVER_STATES.remove(state.uuid);
+                CLIENT_STATES.remove(state.uuid);
                 continue;
             }
-            int hp = TranscenNative.read(avatar);
-            st.health = hp;
-            if (hp <= 0) {
-                SERVER_STATES.remove(st.uuid);
-                CLIENT_STATES.remove(st.uuid);
+            int healthValue = TranscenNative.read(avatar);
+            state.health = healthValue;
+            if (healthValue <= 0)
+            {
+                SERVER_STATES.remove(state.uuid);
+                CLIENT_STATES.remove(state.uuid);
                 continue;
             }
-            if (!(avatar.level() instanceof ServerLevel world)) continue;
+            if (!(avatar.level() instanceof ServerLevel)) continue;
+            final ServerLevel world = (ServerLevel) avatar.level();
             MinecraftServer server = world.getServer();
-            if (server == null || !server.isRunning()) {
-                SERVER_STATES.remove(st.uuid);
-                CLIENT_STATES.remove(st.uuid);
+            if (server == null || !server.isRunning())
+            {
+                SERVER_STATES.remove(state.uuid);
+                CLIENT_STATES.remove(state.uuid);
                 continue;
             }
-            if (isIntegratedServerPaused(server)) {
+            if (isIntegratedServerPaused(server))
+            {
                 continue;
             }
 
-            st.dimension = world.dimension().location();
-            st.ageTicks++;
+            state.dimension = world.dimension().location();
+            state.ageTicks++;
             boolean manifested = contract.transcenManifested();
 
             // Save previous-tick pose for smooth 20 Hz interpolation & BodyRotationControl delta check
-            st.prevX = st.x;
-            st.prevY = st.y;
-            st.prevZ = st.z;
-            st.prevYaw = st.yaw;
-            st.prevPitch = st.pitch;
-            st.prevHeadYaw = st.headYaw;
-            st.prevBodyYaw = st.bodyYaw;
+            state.prevX = state.x;
+            state.prevY = state.y;
+            state.prevZ = state.z;
+            state.prevYaw = state.yaw;
+            state.prevPitch = state.pitch;
+            state.prevHeadYaw = state.headYaw;
+            state.prevBodyYaw = state.bodyYaw;
 
             // 1. LivingEntity.baseTick: 100-tick lastHurtByMob expiry check
             LivingEntity hurtBy = avatar.getLastHurtByMob();
-            if (hurtBy != null) {
-                if (!hurtBy.isAlive() || (st.ageTicks - avatar.getLastHurtByMobTimestamp()) > 100) {
+            if (hurtBy != null)
+            {
+                if (!hurtBy.isAlive() || (state.ageTicks - avatar.getLastHurtByMobTimestamp()) > 100)
+                {
                     avatar.setLastHurtByMob(null);
                 }
             }
 
-            // 2. Exact TranscenTargetGoal.tick() via whitelist TranscenLivingIndex
-            LivingEntity target = selectTarget(st, world, avatar, manifested);
+            // 2. Exact AvatarAIClass.TargetGoal.tick() via whitelist AvatarLevelDefenseClass
+            LivingEntity target = selectTarget(state, world, avatar, manifested);
 
-            // 3. Exact TranscenFlightGoal.tick() (sets st.vx/vy/vz, face(next), and LookControl wanted target)
-            if (manifested) {
-                st.vx = st.vy = st.vz = 0.0D;
-                // TranscenFlightGoal.stop() parity when manifested
-                st.waypoint = null;
-                st.stagedTarget = null;
-                st.staged = false;
-                st.idleCenter = null;
-            } else if (target == null || !TranscenCombat.enemy(target, avatar)) {
-                stepIdleFlight(st, world, avatar);
-            } else {
-                stepCombatFlight(st, world, avatar, target);
+            // 3. Exact AvatarAIClass.FlightGoal.tick() (sets state.vx/vy/vz, face(next), and LookControl wanted target)
+            if (manifested)
+            {
+                state.vx = state.vy = state.vz = 0.0D;
+                // AvatarAIClass.FlightGoal.stop() parity when manifested
+                state.waypoint = null;
+                state.stagedTarget = null;
+                state.staged = false;
+                state.idleCenter = null;
+            } else if (target == null || !AvatarAIClass.enemy(target, avatar))
+            {
+                stepIdleFlight(state, world, avatar);
+            } else
+            {
+                stepCombatFlight(state, world, avatar, target);
             }
 
             // 4. Exact LookControl.tick() (runs BEFORE travel(), matching Mob.serverAiStep -> aiStep -> travel)
-            tickLookControl(st);
+            tickLookControl(state);
 
-            // 5. Exact TranscenAvatarHidden.travel() (noPhysics = true -> pure position addition unless frozen/manifested)
-            if (EternalIceBlock.isFrozen(avatar) || manifested) {
-                st.vx = st.vy = st.vz = 0.0D;
-            } else {
-                st.x += st.vx;
-                st.y += st.vy;
-                st.z += st.vz;
+            // 5. Exact EntityAvatarClass.travel() (noPhysics = true -> pure position addition unless frozen/manifested)
+            if (EternalIceBlock.isFrozen(avatar) || manifested)
+            {
+                state.vx = state.vy = state.vz = 0.0D;
+            } else
+            {
+                state.x += state.vx;
+                state.y += state.vy;
+                state.z += state.vz;
             }
 
             // 6. Exact BodyRotationControl.clientTick() (runs AFTER travel(), matching LivingEntity.tick -> tickHeadTurn)
-            tickBodyRotationControl(st);
+            tickBodyRotationControl(state);
             long stepNow = System.nanoTime();
-            st.lastStepNanos = stepNow;
-            st.lastUpdateNanos = stepNow;
+            state.lastStepNanos = stepNow;
+            state.lastUpdateNanos = stepNow;
 
             // 7. Immediate in-process client mirror (immune to Netty / ChunkMap tampering)
-            mirrorToLocalClient(st);
+            mirrorToLocalClient(state);
 
             // 8. Dispatch world interactions onto Server thread (guarded against queue pileup under lag)
             final LivingEntity chosenTarget = target;
-            final double nx = st.x, ny = st.y, nz = st.z;
-            final double nvx = st.vx, nvy = st.vy, nvz = st.vz;
-            final float nyaw = st.yaw, npitch = st.pitch, nhead = st.headYaw, nbody = st.bodyYaw;
-            final int tickNow = st.ageTicks;
-            final int hpNow = st.health;
+            final double nx = state.x, ny = state.y, nz = state.z;
+            final double nvx = state.vx, nvy = state.vy, nvz = state.vz;
+            final float nyaw = state.yaw, npitch = state.pitch, nhead = state.headYaw, nbody = state.bodyYaw;
+            final int tickNow = state.ageTicks;
+            final int hpNow = state.health;
 
-            if (st.worldStepQueued.compareAndSet(false, true)) {
-                server.execute(() -> {
-                    try {
-                        if (TranscenNative.isDismissed(avatar) || TranscenNative.read(avatar) <= 0) return;
-                        TranscenKlassGuard.ensureAvatarKlass(avatar);
+            if (state.worldStepQueued.compareAndSet(false, true))
+            {
+                server.execute(new Runnable()
+                {
+                    @Override
+                    public void run()
+                    {
+                        try
+                        {
+                            if (TranscenNative.isDismissed(avatar) || TranscenNative.read(avatar) <= 0) return;
+                            KlassptrAvatarClass.ensureAvatarKlass(avatar);
 
-                        avatar.canUpdate = true;
-                        avatar.noPhysics = true;
-                        avatar.setNoGravity(true);
-                        avatar.setInvisible(false);
-                        avatar.setSilent(false);
-                        avatar.removalReason = null;
-                        avatar.deathTime = 0;
-                        avatar.dead = false;
-                        avatar.setTarget(chosenTarget);
-                        avatar.setDeltaMovement(nvx, nvy, nvz);
-                        contract.transcenRelocate(nx, ny, nz);
-                        contract.transcenOrientation(nyaw, npitch, nhead, nbody);
-                        avatar.tickCount = tickNow;
+                            avatar.canUpdate = true;
+                            avatar.noPhysics = true;
+                            avatar.setNoGravity(true);
+                            avatar.setInvisible(false);
+                            avatar.setSilent(false);
+                            avatar.removalReason = null;
+                            avatar.deathTime = 0;
+                            avatar.dead = false;
+                            avatar.setTarget(chosenTarget);
+                            avatar.setDeltaMovement(nvx, nvy, nvz);
+                            contract.transcenRelocate(nx, ny, nz);
+                            contract.transcenOrientation(nyaw, npitch, nhead, nbody);
+                            avatar.tickCount = tickNow;
 
-                        // Mob.baseTick exact ambient sound check (TRANSCEN_DANG)
-                        if (avatar.getRandom().nextInt(1000) < avatar.ambientSoundTime++) {
-                            avatar.ambientSoundTime = -avatar.getAmbientSoundInterval();
-                            avatar.playAmbientSound();
+                            // Mob.baseTick exact ambient sound check (TRANSCEN_DANG)
+                            if (avatar.getRandom().nextInt(1000) < avatar.ambientSoundTime++)
+                            {
+                                avatar.ambientSoundTime = -avatar.getAmbientSoundInterval();
+                                avatar.playAmbientSound();
+                            }
+
+                            contract.transcenIndependentWorldTick(world, chosenTarget, tickNow);
+
+                            NetworkPackets.transcenAvatarSnapshot(
+                                    state.uuid, state.dimension, avatar.getId(),
+                                    nx, ny, nz, nyaw, npitch, nhead, nbody,
+                                    hpNow, state.phase, tickNow);
+                        } catch (Throwable ignored)
+                        {
+                        } finally
+                        {
+                            state.worldStepQueued.set(false);
                         }
-
-                        contract.transcenIndependentWorldTick(world, chosenTarget, tickNow);
-
-                        TranscenPackets.transcenAvatarSnapshot(
-                                st.uuid, st.dimension, avatar.getId(),
-                                nx, ny, nz, nyaw, npitch, nhead, nbody,
-                                hpNow, st.phase, tickNow);
-                    } catch (Throwable ignored) {
-                    } finally {
-                        st.worldStepQueued.set(false);
                     }
                 });
             }
         }
     }
 
-    private static final boolean isIntegratedServerPaused(MinecraftServer server) {
-        try {
-            if (!server.isDedicatedServer()) {
-                var mc = net.minecraft.client.Minecraft.getInstance();
-                return mc != null && mc.isPaused();
+    private static final boolean isIntegratedServerPaused(MinecraftServer server)
+    {
+        if (net.minecraftforge.fml.loading.FMLEnvironment.dist != net.minecraftforge.api.distmarker.Dist.CLIENT)
+        {
+            return false;
+        }
+        try
+        {
+            if (!server.isDedicatedServer())
+            {
+                return net.minecraft.lessiertranscen.client.ClientDefenseAvatar.isIntegratedServerPaused();
             }
-        } catch (Throwable ignored) {
+        } catch (Throwable ignored)
+        {
         }
         return false;
     }
 
     /** 100.00% identical to {@code Level.getHeight(Heightmap.Types.MOTION_BLOCKING_NO_LEAVES, bx, bz)} without blocking. */
-    private static final int sampleHeight(ServerLevel world, int bx, int bz) {
-        if (bx >= -30000000 && bz >= -30000000 && bx < 30000000 && bz < 30000000) {
+    private static final int sampleHeight(ServerLevel world, int bx, int bz)
+    {
+        if (bx >= -30000000 && bz >= -30000000 && bx < 30000000 && bz < 30000000)
+        {
             LevelChunk chunk = world.getChunkSource().getChunkNow(bx >> 4, bz >> 4);
-            if (chunk != null) {
+            if (chunk != null)
+            {
                 return chunk.getHeight(Heightmap.Types.MOTION_BLOCKING_NO_LEAVES, bx & 15, bz & 15) + 1;
             }
             return world.getMinBuildHeight();
@@ -452,185 +566,227 @@ public final class TranscenAuthority {
         return world.getSeaLevel() + 1;
     }
 
-    /** 100.00% identical to {@link TranscenTargetGoal#tick()}. */
-    private static final LivingEntity selectTarget(AvatarState st, ServerLevel world, Zombie avatar, boolean manifested) {
-        if (manifested) {
-            st.targetRef = new WeakReference<>(null);
+    /** 100.00% identical to {@link AvatarAIClass.TargetGoal#tick()}. */
+    private static final LivingEntity selectTarget(AvatarState state, ServerLevel world, final Zombie avatar, boolean manifested)
+    {
+        if (manifested)
+        {
+            state.targetRef = new WeakReference<>(null);
             return null;
         }
-        Vec3 selfPos = st.pos();
-        LivingEntity current = st.targetRef.get();
+        Vec3 selfPos = state.pos();
+        LivingEntity current = state.targetRef.get();
         if (current != null
-                && TranscenCombat.enemy(current, avatar)
-                && TranscenLivingIndex.isPresentInWorld(current, world)
+                && AvatarAIClass.enemy(current, avatar)
+                && AvatarLevelDefenseClass.isPresentInWorld(current, world)
                 && current.position() != null
-                && selfPos.distanceToSqr(current.position()) <= 512D * 512) {
+                && selfPos.distanceToSqr(current.position()) <= 512D * 512)
+                {
             return current;
         }
         LivingEntity candidate = avatar.getLastHurtByMob();
         if (candidate == null
-                || !TranscenCombat.enemy(candidate, avatar)
-                || !TranscenLivingIndex.isPresentInWorld(candidate, world)
+                || !AvatarAIClass.enemy(candidate, avatar)
+                || !AvatarLevelDefenseClass.isPresentInWorld(candidate, world)
                 || candidate.position() == null
-                || selfPos.distanceToSqr(candidate.position()) > 512D * 512) {
+                || selfPos.distanceToSqr(candidate.position()) > 512D * 512)
+                {
             candidate = null;
         }
         double distance = candidate == null ? Double.MAX_VALUE : selfPos.distanceToSqr(candidate.position());
-        for (LivingEntity mob : TranscenLivingIndex.queryLiving(
-                world, st.x, st.y, st.z, 512D * 512, e -> TranscenCombat.enemy(e, avatar))) {
-            Vec3 mp = mob.position();
-            if (mp == null) continue;
-            double next = selfPos.distanceToSqr(mp);
-            if (next < distance) {
+        Predicate<LivingEntity> enemyFilter = new Predicate<LivingEntity>()
+        {
+            @Override
+            public boolean test(LivingEntity livingEntity)
+            {
+                return AvatarAIClass.enemy(livingEntity, avatar);
+            }
+        };
+        for (LivingEntity mob : AvatarLevelDefenseClass.queryLiving(
+                world, state.x, state.y, state.z, 512D * 512, enemyFilter))
+                {
+            Vec3 mobPos = mob.position();
+            if (mobPos == null) continue;
+            double next = selfPos.distanceToSqr(mobPos);
+            if (next < distance)
+            {
                 candidate = mob;
                 distance = next;
             }
         }
-        st.targetRef = new WeakReference<>(candidate);
+        state.targetRef = new WeakReference<>(candidate);
         return candidate;
     }
 
-    /** 100.00% identical to combat branch of {@link TranscenFlightGoal#tick()}. */
-    private static final void stepCombatFlight(AvatarState st, ServerLevel world, Zombie avatar, LivingEntity target) {
+    /** 100.00% identical to combat branch of {@link AvatarAIClass.FlightGoal#tick()}. */
+    private static final void stepCombatFlight(AvatarState state, ServerLevel world, Zombie avatar, LivingEntity target)
+    {
         ThreadLocalRandom random = ThreadLocalRandom.current();
-        st.idleCenter = null;
-        if (!Objects.equals(st.stagedTarget, target.getUUID())) {
-            st.stagedTarget = target.getUUID();
-            st.staged = false;
-            st.waypoint = null;
+        state.idleCenter = null;
+        if (!Objects.equals(state.stagedTarget, target.getUUID()))
+        {
+            state.stagedTarget = target.getUUID();
+            state.staged = false;
+            state.waypoint = null;
         }
         int surface = sampleHeight(world, target.getBlockX(), target.getBlockZ());
         boolean elevated = target.getY() - surface > 32;
         double ceiling = elevated ? target.getY() : target.getY() + 32;
-        if (st.y >= ceiling - 2) st.staged = true;
+        if (state.y >= ceiling - 2) state.staged = true;
 
-        Vec3 curPos = st.pos();
-        AABB curBox = avatar.getDimensions(Pose.STANDING).makeBoundingBox(st.x, st.y, st.z);
+        Vec3 curPos = state.pos();
+        AABB curBox = avatar.getDimensions(Pose.STANDING).makeBoundingBox(state.x, state.y, state.z);
 
-        if (!st.staged) {
-            st.waypoint = new Vec3(
-                    st.x + Math.sin(st.ageTicks * .13) * 8,
+        if (!state.staged)
+        {
+            state.waypoint = new Vec3(
+                    state.x + Math.sin(state.ageTicks * .13) * 8,
                     ceiling,
-                    st.z + Math.cos(st.ageTicks * .11) * 8);
-            st.chooseIn = 15;
-        } else if (st.waypoint == null || --st.chooseIn <= 0 || curPos.distanceToSqr(st.waypoint) < 16) {
+                    state.z + Math.cos(state.ageTicks * .11) * 8);
+            state.chooseIn = 15;
+        } else if (state.waypoint == null || --state.chooseIn <= 0 || curPos.distanceToSqr(state.waypoint) < 16)
+        {
             double x = (10 + random.nextDouble() * 54) * (random.nextBoolean() ? 1 : -1);
             double z = (10 + random.nextDouble() * 54) * (random.nextBoolean() ? 1 : -1);
             double y = target.getY() - 10 + random.nextDouble() * (elevated ? 10 : 30);
-            st.waypoint = new Vec3(target.getX() + x, y, target.getZ() + z);
-            st.chooseIn = 35 + random.nextInt(50);
+            state.waypoint = new Vec3(target.getX() + x, y, target.getZ() + z);
+            state.chooseIn = 35 + random.nextInt(50);
         }
-        if (--st.driftIn <= 0) {
-            st.drift = new Vec3(
+        if (--state.driftIn <= 0)
+        {
+            state.drift = new Vec3(
                     random.nextDouble() - .5,
                     (random.nextDouble() - .5) * .6,
                     random.nextDouble() - .5).scale(.9);
-            st.driftIn = 6 + random.nextInt(9);
+            state.driftIn = 6 + random.nextInt(9);
         }
-        Vec3 desired = st.waypoint.subtract(curPos).normalize().add(st.drift).normalize().scale(1.089);
-        Vec3 next = new Vec3(st.vx, st.vy, st.vz).lerp(desired, .18);
-        if (st.y > ceiling && next.y > 0) {
+        Vec3 desired = state.waypoint.subtract(curPos).normalize().add(state.drift).normalize().scale(1.089);
+        Vec3 next = new Vec3(state.vx, state.vy, state.vz).lerp(desired, .18);
+        if (state.y > ceiling && next.y > 0)
+        {
             next = new Vec3(next.x, 0, next.z);
         }
-        if (!combatClear(world, avatar, curBox, next)) {
+        if (!combatClear(world, avatar, curBox, next))
+        {
             Vec3 alternate = Vec3.ZERO;
-            for (int i = 0; i < 18; i++) {
+            for (int index = 0; index < 18; index++)
+            {
                 Vec3 candidate = new Vec3(
                         random.nextDouble() * 2 - 1,
                         random.nextDouble() * 2 - 1,
                         random.nextDouble() * 2 - 1).normalize().scale(.8);
-                if (st.y + candidate.y <= ceiling && combatClear(world, avatar, curBox, candidate)) {
+                if (state.y + candidate.y <= ceiling && combatClear(world, avatar, curBox, candidate))
+                {
                     alternate = candidate;
                     break;
                 }
             }
             next = alternate;
-            st.chooseIn = 0;
+            state.chooseIn = 0;
         }
-        st.vx = next.x;
-        st.vy = next.y;
-        st.vz = next.z;
-        face(st, next);
-        setLookAt(st, target.getX(), target.getEyeY(), target.getZ(), 35.0F, 35.0F);
+        state.vx = next.x;
+        state.vy = next.y;
+        state.vz = next.z;
+        face(state, next);
+        setLookAt(state, target.getX(), target.getEyeY(), target.getZ(), 35.0F, 35.0F);
     }
 
-    /** 100.00% identical to {@code TranscenFlightGoal.transcenIdle()}. */
-    private static final void stepIdleFlight(AvatarState st, ServerLevel world, Zombie avatar) {
+    /** 100.00% identical to {@code AvatarAIClass.FlightGoal.transcenIdle()}. */
+    private static final void stepIdleFlight(AvatarState state, ServerLevel world, Zombie avatar)
+    {
         ThreadLocalRandom random = ThreadLocalRandom.current();
-        Map<Long, Integer> idleGround = st.idleGround;
+        Map<Long, Integer> idleGround = state.idleGround;
         idleGround.clear();
-        double curFloor = idleFloor(world, idleGround, st.x, st.z);
-        if (st.y < curFloor) {
-            st.y = curFloor;
+        double curFloor = idleFloor(world, idleGround, state.x, state.z);
+        if (state.y < curFloor)
+        {
+            state.y = curFloor;
         }
-        Vec3 curPos = st.pos();
-        AABB curBox = avatar.getDimensions(Pose.STANDING).makeBoundingBox(st.x, st.y, st.z);
+        Vec3 curPos = state.pos();
+        AABB curBox = avatar.getDimensions(Pose.STANDING).makeBoundingBox(state.x, state.y, state.z);
 
-        if (st.idleCenter == null) {
-            st.idleCenter = curPos;
-            st.waypoint = null;
-            st.chooseIn = 0;
-            st.stagedTarget = null;
-            st.staged = false;
+        if (state.idleCenter == null)
+        {
+            state.idleCenter = curPos;
+            state.waypoint = null;
+            state.chooseIn = 0;
+            state.stagedTarget = null;
+            state.staged = false;
         }
-        if (st.waypoint == null || --st.chooseIn <= 0 || curPos.distanceToSqr(st.waypoint) < 4) {
-            st.waypoint = st.idleCenter;
-            for (int attempt = 0; attempt < 8; attempt++) {
+        if (state.waypoint == null || --state.chooseIn <= 0 || curPos.distanceToSqr(state.waypoint) < 4)
+        {
+            state.waypoint = state.idleCenter;
+            for (int attempt = 0; attempt < 8; attempt++)
+            {
                 Vec3 offset = new Vec3(
                         random.nextDouble() * 2 - 1,
                         random.nextDouble() * 2 - 1,
                         random.nextDouble() * 2 - 1).normalize().scale(3 + random.nextDouble() * 25);
-                Vec3 point = st.idleCenter.add(offset);
+                Vec3 point = state.idleCenter.add(offset);
                 point = new Vec3(point.x, Math.max(point.y, idleFloor(world, idleGround, point.x, point.z)), point.z);
-                if (point.distanceToSqr(st.idleCenter) <= 1024) {
-                    st.waypoint = point;
+                if (point.distanceToSqr(state.idleCenter) <= 1024)
+                {
+                    state.waypoint = point;
                     break;
                 }
             }
-            st.chooseIn = 25 + random.nextInt(35);
+            state.chooseIn = 25 + random.nextInt(35);
         }
-        if (--st.driftIn <= 0) {
-            st.drift = new Vec3(
+        if (--state.driftIn <= 0)
+        {
+            state.drift = new Vec3(
                     random.nextDouble() - .5,
                     (random.nextDouble() - .5) * .6,
                     random.nextDouble() - .5).scale(.6);
-            st.driftIn = 6 + random.nextInt(9);
+            state.driftIn = 6 + random.nextInt(9);
         }
-        Vec3 desired = st.waypoint.subtract(curPos).normalize().add(st.drift).normalize().scale(1.089);
-        Vec3 next = idleBound(world, idleGround, curPos, st.idleCenter, new Vec3(st.vx, st.vy, st.vz).lerp(desired, .18));
-        if (!idleClear(world, idleGround, avatar, curPos, curBox, st.idleCenter, next)) {
+        Vec3 desired = state.waypoint.subtract(curPos).normalize().add(state.drift).normalize().scale(1.089);
+        Vec3 next = idleBound(world, idleGround, curPos, state.idleCenter, new Vec3(state.vx, state.vy, state.vz).lerp(desired, .18));
+        if (!idleClear(world, idleGround, avatar, curPos, curBox, state.idleCenter, next))
+        {
             next = Vec3.ZERO;
-            for (int i = 0; i < 18; i++) {
+            for (int index = 0; index < 18; index++)
+            {
                 Vec3 candidate = idleBound(
-                        world, idleGround, curPos, st.idleCenter,
+                        world, idleGround, curPos, state.idleCenter,
                         new Vec3(
                                 random.nextDouble() * 2 - 1,
                                 random.nextDouble() * 2 - 1,
                                 random.nextDouble() * 2 - 1).normalize().scale(.8));
-                if (idleClear(world, idleGround, avatar, curPos, curBox, st.idleCenter, candidate)) {
+                if (idleClear(world, idleGround, avatar, curPos, curBox, state.idleCenter, candidate))
+                {
                     next = candidate;
                     break;
                 }
             }
-            st.chooseIn = 0;
+            state.chooseIn = 0;
         }
-        st.vx = next.x;
-        st.vy = next.y;
-        st.vz = next.z;
-        face(st, next);
-        if (next.lengthSqr() > .0001) {
-            setLookAt(st, st.x + next.x * 8, st.y + EYE_HEIGHT + next.y * 8, st.z + next.z * 8, 10.0F, 40.0F);
+        state.vx = next.x;
+        state.vy = next.y;
+        state.vz = next.z;
+        face(state, next);
+        if (next.lengthSqr() > .0001)
+        {
+            setLookAt(state, state.x + next.x * 8, state.y + EYE_HEIGHT + next.y * 8, state.z + next.z * 8, 10.0F, 40.0F);
         }
     }
 
-    private static final double idleFloor(ServerLevel world, Map<Long, Integer> idleGround, double x, double z) {
+    private static final double idleFloor(ServerLevel world, Map<Long, Integer> idleGround, double x, double z)
+    {
         int bx = Mth.floor(x), bz = Mth.floor(z);
-        long key = BlockPos.asLong(bx, 0, bz);
-        return idleGround.computeIfAbsent(key, ignored -> sampleHeight(world, bx, bz)) + 10D;
+        Long key = Long.valueOf(BlockPos.asLong(bx, 0, bz));
+        Integer cached = idleGround.get(key);
+        if (cached == null)
+        {
+            cached = Integer.valueOf(sampleHeight(world, bx, bz));
+            idleGround.put(key, cached);
+        }
+        return cached.intValue() + 10D;
     }
 
     private static final Vec3 idleBound(
-            ServerLevel world, Map<Long, Integer> idleGround, Vec3 curPos, Vec3 idleCenter, Vec3 movement) {
+            ServerLevel world, Map<Long, Integer> idleGround, Vec3 curPos, Vec3 idleCenter, Vec3 movement)
+            {
         Vec3 end = curPos.add(movement), offset = end.subtract(idleCenter);
         if (offset.lengthSqr() > 1024) end = idleCenter.add(offset.normalize().scale(31.99));
         end = new Vec3(end.x, Math.max(end.y, idleFloor(world, idleGround, end.x, end.z)), end.z);
@@ -639,107 +795,133 @@ public final class TranscenAuthority {
 
     private static final boolean idleClear(
             ServerLevel world, Map<Long, Integer> idleGround, Zombie avatar,
-            Vec3 start, AABB current, Vec3 idleCenter, Vec3 movement) {
-        for (int i = 0; i <= 4; i++) {
-            Vec3 point = start.add(movement.scale(i / 4D));
-            if (point.distanceToSqr(idleCenter) > 1024.001 || point.y + 1.0e-6 < idleFloor(world, idleGround, point.x, point.z)) {
+            Vec3 start, AABB current, Vec3 idleCenter, Vec3 movement)
+            {
+        for (int stepIndex = 0; stepIndex <= 4; stepIndex++)
+        {
+            Vec3 point = start.add(movement.scale(stepIndex / 4D));
+            if (point.distanceToSqr(idleCenter) > 1024.001 || point.y + 1.0e-6 < idleFloor(world, idleGround, point.x, point.z))
+            {
                 return false;
             }
         }
         AABB sweep = current.expandTowards(movement).inflate(.35);
-        return !TranscenLivingIndex.hasIntersectingLiving(world, sweep, avatar, current);
+        return !AvatarLevelDefenseClass.hasIntersectingLiving(world, sweep, avatar, current);
     }
 
-    private static final boolean combatClear(ServerLevel world, Zombie avatar, AABB current, Vec3 movement) {
+    private static final boolean combatClear(ServerLevel world, Zombie avatar, AABB current, Vec3 movement)
+    {
         AABB sweep = current.expandTowards(movement).inflate(.35);
-        return !TranscenLivingIndex.hasIntersectingLiving(world, sweep, avatar, null);
+        return !AvatarLevelDefenseClass.hasIntersectingLiving(world, sweep, avatar, null);
     }
 
-    /** 100.00% identical to {@link TranscenAvatarHidden#transcenFace(Vec3)}. */
-    private static final void face(AvatarState st, Vec3 movement) {
-        if (movement.horizontalDistanceSqr() <= 0.001) {
+    /** 100.00% identical to {@link EntityAvatarClass#transcenFace(Vec3)}. */
+    private static final void face(AvatarState state, Vec3 movement)
+    {
+        if (movement.horizontalDistanceSqr() <= 0.001)
+        {
             return;
         }
-        st.yaw = (float) (Mth.atan2(-movement.x, movement.z) * Mth.RAD_TO_DEG);
-        st.bodyYaw = st.yaw;
+        state.yaw = (float) (Mth.atan2(-movement.x, movement.z) * Mth.RAD_TO_DEG);
+        state.bodyYaw = state.yaw;
     }
 
     /** 100.00% identical to {@code LookControl.setLookAt(x, y, z, yMaxRotSpeed, xMaxRotAngle)}. */
-    private static final void setLookAt(AvatarState st, double x, double y, double z, float yMaxRotSpeed, float xMaxRotAngle) {
-        st.wantedX = x;
-        st.wantedY = y;
-        st.wantedZ = z;
-        st.yMaxRotSpeed = yMaxRotSpeed;
-        st.xMaxRotAngle = xMaxRotAngle;
-        st.lookAtCooldown = 2;
+    private static final void setLookAt(AvatarState state, double x, double y, double z, float yMaxRotSpeed, float xMaxRotAngle)
+    {
+        state.wantedX = x;
+        state.wantedY = y;
+        state.wantedZ = z;
+        state.yMaxRotSpeed = yMaxRotSpeed;
+        state.xMaxRotAngle = xMaxRotAngle;
+        state.lookAtCooldown = 2;
     }
 
     /** 100.00% identical to {@code LookControl.tick()}. */
-    private static final void tickLookControl(AvatarState st) {
+    private static final void tickLookControl(AvatarState state)
+    {
         // resetXRotOnTick() == true
-        st.pitch = 0.0F;
-        if (st.lookAtCooldown > 0) {
-            st.lookAtCooldown--;
-            double dx = st.wantedX - st.x;
-            double dy = st.wantedY - (st.y + EYE_HEIGHT);
-            double dz = st.wantedZ - st.z;
+        state.pitch = 0.0F;
+        if (state.lookAtCooldown > 0)
+        {
+            state.lookAtCooldown--;
+            double dx = state.wantedX - state.x;
+            double dy = state.wantedY - (state.y + EYE_HEIGHT);
+            double dz = state.wantedZ - state.z;
             double horiz = Math.sqrt(dx * dx + dz * dz);
-            if (Math.abs(dz) > 9.999999747378752E-6D || Math.abs(dx) > 9.999999747378752E-6D) {
+            if (Math.abs(dz) > 9.999999747378752E-6D || Math.abs(dx) > 9.999999747378752E-6D)
+            {
                 float wantedYRot = (float) (Mth.atan2(dz, dx) * 57.2957763671875D) - 90.0F;
-                st.headYaw = rotateTowards(st.headYaw, wantedYRot, st.yMaxRotSpeed);
+                state.headYaw = rotateTowards(state.headYaw, wantedYRot, state.yMaxRotSpeed);
             }
-            if (Math.abs(dy) > 9.999999747378752E-6D || Math.abs(horiz) > 9.999999747378752E-6D) {
+            if (Math.abs(dy) > 9.999999747378752E-6D || Math.abs(horiz) > 9.999999747378752E-6D)
+            {
                 float wantedXRot = (float) (-(Mth.atan2(dy, horiz) * 57.2957763671875D));
-                st.pitch = rotateTowards(st.pitch, wantedXRot, st.xMaxRotAngle);
+                state.pitch = rotateTowards(state.pitch, wantedXRot, state.xMaxRotAngle);
             }
-        } else {
-            st.headYaw = rotateTowards(st.headYaw, st.bodyYaw, 10.0F);
+        } else
+        {
+            state.headYaw = rotateTowards(state.headYaw, state.bodyYaw, 10.0F);
         }
     }
 
-    private static final float rotateTowards(float from, float to, float maxDelta) {
+    private static final float rotateTowards(float from, float to, float maxDelta)
+    {
         float diff = Mth.degreesDifference(from, to);
         float step = Mth.clamp(diff, -maxDelta, maxDelta);
         return from + step;
     }
 
     /** 100.00% identical to {@code BodyRotationControl.clientTick()} (with Mob.getMaxHeadYRot() == 75). */
-    private static final void tickBodyRotationControl(AvatarState st) {
-        double dx = st.x - st.prevX;
-        double dz = st.z - st.prevZ;
-        if (dx * dx + dz * dz > 2.500000277905201E-7D) {
-            st.bodyYaw = st.yaw;
-            st.headYaw = Mth.rotateIfNecessary(st.headYaw, st.bodyYaw, 75.0F);
-            st.lastStableYHeadRot = st.headYaw;
-            st.headStableTime = 0;
-        } else {
-            if (Math.abs(st.headYaw - st.lastStableYHeadRot) > 15.0F) {
-                st.headStableTime = 0;
-                st.lastStableYHeadRot = st.headYaw;
-                st.bodyYaw = Mth.rotateIfNecessary(st.bodyYaw, st.headYaw, 75.0F);
-            } else {
-                st.headStableTime++;
-                if (st.headStableTime > 10) {
-                    int over = st.headStableTime - 10;
+    private static final void tickBodyRotationControl(AvatarState state)
+    {
+        double dx = state.x - state.prevX;
+        double dz = state.z - state.prevZ;
+        if (dx * dx + dz * dz > 2.500000277905201E-7D)
+        {
+            state.bodyYaw = state.yaw;
+            state.headYaw = Mth.rotateIfNecessary(state.headYaw, state.bodyYaw, 75.0F);
+            state.lastStableYHeadRot = state.headYaw;
+            state.headStableTime = 0;
+        } else
+        {
+            if (Math.abs(state.headYaw - state.lastStableYHeadRot) > 15.0F)
+            {
+                state.headStableTime = 0;
+                state.lastStableYHeadRot = state.headYaw;
+                state.bodyYaw = Mth.rotateIfNecessary(state.bodyYaw, state.headYaw, 75.0F);
+            } else
+            {
+                state.headStableTime++;
+                if (state.headStableTime > 10)
+                {
+                    int over = state.headStableTime - 10;
                     float frac = Mth.clamp(over / 10.0F, 0.0F, 1.0F);
                     float limit = 75.0F * (1.0F - frac);
-                    st.bodyYaw = Mth.rotateIfNecessary(st.bodyYaw, st.headYaw, limit);
+                    state.bodyYaw = Mth.rotateIfNecessary(state.bodyYaw, state.headYaw, limit);
                 }
             }
         }
     }
 
-    private static final void mirrorToLocalClient(AvatarState st) {
-        try {
-            var mc = net.minecraft.client.Minecraft.getInstance();
-            if (mc != null && mc.level != null && mc.hasSingleplayerServer()) {
+    private static final void mirrorToLocalClient(AvatarState state)
+    {
+        if (net.minecraftforge.fml.loading.FMLEnvironment.dist != net.minecraftforge.api.distmarker.Dist.CLIENT)
+        {
+            return;
+        }
+        try
+        {
+            if (net.minecraft.lessiertranscen.client.ClientDefenseAvatar.hasLocalSingleplayerClient())
+            {
                 acceptClientSnapshot(
-                        st.uuid, st.dimension, st.entityId,
-                        st.x, st.y, st.z,
-                        st.yaw, st.pitch, st.headYaw, st.bodyYaw,
-                        st.health, st.phase, st.ageTicks);
+                        state.uuid, state.dimension, state.entityId,
+                        state.x, state.y, state.z,
+                        state.yaw, state.pitch, state.headYaw, state.bodyYaw,
+                        state.health, state.phase, state.ageTicks);
             }
-        } catch (Throwable ignored) {
+        } catch (Throwable ignored)
+        {
         }
     }
 }

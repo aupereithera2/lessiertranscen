@@ -11,62 +11,82 @@ import net.minecraftforge.fml.common.Mod;
 
 /** Lifetime also advances when a high-speed arrow leaves the ticking chunks. */
 @Mod.EventBusSubscriber(modid = TranscenMod.MODID)
-public final class TranscenArrowLifetime {
+public final class TranscenArrowLifetime
+{
     private static final Map<Level, Map<AbstractArrow, Long>> TRANSCEN_ENDS = Collections.synchronizedMap(new IdentityHashMap<>());
 
-    private TranscenArrowLifetime() {}
+    private TranscenArrowLifetime()
+    {}
 
-    static final void transcenTrack(AbstractArrow arrow) {
-        int life = arrow instanceof TranscenArrowContract c ? c.transcenLifetime() : 0;
-        synchronized (TRANSCEN_ENDS) {
-            TRANSCEN_ENDS.computeIfAbsent(arrow.level(), level -> new IdentityHashMap<>())
-                    .put(arrow, arrow.level().getGameTime() + Math.max(0, 20 - life));
+    static final void transcenTrack(AbstractArrow arrow)
+    {
+        int life = arrow instanceof EntityTranscenArrowContractClass ? ((EntityTranscenArrowContractClass) arrow).transcenLifetime() : 0;
+        synchronized (TRANSCEN_ENDS)
+        {
+            Map<AbstractArrow, Long> entries = TRANSCEN_ENDS.get(arrow.level());
+            if (entries == null)
+            {
+                entries = new IdentityHashMap<AbstractArrow, Long>();
+                TRANSCEN_ENDS.put(arrow.level(), entries);
+            }
+            entries.put(arrow, arrow.level().getGameTime() + Math.max(0, 20 - life));
         }
     }
 
-    public static final void transcenForget(AbstractArrow arrow) {
-        synchronized (TRANSCEN_ENDS) {
-            var entries = TRANSCEN_ENDS.get(arrow.level());
+    public static final void transcenForget(AbstractArrow arrow)
+    {
+        synchronized (TRANSCEN_ENDS)
+        {
+            Map<AbstractArrow, Long> entries = TRANSCEN_ENDS.get(arrow.level());
             if (entries != null) entries.remove(arrow);
         }
     }
 
-    public static final void transcenClear(Level level) {
+    public static final void transcenClear(Level level)
+    {
         List<AbstractArrow> arrows;
-        synchronized (TRANSCEN_ENDS) {
-            var entries = TRANSCEN_ENDS.remove(level);
-            arrows = entries == null ? List.of() : new ArrayList<>(entries.keySet());
+        synchronized (TRANSCEN_ENDS)
+        {
+            Map<AbstractArrow, Long> entries = TRANSCEN_ENDS.remove(level);
+            arrows = entries == null ? List.of() : new ArrayList<AbstractArrow>(entries.keySet());
         }
-        for (var arrow : arrows) {
-            if (arrow instanceof TranscenArrowContract c) c.transcenVanish(!level.isClientSide);
+        for (AbstractArrow arrow : arrows)
+        {
+            if (arrow instanceof EntityTranscenArrowContractClass) ((EntityTranscenArrowContractClass) arrow).transcenVanish(!level.isClientSide);
             else arrow.discard();
         }
     }
 
     @SubscribeEvent
-    public static final void transcenTick(TickEvent.LevelTickEvent event) {
+    public static final void transcenTick(TickEvent.LevelTickEvent event)
+    {
         if (event.phase != TickEvent.Phase.END) return;
         transcenLevelTick(event.level);
     }
 
-    public static final void transcenLevelTick(Level world) {
+    public static final void transcenLevelTick(Level world)
+    {
         if (world == null) return;
-        var expired = new ArrayList<AbstractArrow>();
-        synchronized (TRANSCEN_ENDS) {
-            var entries = TRANSCEN_ENDS.get(world);
+        List<AbstractArrow> expired = new ArrayList<AbstractArrow>();
+        synchronized (TRANSCEN_ENDS)
+        {
+            Map<AbstractArrow, Long> entries = TRANSCEN_ENDS.get(world);
             if (entries == null) return;
             long now = world.getGameTime();
-            for (var entry : entries.entrySet()) if (now >= entry.getValue()) expired.add(entry.getKey());
+            for (Map.Entry<AbstractArrow, Long> entry : entries.entrySet()) if (now >= entry.getValue()) expired.add(entry.getKey());
         }
-        for (var arrow : expired) {
-            if (arrow instanceof TranscenArrowContract c) c.transcenVanish(true);
+        for (AbstractArrow arrow : expired)
+        {
+            if (arrow instanceof EntityTranscenArrowContractClass) ((EntityTranscenArrowContractClass) arrow).transcenVanish(true);
             else arrow.discard();
         }
     }
 
     @SubscribeEvent
-    public static final void transcenUnload(LevelEvent.Unload event) {
-        synchronized (TRANSCEN_ENDS) {
+    public static final void transcenUnload(LevelEvent.Unload event)
+    {
+        synchronized (TRANSCEN_ENDS)
+        {
             TRANSCEN_ENDS.remove(event.getLevel());
         }
     }

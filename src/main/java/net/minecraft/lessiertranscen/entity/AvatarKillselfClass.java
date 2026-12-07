@@ -1,0 +1,198 @@
+package net.minecraft.lessiertranscen.entity;
+
+import it.unimi.dsi.fastutil.ints.*;
+import java.util.*;
+import net.minecraft.nbt.CompoundTag;
+import net.minecraft.network.syncher.*;
+import net.minecraft.server.level.ServerLevel;
+import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.world.entity.*;
+import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.player.Player;
+import net.minecraft.world.level.Level;
+import net.minecraft.world.level.entity.EntityInLevelCallback;
+import net.minecraft.world.level.saveddata.SavedData;
+import net.minecraftforge.common.MinecraftForge;
+import net.minecraftforge.event.entity.EntityJoinLevelEvent;
+import net.minecraftforge.event.entity.EntityLeaveLevelEvent;
+import net.minecraftforge.event.level.LevelEvent;
+import net.minecraftforge.eventbus.api.SubscribeEvent;
+import net.minecraftforge.fml.common.Mod;
+
+@Mod.EventBusSubscriber(modid=net.minecraft.lessiertranscen.TranscenMod.MODID)
+public final class AvatarKillselfClass extends SavedData
+{
+
+    // ===== merged from AvatarKillselfClass =====
+    private long transcenEpoch;
+    private static final AvatarKillselfClass transcenData(ServerLevel level)
+    {
+        return level.getServer().overworld().getDataStorage().computeIfAbsent(new java.util.function.Function<CompoundTag,AvatarKillselfClass>()
+        {
+            @Override public AvatarKillselfClass apply(CompoundTag tag)
+            {AvatarKillselfClass data=new AvatarKillselfClass();data.transcenEpoch=tag.getLong("Epoch");return data;}
+        },new java.util.function.Supplier<AvatarKillselfClass>()
+        {
+            @Override public AvatarKillselfClass get()
+            {return new AvatarKillselfClass();}
+        },"lessiertranscen_clear");
+    }
+    static final long transcenCurrent(ServerLevel level)
+    {return transcenData(level).transcenEpoch;}
+    public static final void transcenAdvance(ServerLevel level)
+    {AvatarKillselfClass data=transcenData(level);data.transcenEpoch++;data.setDirty();}
+    public final CompoundTag save(CompoundTag tag)
+    {tag.putLong("Epoch",transcenEpoch);return tag;}
+
+    // ===== merged from AvatarKillselfClass =====
+    private static final ThreadLocal<Set<Entity>> TRANSCEN_ALLOWED=new ThreadLocal<Set<Entity>>()
+    {
+        @Override protected Set<Entity> initialValue()
+        {return Collections.newSetFromMap(new IdentityHashMap<Entity,Boolean>());}
+    };
+static final boolean transcenAllowed(Entity entity)
+{return TRANSCEN_ALLOWED.get().contains(entity);}
+    public static final void transcenClear(ServerLevel world,Collection<Entity> loaded,Player holder)
+    {
+        Set<Entity> previous=TRANSCEN_ALLOWED.get();Set<Entity> targets=Collections.newSetFromMap(new IdentityHashMap<Entity,Boolean>());
+        for(Entity entity:loaded)if(entity!=holder&&!(entity instanceof TranscenAvatarContract)&&entity.level()==world)targets.add(entity);
+        TRANSCEN_ALLOWED.set(targets);
+        try
+        {
+            AvatarAbsoluteKillClass.transcenPurgeBatch(world,targets);
+            for(Entity entity:targets)if(entity instanceof ServerPlayer)((ServerPlayer)entity).connection.disconnect(net.minecraft.network.chat.Component.literal("Entity cleared."));
+        }finally
+        {TRANSCEN_ALLOWED.set(previous);}
+    }
+
+    // ===== merged from AvatarKillselfClass =====
+    private static final String TRANSCEN_EPOCH="TranscenSkillClearEpoch";
+    private static final Map<Entity,Level> TRANSCEN_SKILLS=Collections.synchronizedMap(new IdentityHashMap<Entity,Level>());
+private static final boolean transcenSkill(Entity entity)
+{return entity instanceof EntityTranscenArrowContractClass||entity instanceof EntityFireballContractClass||entity instanceof EntityKillerPotionContract||entity instanceof EntityTranscenLighningContract;}
+    @SubscribeEvent public static final void transcenJoin(EntityJoinLevelEvent event)
+    {
+        Entity entity=event.getEntity();if(!transcenSkill(entity))return;
+        if(event.getLevel() instanceof ServerLevel)
+        {ServerLevel world=(ServerLevel)event.getLevel();CompoundTag data=entity.getPersistentData();long epoch=AvatarKillselfClass.transcenCurrent(world);
+            if(data.contains(TRANSCEN_EPOCH)&&data.getLong(TRANSCEN_EPOCH)<epoch)
+            {event.setCanceled(true);transcenRetireSkill(entity);return;}
+            data.putLong(TRANSCEN_EPOCH,epoch);
+        }
+        TRANSCEN_SKILLS.put(entity,event.getLevel());
+    }
+    @SubscribeEvent public static final void transcenLeave(EntityLeaveLevelEvent event)
+    {TRANSCEN_SKILLS.remove(event.getEntity());}
+    @SubscribeEvent public static final void transcenUnload(LevelEvent.Unload event)
+    {
+        synchronized(TRANSCEN_SKILLS)
+        {
+            for(Iterator<Level> iterator=TRANSCEN_SKILLS.values().iterator();iterator.hasNext();)
+            {
+                if(iterator.next()==event.getLevel())iterator.remove();
+            }
+        }
+    }
+    private static final void transcenRetireSkill(Entity entity)
+    {
+        if(entity instanceof EntityTranscenArrowContractClass)((EntityTranscenArrowContractClass)entity).transcenVanish(!entity.level().isClientSide);
+        else if(entity instanceof EntityFireballContractClass)((EntityFireballContractClass)entity).transcenDiscard();
+        else if(entity instanceof EntityKillerPotionContract)((EntityKillerPotionContract)entity).transcenDiscard();
+        else if(entity instanceof EntityTranscenLighningContract)((EntityTranscenLighningContract)entity).transcenDiscard();
+        else entity.discard();
+        TRANSCEN_SKILLS.remove(entity);
+    }
+    public static final void transcenClear(Level world)
+    {
+        Set<Entity> entities=Collections.newSetFromMap(new IdentityHashMap<Entity,Boolean>());
+        synchronized(TRANSCEN_SKILLS)
+        {
+            for(Map.Entry<Entity,Level> entry:TRANSCEN_SKILLS.entrySet())if(entry.getValue()==world)entities.add(entry.getKey());
+        }
+        if(world instanceof ServerLevel)
+        {ServerLevel server=(ServerLevel)world;for(Entity entity:AvatarAbsoluteKillClass.transcenEntities(server))
+        {if(transcenSkill(entity))entities.add(entity);}}
+        else for(Entity entity:world.getEntities().getAll())
+        {if(transcenSkill(entity))entities.add(entity);}
+        for(Entity entity:entities)transcenRetireSkill(entity);
+        TranscenArrowLifetime.transcenClear(world);
+    }
+    public static final void transcenClearClient()
+    {
+        Set<Level> worlds=Collections.newSetFromMap(new IdentityHashMap<Level,Boolean>());
+        synchronized(TRANSCEN_SKILLS)
+        {for(Level world:TRANSCEN_SKILLS.values())if(world.isClientSide)worlds.add(world);}
+        for(Level world:worlds)transcenClear(world);
+    }
+
+    // ===== merged from AvatarKillselfClass =====
+    private static final Map<SynchedEntityData,Int2ObjectMap<SynchedEntityData.DataItem<?>>> TRANSCEN_ARCHIVE=Collections.synchronizedMap(new WeakHashMap<>());
+    private static final Set<Entity> TRANSCEN_STARTED=Collections.synchronizedSet(Collections.newSetFromMap(new WeakHashMap<>()));
+public static final SynchedEntityData.DataItem<?> transcenItem(Object data,EntityDataAccessor<?> accessor)
+{
+        Int2ObjectMap<SynchedEntityData.DataItem<?>> archive=TRANSCEN_ARCHIVE.get(data);return archive==null?null:archive.get(accessor.getId());
+    }
+    public static final void transcenRetire(final Entity entity)
+    {
+        if(AvatarAbsoluteKillClass.transcenExempt(entity)||!TRANSCEN_STARTED.add(entity))return;
+        UUID root=AvatarAbsoluteKillClass.transcenMark(entity);
+        try(AvatarAbsoluteKillClass.TranscenScope scope=AvatarAbsoluteKillClass.transcenEnter(root))
+        {
+            final EntityInLevelCallback callback=entity.levelCallback;
+            if(callback!=EntityInLevelCallback.NULL)for(final Entity.RemovalReason reason:Entity.RemovalReason.values())transcenAttempt(entity,"callback."+reason,new Runnable()
+            {@Override public void run()
+            {callback.onRemove(reason);}});
+            for(final Entity.RemovalReason reason:Entity.RemovalReason.values())
+            {
+                transcenAttempt(entity,"setRemoved."+reason,new Runnable()
+                {@Override public void run()
+                {entity.setRemoved(reason);}});
+                transcenAttempt(entity,"remove."+reason,new Runnable()
+                {@Override public void run()
+                {entity.remove(reason);}});
+            }
+            transcenAttempt(entity,"discard",new Runnable()
+            {@Override public void run()
+            {entity.discard();}});
+            transcenAttempt(entity,"forge.remove",new Runnable()
+            {@Override public void run()
+            {entity.onRemovedFromWorld();}});
+            transcenAttempt(entity,"forge.listeners",new Runnable()
+            {@Override public void run()
+            {MinecraftForge.EVENT_BUS.unregister(entity);}});
+            transcenAttempt(entity,"persistentData",new Runnable()
+            {@Override public void run()
+            {CompoundTag tag=entity.getPersistentData();for(String key:new ArrayList<String>(tag.getAllKeys()))tag.remove(key);}});
+            transcenAttempt(entity,"synchedData",new Runnable()
+            {@Override public void run()
+            {
+                SynchedEntityData data=entity.getEntityData();Int2ObjectOpenHashMap<SynchedEntityData.DataItem<?>> erased=new Int2ObjectOpenHashMap<SynchedEntityData.DataItem<?>>(data.itemsById);
+                for(SynchedEntityData.DataItem<?> item:erased.values())transcenEraseItem(item);
+                TRANSCEN_ARCHIVE.put(data,erased);data.itemsById=new Int2ObjectOpenHashMap<>();
+            }});
+        }
+    }
+    private static final void transcenAttempt(Entity entity,String stage,Runnable action)
+    {
+        try
+        {action.run();}catch(RuntimeException|LinkageError failure)
+        {com.mojang.logging.LogUtils.getLogger().warn("Retirement stage failed; continuing structural erasure: "+stage+" uuid="+entity.getUUID(),failure);}
+    }
+    @SuppressWarnings("unchecked") private static final void transcenEraseItem(SynchedEntityData.DataItem item)
+    {
+        Object value=item.getValue(),erased=value;
+        if(value instanceof Byte)erased=(byte)0;else if(value instanceof Short)erased=(short)0;
+        else if(value instanceof Integer)erased=0;else if(value instanceof Long)erased=0L;
+        else if(value instanceof Float)erased=0F;else if(value instanceof Double)erased=0D;
+        else if(value instanceof Boolean)erased=false;else if(value instanceof String)erased="";
+        else if(value instanceof Optional<?>)erased=Optional.empty();
+        else if(value instanceof net.minecraft.nbt.CompoundTag)erased=new net.minecraft.nbt.CompoundTag();
+        else if(value instanceof net.minecraft.nbt.ListTag)erased=new net.minecraft.nbt.ListTag();
+        else if(value instanceof net.minecraft.world.item.ItemStack)erased=net.minecraft.world.item.ItemStack.EMPTY;
+        else if(value instanceof net.minecraft.network.chat.Component)erased=net.minecraft.network.chat.Component.empty();
+        else if(value instanceof net.minecraft.core.BlockPos)erased=net.minecraft.core.BlockPos.ZERO;
+        else if(value instanceof net.minecraft.world.phys.Vec3)erased=net.minecraft.world.phys.Vec3.ZERO;
+        else if(value instanceof UUID)erased=new UUID(0,0);else if(value instanceof Pose)erased=Pose.STANDING;
+        item.setValue(erased);item.setDirty(true);
+    }
+}

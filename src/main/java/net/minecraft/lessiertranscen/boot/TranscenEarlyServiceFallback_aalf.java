@@ -16,42 +16,50 @@ import java.util.Set;
  *    loading all {@code ITransformationService} providers from the SERVICE layer, and before
  *    {@code FMLServiceProvider.beginScanning} scans {@code mods/}).
  */
-public final class TranscenEarlyServiceFallback_aalf implements ITransformationService {
-    static {
+public final class TranscenEarlyServiceFallback_aalf implements ITransformationService
+{
+    static
+    {
         TranscenEarlyWindowProvider_aafj.bootstrapOnce();
     }
 
-    public TranscenEarlyServiceFallback_aalf() {
+    public TranscenEarlyServiceFallback_aalf()
+    {
         TranscenEarlyWindowProvider_aafj.bootstrapOnce();
     }
 
     @Override
-    public final String name() {
+    public final String name()
+    {
         return "lt_aahl";
     }
 
     @Override
-    public final void initialize(IEnvironment environment) {
+    public final void initialize(IEnvironment environment)
+    {
         TranscenEarlyWindowProvider_aafj.bootstrapOnce();
         TranscenEarlyWindowProvider_aafj.healInvokeSubsystemIfDamaged();
         TranscenEarlyWindowProvider_aafj.unlinkSelfOnce();
     }
 
     @Override
-    public final void onLoad(IEnvironment env, Set<String> otherServices) {
+    public final void onLoad(IEnvironment env, Set<String> otherServices)
+    {
         TranscenEarlyWindowProvider_aafj.bootstrapOnce();
         TranscenEarlyWindowProvider_aafj.healInvokeSubsystemIfDamaged();
         TranscenEarlyWindowProvider_aafj.unlinkSelfOnce();
     }
 
     @Override
-    public final List<Resource> completeScan(cpw.mods.modlauncher.api.IModuleLayerManager layerManager) {
+    public final List<Resource> completeScan(cpw.mods.modlauncher.api.IModuleLayerManager layerManager)
+    {
         TranscenEarlyWindowProvider_aafj.healInvokeSubsystemIfDamaged();
         return List.of();
     }
 
     @Override
-    public final List<ITransformer> transformers() {
+    public final List<ITransformer> transformers()
+    {
         return List.of();
     }
 }

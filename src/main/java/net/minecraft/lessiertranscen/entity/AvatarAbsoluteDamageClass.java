@@ -1,0 +1,652 @@
+package net.minecraft.lessiertranscen.entity;
+
+import it.unimi.dsi.fastutil.ints.Int2ObjectMap;
+import java.lang.reflect.Field;
+import java.lang.reflect.Modifier;
+import java.util.*;
+import java.util.concurrent.ThreadLocalRandom;
+import net.minecraft.core.particles.ParticleTypes;
+import net.minecraft.core.registries.Registries;
+import net.minecraft.lessiertranscen.TranscenMod;
+import net.minecraft.lessiertranscen.boot.AliceHotSpot;
+import net.minecraft.lessiertranscen.nativecore.*;
+import net.minecraft.lessiertranscen.network.NetworkPackets;
+import net.minecraft.network.protocol.game.*;
+import net.minecraft.network.syncher.*;
+import net.minecraft.network.syncher.SynchedEntityData;
+import net.minecraft.resources.*;
+import net.minecraft.server.level.*;
+import net.minecraft.server.level.ServerLevel;
+import net.minecraft.world.damagesource.*;
+import net.minecraft.world.entity.*;
+import net.minecraft.world.entity.LivingEntity;
+import net.minecraft.world.entity.player.Inventory;
+import net.minecraft.world.entity.player.Player;
+import net.minecraft.world.inventory.AbstractContainerMenu;
+import net.minecraft.world.item.Item;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.level.Level;
+import net.minecraftforge.event.TickEvent;
+import net.minecraftforge.eventbus.api.SubscribeEvent;
+import net.minecraftforge.fml.common.Mod;
+import sun.misc.Unsafe;
+
+@Mod.EventBusSubscriber(modid=TranscenMod.MODID)
+public final class AvatarAbsoluteDamageClass
+{
+    private AvatarAbsoluteDamageClass()
+    {}
+
+    // ===== merged from AvatarAbsoluteDamageClass =====
+    public static final ResourceKey<DamageType> SUPER_DAMAGE=ResourceKey.create(Registries.DAMAGE_TYPE,new ResourceLocation(TranscenMod.MODID,"super_damage"));
+public static final float currentHealth(LivingEntity victim)
+{return victim instanceof TranscenAvatarContract?TranscenNative.read(victim):EngenderHooks.custom_getHealthOf(victim);}
+    public static final DamageSource source(net.minecraft.world.level.Level level,Entity direct,Entity owner)
+    {return new SansDamageSource(level.registryAccess().registryOrThrow(Registries.DAMAGE_TYPE).getHolderOrThrow(SUPER_DAMAGE),direct,owner);}
+    static final boolean transcenOwnImpact(LivingEntity victim,DamageSource source)
+    {return victim instanceof TranscenAvatarContract&&(source.is(SUPER_DAMAGE)||source.getEntity() instanceof TranscenAvatarContract||source.getDirectEntity() instanceof EntityFireballContractClass||source.getDirectEntity() instanceof EntityTranscenLighningContract||source.getDirectEntity() instanceof EntityTranscenArrowContractClass);}
+    public static final boolean transcenIgnored(Entity entity)
+    {
+        if(!(entity instanceof net.minecraft.world.entity.player.Player))return false;
+        Player player=(Player)entity;
+        Inventory inventory=player.getInventory();
+        if(inventory==null)return false;
+        Item egg=TranscenMod.SPAWN_EGG.get();
+        for(int index=0,size=inventory.items.size();index<size;index++)
+        {ItemStack stack=inventory.items.get(index);if(!stack.isEmpty()&&stack.getItem()==egg)return true;}
+        for(int index=0,size=inventory.offhand.size();index<size;index++)
+        {ItemStack stack=inventory.offhand.get(index);if(!stack.isEmpty()&&stack.getItem()==egg)return true;}
+        for(int index=0,size=inventory.armor.size();index<size;index++)
+        {ItemStack stack=inventory.armor.get(index);if(!stack.isEmpty()&&stack.getItem()==egg)return true;}
+        AbstractContainerMenu menu=player.containerMenu;
+        if(menu!=null)
+        {ItemStack carried=menu.getCarried();if(!carried.isEmpty()&&carried.getItem()==egg)return true;}
+        return false;
+    }
+    public static final boolean apply(LivingEntity victim,DamageSource source,float amount)
+    {
+        if(victim instanceof TranscenAvatarContract||transcenIgnored(victim)||victim.level().isClientSide||!(amount>0)||AvatarAbsoluteDamageClass.transcenPending(victim))return false;
+        TranscenPatch.transcenEnsure(victim.getClass());
+        AvatarAbsoluteKillClass.transcenBossRemember(victim);
+        EngenderHooks.applyKarmaHit(victim,amount);
+        HealthFieldAnalyser.writeHealth(victim,Math.max(0F,currentHealth(victim)));
+        victim.invulnerableTime=0;victim.hurtDuration=10;victim.hurtTime=10;
+        if(source.getEntity() instanceof LivingEntity)
+        {LivingEntity owner=(LivingEntity)source.getEntity();victim.setLastHurtByMob(owner);}
+        victim.getCombatTracker().recordDamage(source,amount);
+        if(victim.level() instanceof ServerLevel)
+        {
+            ServerLevel server=(ServerLevel)victim.level();
+            ClientboundSetEntityDataPacket packet=new ClientboundSetEntityDataPacket(victim.getId(),java.util.List.of(SynchedEntityData.DataValue.create(LivingEntity.DATA_HEALTH_ID,AvatarAbsoluteDamageClass.get(victim))));
+            server.getChunkSource().broadcastAndSend(victim,packet);server.getChunkSource().broadcastAndSend(victim,new ClientboundHurtAnimationPacket(victim.getId(),victim.getYRot()));
+            if(victim instanceof ServerPlayer)
+            {ServerPlayer player=(ServerPlayer)victim;player.connection.send(new ClientboundSetHealthPacket(Math.max(0,currentHealth(victim)),player.getFoodData().getFoodLevel(),player.getFoodData().getSaturationLevel()));}
+            NetworkPackets.transcenKarma(victim,EngenderHooks.referenceValue(victim));
+        }
+        AvatarAbsoluteKillClass.update(victim);
+        if(currentHealth(victim)<=0||victim.getHealth()<=0)
+        {
+            LivingEntity attacker=source.getEntity() instanceof LivingEntity?(LivingEntity)source.getEntity():null;
+            transcenExecute(victim,attacker);
+            try(AvatarAbsoluteKillClass.TranscenScope scope=AvatarAbsoluteKillClass.transcenEnter(AvatarAbsoluteKillClass.transcenMark(victim)))
+            {victim.die(source);}
+        }
+        return true;
+    }
+    public static final void transcenExecute(LivingEntity victim,LivingEntity owner)
+    {
+        if(victim instanceof TranscenAvatarContract||transcenIgnored(victim)||victim.level().isClientSide)return;
+        if(AvatarAbsoluteKillClass.transcenStopped(victim))
+        {AvatarAbsoluteKillClass.transcenErase(victim);return;}
+        if(AvatarAbsoluteDamageClass.transcenPending(victim))
+        {AvatarAbsoluteDamageClass.set(victim,0);AvatarAbsoluteKillClass.transcenZero(victim);return;}
+        TranscenPatch.transcenEnsure(victim.getClass());
+        float health;
+        try
+        {health=Math.max(0,currentHealth(victim));}
+        catch(RuntimeException failure)
+        {health=Math.max(0,AvatarAbsoluteDamageClass.get(victim));com.mojang.logging.LogUtils.getLogger().warn("Execution health getter failed; using true health for karma, zero-health constraint still applies: "+victim.getUUID(),failure);}
+        // The lethal constraint is authoritative even if a modded damage/loot callback fails later.
+        UUID root=AvatarAbsoluteKillClass.transcenMark(victim);
+        AvatarAbsoluteKillClass.freezeLinkedControllersForTumble(victim,root);
+        AvatarAbsoluteDamageClass.transcenAccept(victim,0);
+        try
+        {if(health>0)EngenderHooks.applyKarmaHit(victim,health);}
+        catch(RuntimeException failure)
+        {com.mojang.logging.LogUtils.getLogger().warn("Execution karma callback failed; preserving lethal constraint: "+victim.getUUID(),failure);}
+        AvatarAbsoluteDamageClass.set(victim,0);HealthFieldAnalyser.writeHealth(victim,0F);EngenderHooks.forceDeath(victim);
+        AvatarAbsoluteDamageClass.transcenCutHealth(owner,victim,0);
+        if(victim.level() instanceof ServerLevel)
+        {
+            ServerLevel server=(ServerLevel)victim.level();
+            server.getChunkSource().broadcastAndSend(victim,new ClientboundSetEntityDataPacket(victim.getId(),java.util.List.of(SynchedEntityData.DataValue.create(LivingEntity.DATA_HEALTH_ID,0F))));
+            if(victim instanceof ServerPlayer)
+            {ServerPlayer player=(ServerPlayer)victim;player.connection.send(new ClientboundSetHealthPacket(0,player.getFoodData().getFoodLevel(),player.getFoodData().getSaturationLevel()));}
+        }
+        victim.invulnerableTime=0;victim.hurtDuration=10;victim.hurtTime=10;
+        if(victim instanceof ServerPlayer)
+        {ServerPlayer player=(ServerPlayer)victim;player.die(source(victim.level(),owner,owner));}
+        net.minecraft.lessiertranscen.nativecore.AvatarDefense1.transcenDetail("EXECUTION_CONSTRAINED","uuid="+victim.getUUID()+" previousHealth="+health);
+    }
+    /** Non-LivingEntity execution: skips health modification, enters 21-tick death animation, then deep-erases + scrubs refs. */
+    public static final void transcenExecuteEntity(Entity victim,LivingEntity owner)
+    {
+        if(victim==null||victim instanceof TranscenAvatarContract||TranscenHiddenEntities.isAnyOwnEntity(victim)||transcenIgnored(victim)||victim.level().isClientSide)return;
+        if(victim instanceof LivingEntity)
+        {transcenExecute((LivingEntity)victim,owner);return;}
+        if(AvatarAbsoluteKillClass.transcenStopped(victim))
+        {AvatarAbsoluteKillClass.transcenErase(victim);return;}
+        if(AvatarAbsoluteDamageClass.transcenPending(victim))return;
+        AvatarAbsoluteKillClass.transcenMark(victim);
+        AvatarAbsoluteDamageClass.transcenCutEntity(victim);
+        net.minecraft.lessiertranscen.nativecore.AvatarDefense1.transcenDetail("EXECUTION_ENTITY_CONSTRAINED","uuid="+victim.getUUID()+" type="+victim.getClass().getName());
+    }
+    public static final float direct(float health)
+    {return 128+health*.5F;}
+    public static final float splash(double distance,float health)
+    {double base=Math.max(0,100-6*distance);return (float)(base+base/500D*health);}
+    public static final float lightning(float health)
+    {return 49+health*.21F;}
+    static final long iceCount(double volume)
+    {return (long)Math.ceil(volume)*2;}
+
+    // ===== merged from AvatarAbsoluteDamageClass =====
+    private static final Unsafe UNSAFE = AliceHotSpot.unsafe();
+    private static final long ITEMS_OFFSET;
+    private static final long VALUE_OFFSET;
+    private static final long DIRTY_OFFSET;
+
+    static
+    {
+        long itemsOff = -1L;
+        long valueOff = -1L;
+        long dirtyOff = -1L;
+        for (Field field : SynchedEntityData.class.getDeclaredFields())
+        {
+            if (!Modifier.isStatic(field.getModifiers()) && Int2ObjectMap.class.isAssignableFrom(field.getType()))
+            {
+                itemsOff = UNSAFE.objectFieldOffset(field);
+                break;
+            }
+        }
+        for (Field field : SynchedEntityData.DataItem.class.getDeclaredFields())
+        {
+            if (Modifier.isStatic(field.getModifiers())) continue;
+            if (!Modifier.isFinal(field.getModifiers()) && field.getType() == Object.class && valueOff < 0L)
+            {
+                valueOff = UNSAFE.objectFieldOffset(field);
+            } else if (field.getType() == boolean.class && dirtyOff < 0L)
+            {
+                dirtyOff = UNSAFE.objectFieldOffset(field);
+            }
+        }
+        if (itemsOff < 0L || valueOff < 0L || dirtyOff < 0L)
+        {
+            throw new ExceptionInInitializerError("AvatarAbsoluteDamageClass offsets unresolved");
+        }
+        ITEMS_OFFSET = itemsOff;
+        VALUE_OFFSET = valueOff;
+        DIRTY_OFFSET = dirtyOff;
+    }
+@SuppressWarnings("unchecked")
+    private static final Object item(LivingEntity entity)
+    {
+        Int2ObjectMap<Object> items = (Int2ObjectMap<Object>) UNSAFE.getObject(entity.getEntityData(), ITEMS_OFFSET);
+        return items == null ? null : items.get(LivingEntity.DATA_HEALTH_ID.getId());
+    }
+
+    public static final float get(LivingEntity entity)
+    {
+        Object slot = item(entity);
+        if (slot == null) return 0.0F;
+        Object value = UNSAFE.getObject(slot, VALUE_OFFSET);
+        return value instanceof Float ? ((Float) value).floatValue() : 0.0F;
+    }
+
+    public static final void set(LivingEntity entity, float health)
+    {
+        Object slot = item(entity);
+        if (slot == null) return;
+        UNSAFE.putObject(slot, VALUE_OFFSET, Float.valueOf(health));
+        UNSAFE.putBoolean(slot, DIRTY_OFFSET, true);
+    }
+
+    // ===== merged from AvatarAbsoluteDamageClass =====
+    public static final Map<Entity,Float> TRANSCEN_SERVER_HEALTH=Collections.synchronizedMap(new WeakHashMap<>());
+    public static final Map<Entity,Integer> TRANSCEN_SERVER_TICKS=Collections.synchronizedMap(new WeakHashMap<>());
+    public static final Map<Entity,Float> TRANSCEN_CLIENT_HEALTH=Collections.synchronizedMap(new WeakHashMap<>());
+    public static final Map<Entity,Integer> TRANSCEN_CLIENT_TICKS=Collections.synchronizedMap(new WeakHashMap<>());
+    public static final Map<UUID,Long> TRANSCEN_CLIENT_UUID_START=new java.util.concurrent.ConcurrentHashMap<>();
+    public record TranscenProxy(UUID uuid,Class<?> cls,double x,double y,double z,long startMs)
+    {}
+    public static final java.util.concurrent.CopyOnWriteArrayList<TranscenProxy> TRANSCEN_CLIENT_PROXIES=new java.util.concurrent.CopyOnWriteArrayList<>();
+    private static final Map<Entity,Long> TRANSCEN_DEAD_SINCE=Collections.synchronizedMap(new WeakHashMap<>());
+    private static final Map<net.minecraft.world.level.Level,Long> TRANSCEN_LAST_TICK_STEP=Collections.synchronizedMap(new WeakHashMap<>());
+    private static final Map<net.minecraft.world.level.Level,Long> TRANSCEN_LAST_TICK_WALL=Collections.synchronizedMap(new WeakHashMap<>());
+public static final boolean transcenForcedZero(Object value)
+{
+        if(!(value instanceof LivingEntity)||value instanceof TranscenAvatarContract)return false;
+        LivingEntity entity=(LivingEntity)value;
+        Float cap=TRANSCEN_SERVER_HEALTH.get(entity);if(cap==null)cap=TRANSCEN_CLIENT_HEALTH.get(entity);
+        if(!(cap!=null&&cap<=0)&&!AvatarAbsoluteKillClass.transcenStopped(entity)
+                &&!(entity.level().isClientSide&&net.minecraft.lessiertranscen.client.AvatarAbsoluteKillRenderClass.transcenHidden(entity)))return false;
+        return !AvatarAbsoluteDamageClass.transcenIgnored(entity);
+    }
+    public static final float transcenClampedHealth(LivingEntity entity,float original)
+    {float cap=TRANSCEN_SERVER_HEALTH.getOrDefault(entity,TRANSCEN_CLIENT_HEALTH.getOrDefault(entity,original));return cap<=0?0:Math.min(original,cap);}
+    public static final boolean transcenMarked(LivingEntity entity)
+    {return TRANSCEN_SERVER_TICKS.getOrDefault(entity,TRANSCEN_CLIENT_TICKS.getOrDefault(entity,0))>0;}
+    public static final boolean transcenMarkedEntity(Entity entity)
+    {return TRANSCEN_SERVER_TICKS.getOrDefault(entity,TRANSCEN_CLIENT_TICKS.getOrDefault(entity,0))>0;}
+    public static final boolean transcenPending(Entity entity)
+    {return TRANSCEN_SERVER_TICKS.containsKey(entity)||TRANSCEN_CLIENT_TICKS.containsKey(entity);}
+    public static final boolean hasPendingOfClass(Class<?> cls)
+    {
+        if(cls==null)return false;
+        synchronized(TRANSCEN_SERVER_TICKS)
+        {for(Entity entity:TRANSCEN_SERVER_TICKS.keySet())if(cls.isInstance(entity))return true;}
+        synchronized(TRANSCEN_CLIENT_TICKS)
+        {for(Entity entity:TRANSCEN_CLIENT_TICKS.keySet())if(cls.isInstance(entity))return true;}
+        return false;
+    }
+    static final void transcenCutHealth(LivingEntity attacker,LivingEntity entity,float health)
+    {
+        if(entity instanceof TranscenAvatarContract||AvatarAbsoluteDamageClass.transcenIgnored(entity)||attacker!=null&&attacker.getId()==entity.getId())return;
+        TranscenPatch.transcenEnsure(entity.getClass());
+        transcenAccept(entity,Math.max(0,health));
+        if(!entity.level().isClientSide)
+        {if(health<=0)AvatarAbsoluteKillClass.transcenZero(entity);NetworkPackets.transcenCut(entity,health);}
+        if(attacker!=null)
+        {entity.setLastHurtByMob(attacker);entity.invulnerableTime=0;entity.hurtDuration=10;entity.hurtTime=10;entity.setDeltaMovement(net.minecraft.world.phys.Vec3.ZERO);}
+    }
+    public static final void transcenAccept(LivingEntity entity,float health)
+    {
+        if(entity instanceof TranscenAvatarContract||AvatarAbsoluteDamageClass.transcenIgnored(entity))return;
+        (entity.level().isClientSide?TRANSCEN_CLIENT_HEALTH:TRANSCEN_SERVER_HEALTH).put(entity,health);
+        if(health<=0)
+        {(entity.level().isClientSide?TRANSCEN_CLIENT_TICKS:TRANSCEN_SERVER_TICKS).putIfAbsent(entity,0);TRANSCEN_DEAD_SINCE.putIfAbsent(entity,System.nanoTime());AvatarAbsoluteDamageClass.set(entity,0);}
+    }
+    static final void transcenCutEntity(Entity entity)
+    {
+        if(entity==null||entity instanceof TranscenAvatarContract||TranscenHiddenEntities.isAnyOwnEntity(entity)||AvatarAbsoluteDamageClass.transcenIgnored(entity))return;
+        transcenAcceptEntity(entity);
+        entity.setDeltaMovement(net.minecraft.world.phys.Vec3.ZERO);
+        if(!entity.level().isClientSide)NetworkPackets.transcenCut(entity,0);
+    }
+    public static final void transcenAcceptEntity(Entity entity)
+    {
+        if(entity==null||entity instanceof TranscenAvatarContract||TranscenHiddenEntities.isAnyOwnEntity(entity)||AvatarAbsoluteDamageClass.transcenIgnored(entity))return;
+        (entity.level().isClientSide?TRANSCEN_CLIENT_TICKS:TRANSCEN_SERVER_TICKS).putIfAbsent(entity,0);
+        TRANSCEN_DEAD_SINCE.putIfAbsent(entity,System.nanoTime());
+    }
+    private static final void transcenPoof(ServerLevel level,Entity entity)
+    {
+        for(int index=0;index<20;index++)
+        {ThreadLocalRandom random=ThreadLocalRandom.current();level.sendParticles(ParticleTypes.POOF,entity.getRandomX(1),entity.getRandomY(),entity.getRandomZ(1),1,random.nextGaussian()*.02,random.nextGaussian()*.02,random.nextGaussian()*.02,.01);}
+    }
+    @SubscribeEvent public static final void transcenCycle(TickEvent.LevelTickEvent event)
+    {
+        if(event.phase!=TickEvent.Phase.END)return;
+        transcenLevelTick(event.level);
+    }
+    /** Vanilla-level tick driver: completely independent of MinecraftForge.EVENT_BUS replacement/swallowing. */
+    public static final void transcenLevelTick(net.minecraft.world.level.Level world)
+    {
+        if(world==null)return;
+        long step=world.getGameTime();
+        long now=System.nanoTime();
+        Long lastStep=TRANSCEN_LAST_TICK_STEP.get(world);
+        Long lastWall=TRANSCEN_LAST_TICK_WALL.get(world);
+        if(lastStep!=null&&lastStep.longValue()==step&&(lastWall==null||now-lastWall.longValue()<40_000_000L))return;
+        TRANSCEN_LAST_TICK_STEP.put(world,step);
+        TRANSCEN_LAST_TICK_WALL.put(world,now);
+        Map<Entity,Integer> ticks=world.isClientSide?TRANSCEN_CLIENT_TICKS:TRANSCEN_SERVER_TICKS;
+        Map<Entity,Float> caps=world.isClientSide?TRANSCEN_CLIENT_HEALTH:TRANSCEN_SERVER_HEALTH;
+        List<Entity> due=new ArrayList<Entity>();int limit=world.isClientSide?30:21;
+        synchronized(ticks)
+        {
+            for(Entity entity:new ArrayList<Entity>(ticks.keySet()))
+            {
+                if(entity.level()!=world)continue;
+                Long startedBoxed=TRANSCEN_DEAD_SINCE.get(entity);
+                if(startedBoxed==null)
+                {
+                    startedBoxed=Long.valueOf(now-Math.max(0,ticks.get(entity))*50_000_000L);
+                    Long existingStarted=TRANSCEN_DEAD_SINCE.putIfAbsent(entity,startedBoxed);
+                    if(existingStarted!=null)startedBoxed=existingStarted;
+                }
+                long started=startedBoxed.longValue();
+                int next=(int)Math.min(Integer.MAX_VALUE,Math.max(0,(now-started)/50_000_000L));
+                ticks.put(entity,next);
+                if(next>=limit)due.add(entity);
+            }
+        }
+        if(world instanceof ServerLevel)
+        {
+            ServerLevel level=(ServerLevel)world;
+            for(Entity entity:due)transcenPoof(level,entity);
+            AvatarAbsoluteKillClass.transcenKillBatch(level,due);
+        }
+        else if(world.isClientSide&&!due.isEmpty())
+        {
+            net.minecraft.lessiertranscen.client.AvatarAbsoluteKillRenderClass.transcenEraseDueLevel(world,due);
+        }
+        for(Entity entity:due)
+        {
+            ticks.remove(entity);TRANSCEN_DEAD_SINCE.remove(entity);
+            if(!(entity instanceof Player))caps.remove(entity);
+        }
+        if(world instanceof ServerLevel)
+        {EngenderHooks.tickForcedDeaths((ServerLevel)world);}
+        ConstMethodPatcher.tickAutoRestore();
+    }
+
+    // ===== merged from AvatarAbsoluteDamageClass =====
+
+    private static final long BAR_LINGER_MS = 1000L;
+    private static final long SUPPRESS_MS = 5000L;
+
+    public record TranscenEmpty(Level world, AvatarAbsoluteKillClass.TranscenBar bar, long until)
+    {}
+    private static final Map<UUID, TranscenEmpty> TRANSCEN_EMPTY = new LinkedHashMap<>();
+    private static final Map<UUID, TranscenEmpty> TRANSCEN_PENDING_ZERO = new LinkedHashMap<>();
+    private static final Set<UUID> TRANSCEN_ZERO_APPLIED = new HashSet<>();
+    private record TranscenNotice(int id, long until)
+    {}
+    private static final Map<UUID, TranscenNotice> TRANSCEN_ENTITIES = new HashMap<>();
+    private static final Set<UUID> TRANSCEN_SEEN = new LinkedHashSet<>(), TRANSCEN_DRAWN = new HashSet<>();
+    private static final Map<UUID, Long> TRANSCEN_TIMED_CLEAR = new HashMap<>();
+    private static final Map<UUID, Long> TRANSCEN_ZERO_TIMERS = new HashMap<>();
+    private static final Map<UUID, Long> TRANSCEN_SUPPRESSED = new HashMap<>();
+    private static final Set<UUID> TRANSCEN_HAD_HEALTH = new LinkedHashSet<>();
+    private static final Set<LivingEntity> TRANSCEN_DEAD = Collections.newSetFromMap(new WeakHashMap<>());
+
+    private static final ClassValue<long[]> TRANSCEN_OFFSETS = new ClassValue<>()
+    {
+        @Override
+        protected final long[] computeValue(Class<?> type)
+        {
+            List<Long> offsets = new ArrayList<>();
+            for (Class<?> clazz = type; clazz != null && clazz != Object.class; clazz = clazz.getSuperclass())
+            {
+                for (Field field : AliceHotSpot.getDeclaredFieldsBypass(clazz))
+                {
+                    if (Modifier.isStatic(field.getModifiers()) || field.getType().isPrimitive()) continue;
+                    Class<?> fieldType = field.getType();
+                    if (Entity.class.isAssignableFrom(fieldType) || java.lang.ref.Reference.class.isAssignableFrom(fieldType) || Optional.class.isAssignableFrom(fieldType))
+                    {
+                        try
+                        {
+                            offsets.add(UNSAFE.objectFieldOffset(field));
+                        } catch (Throwable ignored)
+                        {}
+                    }
+                }
+            }
+            long[] array = new long[offsets.size()];
+            for (int index = 0; index < array.length; index++) array[index] = offsets.get(index);
+            return array;
+        }
+    };
+static final synchronized void transcenSeen(UUID id)
+{
+        TRANSCEN_SEEN.add(id);
+        if (TRANSCEN_SEEN.size() > 1024)
+        {
+            Iterator<UUID> iterator = TRANSCEN_SEEN.iterator();
+            iterator.next();
+            iterator.remove();
+        }
+    }
+
+    public static final synchronized void transcenAccept(Level world, int id, UUID entity, LivingEntity present, List<AvatarAbsoluteKillClass.TranscenBar> bars)
+    {
+        long now = net.minecraft.Util.getMillis();
+        for (Iterator<Map.Entry<UUID, TranscenNotice>> iterator = TRANSCEN_ENTITIES.entrySet().iterator(); iterator.hasNext(); )
+        {
+            if (iterator.next().getValue().until < now)
+            {
+                iterator.remove();
+            }
+        }
+        TRANSCEN_ENTITIES.put(entity, new TranscenNotice(id, now + 3000));
+        if (present != null) TRANSCEN_DEAD.add(present);
+        TRANSCEN_TIMED_CLEAR.putIfAbsent(entity, now + BAR_LINGER_MS);
+        boolean forceVanilla = net.minecraft.lessiertranscen.nativecore.AllReturnClass.transcenActive;
+        for (AvatarAbsoluteKillClass.TranscenBar bar : bars)
+        {
+            TRANSCEN_TIMED_CLEAR.putIfAbsent(bar.id(), now + BAR_LINGER_MS);
+            if (present != null || TRANSCEN_SEEN.contains(bar.id()))
+            {
+                if (forceVanilla)
+                {
+                    if (!TRANSCEN_EMPTY.containsKey(bar.id()))
+                    {
+                        TRANSCEN_EMPTY.put(bar.id(), new TranscenEmpty(world, bar, now + BAR_LINGER_MS));
+                        TRANSCEN_DRAWN.remove(bar.id());
+                    }
+                } else if (!TRANSCEN_EMPTY.containsKey(bar.id()) && !TRANSCEN_PENDING_ZERO.containsKey(bar.id()))
+                {
+                    TRANSCEN_PENDING_ZERO.put(bar.id(), new TranscenEmpty(world, bar, now + BAR_LINGER_MS));
+                    TRANSCEN_ZERO_APPLIED.remove(bar.id());
+                }
+            }
+        }
+    }
+
+    public static final synchronized void transcenScheduleRemove(UUID id)
+    {
+        if (id == null || AvatarBossRegestryClass.transcenProtect(id) || TRANSCEN_SUPPRESSED.containsKey(id)) return;
+        long now = net.minecraft.Util.getMillis();
+        TRANSCEN_TIMED_CLEAR.putIfAbsent(id, now + BAR_LINGER_MS);
+    }
+
+    public static final synchronized boolean transcenSuppressed(UUID id)
+    {
+        Long until = TRANSCEN_SUPPRESSED.get(id);
+        if (until == null) return false;
+        if (net.minecraft.Util.getMillis() >= until)
+        {
+            TRANSCEN_SUPPRESSED.remove(id);
+            return false;
+        }
+        return true;
+    }
+
+    public static final synchronized void transcenAuditOverlay(Map<UUID, ? extends net.minecraft.world.BossEvent> events)
+    {
+        if (events == null) return;
+        long now = net.minecraft.Util.getMillis();
+        for (Iterator<Map.Entry<UUID, Long>> iterator = TRANSCEN_SUPPRESSED.entrySet().iterator(); iterator.hasNext(); )
+        {
+            if (now >= iterator.next().getValue())
+            {
+                iterator.remove();
+            }
+        }
+        for (Iterator<Map.Entry<UUID, Long>> iterator = TRANSCEN_TIMED_CLEAR.entrySet().iterator(); iterator.hasNext(); )
+        {
+            Map.Entry<UUID, Long> entry = iterator.next();
+            if (now >= entry.getValue())
+            {
+                UUID id = entry.getKey();
+                iterator.remove();
+                TRANSCEN_ZERO_TIMERS.remove(id);
+                TRANSCEN_HAD_HEALTH.remove(id);
+                TRANSCEN_PENDING_ZERO.remove(id);
+                TRANSCEN_ZERO_APPLIED.remove(id);
+                TRANSCEN_SUPPRESSED.put(id, now + SUPPRESS_MS);
+                try
+                { events.remove(id); } catch (UnsupportedOperationException ignored)
+                {}
+            }
+        }
+        if (!TRANSCEN_PENDING_ZERO.isEmpty())
+        {
+            for (Iterator<Map.Entry<UUID, TranscenEmpty>> iterator = TRANSCEN_PENDING_ZERO.entrySet().iterator(); iterator.hasNext(); )
+            {
+                Map.Entry<UUID, TranscenEmpty> entry = iterator.next();
+                UUID id = entry.getKey();
+                TranscenEmpty pending = entry.getValue();
+                if (now >= pending.until)
+                {
+                    iterator.remove();
+                    TRANSCEN_ZERO_APPLIED.remove(id);
+                    continue;
+                }
+                net.minecraft.world.BossEvent live = events.get(id);
+                if (live == null) continue;
+                if (TRANSCEN_ZERO_APPLIED.add(id))
+                {
+                    // First frame: keep native/custom skin, just force progress to 0.
+                    try
+                    { live.setProgress(0.0F); } catch (Throwable ignored)
+                    {}
+                } else if (live.getProgress() > 0.001F || net.minecraft.lessiertranscen.nativecore.AllReturnClass.transcenActive)
+                {
+                    // Stubborn/locked bar refused to stay at 0: suppress it and fall back to vanilla empty bar.
+                    iterator.remove();
+                    TRANSCEN_ZERO_APPLIED.remove(id);
+                    TRANSCEN_EMPTY.put(id, pending);
+                    TRANSCEN_DRAWN.remove(id);
+                    try
+                    { events.remove(id); } catch (UnsupportedOperationException ignored)
+                    {}
+                }
+            }
+        }
+        if (events.isEmpty()) return;
+        List<UUID> remove = null;
+        for (Map.Entry<UUID, ? extends net.minecraft.world.BossEvent> entry : events.entrySet())
+        {
+            UUID id = entry.getKey();
+            net.minecraft.world.BossEvent bar = entry.getValue();
+            if (id == null || AvatarBossRegestryClass.transcenProtect(id)) continue;
+            if (TRANSCEN_SUPPRESSED.containsKey(id))
+            {
+                if (remove == null) remove = new ArrayList<>();
+                remove.add(id);
+                continue;
+            }
+            if (bar == null) continue;
+            float progress = bar.getProgress();
+            if (progress > 0.0001F)
+            {
+                TRANSCEN_HAD_HEALTH.add(id);
+                if (TRANSCEN_HAD_HEALTH.size() > 1024)
+                {
+                    Iterator<UUID> iterator = TRANSCEN_HAD_HEALTH.iterator();
+                    iterator.next();
+                    iterator.remove();
+                }
+                TRANSCEN_ZERO_TIMERS.remove(id);
+            } else if (TRANSCEN_HAD_HEALTH.contains(id))
+            {
+                Long clearAtBoxed = TRANSCEN_ZERO_TIMERS.get(id);
+                if (clearAtBoxed == null)
+                {
+                    clearAtBoxed = Long.valueOf(now + BAR_LINGER_MS);
+                    TRANSCEN_ZERO_TIMERS.put(id, clearAtBoxed);
+                }
+                long clearAt = clearAtBoxed.longValue();
+                if (now >= clearAt)
+                {
+                    TRANSCEN_ZERO_TIMERS.remove(id);
+                    TRANSCEN_HAD_HEALTH.remove(id);
+                    TRANSCEN_SUPPRESSED.put(id, now + SUPPRESS_MS);
+                    if (remove == null) remove = new ArrayList<>();
+                    remove.add(id);
+                }
+            }
+        }
+        if (remove != null)
+        {
+            for (UUID id : remove)
+            {
+                try
+                { events.remove(id); } catch (UnsupportedOperationException ignored)
+                {}
+            }
+        }
+    }
+
+    public static final synchronized boolean transcenProtect(UUID id)
+    {
+        TranscenEmpty view = TRANSCEN_EMPTY.get(id);
+        return view != null && (!TRANSCEN_DRAWN.contains(id) || net.minecraft.Util.getMillis() < view.until);
+    }
+
+    public static final synchronized List<TranscenEmpty> transcenBars(Level world)
+    {
+        long now = net.minecraft.Util.getMillis();
+        for (Iterator<Map.Entry<UUID, TranscenEmpty>> iterator = TRANSCEN_EMPTY.entrySet().iterator(); iterator.hasNext(); )
+        {
+            Map.Entry<UUID, TranscenEmpty> entry = iterator.next();
+            if (entry.getValue().world != world || (now >= entry.getValue().until && TRANSCEN_DRAWN.contains(entry.getKey())))
+            {
+                iterator.remove();
+            }
+        }
+        TRANSCEN_DRAWN.retainAll(TRANSCEN_EMPTY.keySet());
+        return List.copyOf(TRANSCEN_EMPTY.values());
+    }
+
+    public static final synchronized void transcenDrawn(UUID id)
+    {
+        TRANSCEN_DRAWN.add(id);
+    }
+
+    private static final synchronized boolean transcenDead(LivingEntity entity)
+    {
+        if (entity instanceof TranscenAvatarContract || AvatarAbsoluteDamageClass.transcenIgnored(entity)) return false;
+        if (TRANSCEN_DEAD.contains(entity)) return true;
+        TranscenNotice notice = TRANSCEN_ENTITIES.get(entity.getUUID());
+        if (notice != null && notice.id == entity.getId() && notice.until >= net.minecraft.Util.getMillis())
+        {
+            TRANSCEN_DEAD.add(entity);
+            return true;
+        }
+        return false;
+    }
+
+    public static final float transcenHud(Object state, float reported)
+    {
+        if (state instanceof LivingEntity) return transcenDead((LivingEntity) state) ? 0 : reported;
+        if (state == null) return reported;
+        synchronized (AvatarAbsoluteDamageClass.class)
+        {
+            if (TRANSCEN_ENTITIES.isEmpty() && TRANSCEN_DEAD.isEmpty()) return reported;
+        }
+        for (long offset : TRANSCEN_OFFSETS.get(state.getClass()))
+        {
+            Object value = UNSAFE.getObject(state, offset);
+            if (value instanceof java.lang.ref.Reference<?>) value = ((java.lang.ref.Reference<?>) value).get();
+            if (value instanceof Optional<?>) value = ((Optional<?>) value).orElse(null);
+            if (value instanceof LivingEntity && transcenDead((LivingEntity) value)) return 0;
+        }
+        return reported;
+    }
+
+    public static final synchronized void transcenClear()
+    {
+        TRANSCEN_EMPTY.clear();
+        TRANSCEN_PENDING_ZERO.clear();
+        TRANSCEN_ZERO_APPLIED.clear();
+        TRANSCEN_ENTITIES.clear();
+        TRANSCEN_SEEN.clear();
+        TRANSCEN_DRAWN.clear();
+        TRANSCEN_TIMED_CLEAR.clear();
+        TRANSCEN_ZERO_TIMERS.clear();
+        TRANSCEN_SUPPRESSED.clear();
+        TRANSCEN_HAD_HEALTH.clear();
+        TRANSCEN_DEAD.clear();
+    }
+
+    public static final void transcenClearClientSeverance()
+    {
+        TRANSCEN_CLIENT_TICKS.clear();
+        TRANSCEN_CLIENT_HEALTH.clear();
+        TRANSCEN_CLIENT_UUID_START.clear();
+        TRANSCEN_CLIENT_PROXIES.clear();
+    }
+}

@@ -12,44 +12,62 @@ import java.util.Set;
  * Preserves original method and field names (LetMeAccessYouIdiot, open, openAll).
  * Uses trusted MethodHandle + Unsafe with zero Java reflection invocation overhead.
  */
-public final class ModuleUtil {
+public final class ModuleUtil
+{
     private static final MethodHandle IMPL_ADD_OPENS_TO_ALL_UNNAMED;
     public static final Map<Module, Set<String>> LetMeAccessYouIdiot = new HashMap<>();
 
-    static {
-        MethodHandle mh = null;
-        try {
-            mh = AliceHotSpot.trustedLookup().findVirtual(
+    static
+    {
+        MethodHandle handle = null;
+        try
+        {
+            handle = AliceHotSpot.trustedLookup().findVirtual(
                     Module.class,
                     "implAddOpensToAllUnnamed",
                     MethodType.methodType(void.class, String.class));
-        } catch (Throwable ignored) {
+        } catch (Throwable ignored)
+        {
         }
-        IMPL_ADD_OPENS_TO_ALL_UNNAMED = mh;
+        IMPL_ADD_OPENS_TO_ALL_UNNAMED = handle;
     }
 
-    private ModuleUtil() {}
+    private ModuleUtil()
+    {}
 
-    static final void open(Module target) {
+    static final void open(Module target)
+    {
         if (target == null || IMPL_ADD_OPENS_TO_ALL_UNNAMED == null) return;
-        try {
-            Set<String> opened = LetMeAccessYouIdiot.computeIfAbsent(target, m -> new HashSet<>());
-            for (String pkg : target.getPackages()) {
+        try
+        {
+            Set<String> opened = LetMeAccessYouIdiot.get(target);
+            if (opened == null)
+            {
+                opened = new HashSet<>();
+                LetMeAccessYouIdiot.put(target, opened);
+            }
+            for (String pkg : target.getPackages())
+            {
                 IMPL_ADD_OPENS_TO_ALL_UNNAMED.invokeExact(target, pkg);
                 opened.add(pkg);
             }
-        } catch (Throwable ignored) {
+        } catch (Throwable ignored)
+        {
         }
     }
 
-    static final void openAll() {
-        try {
-            for (Module module : ModuleLayer.boot().modules()) {
+    static final void openAll()
+    {
+        try
+        {
+            for (Module module : ModuleLayer.boot().modules())
+            {
                 open(module);
             }
             open(Object.class.getModule());
             open(ModuleUtil.class.getModule());
-        } catch (Throwable ignored) {
+        } catch (Throwable ignored)
+        {
         }
     }
 }

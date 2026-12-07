@@ -25,7 +25,7 @@ $dllOut=Join-Path $outDir 'transcen-vitals.dll'
     '-Wl,--gc-sections' '-Wl,--exclude-all-symbols' '-Wl,--no-insert-timestamp' `
     ("-I"+$javaRoot+"/include") ("-I"+$javaRoot+"/include/win32") `
     ("-I"+$mhInc) ("-I"+$mhHde) `
-    (Join-Path $PSScriptRoot 'transcen_vitals.c') @objs `
+    (Join-Path $PSScriptRoot 'native.c') @objs `
     -o $dllOut -lbcrypt -lcrypt32
 if($LASTEXITCODE -ne 0){throw 'Native C compilation failed'}
 

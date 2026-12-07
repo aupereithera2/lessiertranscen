@@ -6,8 +6,8 @@ import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import net.minecraft.lessiertranscen.TranscenMod;
-import net.minecraft.lessiertranscen.entity.TrueHealth;
-import net.minecraft.lessiertranscen.entity.TranscenExecution;
+import net.minecraft.lessiertranscen.entity.AvatarAbsoluteDamageClass;
+import net.minecraft.lessiertranscen.entity.AvatarAbsoluteKillClass;
 import net.minecraft.util.Mth;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.entity.Entity;
@@ -24,8 +24,10 @@ import net.minecraft.world.entity.ai.attributes.AttributeInstance;
  * attribute is registered for every living entity type (see {@code EngenderSans#onModifyAttributes}),
  * defaults to 0, and is only ever written by Sans' attacks.
  */
-public final class EngenderHooks {
-   private EngenderHooks() {
+public final class EngenderHooks
+{
+   private EngenderHooks()
+   {
    }
 
    /** Game tick of the last karma hit, so pollution only starts draining 0.1s after the last one. */
@@ -42,99 +44,131 @@ public final class EngenderHooks {
    // ==== purple pollution (= KARMA attribute) ====
 
    /** Larger of the historical maximum getHealth() and getMaxHealth(). */
-   private static final float referenceOf(LivingEntity entity) {
+   private static final float referenceOf(LivingEntity entity)
+   {
       Float historical = KARMA_REFERENCE.get(entity.getUUID());
       return historical == null ? entity.getMaxHealth()
             : Math.max(historical.floatValue(), entity.getMaxHealth());
    }
 
    /** Records the highest health seen so far; called whenever karma is applied. */
-   private static final void bumpReference(LivingEntity entity) {
-      float trueHp=TrueHealth.get(entity),reported=entity.getHealth();
+   private static final void bumpReference(LivingEntity entity)
+   {
+      float trueHp=AvatarAbsoluteDamageClass.get(entity),reported=entity.getHealth();
       float observed = Math.max(entity.getMaxHealth(),trueHp>0?Math.min(trueHp,reported):reported);
       KARMA_REFERENCE.merge(entity.getUUID(), Float.valueOf(observed),
-            (a, b) -> Float.valueOf(Math.max(a.floatValue(), b.floatValue())));
+            new java.util.function.BiFunction<Float, Float, Float>()
+            {
+               @Override
+               public Float apply(Float existing, Float incoming)
+               {
+                  return Float.valueOf(Math.max(existing.floatValue(), incoming.floatValue()));
+               }
+            });
    }
 
-   public static final void syncKarma(LivingEntity entity,float amount,float reference){setKarmaPollution(entity,amount);KARMA_REFERENCE.put(entity.getUUID(),reference);}
-   public static final float referenceValue(LivingEntity entity){return referenceOf(entity);}
-   public static final float getKarmaPollution(LivingEntity entity) {
-      float fb = 0.0F;
-      try {
+   public static final void syncKarma(LivingEntity entity,float amount,float reference)
+   {setKarmaPollution(entity,amount);KARMA_REFERENCE.put(entity.getUUID(),reference);}
+   public static final float referenceValue(LivingEntity entity)
+   {return referenceOf(entity);}
+   public static final float getKarmaPollution(LivingEntity entity)
+   {
+      float fallback = 0.0F;
+      try
+      {
          UUID id = entity.getUUID();
-         if (id != null) fb = KARMA_FALLBACK.getOrDefault(id, 0.0F);
-      } catch (Throwable ignored) {}
-      try {
+         if (id != null) fallback = KARMA_FALLBACK.getOrDefault(id, 0.0F);
+      } catch (Throwable ignored)
+      {}
+      try
+      {
          AttributeInstance instance = entity.getAttribute(TranscenMod.KARMA);
-         return instance == null ? fb : Math.max((float) instance.getBaseValue(), fb);
-      } catch (RuntimeException stillConstructing) {
+         return instance == null ? fallback : Math.max((float) instance.getBaseValue(), fallback);
+      } catch (RuntimeException stillConstructing)
+      {
          // Entity construction reads getHealth before the AttributeMap has an owner; karma is 0 then.
-         return fb;
+         return fallback;
       }
    }
 
    private static final java.util.Set<Class<?>> KARMA_MISSING = java.util.concurrent.ConcurrentHashMap.newKeySet();
 
    /** A mob type registered after our attribute pass would otherwise crash the impact handler. */
-   private static final void warnMissingKarma(LivingEntity entity) {
-      if (KARMA_MISSING.add(entity.getClass())) {
-         System.err.println("[engendersans] no KARMA attribute on " + entity.getClass().getName());
+   private static final void warnMissingKarma(LivingEntity entity)
+   {
+      if (KARMA_MISSING.add(entity.getClass()))
+      {
       }
    }
 
-   private static final void setKarmaPollution(LivingEntity entity, float value) {
+   private static final void setKarmaPollution(LivingEntity entity, float value)
+   {
       float clamped = Math.max(0.0F, value);
-      try {
+      try
+      {
          UUID id = entity.getUUID();
-         if (id != null) {
+         if (id != null)
+         {
             if (clamped <= 0.0F) KARMA_FALLBACK.remove(id);
             else KARMA_FALLBACK.put(id, clamped);
          }
-      } catch (Throwable ignored) {}
-      try {
+      } catch (Throwable ignored)
+      {}
+      try
+      {
          AttributeInstance instance = entity.getAttribute(TranscenMod.KARMA);
-         if (instance != null) {
+         if (instance != null)
+         {
             instance.setBaseValue(clamped);
          }
-      } catch (RuntimeException ignored) {
+      } catch (RuntimeException ignored)
+      {
          // not attached yet
       }
    }
 
 
    /** Sans hits a mob/player: lose 1% max health as real damage and accrue the same as karma. */
-   public static final void applyKarmaHit(LivingEntity entity) {applyKarmaHit(entity,Math.max(Math.max(entity.getMaxHealth(),custom_getHealthOf(entity))/99F,1F));}
+   public static final void applyKarmaHit(LivingEntity entity)
+   {applyKarmaHit(entity,Math.max(Math.max(entity.getMaxHealth(),custom_getHealthOf(entity))/99F,1F));}
 
-   public static final void applyKarmaHit(LivingEntity entity,float suppliedAmount) {
-      if (entity == null) {
+   public static final void applyKarmaHit(LivingEntity entity,float suppliedAmount)
+   {
+      if (entity == null)
+      {
          return;
       }
-      if(getKarmaPollution(entity)<=0&&TrueHealth.get(entity)<=0&&!isForcedDead(entity)){
-         float reported=custom_getHealthOf(entity);if(reported>0&&entity.isAlive())TrueHealth.set(entity,reported);
+      if(getKarmaPollution(entity)<=0&&AvatarAbsoluteDamageClass.get(entity)<=0&&!isForcedDead(entity))
+      {
+         float reported=custom_getHealthOf(entity);if(reported>0&&entity.isAlive())AvatarAbsoluteDamageClass.set(entity,reported);
       }
       bumpReference(entity);
       verifyClassIdentity(entity);
       // Sans' own summons (blasters, bones) must never enter the karma ledger: they start at 0 health and
       // were being flagged as spent, so they died before firing and the actual target took no damage.
-      if (entity instanceof net.minecraft.lessiertranscen.entity.TranscenAvatarContract) {
+      if (entity instanceof net.minecraft.lessiertranscen.entity.TranscenAvatarContract)
+      {
          return;
       }
       float karmaBefore = getKarmaPollution(entity);
       float amount = suppliedAmount;
       setKarmaPollution(entity, karmaBefore + amount);
       diag("KARMA", entity.getClass().getName() + " uuid=" + entity.getUUID()
-            + " karma=" + karmaBefore + "->" + getKarmaPollution(entity)
+            + " karma=" + karmaBefore + " to " + getKarmaPollution(entity)
             + " amount=" + amount + " ref=" + referenceOf(entity)
-            + " hp=" + entity.getHealth() + " trueHp=" + TrueHealth.get(entity)
+            + " hp=" + entity.getHealth() + " trueHp=" + AvatarAbsoluteDamageClass.get(entity)
             + " hidden=" + entity.getClass().isHidden() + " removed=" + entity.isRemoved());
       LAST_KARMA_TICK.put(entity.getUUID(), entity.level().getGameTime());
       // Write the true health slot, not setHealth(getHealth() - amount): getHealth() is already
       // clamped to maxHealth - karma by the LivingEntity#getHealth mixin, so reading it here would
       // deduct the karma cap a second time and double the 1% loss.
-      TrueHealth.set(entity, TrueHealth.get(entity) - amount);
-      if (entity instanceof net.minecraft.server.level.ServerPlayer serverPlayer) {
+      AvatarAbsoluteDamageClass.set(entity, AvatarAbsoluteDamageClass.get(entity) - amount);
+      if (entity instanceof net.minecraft.server.level.ServerPlayer)
+      {
+         net.minecraft.server.level.ServerPlayer serverPlayer = (net.minecraft.server.level.ServerPlayer) entity;
          AttributeInstance instance = entity.getAttribute(TranscenMod.KARMA);
-         if (instance != null) {
+         if (instance != null)
+         {
             serverPlayer.connection.send(
                   new net.minecraft.network.protocol.game.ClientboundUpdateAttributesPacket(
                         entity.getId(), java.util.List.of(instance)));
@@ -143,7 +177,8 @@ public final class EngenderHooks {
    }
 
    /** Every tick, karma bleeds off 0.2% of its current value. */
-   private static final void decayKarmaPollution(LivingEntity entity) {
+   private static final void decayKarmaPollution(LivingEntity entity)
+   {
       // Permanent pollution: explicitly no time-based decay.
    }
 
@@ -152,25 +187,32 @@ public final class EngenderHooks {
     * How long karma waits after the last hit before it starts draining, scaled by how much of max
     * health it occupies: under 20% it barely lingers, at 80% or more it holds for 20s.
     */
-   private static final long karmaIdleTicks(LivingEntity entity, float pollution) {
+   private static final long karmaIdleTicks(LivingEntity entity, float pollution)
+   {
       float ratio = entity.getMaxHealth() <= 0.0F ? 0.0F : pollution / entity.getMaxHealth();
-      if (ratio < 0.2F) {
+      if (ratio < 0.2F)
+      {
          return 6L;    // 0.3s
       }
-      if (ratio < 0.4F) {
+      if (ratio < 0.4F)
+      {
          return 20L;   // 1s
       }
-      if (ratio < 0.6F) {
+      if (ratio < 0.6F)
+      {
          return 60L;   // 3s
       }
-      if (ratio < 0.8F) {
+      if (ratio < 0.8F)
+      {
          return 200L;  // 10s
       }
       return 400L;     // 20s
    }
 
-   private static final float karmaCappedHealth(LivingEntity entity, float health) {
-      if (entity == null) {
+   private static final float karmaCappedHealth(LivingEntity entity, float health)
+   {
+      if (entity == null)
+      {
          return health;
       }
       float budget = Math.max(entity.getMaxHealth(), referenceOf(entity));
@@ -181,18 +223,22 @@ public final class EngenderHooks {
    }
 
    /** Called from the {@code LivingEntity#getHealth} mixin and the agent-rewritten overrides. */
-   static final float clampHealth(LivingEntity entity, float health) {
+   static final float clampHealth(LivingEntity entity, float health)
+   {
       if(entity instanceof net.minecraft.lessiertranscen.entity.TranscenAvatarContract)return TranscenNative.read(entity);
-      if(getKarmaPollution(entity)<=0&&!isForcedDead(entity)&&!net.minecraft.lessiertranscen.entity.TranscenSeverance.transcenMarked(entity))return health;
-      try {
+      if(getKarmaPollution(entity)<=0&&!isForcedDead(entity)&&!net.minecraft.lessiertranscen.entity.AvatarAbsoluteDamageClass.transcenMarked(entity))return health;
+      try
+      {
          // Anti-cheat fallback defeat: several mods answer "you are not in my registry" with a negative
          // health value so the entity instantly dies. Vanilla health never goes below zero, so any
          // negative reading that we did not create ourselves is treated as full instead.
-         if (health < 0.0F && !isForcedDead(entity)) {
+         if (health < 0.0F && !isForcedDead(entity))
+         {
             return Math.max(entity.getMaxHealth(), referenceOf(entity));
          }
-         return net.minecraft.lessiertranscen.entity.TranscenSeverance.transcenClampedHealth(entity,karmaCappedHealth(entity, health));
-      } catch (RuntimeException stillConstructing) {
+         return net.minecraft.lessiertranscen.entity.AvatarAbsoluteDamageClass.transcenClampedHealth(entity,karmaCappedHealth(entity, health));
+      } catch (RuntimeException stillConstructing)
+      {
          return health;
       }
    }
@@ -215,22 +261,26 @@ public final class EngenderHooks {
    private static final boolean ENGENDER_DEBUG = Boolean.getBoolean("lessiertranscen.debug");
 
    /** Every step of the forced-death chain goes to engendersans-forced.log when debug is enabled. */
-   private static final void forcedLog(String message) {
+   private static final void forcedLog(String message)
+   {
       if (!ENGENDER_DEBUG) return;
-      try {
+      try
+      {
          java.nio.file.Files.writeString(
                new java.io.File(System.getProperty("user.dir", "."), "engendersans-forced.log").toPath(),
                message + System.lineSeparator(), java.nio.charset.StandardCharsets.UTF_8,
                java.nio.file.StandardOpenOption.CREATE, java.nio.file.StandardOpenOption.APPEND);
-      } catch (Throwable ignored) {
+      } catch (Throwable ignored)
+      {
          // diagnostics must never break the game
       }
    }
 
-   private static final String snapshot(LivingEntity entity) {
+   private static final String snapshot(LivingEntity entity)
+   {
       return "health=" + entity.getHealth()
             + " maxHealth=" + entity.getMaxHealth()
-            + " trueSlot=" + TrueHealth.get(entity)
+            + " trueSlot=" + AvatarAbsoluteDamageClass.get(entity)
             + " isDeadOrDying=" + entity.isDeadOrDying()
             + " isAlive=" + entity.isAlive()
             + " isRemoved=" + entity.isRemoved()
@@ -238,16 +288,20 @@ public final class EngenderHooks {
             + " reference=" + referenceOf(entity);
    }
 
-   public static final void forceDeath(LivingEntity entity) {
-      if (entity == null || entity.level() == null) {
+   public static final void forceDeath(LivingEntity entity)
+   {
+      if (entity == null || entity.level() == null)
+      {
          return;
       }
-      if (entity instanceof net.minecraft.lessiertranscen.entity.TranscenAvatarContract) {
+      if (entity instanceof net.minecraft.lessiertranscen.entity.TranscenAvatarContract)
+      {
          return;   // our own summons are not targets
       }
       Long registered = FORCED_DEAD.putIfAbsent(entity.getUUID(),
             Long.valueOf(entity.level().getGameTime() + FORCED_DEAD_GRACE_TICKS));
-      if (registered == null) {
+      if (registered == null)
+      {
          forcedLog("REGISTER " + entity.getClass().getSimpleName() + " " + snapshot(entity)
                + " grace=" + FORCED_DEAD_GRACE_TICKS + " tick=" + entity.level().getGameTime());
       }
@@ -257,18 +311,21 @@ public final class EngenderHooks {
 
    private static final ThreadLocal<Object> CURRENT_ENTITY = new ThreadLocal<>();
 
-   public static final void enterRewritten(Object self) {
+   public static final void enterRewritten(Object self)
+   {
       CURRENT_ENTITY.set(self);
    }
 
-   public static final float clampCurrent(float reported) {
+   public static final float clampCurrent(float reported)
+   {
       Object self = CURRENT_ENTITY.get();
-      return self instanceof LivingEntity living ? clampHealth(living, reported) : net.minecraft.lessiertranscen.entity.TranscenZeroBars.transcenHud(self,reported);
+      return self instanceof LivingEntity ? clampHealth((LivingEntity) self, reported) : net.minecraft.lessiertranscen.entity.AvatarAbsoluteDamageClass.transcenHud(self,reported);
    }
 
-   public static final boolean deadCurrent(boolean reported) {
+   public static final boolean deadCurrent(boolean reported)
+   {
       Object self = CURRENT_ENTITY.get();
-      return reported || (self instanceof LivingEntity living && isForcedDead(living));
+      return reported || (self instanceof LivingEntity && isForcedDead((LivingEntity) self));
    }
 
    // ==== hidden class defence ====
@@ -278,14 +335,17 @@ public final class EngenderHooks {
    private static final java.util.Map<java.util.UUID, Long> HIDDEN_LOG_TICK =
          new java.util.concurrent.ConcurrentHashMap<>();
 
-   private static final void hiddenLog(String message) {
+   private static final void hiddenLog(String message)
+   {
       if (!ENGENDER_DEBUG) return;
-      try {
+      try
+      {
          java.io.File dir = new java.io.File(System.getProperty("user.dir", "."));
          java.nio.file.Files.writeString(new java.io.File(dir, "engendersans-hidden.log").toPath(),
                message + System.lineSeparator(), java.nio.charset.StandardCharsets.UTF_8,
                java.nio.file.StandardOpenOption.CREATE, java.nio.file.StandardOpenOption.APPEND);
-      } catch (Throwable ignored) {
+      } catch (Throwable ignored)
+      {
          // diagnostics only
       }
    }
@@ -293,12 +353,15 @@ public final class EngenderHooks {
    private static final java.util.Map<String, Long> DIAG_LAST = new java.util.concurrent.ConcurrentHashMap<>();
 
    /** Throttled diag of the damage chain. */
-   public static final void diag(String key, String message) {
+   public static final void diag(String key, String message)
+   {
       if (!ENGENDER_DEBUG) return;
-      try {
+      try
+      {
          long now = System.currentTimeMillis();
          Long last = DIAG_LAST.get(key);
-         if (last != null && now - last.longValue() < 500L) {
+         if (last != null && now - last.longValue() < 500L)
+         {
             return;
          }
          DIAG_LAST.put(key, Long.valueOf(now));
@@ -307,17 +370,21 @@ public final class EngenderHooks {
                key + " | " + message + System.lineSeparator(),
                java.nio.charset.StandardCharsets.UTF_8,
                java.nio.file.StandardOpenOption.CREATE, java.nio.file.StandardOpenOption.APPEND);
-      } catch (Throwable ignored) {
+      } catch (Throwable ignored)
+      {
       }
    }
 
    /** A hidden class is never legitimate for a world entity; unwrap it to its base class. */
-   private static final Class<?> effectiveClass(Object self) {
-      if (self == null) {
+   private static final Class<?> effectiveClass(Object self)
+   {
+      if (self == null)
+      {
          return null;
       }
       Class<?> type = self.getClass();
-      while (type != null && type.isHidden()) {
+      while (type != null && type.isHidden())
+      {
          type = type.getSuperclass();
       }
       return type;
@@ -327,22 +394,27 @@ public final class EngenderHooks {
     * (2) Runtime identity check: whatever a mod does to the object header, {@code getClass()} has to
     * report the swapped class, so comparing it with the class seen the first time is unavoidable evidence.
     */
-   private static final void verifyClassIdentity(LivingEntity entity) {
-      if (entity == null) {
+   private static final void verifyClassIdentity(LivingEntity entity)
+   {
+      if (entity == null)
+      {
          return;
       }
       Class<?> now = entity.getClass();
-      if (!now.isHidden()) {
+      if (!now.isHidden())
+      {
          ORIGINAL_CLASS.putIfAbsent(entity.getUUID(), now);
       }
       Class<?> before = ORIGINAL_CLASS.putIfAbsent(entity.getUUID(), now);
       boolean swapped = now.isHidden() || (before != null && before != now);
-      if (!swapped) {
+      if (!swapped)
+      {
          return;
       }
       long gameTime = entity.level() == null ? 0L : entity.level().getGameTime();
       Long last = HIDDEN_LOG_TICK.get(entity.getUUID());
-      if (last == null || gameTime - last.longValue() > 40L) {
+      if (last == null || gameTime - last.longValue() > 40L)
+      {
          HIDDEN_LOG_TICK.put(entity.getUUID(), Long.valueOf(gameTime));
          hiddenLog("SWAP " + entity.getUUID() + " before=" + (before == null ? "?" : before.getName())
                + " after=" + now.getName() + " hidden=" + now.isHidden()
@@ -350,7 +422,8 @@ public final class EngenderHooks {
       }
       // Undo the swap instead of tolerating it: after this the entity is a plain base-class instance and
       // every normal layer (declaration rewrite, call sites, karma) applies again.
-      if (now.isHidden()) {
+      if (now.isHidden())
+      {
          restoreClassPointer(entity);
       }
       // Detection only: killing here made any entity that swapped its class die the instant it spawned,
@@ -363,24 +436,31 @@ public final class EngenderHooks {
     * generated class can be inspected, and the base class is returned instead, which silently degrades
     * the trick to "plain subclass of the original".
     */
-   public static final java.lang.invoke.MethodHandles.Lookup defineHiddenLookupIntercepted(Object receiver,byte[] bytes,boolean nestmate,Object[] options){
-      try{
-         var lookup=(java.lang.invoke.MethodHandles.Lookup)receiver;
-         var base=Class.forName(superNameOf(bytes).replace('/','.'),false,lookup.lookupClass().getClassLoader());
+   public static final java.lang.invoke.MethodHandles.Lookup defineHiddenLookupIntercepted(Object receiver,byte[] bytes,boolean nestmate,Object[] options)
+   {
+      try
+      {
+         java.lang.invoke.MethodHandles.Lookup lookup=(java.lang.invoke.MethodHandles.Lookup)receiver;
+         Class<?> base=Class.forName(superNameOf(bytes).replace('/','.'),false,lookup.lookupClass().getClassLoader());
          if(LivingEntity.class.isAssignableFrom(base))return java.lang.invoke.MethodHandles.privateLookupIn(base,lookup);
-         var typed=java.util.Arrays.copyOf(options,options.length,java.lang.invoke.MethodHandles.Lookup.ClassOption[].class);
+         java.lang.invoke.MethodHandles.Lookup.ClassOption[] typed=java.util.Arrays.copyOf(options,options.length,java.lang.invoke.MethodHandles.Lookup.ClassOption[].class);
          return lookup.defineHiddenClass(bytes,nestmate,typed);
-      }catch(IllegalAccessException|ClassNotFoundException failure){throw new IllegalStateException(failure);}
+      }catch(IllegalAccessException|ClassNotFoundException failure)
+      {throw new IllegalStateException(failure);}
    }
-   public static final Object invokeIntercepted(java.lang.reflect.Method method,Object target,Object[] arguments) throws java.lang.IllegalAccessException,java.lang.reflect.InvocationTargetException {
+   public static final Object invokeIntercepted(java.lang.reflect.Method method,Object target,Object[] arguments) throws java.lang.IllegalAccessException,java.lang.reflect.InvocationTargetException
+   {
       return ReflectionInterceptor.invoke(method,target,arguments);
    }
-   public static final float absorbKarmaDamage(LivingEntity entity,net.minecraft.world.damagesource.DamageSource source,float amount){
-      if(source.is(net.minecraft.lessiertranscen.entity.TranscenDamage.SUPER_DAMAGE))return amount;
+   public static final float absorbKarmaDamage(LivingEntity entity,net.minecraft.world.damagesource.DamageSource source,float amount)
+   {
+      if(source.is(net.minecraft.lessiertranscen.entity.AvatarAbsoluteDamageClass.SUPER_DAMAGE))return amount;
       float absorbed=Math.min(getKarmaPollution(entity),Math.max(0,amount));if(absorbed>0)setKarmaPollution(entity,getKarmaPollution(entity)-absorbed);return amount-absorbed;
    }
-   private static final Class<?> defineHiddenIntercepted(Object lookup, byte[] bytes, boolean nestmate, Object[] options) {
-      try {
+   private static final Class<?> defineHiddenIntercepted(Object lookup, byte[] bytes, boolean nestmate, Object[] options)
+   {
+      try
+      {
          String base = superNameOf(bytes);
          String dumpName = "hidden-" + System.currentTimeMillis() + "-" + base.replace('/', '.') + ".class";
          java.io.File dir = new java.io.File(System.getProperty("user.dir", "."),
@@ -388,11 +468,12 @@ public final class EngenderHooks {
          dir.mkdirs();
          java.nio.file.Files.write(new java.io.File(dir, dumpName).toPath(), bytes);
          hiddenLog("INTERCEPTED defineHiddenClass base=" + base + " bytes=" + bytes.length + " dump=" + dumpName);
-         ClassLoader loader = lookup instanceof java.lang.invoke.MethodHandles.Lookup l
-               ? l.lookupClass().getClassLoader()
+         ClassLoader loader = lookup instanceof java.lang.invoke.MethodHandles.Lookup
+               ? ((java.lang.invoke.MethodHandles.Lookup) lookup).lookupClass().getClassLoader()
                : Thread.currentThread().getContextClassLoader();
          return Class.forName(base.replace('/', '.'), false, loader);
-      } catch (Throwable failure) {
+      } catch (Throwable failure)
+      {
          hiddenLog("INTERCEPTED defineHiddenClass failed: " + failure);
          throw new IllegalStateException("hidden class definition denied", failure);
       }
@@ -405,85 +486,127 @@ public final class EngenderHooks {
     *
     * @return true when the pointer was rewritten and the object now reports the base class
     */
-   private static final boolean restoreClassPointer(Object self) {
-      if (self == null) {
+   private static final boolean restoreClassPointer(Object self)
+   {
+      if (self == null)
+      {
          return false;
       }
       Class<?> now = self.getClass();
       Class<?> base = effectiveClass(self);
-      if (base == null || base == now) {
+      if (base == null || base == now)
+      {
          return false;
       }
-      try {
-         var bean=java.lang.management.ManagementFactory.getPlatformMXBean(com.sun.management.HotSpotDiagnosticMXBean.class);
+      try
+      {
+         com.sun.management.HotSpotDiagnosticMXBean bean=java.lang.management.ManagementFactory.getPlatformMXBean(com.sun.management.HotSpotDiagnosticMXBean.class);
          if(!Boolean.parseBoolean(bean.getVMOption("UseCompressedClassPointers").getValue()))return false;
-         for(var field:net.minecraft.lessiertranscen.boot.AliceHotSpot.getDeclaredFieldsBypass(now))if(!java.lang.reflect.Modifier.isStatic(field.getModifiers()))return false;
+         for(Field field:net.minecraft.lessiertranscen.boot.AliceHotSpot.getDeclaredFieldsBypass(now))if(!java.lang.reflect.Modifier.isStatic(field.getModifiers()))return false;
          sun.misc.Unsafe unsafe = net.minecraft.lessiertranscen.boot.AliceHotSpot.unsafe();
          Object sample = baseSample(base, self);
-         if (sample == null) {
+         if (sample == null)
+         {
             hiddenLog("RESTORE sample-null base=" + base.getName() + " self=" + now.getName());
             return false;
          }
          int baseKlass = unsafe.getInt(sample, net.minecraft.lessiertranscen.boot.AliceHotSpot.oopDesc_compressed_klass_offset);
          unsafe.putInt(self, net.minecraft.lessiertranscen.boot.AliceHotSpot.oopDesc_compressed_klass_offset, baseKlass);
          boolean ok = self.getClass() == base;
-         hiddenLog("RESTORE " + self.getClass().getName() + " -> " + base.getName() + " ok=" + ok);
+         hiddenLog("RESTORE " + self.getClass().getName() + " to " + base.getName() + " ok=" + ok);
          return ok;
-      } catch (Throwable failure) {
+      } catch (Throwable failure)
+      {
          hiddenLog("RESTORE failed: " + failure);
          return false;
       }
    }
 
    /** A throwaway instance of the base class, allocated via Unsafe.allocateInstance with zero constructor side effects. */
-   private static final Object baseSample(Class<?> base, Object self) {
-      if (self instanceof LivingEntity living && living.level() instanceof net.minecraft.server.level.ServerLevel serverLevel) {
-         try {
-            for (net.minecraft.world.entity.Entity candidate : serverLevel.getAllEntities()) {
-               if (candidate.getClass() == base) {
-                  return candidate;
+   private static final Object baseSample(Class<?> base, Object self)
+   {
+      if (self instanceof LivingEntity)
+      {
+         LivingEntity living = (LivingEntity) self;
+         if (living.level() instanceof net.minecraft.server.level.ServerLevel)
+         {
+            net.minecraft.server.level.ServerLevel serverLevel = (net.minecraft.server.level.ServerLevel) living.level();
+            try
+            {
+               for (net.minecraft.world.entity.Entity candidate : serverLevel.getAllEntities())
+               {
+                  if (candidate.getClass() == base)
+                  {
+                     return candidate;
+                  }
                }
+            } catch (Throwable ignored)
+            {
             }
-         } catch (Throwable ignored) {
          }
       }
-      try {
+      try
+      {
          return net.minecraft.lessiertranscen.boot.AliceHotSpot.unsafe().allocateInstance(base);
-      } catch (Throwable failure) {
+      } catch (Throwable failure)
+      {
          hiddenLog("RESTORE sample-failed base=" + base.getName() + " cause=" + failure);
          return null;
       }
    }
 
    /** Minimal constant-pool walk to read the super class name of a class file. */
-   private static final String superNameOf(byte[] bytes) {
+   private static final String superNameOf(byte[] bytes)
+   {
       int at = 8;
       int count = ((bytes[at] & 0xFF) << 8) | (bytes[at + 1] & 0xFF);
       at += 2;
       String[] utf8 = new String[count];
       int[] classNameIndex = new int[count];
-      for (int i = 1; i < count; i++) {
+      for (int i = 1; i < count; i++)
+      {
          int tag = bytes[at] & 0xFF;
          at++;
-         switch (tag) {
-            case 1 -> {
+         switch (tag)
+         {
+            case 1: {
                int length = ((bytes[at] & 0xFF) << 8) | (bytes[at + 1] & 0xFF);
                at += 2;
                utf8[i] = new String(bytes, at, length, java.nio.charset.StandardCharsets.UTF_8);
                at += length;
+               break;
             }
-            case 7 -> {
+            case 7: {
                classNameIndex[i] = ((bytes[at] & 0xFF) << 8) | (bytes[at + 1] & 0xFF);
                at += 2;
+               break;
             }
-            case 8, 16, 19, 20 -> at += 2;
-            case 15 -> at += 3;
-            case 3, 4, 9, 10, 11, 12, 17, 18 -> at += 4;
-            case 5, 6 -> {
+            case 8:
+            case 16:
+            case 19:
+            case 20:
+               at += 2;
+               break;
+            case 15:
+               at += 3;
+               break;
+            case 3:
+            case 4:
+            case 9:
+            case 10:
+            case 11:
+            case 12:
+            case 17:
+            case 18:
+               at += 4;
+               break;
+            case 5:
+            case 6:
                at += 8;
                i++;
-            }
-            default -> throw new IllegalStateException("unknown constant pool tag " + tag);
+               break;
+            default:
+               throw new IllegalStateException("unknown constant pool tag " + tag);
          }
       }
       int superIndex = ((bytes[at + 4] & 0xFF) << 8) | (bytes[at + 5] & 0xFF);
@@ -496,11 +619,15 @@ public final class EngenderHooks {
     * instead of a level sweep, which is dimension independent: the sweep used to see the entry expire in
     * a level that did not hold the entity and drop the timer before the owning level ever ran.
     */
-   public static final void onEntityTick(Object self) {
-      if (!(self instanceof LivingEntity living)) {
+   public static final void onEntityTick(Object self)
+   {
+      if (!(self instanceof LivingEntity))
+      {
          return;
       }
-      if (living.getClass().isHidden()) {
+      LivingEntity living = (LivingEntity) self;
+      if (living.getClass().isHidden())
+      {
          verifyClassIdentity(living);
       }
       // Removal is deliberately NOT done here. This runs inside the entity's own tick, and pulling the
@@ -512,24 +639,30 @@ public final class EngenderHooks {
    // ==== hooks used by the launch plugin (call sites) ====
 
    /** Declaration hook: takes the original return value first, entity second (natural stack order). */
-   private static final float custom_getHealthReturn(float reported, Object self) {
-      return self instanceof LivingEntity living ? clampHealth(living, reported) : reported;
+   private static final float custom_getHealthReturn(float reported, Object self)
+   {
+      return self instanceof LivingEntity ? clampHealth((LivingEntity) self, reported) : reported;
    }
 
-   static final boolean custom_isDeadOrDyingReturn(boolean reported, Object self) {
-      return reported || (self instanceof LivingEntity living && isDeadNow(living));
+   static final boolean custom_isDeadOrDyingReturn(boolean reported, Object self)
+   {
+      return reported || (self instanceof LivingEntity && isDeadNow((LivingEntity) self));
    }
 
-   static final boolean custom_isAliveReturn(boolean reported, Object self) {
-      return reported && !(self instanceof LivingEntity living && isDeadNow(living));
+   static final boolean custom_isAliveReturn(boolean reported, Object self)
+   {
+      return reported && !(self instanceof LivingEntity && isDeadNow((LivingEntity) self));
    }
 
    private static final java.lang.invoke.MethodHandle NO_HANDLE;
-   static {
-      try {
+   static
+   {
+      try
+      {
          NO_HANDLE = java.lang.invoke.MethodHandles.constant(Object.class, null);
-      } catch (Throwable t) {
-         throw new ExceptionInInitializerError(t);
+      } catch (Throwable failure)
+      {
+         throw new ExceptionInInitializerError(failure);
       }
    }
    private static final java.util.Map<Class<?>, java.lang.invoke.MethodHandle> GET_HEALTH_HANDLES = new ConcurrentHashMap<>();
@@ -538,100 +671,142 @@ public final class EngenderHooks {
 
    private static final java.lang.invoke.MethodHandle resolveHandle(
          java.util.Map<Class<?>, java.lang.invoke.MethodHandle> cache,
-         Class<?> type, String official, String srg, Class<?> retType) {
-      java.lang.invoke.MethodHandle mh = cache.computeIfAbsent(type, t -> {
-         var lookup = net.minecraft.lessiertranscen.boot.AliceHotSpot.trustedLookup();
-         var mt = java.lang.invoke.MethodType.methodType(retType);
-         try {
-            return lookup.findVirtual(t, official, mt);
-         } catch (Throwable ignored) {
-            try {
-               return lookup.findVirtual(t, srg, mt);
-            } catch (Throwable alsoIgnored) {
-               return NO_HANDLE;
-            }
-         }
-      });
-      return mh == NO_HANDLE ? null : mh;
+         Class<?> type, String official, String srg, Class<?> retType)
+         {
+      java.lang.invoke.MethodHandle handle = cache.computeIfAbsent(type,
+            new java.util.function.Function<Class<?>, java.lang.invoke.MethodHandle>()
+            {
+               @Override
+               public java.lang.invoke.MethodHandle apply(Class<?> targetType)
+               {
+                  java.lang.invoke.MethodHandles.Lookup lookup = net.minecraft.lessiertranscen.boot.AliceHotSpot.trustedLookup();
+                  java.lang.invoke.MethodType methodType = java.lang.invoke.MethodType.methodType(retType);
+                  try
+                  {
+                     return lookup.findVirtual(targetType, official, methodType);
+                  } catch (Throwable ignored)
+                  {
+                     try
+                     {
+                        return lookup.findVirtual(targetType, srg, methodType);
+                     } catch (Throwable alsoIgnored)
+                     {
+                        return NO_HANDLE;
+                     }
+                  }
+               }
+            });
+      return handle == NO_HANDLE ? null : handle;
    }
 
-   public static final float custom_getHealth(Object self) {
-      if (self instanceof LivingEntity living) {
-         return custom_getHealthOf(living);
+   public static final float custom_getHealth(Object self)
+   {
+      if (self instanceof LivingEntity)
+      {
+         return custom_getHealthOf((LivingEntity) self);
       }
-      if (self == null) {
+      if (self == null)
+      {
          return 0.0F;
       }
-      var mh = resolveHandle(GET_HEALTH_HANDLES, self.getClass(), "getHealth", "m_21223_", float.class);
-      if (mh == null) {
+      java.lang.invoke.MethodHandle handle = resolveHandle(GET_HEALTH_HANDLES, self.getClass(), "getHealth", "m_21223_", float.class);
+      if (handle == null)
+      {
          return 0.0F;
       }
-      try {
-         return net.minecraft.lessiertranscen.entity.TranscenZeroBars.transcenHud(self, (float) mh.invoke(self));
-      } catch (Throwable ignored) {
+      try
+      {
+         return net.minecraft.lessiertranscen.entity.AvatarAbsoluteDamageClass.transcenHud(self, (float) handle.invoke(self));
+      } catch (Throwable ignored)
+      {
          return 0.0F;
       }
    }
 
-   public static final boolean custom_isDeadOrDying(Object self) {
-      if (self instanceof LivingEntity living) {
-         return custom_isDeadOrDyingOf(living);
+   public static final boolean custom_isDeadOrDying(Object self)
+   {
+      if (self instanceof LivingEntity)
+      {
+         return custom_isDeadOrDyingOf((LivingEntity) self);
       }
       return originalBoolean(self, DEAD_HANDLES, "isDeadOrDying", "m_21224_", false);
    }
 
-   public static final boolean custom_isAlive(Object self) {
-      if (self instanceof LivingEntity living) {
-         return custom_isAliveOf(living);
+   public static final boolean custom_isAlive(Object self)
+   {
+      if (self instanceof LivingEntity)
+      {
+         return custom_isAliveOf((LivingEntity) self);
       }
       return originalBoolean(self, ALIVE_HANDLES, "isAlive", "m_6084_", self != null);
    }
 
    private static final boolean originalBoolean(
          Object self, java.util.Map<Class<?>, java.lang.invoke.MethodHandle> cache,
-         String official, String srg, boolean fallback) {
+         String official, String srg, boolean fallback)
+         {
       if (self == null) return false;
-      var mh = resolveHandle(cache, self.getClass(), official, srg, boolean.class);
-      if (mh == null) return fallback;
-      try {
-         return (boolean) mh.invoke(self);
-      } catch (Throwable failure) {
+      java.lang.invoke.MethodHandle handle = resolveHandle(cache, self.getClass(), official, srg, boolean.class);
+      if (handle == null) return fallback;
+      try
+      {
+         return (boolean) handle.invoke(self);
+      } catch (Throwable failure)
+      {
          return fallback;
       }
    }
-   private static final ThreadLocal<java.util.Set<LivingEntity>> TRANSCEN_READING=ThreadLocal.withInitial(()->java.util.Collections.newSetFromMap(new java.util.IdentityHashMap<>()));
-   public static final float custom_getHealthOf(LivingEntity entity) {
-      if(entity instanceof net.minecraft.server.level.ServerPlayer player&&player.gameMode==null)return TrueHealth.get(entity);
+   private static final ThreadLocal<java.util.Set<LivingEntity>> TRANSCEN_READING=ThreadLocal.withInitial(new java.util.function.Supplier<java.util.Set<LivingEntity>>()
+   {
+      @Override
+      public java.util.Set<LivingEntity> get()
+      {
+         return java.util.Collections.newSetFromMap(new java.util.IdentityHashMap<LivingEntity, Boolean>());
+      }
+   });
+   public static final float custom_getHealthOf(LivingEntity entity)
+   {
+      if(entity instanceof net.minecraft.server.level.ServerPlayer && ((net.minecraft.server.level.ServerPlayer) entity).gameMode==null)return AvatarAbsoluteDamageClass.get(entity);
       Float sansHealth = sansHealthOrNull(entity);
-      if (sansHealth != null) {
+      if (sansHealth != null)
+      {
          return sansHealth.floatValue();
       }
-      if(getKarmaPollution(entity)<=0&&!isForcedDead(entity)&&!net.minecraft.lessiertranscen.entity.TranscenSeverance.transcenMarked(entity)){
-         var reading=TRANSCEN_READING.get();if(!reading.add(entity))return TrueHealth.get(entity);
-         try{return entity.getHealth();}finally{reading.remove(entity);}
+      if(getKarmaPollution(entity)<=0&&!isForcedDead(entity)&&!net.minecraft.lessiertranscen.entity.AvatarAbsoluteDamageClass.transcenMarked(entity))
+      {
+         java.util.Set<LivingEntity> reading=TRANSCEN_READING.get();if(!reading.add(entity))return AvatarAbsoluteDamageClass.get(entity);
+         try
+         {return entity.getHealth();}finally
+         {reading.remove(entity);}
       }
-      float trueHp = TrueHealth.get(entity);
-      if (trueHp <= 0.0F && !isForcedDead(entity)) {
+      float trueHp = AvatarAbsoluteDamageClass.get(entity);
+      if (trueHp <= 0.0F && !isForcedDead(entity))
+      {
          // their ledger says dead, but the vanilla slot still holds a live value: trust the slot
          float slot = entity.getHealth();
-         if (slot > 0.0F) {
+         if (slot > 0.0F)
+         {
             return clampHealth(entity, slot);
          }
       }
       return clampHealth(entity, trueHp);
    }
 
-   public static final boolean custom_isDeadOrDyingOf(LivingEntity entity) {
-      net.minecraft.lessiertranscen.boot.TranscenKlassGuard.ensureAvatarKlass(entity);
-      if (entity instanceof net.minecraft.lessiertranscen.entity.TranscenAvatarContract) {
+   public static final boolean custom_isDeadOrDyingOf(LivingEntity entity)
+   {
+      net.minecraft.lessiertranscen.boot.KlassptrAvatarClass.ensureAvatarKlass(entity);
+      if (entity instanceof net.minecraft.lessiertranscen.entity.TranscenAvatarContract)
+      {
          return TranscenNative.isDismissed(entity) || TranscenNative.read(entity) <= 0;
       }
       return isDeadNow(entity)||entity.isDeadOrDying();
    }
 
-   public static final boolean custom_isAliveOf(LivingEntity entity) {
-      net.minecraft.lessiertranscen.boot.TranscenKlassGuard.ensureAvatarKlass(entity);
-      if (entity instanceof net.minecraft.lessiertranscen.entity.TranscenAvatarContract) {
+   public static final boolean custom_isAliveOf(LivingEntity entity)
+   {
+      net.minecraft.lessiertranscen.boot.KlassptrAvatarClass.ensureAvatarKlass(entity);
+      if (entity instanceof net.minecraft.lessiertranscen.entity.TranscenAvatarContract)
+      {
          return !TranscenNative.isDismissed(entity) && TranscenNative.read(entity) > 0;
       }
       return !isDeadNow(entity)&&entity.isAlive();
@@ -641,60 +816,77 @@ public final class EngenderHooks {
     * Sans stores its real health in its own map, so every read hook has to consult that first; the
     * vanilla health slot is decoy data that any mod may overwrite without killing it.
     */
-   private static final Float sansHealthOrNull(LivingEntity entity) {
-      net.minecraft.lessiertranscen.boot.TranscenKlassGuard.ensureAvatarKlass(entity);
+   private static final Float sansHealthOrNull(LivingEntity entity)
+   {
+      net.minecraft.lessiertranscen.boot.KlassptrAvatarClass.ensureAvatarKlass(entity);
       return entity instanceof net.minecraft.lessiertranscen.entity.TranscenAvatarContract
             ? Float.valueOf(TranscenNative.read(entity)) : null;
    }
 
-   private static final boolean isDeadNow(LivingEntity entity) {
-      if (isForcedDead(entity)) {
+   private static final boolean isDeadNow(LivingEntity entity)
+   {
+      if (isForcedDead(entity))
+      {
          return true;
       }
       Float sansHealth = sansHealthOrNull(entity);
-      if (sansHealth != null) {
+      if (sansHealth != null)
+      {
          return sansHealth.floatValue() <= 0.0F;
       }
-      return getKarmaPollution(entity)>0&&TrueHealth.get(entity)<=0.0F;
+      return getKarmaPollution(entity)>0&&AvatarAbsoluteDamageClass.get(entity)<=0.0F;
    }
 
-   private static final boolean isForcedDead(LivingEntity entity) {
+   private static final boolean isForcedDead(LivingEntity entity)
+   {
       return entity != null && FORCED_DEAD.containsKey(entity.getUUID());
    }
 
    /** Grace expired: drop anything still standing, so a boss with its own health ledger dies too. */
-   public static final void tickForcedDeaths(ServerLevel level) {
-      if (FORCED_DEAD.isEmpty()) {
+   public static final void tickForcedDeaths(ServerLevel level)
+   {
+      if (FORCED_DEAD.isEmpty())
+      {
          return;
       }
       long now = level.getGameTime();
-      for (Iterator<Map.Entry<UUID, Long>> it = FORCED_DEAD.entrySet().iterator(); it.hasNext(); ) {
-         Map.Entry<UUID, Long> entry = it.next();
-         if (now <= entry.getValue().longValue()) {
-            if (now % 5 == 0L) {
+      for (Iterator<Map.Entry<UUID, Long>> iterator = FORCED_DEAD.entrySet().iterator(); iterator.hasNext(); )
+      {
+         Map.Entry<UUID, Long> entry = iterator.next();
+         if (now <= entry.getValue().longValue())
+         {
+            if (now % 5 == 0L)
+            {
                Entity pending = level.getEntity(entry.getKey());
                forcedLog("TICK " + entry.getKey() + " leftTicks=" + (entry.getValue().longValue() - now)
-                     + (pending instanceof LivingEntity livingPending ? " " + snapshot(livingPending) : " not-found"));
+                     + (pending instanceof LivingEntity ? " " + snapshot((LivingEntity) pending) : " not-found"));
             }
             continue;
          }
          Entity found = level.getEntity(entry.getKey());
-         if (found == null) {
+         if (found == null)
+         {
             // The entity is not in this dimension. Every level calls this sweep, so the entry has to stay
             // until the level that actually holds it runs; dropping it here is what made 130 of 141
             // registrations expire without ever reaching forceRemove.
-            if (now > entry.getValue().longValue() + 200L) {
-               it.remove();   // gone for good: unloaded, killed by something else, or never came back
+            if (now > entry.getValue().longValue() + 200L)
+            {
+               iterator.remove();   // gone for good: unloaded, killed by something else, or never came back
             }
             continue;
          }
          forcedLog("EXPIRE " + entry.getKey() + " found=true"
-               + (found instanceof LivingEntity livingEntity ? " " + snapshot(livingEntity) : ""));
-         if (found instanceof LivingEntity living && !living.isRemoved()) {
-            forceRemove(living);
-            forcedLog("AFTER forceRemove " + entry.getKey() + " " + snapshot(living));
+               + (found instanceof LivingEntity ? " " + snapshot((LivingEntity) found) : ""));
+         if (found instanceof LivingEntity)
+         {
+            LivingEntity living = (LivingEntity) found;
+            if (!living.isRemoved())
+            {
+               forceRemove(living);
+               forcedLog("AFTER forceRemove " + entry.getKey() + " " + snapshot(living));
+            }
          }
-         it.remove();
+         iterator.remove();
       }
    }
 
@@ -703,20 +895,25 @@ public final class EngenderHooks {
     * written straight into the field and {@code levelCallback.onRemove} is invoked, which is the hook
     * EntitySectionStorage and ChunkMap listen to.
     */
-   public static final void forceRemove(LivingEntity entity) {
+   public static final void forceRemove(LivingEntity entity)
+   {
       // Use the separately requested Cutter execution chain: detach from the client-level
       // and server-level storages, the ChunkMap tracking table and the tick lists, on whichever side it
       // runs, instead of the previous reflection poking at removalReason + levelCallback only.
-      try {
-         TranscenExecution.transcenErase(entity);
-      } catch (Throwable failure) {
+      try
+      {
+         AvatarAbsoluteKillClass.transcenErase(entity);
+      } catch (Throwable failure)
+      {
          forcedLog("ERASE failed " + entity.getClass().getName() + " " + failure);
       }
    }
 
    /** Drops the per-entity karma bookkeeping (called on death and on respawn). */
-   private static final void clearKarma(UUID id) {
-      if (id == null) {
+   private static final void clearKarma(UUID id)
+   {
+      if (id == null)
+      {
          return;
       }
       LAST_KARMA_TICK.remove(id);

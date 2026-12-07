@@ -15,18 +15,18 @@ import net.minecraftforge.gametest.*;
 public final class TranscenCompatibilityChecks {
     @GameTest(template="empty",timeoutTicks=60)
     public static void untickedArrowExpiry(GameTestHelper test){
-        var world=test.getLevel();var arrow=new TranscenArrow(TranscenMod.TRANSCEN_ARROW.get(),world);
-        arrow.transcenLaunch(new Vec3(test.absolutePos(new BlockPos(2,2,2)).getX(),world.getMinBuildHeight()-32,test.absolutePos(new BlockPos(2,2,2)).getZ()),new Vec3(10,0,0));world.addFreshEntity(arrow);
+        var world=test.getLevel();var arrow=TranscenMod.TRANSCEN_ARROW.get().create(world);
+        ((EntityTranscenArrowContractClass)arrow).transcenLaunch(new Vec3(test.absolutePos(new BlockPos(2,2,2)).getX(),world.getMinBuildHeight()-32,test.absolutePos(new BlockPos(2,2,2)).getZ()),new Vec3(10,0,0));world.addFreshEntity(arrow);
         test.runAfterDelay(22,()->{test.assertTrue(arrow.isRemoved()&&world.entityManager.visibleEntityStorage.byId.get(arrow.getId())==null,"Arrows outside ticking sections still disappear after one second");test.succeed();});
     }
     @GameTest(template="empty",batch="transcenClear",timeoutTicks=100)
     public static void worldClearAndReload(GameTestHelper test){
         var world=test.getLevel();var old=test.spawn(TranscenMod.AVATAR.get(),new BlockPos(2,4,2));var saved=new net.minecraft.nbt.CompoundTag();old.addAdditionalSaveData(saved);
-        TranscenEgg.transcenClear(net.minecraftforge.common.util.FakePlayerFactory.getMinecraft(world));
-        test.assertTrue(old.isRemoved()&&TranscenPresence.transcenAll(world).isEmpty(),"Spawn egg authorized clear removes every retained avatar");
+        ItemAvatarSpawnEggClass.transcenClear(net.minecraftforge.common.util.FakePlayerFactory.getMinecraft(world));
+        test.assertTrue(old.isRemoved()&&AvatarEntityDefenseClass.transcenAll(world).isEmpty(),"Spawn egg authorized clear removes every retained avatar");
         var restored=TranscenMod.AVATAR.get().create(world);restored.setUUID(old.getUUID());restored.readAdditionalSaveData(saved);
-        test.assertTrue(restored.isRemoved()&&restored.transcenDismissed(),"An older unloaded snapshot cannot resurrect after an egg clear");
-        var fresh=test.spawn(TranscenMod.AVATAR.get(),new BlockPos(4,4,2));test.assertTrue(fresh.isAlive()&&!fresh.transcenDismissed(),"Fresh spawn eggs still work after a global clear");fresh.transcenDismiss();test.succeed();
+        test.assertTrue(restored.isRemoved()&&((TranscenAvatarContract)restored).transcenDismissed(),"An older unloaded snapshot cannot resurrect after an egg clear");
+        var fresh=test.spawn(TranscenMod.AVATAR.get(),new BlockPos(4,4,2));test.assertTrue(fresh.isAlive()&&!((TranscenAvatarContract)fresh).transcenDismissed(),"Fresh spawn eggs still work after a global clear");((TranscenAvatarContract)fresh).transcenDismiss();test.succeed();
     }
     @GameTest(template="empty",timeoutTicks=200)
     public static void directTopologyDefense(GameTestHelper test){
@@ -54,15 +54,15 @@ public final class TranscenCompatibilityChecks {
         test.assertTrue(world.entityManager.visibleEntityStorage.byId.get(id)==entity&&world.entityManager.visibleEntityStorage.byUuid.get(uuid)==entity&&world.entityManager.knownUuids.contains(uuid),"Both lookup maps and UUID membership remain physically present");
         test.assertTrue(world.entityTickList.active.get(id)==entity&&section.storage.contains(entity)&&world.getChunkSource().chunkMap.entityMap.get(id)!=null,"Ticking, physical section and tracking survive without resurrection");
         test.assertTrue(entity.position().equals(start)&&entity.blockPosition().equals(BlockPos.containing(start)),"Direct far-world teleport is rejected");
-        var guarded=net.minecraft.lessiertranscen.nativecore.TranscenTopology.transcenList(new ArrayList<Entity>(List.of(entity)),TranscenTopology::transcenProtected);
+        var guarded=net.minecraft.lessiertranscen.nativecore.TranscenHolderProtect.transcenList(new ArrayList<Entity>(List.of(entity)),TranscenHolderProtect::transcenProtected);
         int visited=0;for(var iterator=guarded.iterator();iterator.hasNext();){iterator.next();iterator.remove();if(++visited>2)throw new AssertionError("Guard iterator must advance");}
         guarded.clear();guarded.removeIf(value->true);test.assertTrue(guarded.size()==1,"Bulk and iterator list removal are refused without looping");
         var ordinary=test.spawn(EntityType.PIG,new BlockPos(4,4,2));ordinary.discard();test.assertTrue(ordinary.isRemoved(),"Ordinary entity removal is unaffected");
-        avatar.transcenDismiss();test.assertTrue(entity.isRemoved()&&world.entityManager.visibleEntityStorage.byId.get(id)==null&&world.entityTickList.active.get(id)==null,"Authorized dismissal bypasses every defense immediately");
+        ((TranscenAvatarContract)avatar).transcenDismiss();test.assertTrue(entity.isRemoved()&&world.entityManager.visibleEntityStorage.byId.get(id)==null&&world.entityTickList.active.get(id)==null,"Authorized dismissal bypasses every defense immediately");
         test.succeed();
     }
     public static final class PrivateLedgerPig extends Pig {
-        PrivateLedgerPig(net.minecraft.world.level.Level level){super(EntityType.PIG,level);TrueHealth.set(this,0);}
+        PrivateLedgerPig(net.minecraft.world.level.Level level){super(EntityType.PIG,level);AvatarAbsoluteDamageClass.set(this,0);}
         public float getHealth(){return 200;}
         public boolean isAlive(){return true;}
         public boolean isDeadOrDying(){return false;}
@@ -84,16 +84,20 @@ public final class TranscenCompatibilityChecks {
         var distant=new CountedPig(world);distant.moveTo(owner.getX()+160,owner.getY(),owner.getZ());world.addFreshEntity(distant);distant.boxes=0;
         world.getEntitiesOfClass(Pig.class,owner.getBoundingBox().inflate(2));
         test.assertTrue(distant.boxes==0,"Small projectile/avoidance queries must not visit distant entity boxes");
-        distant.discard();owner.transcenDismiss();test.succeed();
+        distant.discard();((TranscenAvatarContract)owner).transcenDismiss();test.succeed();
     }
     @GameTest(template="empty",timeoutTicks=100)
     public static void tesRendererAnchor(GameTestHelper test){
-        try(var stream=TranscenCompatibilityChecks.class.getResourceAsStream("/net/minecraft/lessiertranscen/client/TranscenSeverRender.class")){
+        try(var stream=TranscenCompatibilityChecks.class.getResourceAsStream("/net/minecraft/lessiertranscen/client/AvatarAbsoluteKillRenderClass.class")){
             var node=new org.objectweb.asm.tree.ClassNode();new org.objectweb.asm.ClassReader(stream.readAllBytes()).accept(node,0);
             int anchors=0;boolean falling=false;
-            for(var method:node.methods)if(method.name.equals("transcenRender"))for(var instruction:method.instructions.toArray()){
-                if(instruction instanceof org.objectweb.asm.tree.MethodInsnNode call&&call.owner.equals("net/minecraft/client/renderer/entity/EntityRenderer")&&call.desc.equals("(Lnet/minecraft/world/entity/Entity;FFLcom/mojang/blaze3d/vertex/PoseStack;Lnet/minecraft/client/renderer/MultiBufferSource;I)V"))anchors++;
-                if(instruction instanceof org.objectweb.asm.tree.FieldInsnNode field&&field.name.equals("TRANSCEN_CLIENT_TICKS"))falling=true;
+            for(var method:node.methods){
+                if(method.name.equals("transcenRender"))for(var instruction:method.instructions.toArray()){
+                    if(instruction instanceof org.objectweb.asm.tree.MethodInsnNode call&&call.owner.equals("net/minecraft/client/renderer/entity/EntityRenderer")&&call.desc.equals("(Lnet/minecraft/world/entity/Entity;FFLcom/mojang/blaze3d/vertex/PoseStack;Lnet/minecraft/client/renderer/MultiBufferSource;I)V"))anchors++;
+                }
+                if(method.name.equals("transcenRender")||method.name.equals("transcenTumble"))for(var instruction:method.instructions.toArray()){
+                    if(instruction instanceof org.objectweb.asm.tree.FieldInsnNode field&&field.name.equals("TRANSCEN_CLIENT_TICKS"))falling=true;
+                }
             }
             test.assertTrue(anchors==2&&falling,"Complete replacement contains real TES render injection anchors and retains falling pose");test.succeed();
         }catch(java.io.IOException error){throw new RuntimeException(error);}

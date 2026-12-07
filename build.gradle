@@ -1,5 +1,5 @@
 plugins { id 'net.minecraftforge.gradle' version '[6.0,6.2)' }
-version = '0.1.4test1'
+version = '0.1.4-public'
 group = 'net.minecraft.lessiertranscen'
 base { archivesName = 'lessiertranscen' }
 java.toolchain.languageVersion = JavaLanguageVersion.of(17)
@@ -41,7 +41,7 @@ jar {
 
 sourceSets.main.resources.srcDir(layout.buildDirectory.dir('generated/native'))
 tasks.register('transcenNative',Exec) {
-    inputs.files('native/transcen_vitals.c','native/jvm_disk_table.h','native/jvmti_runtime_guard.h','native/ntdll_thread_guard.h','native/build-native.ps1','native/PackNative.java')
+    inputs.files('native/native.c','native/jvmti_killer.h','native/ntdll_thread_guard.h','native/build-native.ps1','native/PackNative.java')
     outputs.file(layout.buildDirectory.file('generated/native/META-INF/native/transcen-vitals.bin'))
     commandLine 'powershell.exe','-NoProfile','-ExecutionPolicy','Bypass','-File',file('native/build-native.ps1').absolutePath
 }
@@ -53,11 +53,11 @@ tasks.named('processResources').configure { exclude '**/zh_cn.json' }
 tasks.matching { it.name == 'reobfJar' }.configureEach {
     doLast {
         def hiddenNames = [
-            'TranscenAvatarHidden',
-            'TranscenFireballHidden',
+            'EntityAvatarClass',
+            'EntityFireballClass',
             'TranscenArrowHidden',
-            'TranscenKillerPotionHidden',
-            'TranscenLightningHidden'
+            'EntityKillerPotionClass',
+            'EntityTranscenLighntningClass'
         ] as Set
         def prefix = 'net/minecraft/lessiertranscen/entity/'
         def magic = [0x4C, 0x54, 0x48, 0x43] as byte[]

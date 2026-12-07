@@ -26,21 +26,21 @@ public final class TranscenZeroChecks {
     public static void deadLivingSelectionAndSweep(GameTestHelper test){
         var world=test.getLevel();var avatar=test.spawn(TranscenMod.AVATAR.get(),new BlockPos(2,4,2));TranscenOwnerChecks.transcenQuiet(avatar);
         var victim=new DeadBoss(world);victim.moveTo(avatar.getX()+10,avatar.getY(),avatar.getZ());world.addFreshEntity(victim);
-        test.assertTrue(!victim.isAlive()&&TranscenCombat.enemy(victim,avatar),"LivingEntity target selection cannot depend on isAlive or positive health");
-        new TranscenTargetGoal(avatar).tick();test.assertTrue(avatar.getTarget()==victim,"A registered non-alive LivingEntity is targetable");avatar.setTarget(null);
-        TranscenCombat.tick(avatar);
-        test.assertTrue(TranscenSeverance.transcenPending(victim)&&victim.testBar.getProgress()==0,"Nearby zero-health LivingEntity starts execution and forces its base-typed boss event empty");
-        var id=victim.getUUID();avatar.transcenDismiss();test.runAfterDelay(23,()->{test.assertTrue(world.getEntity(id)==null,"Nearby zero-health execution completes removal");test.succeed();});
+        test.assertTrue(!victim.isAlive()&&AvatarAIClass.enemy(victim,avatar),"LivingEntity target selection cannot depend on isAlive or positive health");
+        new AvatarAIClass.TargetGoal(avatar).tick();test.assertTrue(avatar.getTarget()==victim,"A registered non-alive LivingEntity is targetable");avatar.setTarget(null);
+        AvatarAIClass.tick(avatar);
+        test.assertTrue(AvatarAbsoluteDamageClass.transcenPending(victim)&&victim.testBar.getProgress()==0,"Nearby zero-health LivingEntity starts execution and forces its base-typed boss event empty");
+        var id=victim.getUUID();((TranscenAvatarContract)avatar).transcenDismiss();test.runAfterDelay(23,()->{test.assertTrue(world.getEntity(id)==null,"Nearby zero-health execution completes removal");test.succeed();});
     }
     @GameTest(template="empty",timeoutTicks=80)
     public static void removedEntityStillShowsZero(GameTestHelper test){
         var world=test.getLevel();var victim=test.spawn(EntityType.PIG,new BlockPos(2,4,2));var hud=new CachedHud(victim);
         var bar=new ServerBossEvent(net.minecraft.network.chat.Component.literal("Already removed"),BossEvent.BossBarColor.PURPLE,BossEvent.BossBarOverlay.NOTCHED_10);
-        TranscenBossRegistry.transcenPacket(ClientboundBossEventPacket.createAddPacket(bar));
+        AvatarBossRegestryClass.transcenPacket(ClientboundBossEventPacket.createAddPacket(bar));
         int id=victim.getId();var uuid=victim.getUUID();victim.discard();
-        TranscenZeroBars.transcenAccept(world,id,uuid,null,List.of(new TranscenBossSync.TranscenBar(bar.getId(),bar.getName(),bar.getColor(),bar.getOverlay())));
-        test.assertTrue(!TranscenZeroBars.transcenBars(world).isEmpty()&&TranscenBossRegistry.transcenPacket(ClientboundBossEventPacket.createRemovePacket(bar.getId())),"Empty bar survives a remove packet even when the entity was already removed");
+        AvatarAbsoluteDamageClass.transcenAccept(world,id,uuid,null,List.of(new AvatarAbsoluteKillClass.TranscenBar(bar.getId(),bar.getName(),bar.getColor(),bar.getOverlay())));
+        test.assertTrue(!AvatarAbsoluteDamageClass.transcenBars(world).isEmpty()&&AvatarBossRegestryClass.transcenPacket(ClientboundBossEventPacket.createRemovePacket(bar.getId())),"Empty bar survives a remove packet even when the entity was already removed");
         test.assertTrue(hud.getHealth()==0,"A cached HUD with an entity reference is forced to report zero");
-        TranscenZeroBars.transcenClear();test.assertTrue(hud.getHealth()==200,"Clearing the visual record releases its HUD override");test.succeed();
+        AvatarAbsoluteDamageClass.transcenClear();test.assertTrue(hud.getHealth()==200,"Clearing the visual record releases its HUD override");test.succeed();
     }
 }

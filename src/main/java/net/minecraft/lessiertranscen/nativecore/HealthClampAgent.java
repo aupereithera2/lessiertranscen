@@ -18,7 +18,8 @@ import org.objectweb.asm.Type;
  * foreign hidden-class loader interception. Uses zero JavaAgent / Attach / Instrumentation APIs;
  * all live class inspection and redefinition run directly through {@link TranscenNative} JVMTI.
  */
-public final class HealthClampAgent {
+public final class HealthClampAgent
+{
    private static volatile String deadName = "isDeadOrDying";
    private static volatile boolean jvmtiSweepStarted;
    private static final Set<String> REDEFINED = ConcurrentHashMap.newKeySet();
@@ -53,114 +54,151 @@ public final class HealthClampAgent {
 
    private static final String REFLECTION_INTERCEPTOR_OWNER = "net/minecraft/lessiertranscen/nativecore/ReflectionInterceptor";
 
-   private HealthClampAgent() {
+   private HealthClampAgent()
+   {
    }
 
    /**
     * Initializes resolved method names and starts the background JVMTI sweep that intercepts
     * already-loaded foreign classes referencing {@code MethodHandles.Lookup.defineHiddenClass}.
     */
-   static final synchronized void startJvmtiSweep() {
-      if (jvmtiSweepStarted) {
+   static final synchronized void startJvmtiSweep()
+   {
+      if (jvmtiSweepStarted)
+      {
          return;
       }
       jvmtiSweepStarted = true;
       deadName = resolveDeadName();
-      net.minecraft.lessiertranscen.boot.AliceHotSpot.spawnNativeDaemon("LessierTranscen-jvmti-sweep", () -> {
-         for (int round = 0; round < 60; round++) {
-            try {
-               redefineLoaderHelpersJvmti();
-            } catch (Throwable ignored) {
-               // Best-effort sweep; retry on subsequent rounds as late mods initialize.
-            }
-            try {
-               Thread.sleep(1000L);
-            } catch (InterruptedException interrupted) {
-               Thread.interrupted();
+      net.minecraft.lessiertranscen.boot.AliceHotSpot.spawnNativeDaemon("LessierTranscen-jvmti-sweep", new Runnable()
+      {
+         @Override
+         public void run()
+         {
+            for (int round = 0; round < 60; round++)
+            {
+               try
+               {
+                  redefineLoaderHelpersJvmti();
+               } catch (Throwable ignored)
+               {
+                  // Best-effort sweep; retry on subsequent rounds as late mods initialize.
+               }
+               try
+               {
+                  Thread.sleep(1000L);
+               } catch (InterruptedException interrupted)
+               {
+                  Thread.interrupted();
+               }
             }
          }
       }, Thread.NORM_PRIORITY - 1);
    }
 
-   private static final String resolveDeadName() {
-      try {
+   private static final String resolveDeadName()
+   {
+      try
+      {
          return net.minecraftforge.fml.util.ObfuscationReflectionHelper
                .findMethod(net.minecraft.world.entity.LivingEntity.class, "isDeadOrDying")
                .getName();
-      } catch (Throwable ignored) {
+      } catch (Throwable ignored)
+      {
          return "isDeadOrDying";
       }
    }
 
    /** Redefines already-loaded classes calling {@code Lookup.defineHiddenClass} directly via JVMTI. */
-   private static final void redefineLoaderHelpersJvmti() {
+   private static final void redefineLoaderHelpersJvmti()
+   {
       Class<?>[] loaded = TranscenNative.loadedClasses();
-      if (loaded == null) {
+      if (loaded == null)
+      {
          return;
       }
-      for (Class<?> type : loaded) {
-         try {
-            if (type == null || type.isHidden() || type.isInterface() || type.isArray() || type.isPrimitive()) {
+      for (Class<?> type : loaded)
+      {
+         try
+         {
+            if (type == null || type.isHidden() || type.isInterface() || type.isArray() || type.isPrimitive())
+            {
                continue;
             }
-            if (!TranscenNative.isModifiable(type)) {
+            if (!TranscenNative.isModifiable(type))
+            {
                continue;
             }
             String dotted = type.getName();
-            if (isExcluded(dotted) || dotted.startsWith("net.minecraft.lessiertranscen.")) {
+            if (isExcluded(dotted) || dotted.startsWith("net.minecraft.lessiertranscen."))
+            {
                continue;
             }
-            if (REDEFINED.contains(dotted)) {
+            if (REDEFINED.contains(dotted))
+            {
                continue;
             }
             byte[] original = readBytes(type);
-            if (original == null || !containsBytes(original, "defineHiddenClass")) {
+            if (original == null || !containsBytes(original, "defineHiddenClass"))
+            {
                continue;
             }
             byte[] patchedBytes = rewrite(original, dotted, type.getClassLoader());
-            if (patchedBytes == null) {
+            if (patchedBytes == null)
+            {
                continue;
             }
-            if (TranscenNative.redefine(type, patchedBytes)) {
+            if (TranscenNative.redefine(type, patchedBytes))
+            {
                REDEFINED.add(dotted);
-               TranscenDefense.transcenDetail("JVMTI_REDEFINED_HIDDEN_LOADER", dotted);
+               AvatarDefense1.transcenDetail("JVMTI_REDEFINED_HIDDEN_LOADER", dotted);
             }
-         } catch (Throwable ignored) {
+         } catch (Throwable ignored)
+         {
             // Skip unmodifiable or transient classes without disrupting game startup.
          }
       }
    }
 
-   private static final byte[] readBytes(Class<?> type) {
+   private static final byte[] readBytes(Class<?> type)
+   {
       String resource = type.getName().replace('.', '/') + ".class";
       ClassLoader loader = type.getClassLoader();
       try (InputStream in = loader == null
             ? ClassLoader.getSystemResourceAsStream(resource)
-            : loader.getResourceAsStream(resource)) {
+            : loader.getResourceAsStream(resource))
+            {
          return in == null ? null : in.readAllBytes();
-      } catch (Throwable failure) {
+      } catch (Throwable failure)
+      {
          return null;
       }
    }
 
-   private static final boolean isExcluded(String dotted) {
-      for (String prefix : EXCLUDED) {
-         if (dotted.startsWith(prefix)) {
+   private static final boolean isExcluded(String dotted)
+   {
+      for (String prefix : EXCLUDED)
+      {
+         if (dotted.startsWith(prefix))
+         {
             return true;
          }
       }
       return false;
    }
 
-   private static final String SIGHT_CALLS_OWNER = "net/minecraft/lessiertranscen/entity/TranscenSightCalls";
-   private static final String ENTITY_CALLS_OWNER = "net/minecraft/lessiertranscen/entity/TranscenEntityCalls";
+   private static final String SIGHT_CALLS_OWNER = "net/minecraft/lessiertranscen/entity/AvatarLevelDefenseClass";
+   private static final String ENTITY_CALLS_OWNER = "net/minecraft/lessiertranscen/entity/AvatarEntityDefenseClass";
    private static final String UNSAFE_INTERCEPTOR_OWNER = "net/minecraft/lessiertranscen/boot/UnsafeInterceptor";
 
-   private static final boolean matchesHealthCall(String name, String descriptor) {
-      if ("()F".equals(descriptor)) {
+   private static final boolean matchesHealthCall(String name, String descriptor)
+   {
+      if ("()F".equals(descriptor))
+      {
          return "m_21223_".equals(name) || "getHealth".equals(name);
       }
-      if ("()Z".equals(descriptor)) {
+      if ("()Z".equals(descriptor))
+      {
          return "m_21224_".equals(name) || "isDeadOrDying".equals(name)
                || "m_6084_".equals(name) || "isAlive".equals(name) || deadName.equals(name);
       }
@@ -169,347 +207,383 @@ public final class HealthClampAgent {
 
    /**
     * Matches entity-getter call sites (SRG and Mojang names) and returns {@code [hookName, hookDesc]}
-    * on {@link net.minecraft.lessiertranscen.entity.TranscenSightCalls}, or {@code null} if unrelated.
+    * on {@link net.minecraft.lessiertranscen.entity.AvatarLevelDefenseClass}, or {@code null} if unrelated.
     */
-   private static final String[] resolveEntityGetterHook(String owner, String name, String desc) {
+   private static final String[] resolveEntityGetterHook(String owner, String name, String desc)
+   {
       if (owner == null || name == null || desc == null
             || owner.startsWith("java/") || owner.startsWith("javax/") || owner.startsWith("jdk/")
-            || owner.startsWith("net/minecraft/lessiertranscen/")) {
+            || owner.startsWith("net/minecraft/lessiertranscen/"))
+            {
          return null;
       }
-      return switch (desc) {
-         case "()Ljava/lang/Iterable;" -> {
-            if ("m_104735_".equals(name) || ("entitiesForRendering".equals(name) && (owner.startsWith("net/minecraft/") || owner.contains("Level")))) {
-               yield new String[]{"entitiesForRendering", "(Ljava/lang/Object;)Ljava/lang/Iterable;"};
+      switch (desc)
+      {
+         case "()Ljava/lang/Iterable;":
+            if ("m_104735_".equals(name) || ("entitiesForRendering".equals(name) && (owner.startsWith("net/minecraft/") || owner.contains("Level"))))
+            {
+               return new String[]{"entitiesForRendering", "(Ljava/lang/Object;)Ljava/lang/Iterable;"};
             }
-            if ("m_8583_".equals(name) || ("getAllEntities".equals(name) && (owner.endsWith("ServerLevel") || owner.contains("Level")))) {
-               yield new String[]{"getAllEntities", "(Ljava/lang/Object;)Ljava/lang/Iterable;"};
+            if ("m_8583_".equals(name) || ("getAllEntities".equals(name) && (owner.endsWith("ServerLevel") || owner.contains("Level"))))
+            {
+               return new String[]{"getAllEntities", "(Ljava/lang/Object;)Ljava/lang/Iterable;"};
             }
-            if ("m_142273_".equals(name) || ("getAll".equals(name) && owner.contains("LevelEntityGetter"))) {
-               yield new String[]{"getterGetAll", "(Ljava/lang/Object;)Ljava/lang/Iterable;"};
+            if ("m_142273_".equals(name) || ("getAll".equals(name) && owner.contains("LevelEntityGetter")))
+            {
+               return new String[]{"getterGetAll", "(Ljava/lang/Object;)Ljava/lang/Iterable;"};
             }
-            if ("m_156811_".equals(name) || ("getAllEntities".equals(name) && owner.endsWith("EntityLookup"))) {
-               yield new String[]{"lookupGetAll", "(Ljava/lang/Object;)Ljava/lang/Iterable;"};
+            if ("m_156811_".equals(name) || ("getAllEntities".equals(name) && owner.endsWith("EntityLookup")))
+            {
+               return new String[]{"lookupGetAll", "(Ljava/lang/Object;)Ljava/lang/Iterable;"};
             }
-            yield null;
-         }
-         case "(I)Lnet/minecraft/world/entity/Entity;" ->
-               ("m_6815_".equals(name) || ("getEntity".equals(name) && owner.startsWith("net/minecraft/")))
-                     ? new String[]{"levelGetEntityById", "(Ljava/lang/Object;I)Lnet/minecraft/world/entity/Entity;"}
-                     : null;
-         case "(Ljava/util/UUID;)Lnet/minecraft/world/entity/Entity;" ->
-               ("m_8791_".equals(name) || ("getEntity".equals(name) && owner.startsWith("net/minecraft/")))
-                     ? new String[]{"serverGetEntityByUuid", "(Ljava/lang/Object;Ljava/util/UUID;)Lnet/minecraft/world/entity/Entity;"}
-                     : null;
-         case "(Lnet/minecraft/world/level/entity/EntityTypeTest;Lnet/minecraft/world/phys/AABB;Ljava/util/function/Predicate;Ljava/util/List;I)V" ->
-               ("m_260826_".equals(name) || "getEntities".equals(name))
-                     ? new String[]{"levelGetEntitiesLimit", "(Ljava/lang/Object;Lnet/minecraft/world/level/entity/EntityTypeTest;Lnet/minecraft/world/phys/AABB;Ljava/util/function/Predicate;Ljava/util/List;I)V"}
-                     : null;
-         case "(Lnet/minecraft/world/level/entity/EntityTypeTest;Lnet/minecraft/world/phys/AABB;Ljava/util/function/Predicate;Ljava/util/List;)V" ->
-               ("m_261153_".equals(name) || "getEntities".equals(name))
-                     ? new String[]{"levelGetEntitiesInto", "(Ljava/lang/Object;Lnet/minecraft/world/level/entity/EntityTypeTest;Lnet/minecraft/world/phys/AABB;Ljava/util/function/Predicate;Ljava/util/List;)V"}
-                     : null;
-         case "(Lnet/minecraft/world/level/entity/EntityTypeTest;Ljava/util/function/Predicate;Ljava/util/List;I)V" ->
-               ("m_261178_".equals(name) || "getEntities".equals(name))
-                     ? new String[]{"serverGetEntitiesLimit", "(Ljava/lang/Object;Lnet/minecraft/world/level/entity/EntityTypeTest;Ljava/util/function/Predicate;Ljava/util/List;I)V"}
-                     : null;
-         case "(Lnet/minecraft/world/level/entity/EntityTypeTest;Ljava/util/function/Predicate;)Ljava/util/List;" ->
-               ("m_143280_".equals(name) || "getEntities".equals(name))
-                     ? new String[]{"serverGetEntitiesList", "(Ljava/lang/Object;Lnet/minecraft/world/level/entity/EntityTypeTest;Ljava/util/function/Predicate;)Ljava/util/List;"}
-                     : null;
-         case "(Lnet/minecraft/world/entity/Entity;Lnet/minecraft/world/phys/AABB;Ljava/util/function/Predicate;)Ljava/util/List;" ->
-               ("m_6249_".equals(name) || "getEntities".equals(name))
-                     ? new String[]{"getEntitiesByEntityPred", "(Ljava/lang/Object;Lnet/minecraft/world/entity/Entity;Lnet/minecraft/world/phys/AABB;Ljava/util/function/Predicate;)Ljava/util/List;"}
-                     : null;
-         case "(Lnet/minecraft/world/level/entity/EntityTypeTest;Lnet/minecraft/world/phys/AABB;Ljava/util/function/Predicate;)Ljava/util/List;" ->
-               ("m_142425_".equals(name) || "getEntities".equals(name))
-                     ? new String[]{"getEntitiesByTestPred", "(Ljava/lang/Object;Lnet/minecraft/world/level/entity/EntityTypeTest;Lnet/minecraft/world/phys/AABB;Ljava/util/function/Predicate;)Ljava/util/List;"}
-                     : null;
-         case "(Ljava/lang/Class;Lnet/minecraft/world/phys/AABB;Ljava/util/function/Predicate;)Ljava/util/List;" ->
-               ("m_6443_".equals(name) || "getEntitiesOfClass".equals(name))
-                     ? new String[]{"getEntitiesOfClassPred", "(Ljava/lang/Object;Ljava/lang/Class;Lnet/minecraft/world/phys/AABB;Ljava/util/function/Predicate;)Ljava/util/List;"}
-                     : null;
-         case "(Lnet/minecraft/world/entity/Entity;Lnet/minecraft/world/phys/AABB;)Ljava/util/List;" ->
-               ("m_45933_".equals(name) || "getEntities".equals(name))
-                     ? new String[]{"getEntitiesByEntity", "(Ljava/lang/Object;Lnet/minecraft/world/entity/Entity;Lnet/minecraft/world/phys/AABB;)Ljava/util/List;"}
-                     : null;
-         case "(Ljava/lang/Class;Lnet/minecraft/world/phys/AABB;)Ljava/util/List;" ->
-               ("m_45976_".equals(name) || "getEntitiesOfClass".equals(name))
-                     ? new String[]{"getEntitiesOfClass", "(Ljava/lang/Object;Ljava/lang/Class;Lnet/minecraft/world/phys/AABB;)Ljava/util/List;"}
-                     : null;
-         case "(I)Lnet/minecraft/world/level/entity/EntityAccess;" -> {
-            if ("m_142597_".equals(name) || "get".equals(name)) {
-               yield new String[]{"getterGetById", "(Ljava/lang/Object;I)Lnet/minecraft/world/level/entity/EntityAccess;"};
+            return null;
+         case "(I)Lnet/minecraft/world/entity/Entity;":
+            return ("m_6815_".equals(name) || ("getEntity".equals(name) && owner.startsWith("net/minecraft/")))
+                  ? new String[]{"levelGetEntityById", "(Ljava/lang/Object;I)Lnet/minecraft/world/entity/Entity;"}
+                  : null;
+         case "(Ljava/util/UUID;)Lnet/minecraft/world/entity/Entity;":
+            return ("m_8791_".equals(name) || ("getEntity".equals(name) && owner.startsWith("net/minecraft/")))
+                  ? new String[]{"serverGetEntityByUuid", "(Ljava/lang/Object;Ljava/util/UUID;)Lnet/minecraft/world/entity/Entity;"}
+                  : null;
+         case "(Lnet/minecraft/world/level/entity/EntityTypeTest;Lnet/minecraft/world/phys/AABB;Ljava/util/function/Predicate;Ljava/util/List;I)V":
+            return ("m_260826_".equals(name) || "getEntities".equals(name))
+                  ? new String[]{"levelGetEntitiesLimit", "(Ljava/lang/Object;Lnet/minecraft/world/level/entity/EntityTypeTest;Lnet/minecraft/world/phys/AABB;Ljava/util/function/Predicate;Ljava/util/List;I)V"}
+                  : null;
+         case "(Lnet/minecraft/world/level/entity/EntityTypeTest;Lnet/minecraft/world/phys/AABB;Ljava/util/function/Predicate;Ljava/util/List;)V":
+            return ("m_261153_".equals(name) || "getEntities".equals(name))
+                  ? new String[]{"levelGetEntitiesInto", "(Ljava/lang/Object;Lnet/minecraft/world/level/entity/EntityTypeTest;Lnet/minecraft/world/phys/AABB;Ljava/util/function/Predicate;Ljava/util/List;)V"}
+                  : null;
+         case "(Lnet/minecraft/world/level/entity/EntityTypeTest;Ljava/util/function/Predicate;Ljava/util/List;I)V":
+            return ("m_261178_".equals(name) || "getEntities".equals(name))
+                  ? new String[]{"serverGetEntitiesLimit", "(Ljava/lang/Object;Lnet/minecraft/world/level/entity/EntityTypeTest;Ljava/util/function/Predicate;Ljava/util/List;I)V"}
+                  : null;
+         case "(Lnet/minecraft/world/level/entity/EntityTypeTest;Ljava/util/function/Predicate;)Ljava/util/List;":
+            return ("m_143280_".equals(name) || "getEntities".equals(name))
+                  ? new String[]{"serverGetEntitiesList", "(Ljava/lang/Object;Lnet/minecraft/world/level/entity/EntityTypeTest;Ljava/util/function/Predicate;)Ljava/util/List;"}
+                  : null;
+         case "(Lnet/minecraft/world/entity/Entity;Lnet/minecraft/world/phys/AABB;Ljava/util/function/Predicate;)Ljava/util/List;":
+            return ("m_6249_".equals(name) || "getEntities".equals(name))
+                  ? new String[]{"getEntitiesByEntityPred", "(Ljava/lang/Object;Lnet/minecraft/world/entity/Entity;Lnet/minecraft/world/phys/AABB;Ljava/util/function/Predicate;)Ljava/util/List;"}
+                  : null;
+         case "(Lnet/minecraft/world/level/entity/EntityTypeTest;Lnet/minecraft/world/phys/AABB;Ljava/util/function/Predicate;)Ljava/util/List;":
+            return ("m_142425_".equals(name) || "getEntities".equals(name))
+                  ? new String[]{"getEntitiesByTestPred", "(Ljava/lang/Object;Lnet/minecraft/world/level/entity/EntityTypeTest;Lnet/minecraft/world/phys/AABB;Ljava/util/function/Predicate;)Ljava/util/List;"}
+                  : null;
+         case "(Ljava/lang/Class;Lnet/minecraft/world/phys/AABB;Ljava/util/function/Predicate;)Ljava/util/List;":
+            return ("m_6443_".equals(name) || "getEntitiesOfClass".equals(name))
+                  ? new String[]{"getEntitiesOfClassPred", "(Ljava/lang/Object;Ljava/lang/Class;Lnet/minecraft/world/phys/AABB;Ljava/util/function/Predicate;)Ljava/util/List;"}
+                  : null;
+         case "(Lnet/minecraft/world/entity/Entity;Lnet/minecraft/world/phys/AABB;)Ljava/util/List;":
+            return ("m_45933_".equals(name) || "getEntities".equals(name))
+                  ? new String[]{"getEntitiesByEntity", "(Ljava/lang/Object;Lnet/minecraft/world/entity/Entity;Lnet/minecraft/world/phys/AABB;)Ljava/util/List;"}
+                  : null;
+         case "(Ljava/lang/Class;Lnet/minecraft/world/phys/AABB;)Ljava/util/List;":
+            return ("m_45976_".equals(name) || "getEntitiesOfClass".equals(name))
+                  ? new String[]{"getEntitiesOfClass", "(Ljava/lang/Object;Ljava/lang/Class;Lnet/minecraft/world/phys/AABB;)Ljava/util/List;"}
+                  : null;
+         case "(I)Lnet/minecraft/world/level/entity/EntityAccess;":
+            if ("m_142597_".equals(name) || "get".equals(name))
+            {
+               return new String[]{"getterGetById", "(Ljava/lang/Object;I)Lnet/minecraft/world/level/entity/EntityAccess;"};
             }
-            if ("m_156812_".equals(name) || "getEntity".equals(name)) {
-               yield new String[]{"lookupGetById", "(Ljava/lang/Object;I)Lnet/minecraft/world/level/entity/EntityAccess;"};
+            if ("m_156812_".equals(name) || "getEntity".equals(name))
+            {
+               return new String[]{"lookupGetById", "(Ljava/lang/Object;I)Lnet/minecraft/world/level/entity/EntityAccess;"};
             }
-            yield null;
-         }
-         case "(Ljava/util/UUID;)Lnet/minecraft/world/level/entity/EntityAccess;" -> {
-            if ("m_142694_".equals(name) || "get".equals(name)) {
-               yield new String[]{"getterGetByUuid", "(Ljava/lang/Object;Ljava/util/UUID;)Lnet/minecraft/world/level/entity/EntityAccess;"};
+            return null;
+         case "(Ljava/util/UUID;)Lnet/minecraft/world/level/entity/EntityAccess;":
+            if ("m_142694_".equals(name) || "get".equals(name))
+            {
+               return new String[]{"getterGetByUuid", "(Ljava/lang/Object;Ljava/util/UUID;)Lnet/minecraft/world/level/entity/EntityAccess;"};
             }
-            if ("m_156819_".equals(name) || "getEntity".equals(name)) {
-               yield new String[]{"lookupGetByUuid", "(Ljava/lang/Object;Ljava/util/UUID;)Lnet/minecraft/world/level/entity/EntityAccess;"};
+            if ("m_156819_".equals(name) || "getEntity".equals(name))
+            {
+               return new String[]{"lookupGetByUuid", "(Ljava/lang/Object;Ljava/util/UUID;)Lnet/minecraft/world/level/entity/EntityAccess;"};
             }
-            yield null;
-         }
-         case "(Lnet/minecraft/world/level/entity/EntityTypeTest;Lnet/minecraft/util/AbortableIterationConsumer;)V" -> {
-            if ("m_142690_".equals(name) || "get".equals(name)) {
-               yield new String[]{"getterGetTyped", "(Ljava/lang/Object;Lnet/minecraft/world/level/entity/EntityTypeTest;Lnet/minecraft/util/AbortableIterationConsumer;)V"};
+            return null;
+         case "(Lnet/minecraft/world/level/entity/EntityTypeTest;Lnet/minecraft/util/AbortableIterationConsumer;)V":
+            if ("m_142690_".equals(name) || "get".equals(name))
+            {
+               return new String[]{"getterGetTyped", "(Ljava/lang/Object;Lnet/minecraft/world/level/entity/EntityTypeTest;Lnet/minecraft/util/AbortableIterationConsumer;)V"};
             }
-            if ("m_260822_".equals(name) || "getEntities".equals(name)) {
-               yield new String[]{"lookupGetTyped", "(Ljava/lang/Object;Lnet/minecraft/world/level/entity/EntityTypeTest;Lnet/minecraft/util/AbortableIterationConsumer;)V"};
+            if ("m_260822_".equals(name) || "getEntities".equals(name))
+            {
+               return new String[]{"lookupGetTyped", "(Ljava/lang/Object;Lnet/minecraft/world/level/entity/EntityTypeTest;Lnet/minecraft/util/AbortableIterationConsumer;)V"};
             }
-            yield null;
-         }
-         case "(Lnet/minecraft/world/phys/AABB;Ljava/util/function/Consumer;)V" ->
-               ("m_142232_".equals(name) || "get".equals(name))
-                     ? new String[]{"getterGetBounded", "(Ljava/lang/Object;Lnet/minecraft/world/phys/AABB;Ljava/util/function/Consumer;)V"}
-                     : null;
-         case "(Lnet/minecraft/world/level/entity/EntityTypeTest;Lnet/minecraft/world/phys/AABB;Lnet/minecraft/util/AbortableIterationConsumer;)V" ->
-               ("m_142137_".equals(name) || "get".equals(name))
-                     ? new String[]{"getterGetTypedBounded", "(Ljava/lang/Object;Lnet/minecraft/world/level/entity/EntityTypeTest;Lnet/minecraft/world/phys/AABB;Lnet/minecraft/util/AbortableIterationConsumer;)V"}
-                     : null;
-         case "()I" ->
-               ("m_156821_".equals(name) || ("count".equals(name) && owner.endsWith("EntityLookup")))
-                     ? new String[]{"lookupCount", "(Ljava/lang/Object;)I"}
-                     : null;
-         case "()Lnet/minecraft/world/level/entity/LevelEntityGetter;" ->
-               ("m_142646_".equals(name) || ("getEntities".equals(name) && owner.contains("Level")))
-                     ? new String[]{"levelGetEntityGetter", "(Ljava/lang/Object;)Lnet/minecraft/world/level/entity/LevelEntityGetter;"}
-                     : null;
-         case "(Ljava/util/function/BooleanSupplier;)V" ->
-               ("m_8793_".equals(name) || ("tick".equals(name) && owner.endsWith("ServerLevel")))
-                     ? new String[]{"serverLevelTick", "(Ljava/lang/Object;Ljava/util/function/BooleanSupplier;)V"}
-                     : null;
-         case "()V" ->
-               ("m_104804_".equals(name) || ("tickEntities".equals(name) && owner.endsWith("ClientLevel")))
-                     ? new String[]{"clientLevelTickEntities", "(Ljava/lang/Object;)V"}
-                     : null;
-         default -> null;
-      };
+            return null;
+         case "(Lnet/minecraft/world/phys/AABB;Ljava/util/function/Consumer;)V":
+            return ("m_142232_".equals(name) || "get".equals(name))
+                  ? new String[]{"getterGetBounded", "(Ljava/lang/Object;Lnet/minecraft/world/phys/AABB;Ljava/util/function/Consumer;)V"}
+                  : null;
+         case "(Lnet/minecraft/world/level/entity/EntityTypeTest;Lnet/minecraft/world/phys/AABB;Lnet/minecraft/util/AbortableIterationConsumer;)V":
+            return ("m_142137_".equals(name) || "get".equals(name))
+                  ? new String[]{"getterGetTypedBounded", "(Ljava/lang/Object;Lnet/minecraft/world/level/entity/EntityTypeTest;Lnet/minecraft/world/phys/AABB;Lnet/minecraft/util/AbortableIterationConsumer;)V"}
+                  : null;
+         case "()I":
+            return ("m_156821_".equals(name) || ("count".equals(name) && owner.endsWith("EntityLookup")))
+                  ? new String[]{"lookupCount", "(Ljava/lang/Object;)I"}
+                  : null;
+         case "()Lnet/minecraft/world/level/entity/LevelEntityGetter;":
+            return ("m_142646_".equals(name) || ("getEntities".equals(name) && owner.contains("Level")))
+                  ? new String[]{"levelGetEntityGetter", "(Ljava/lang/Object;)Lnet/minecraft/world/level/entity/LevelEntityGetter;"}
+                  : null;
+         case "(Ljava/util/function/BooleanSupplier;)V":
+            return ("m_8793_".equals(name) || ("tick".equals(name) && owner.endsWith("ServerLevel")))
+                  ? new String[]{"serverLevelTick", "(Ljava/lang/Object;Ljava/util/function/BooleanSupplier;)V"}
+                  : null;
+         case "()V":
+            return ("m_104804_".equals(name) || ("tickEntities".equals(name) && owner.endsWith("ClientLevel")))
+                  ? new String[]{"clientLevelTickEntities", "(Ljava/lang/Object;)V"}
+                  : null;
+         default:
+            return null;
+      }
    }
 
    /**
     * Matches high-value {@code Entity}/{@code LivingEntity} lifecycle call sites and returns
-    * {@code [hookName, hookDesc]} on {@link net.minecraft.lessiertranscen.entity.TranscenEntityCalls}.
+    * {@code [hookName, hookDesc]} on {@link net.minecraft.lessiertranscen.entity.AvatarEntityDefenseClass}.
     */
-   private static final String[] resolveEntityCallHook(String owner, String name, String desc) {
+   private static final String[] resolveEntityCallHook(String owner, String name, String desc)
+   {
       if (owner == null || name == null || desc == null
             || owner.startsWith("java/") || owner.startsWith("javax/") || owner.startsWith("jdk/")
-            || owner.startsWith("net/minecraft/lessiertranscen/")) {
+            || owner.startsWith("net/minecraft/lessiertranscen/"))
+            {
          return null;
       }
       boolean entityOwner = owner.startsWith("net/minecraft/world/entity/")
             || "net/minecraft/world/level/entity/EntityAccess".equals(owner)
             || "net/minecraftforge/common/extensions/IForgeEntity".equals(owner);
-      return switch (desc) {
-         case "()Z" -> {
-            if ("m_213877_".equals(name) || ("isRemoved".equals(name) && entityOwner)) {
-               yield new String[]{"isRemoved", "(Ljava/lang/Object;)Z"};
+      switch (desc)
+      {
+         case "()Z":
+            if ("m_213877_".equals(name) || ("isRemoved".equals(name) && entityOwner))
+            {
+               return new String[]{"isRemoved", "(Ljava/lang/Object;)Z"};
             }
-            if ("canUpdate".equals(name) && entityOwner) {
-               yield new String[]{"canUpdate", "(Ljava/lang/Object;)Z"};
+            if ("canUpdate".equals(name) && entityOwner)
+            {
+               return new String[]{"canUpdate", "(Ljava/lang/Object;)Z"};
             }
-            yield null;
-         }
-         case "(Z)V" ->
-               ("canUpdate".equals(name) && entityOwner)
-                     ? new String[]{"setCanUpdate", "(Ljava/lang/Object;Z)V"}
-                     : null;
-         case "()Lnet/minecraft/world/entity/Entity$RemovalReason;" ->
-               ("m_146911_".equals(name) || "getRemovalReason".equals(name))
-                     ? new String[]{"getRemovalReason", "(Ljava/lang/Object;)Lnet/minecraft/world/entity/Entity$RemovalReason;"}
-                     : null;
-         case "(Lnet/minecraft/world/entity/Entity$RemovalReason;)V" -> {
-            if ("m_142687_".equals(name) || "remove".equals(name)) {
-               yield new String[]{"remove", "(Ljava/lang/Object;Lnet/minecraft/world/entity/Entity$RemovalReason;)V"};
+            return null;
+         case "(Z)V":
+            return ("canUpdate".equals(name) && entityOwner)
+                  ? new String[]{"setCanUpdate", "(Ljava/lang/Object;Z)V"}
+                  : null;
+         case "()Lnet/minecraft/world/entity/Entity$RemovalReason;":
+            return ("m_146911_".equals(name) || "getRemovalReason".equals(name))
+                  ? new String[]{"getRemovalReason", "(Ljava/lang/Object;)Lnet/minecraft/world/entity/Entity$RemovalReason;"}
+                  : null;
+         case "(Lnet/minecraft/world/entity/Entity$RemovalReason;)V":
+            if ("m_142687_".equals(name) || "remove".equals(name))
+            {
+               return new String[]{"remove", "(Ljava/lang/Object;Lnet/minecraft/world/entity/Entity$RemovalReason;)V"};
             }
-            if ("m_142467_".equals(name) || "setRemoved".equals(name)) {
-               yield new String[]{"setRemoved", "(Ljava/lang/Object;Lnet/minecraft/world/entity/Entity$RemovalReason;)V"};
+            if ("m_142467_".equals(name) || "setRemoved".equals(name))
+            {
+               return new String[]{"setRemoved", "(Ljava/lang/Object;Lnet/minecraft/world/entity/Entity$RemovalReason;)V"};
             }
-            yield null;
-         }
-         case "()V" -> {
-            if ("m_146870_".equals(name) || ("discard".equals(name) && entityOwner)) {
-               yield new String[]{"discard", "(Ljava/lang/Object;)V"};
+            return null;
+         case "()V":
+            if ("m_146870_".equals(name) || ("discard".equals(name) && entityOwner))
+            {
+               return new String[]{"discard", "(Ljava/lang/Object;)V"};
             }
-            if ("m_6074_".equals(name) || ("kill".equals(name) && entityOwner)) {
-               yield new String[]{"kill", "(Ljava/lang/Object;)V"};
+            if ("m_6074_".equals(name) || ("kill".equals(name) && entityOwner))
+            {
+               return new String[]{"kill", "(Ljava/lang/Object;)V"};
             }
-            if ("m_8119_".equals(name) || ("tick".equals(name) && entityOwner)) {
-               yield new String[]{"tick", "(Ljava/lang/Object;)V"};
+            if ("m_8119_".equals(name) || ("tick".equals(name) && entityOwner))
+            {
+               return new String[]{"tick", "(Ljava/lang/Object;)V"};
             }
-            yield null;
-         }
-         case "(Lnet/minecraft/world/damagesource/DamageSource;)V" ->
-               ("m_6667_".equals(name) || "die".equals(name))
-                     ? new String[]{"die", "(Ljava/lang/Object;Lnet/minecraft/world/damagesource/DamageSource;)V"}
-                     : null;
-         case "(F)V" ->
-               ("m_21153_".equals(name) || ("setHealth".equals(name) && entityOwner))
-                     ? new String[]{"setHealth", "(Ljava/lang/Object;F)V"}
-                     : null;
-         default -> null;
-      };
+            return null;
+         case "(Lnet/minecraft/world/damagesource/DamageSource;)V":
+            return ("m_6667_".equals(name) || "die".equals(name))
+                  ? new String[]{"die", "(Ljava/lang/Object;Lnet/minecraft/world/damagesource/DamageSource;)V"}
+                  : null;
+         case "(F)V":
+            return ("m_21153_".equals(name) || ("setHealth".equals(name) && entityOwner))
+                  ? new String[]{"setHealth", "(Ljava/lang/Object;F)V"}
+                  : null;
+         default:
+            return null;
+      }
    }
 
-   private static final String[] resolveUnsafeWriteHook(String owner, String name, String desc) {
-      if (!"sun/misc/Unsafe".equals(owner) && !"jdk/internal/misc/Unsafe".equals(owner)) {
+   private static final String[] resolveUnsafeWriteHook(String owner, String name, String desc)
+   {
+      if (!"sun/misc/Unsafe".equals(owner) && !"jdk/internal/misc/Unsafe".equals(owner))
+      {
          return null;
       }
-      return switch (desc) {
-         case "(Ljava/lang/Object;JZ)V" -> {
-            if ("putBoolean".equals(name)) yield new String[]{"callPutBoolean", "(Ljava/lang/Object;Ljava/lang/Object;JZ)V"};
-            if ("putBooleanVolatile".equals(name) || "putBooleanOpaque".equals(name) || "putBooleanRelease".equals(name)) {
-               yield new String[]{"callPutBooleanVolatile", "(Ljava/lang/Object;Ljava/lang/Object;JZ)V"};
+      switch (desc)
+      {
+         case "(Ljava/lang/Object;JZ)V":
+            if ("putBoolean".equals(name)) return new String[]{"callPutBoolean", "(Ljava/lang/Object;Ljava/lang/Object;JZ)V"};
+            if ("putBooleanVolatile".equals(name) || "putBooleanOpaque".equals(name) || "putBooleanRelease".equals(name))
+            {
+               return new String[]{"callPutBooleanVolatile", "(Ljava/lang/Object;Ljava/lang/Object;JZ)V"};
             }
-            yield null;
-         }
-         case "(Ljava/lang/Object;JB)V" -> {
-            if ("putByte".equals(name)) yield new String[]{"callPutByte", "(Ljava/lang/Object;Ljava/lang/Object;JB)V"};
-            if ("putByteVolatile".equals(name) || "putByteOpaque".equals(name) || "putByteRelease".equals(name)) {
-               yield new String[]{"callPutByteVolatile", "(Ljava/lang/Object;Ljava/lang/Object;JB)V"};
+            return null;
+         case "(Ljava/lang/Object;JB)V":
+            if ("putByte".equals(name)) return new String[]{"callPutByte", "(Ljava/lang/Object;Ljava/lang/Object;JB)V"};
+            if ("putByteVolatile".equals(name) || "putByteOpaque".equals(name) || "putByteRelease".equals(name))
+            {
+               return new String[]{"callPutByteVolatile", "(Ljava/lang/Object;Ljava/lang/Object;JB)V"};
             }
-            yield null;
-         }
-         case "(Ljava/lang/Object;JS)V" -> {
-            if ("putShort".equals(name)) yield new String[]{"callPutShort", "(Ljava/lang/Object;Ljava/lang/Object;JS)V"};
-            if ("putShortVolatile".equals(name) || "putShortOpaque".equals(name) || "putShortRelease".equals(name)) {
-               yield new String[]{"callPutShortVolatile", "(Ljava/lang/Object;Ljava/lang/Object;JS)V"};
+            return null;
+         case "(Ljava/lang/Object;JS)V":
+            if ("putShort".equals(name)) return new String[]{"callPutShort", "(Ljava/lang/Object;Ljava/lang/Object;JS)V"};
+            if ("putShortVolatile".equals(name) || "putShortOpaque".equals(name) || "putShortRelease".equals(name))
+            {
+               return new String[]{"callPutShortVolatile", "(Ljava/lang/Object;Ljava/lang/Object;JS)V"};
             }
-            yield null;
-         }
-         case "(Ljava/lang/Object;JC)V" -> {
-            if ("putChar".equals(name)) yield new String[]{"callPutChar", "(Ljava/lang/Object;Ljava/lang/Object;JC)V"};
-            if ("putCharVolatile".equals(name) || "putCharOpaque".equals(name) || "putCharRelease".equals(name)) {
-               yield new String[]{"callPutCharVolatile", "(Ljava/lang/Object;Ljava/lang/Object;JC)V"};
+            return null;
+         case "(Ljava/lang/Object;JC)V":
+            if ("putChar".equals(name)) return new String[]{"callPutChar", "(Ljava/lang/Object;Ljava/lang/Object;JC)V"};
+            if ("putCharVolatile".equals(name) || "putCharOpaque".equals(name) || "putCharRelease".equals(name))
+            {
+               return new String[]{"callPutCharVolatile", "(Ljava/lang/Object;Ljava/lang/Object;JC)V"};
             }
-            yield null;
-         }
-         case "(Ljava/lang/Object;JI)V" -> {
-            if ("putInt".equals(name)) yield new String[]{"callPutInt", "(Ljava/lang/Object;Ljava/lang/Object;JI)V"};
-            if ("putOrderedInt".equals(name)) yield new String[]{"callPutOrderedInt", "(Ljava/lang/Object;Ljava/lang/Object;JI)V"};
-            if ("putIntVolatile".equals(name) || "putIntOpaque".equals(name) || "putIntRelease".equals(name)) {
-               yield new String[]{"callPutIntVolatile", "(Ljava/lang/Object;Ljava/lang/Object;JI)V"};
+            return null;
+         case "(Ljava/lang/Object;JI)V":
+            if ("putInt".equals(name)) return new String[]{"callPutInt", "(Ljava/lang/Object;Ljava/lang/Object;JI)V"};
+            if ("putOrderedInt".equals(name)) return new String[]{"callPutOrderedInt", "(Ljava/lang/Object;Ljava/lang/Object;JI)V"};
+            if ("putIntVolatile".equals(name) || "putIntOpaque".equals(name) || "putIntRelease".equals(name))
+            {
+               return new String[]{"callPutIntVolatile", "(Ljava/lang/Object;Ljava/lang/Object;JI)V"};
             }
-            yield null;
-         }
-         case "(Ljava/lang/Object;JJ)V" -> {
-            if ("putLong".equals(name)) yield new String[]{"callPutLong", "(Ljava/lang/Object;Ljava/lang/Object;JJ)V"};
-            if ("putOrderedLong".equals(name)) yield new String[]{"callPutOrderedLong", "(Ljava/lang/Object;Ljava/lang/Object;JJ)V"};
-            if ("putLongVolatile".equals(name) || "putLongOpaque".equals(name) || "putLongRelease".equals(name)) {
-               yield new String[]{"callPutLongVolatile", "(Ljava/lang/Object;Ljava/lang/Object;JJ)V"};
+            return null;
+         case "(Ljava/lang/Object;JJ)V":
+            if ("putLong".equals(name)) return new String[]{"callPutLong", "(Ljava/lang/Object;Ljava/lang/Object;JJ)V"};
+            if ("putOrderedLong".equals(name)) return new String[]{"callPutOrderedLong", "(Ljava/lang/Object;Ljava/lang/Object;JJ)V"};
+            if ("putLongVolatile".equals(name) || "putLongOpaque".equals(name) || "putLongRelease".equals(name))
+            {
+               return new String[]{"callPutLongVolatile", "(Ljava/lang/Object;Ljava/lang/Object;JJ)V"};
             }
-            yield null;
-         }
-         case "(Ljava/lang/Object;JF)V" -> {
-            if ("putFloat".equals(name)) yield new String[]{"callPutFloat", "(Ljava/lang/Object;Ljava/lang/Object;JF)V"};
-            if ("putFloatVolatile".equals(name) || "putFloatOpaque".equals(name) || "putFloatRelease".equals(name)) {
-               yield new String[]{"callPutFloatVolatile", "(Ljava/lang/Object;Ljava/lang/Object;JF)V"};
+            return null;
+         case "(Ljava/lang/Object;JF)V":
+            if ("putFloat".equals(name)) return new String[]{"callPutFloat", "(Ljava/lang/Object;Ljava/lang/Object;JF)V"};
+            if ("putFloatVolatile".equals(name) || "putFloatOpaque".equals(name) || "putFloatRelease".equals(name))
+            {
+               return new String[]{"callPutFloatVolatile", "(Ljava/lang/Object;Ljava/lang/Object;JF)V"};
             }
-            yield null;
-         }
-         case "(Ljava/lang/Object;JD)V" -> {
-            if ("putDouble".equals(name)) yield new String[]{"callPutDouble", "(Ljava/lang/Object;Ljava/lang/Object;JD)V"};
-            if ("putDoubleVolatile".equals(name) || "putDoubleOpaque".equals(name) || "putDoubleRelease".equals(name)) {
-               yield new String[]{"callPutDoubleVolatile", "(Ljava/lang/Object;Ljava/lang/Object;JD)V"};
+            return null;
+         case "(Ljava/lang/Object;JD)V":
+            if ("putDouble".equals(name)) return new String[]{"callPutDouble", "(Ljava/lang/Object;Ljava/lang/Object;JD)V"};
+            if ("putDoubleVolatile".equals(name) || "putDoubleOpaque".equals(name) || "putDoubleRelease".equals(name))
+            {
+               return new String[]{"callPutDoubleVolatile", "(Ljava/lang/Object;Ljava/lang/Object;JD)V"};
             }
-            yield null;
-         }
-         case "(Ljava/lang/Object;JLjava/lang/Object;)V" -> {
-            if ("putObject".equals(name) || "putReference".equals(name)) {
-               yield new String[]{"callPutObject", "(Ljava/lang/Object;Ljava/lang/Object;JLjava/lang/Object;)V"};
+            return null;
+         case "(Ljava/lang/Object;JLjava/lang/Object;)V":
+            if ("putObject".equals(name) || "putReference".equals(name))
+            {
+               return new String[]{"callPutObject", "(Ljava/lang/Object;Ljava/lang/Object;JLjava/lang/Object;)V"};
             }
-            if ("putOrderedObject".equals(name)) {
-               yield new String[]{"callPutOrderedObject", "(Ljava/lang/Object;Ljava/lang/Object;JLjava/lang/Object;)V"};
+            if ("putOrderedObject".equals(name))
+            {
+               return new String[]{"callPutOrderedObject", "(Ljava/lang/Object;Ljava/lang/Object;JLjava/lang/Object;)V"};
             }
             if ("putObjectVolatile".equals(name) || "putReferenceVolatile".equals(name)
                   || "putObjectRelease".equals(name) || "putReferenceRelease".equals(name)
-                  || "putObjectOpaque".equals(name) || "putReferenceOpaque".equals(name)) {
-               yield new String[]{"callPutObjectVolatile", "(Ljava/lang/Object;Ljava/lang/Object;JLjava/lang/Object;)V"};
+                  || "putObjectOpaque".equals(name) || "putReferenceOpaque".equals(name))
+                  {
+               return new String[]{"callPutObjectVolatile", "(Ljava/lang/Object;Ljava/lang/Object;JLjava/lang/Object;)V"};
             }
-            yield null;
-         }
-         case "(Ljava/lang/Object;JII)Z" ->
-               ("compareAndSwapInt".equals(name) || "compareAndSetInt".equals(name))
-                     ? new String[]{"callCompareAndSwapInt", "(Ljava/lang/Object;Ljava/lang/Object;JII)Z"}
-                     : null;
-         case "(Ljava/lang/Object;JJJ)Z" ->
-               ("compareAndSwapLong".equals(name) || "compareAndSetLong".equals(name))
-                     ? new String[]{"callCompareAndSwapLong", "(Ljava/lang/Object;Ljava/lang/Object;JJJ)Z"}
-                     : null;
-         case "(Ljava/lang/Object;JLjava/lang/Object;Ljava/lang/Object;)Z" ->
-               ("compareAndSwapObject".equals(name) || "compareAndSetObject".equals(name) || "compareAndSetReference".equals(name))
-                     ? new String[]{"callCompareAndSwapObject", "(Ljava/lang/Object;Ljava/lang/Object;JLjava/lang/Object;Ljava/lang/Object;)Z"}
-                     : null;
-         case "(Ljava/lang/Object;JI)I" ->
-               "getAndSetInt".equals(name)
-                     ? new String[]{"callGetAndSetInt", "(Ljava/lang/Object;Ljava/lang/Object;JI)I"}
-                     : null;
-         case "(Ljava/lang/Object;JJ)J" ->
-               "getAndSetLong".equals(name)
-                     ? new String[]{"callGetAndSetLong", "(Ljava/lang/Object;Ljava/lang/Object;JJ)J"}
-                     : null;
-         case "(Ljava/lang/Object;JLjava/lang/Object;)Ljava/lang/Object;" ->
-               ("getAndSetObject".equals(name) || "getAndSetReference".equals(name))
-                     ? new String[]{"callGetAndSetObject", "(Ljava/lang/Object;Ljava/lang/Object;JLjava/lang/Object;)Ljava/lang/Object;"}
-                     : null;
-         case "(Ljava/lang/Object;JJB)V" ->
-               "setMemory".equals(name)
-                     ? new String[]{"callSetMemoryObj", "(Ljava/lang/Object;Ljava/lang/Object;JJB)V"}
-                     : null;
-         case "(Ljava/lang/Object;JLjava/lang/Object;JJ)V" ->
-               "copyMemory".equals(name)
-                     ? new String[]{"callCopyMemoryObj", "(Ljava/lang/Object;Ljava/lang/Object;JLjava/lang/Object;JJ)V"}
-                     : null;
-         case "(JB)V" ->
-               "putByte".equals(name) ? new String[]{"callPutByteAddr", "(Ljava/lang/Object;JB)V"} : null;
-         case "(JS)V" ->
-               "putShort".equals(name) ? new String[]{"callPutShortAddr", "(Ljava/lang/Object;JS)V"} : null;
-         case "(JI)V" ->
-               "putInt".equals(name) ? new String[]{"callPutIntAddr", "(Ljava/lang/Object;JI)V"} : null;
-         case "(JJ)V" -> {
-            if ("putLong".equals(name)) yield new String[]{"callPutLongAddr", "(Ljava/lang/Object;JJ)V"};
-            if ("putAddress".equals(name)) yield new String[]{"callPutAddress", "(Ljava/lang/Object;JJ)V"};
-            yield null;
-         }
-         case "(JJB)V" ->
-               "setMemory".equals(name) ? new String[]{"callSetMemoryAddr", "(Ljava/lang/Object;JJB)V"} : null;
-         case "(JJJ)V" ->
-               "copyMemory".equals(name) ? new String[]{"callCopyMemoryAddr", "(Ljava/lang/Object;JJJ)V"} : null;
-         default -> null;
-      };
+            return null;
+         case "(Ljava/lang/Object;JII)Z":
+            return ("compareAndSwapInt".equals(name) || "compareAndSetInt".equals(name))
+                  ? new String[]{"callCompareAndSwapInt", "(Ljava/lang/Object;Ljava/lang/Object;JII)Z"}
+                  : null;
+         case "(Ljava/lang/Object;JJJ)Z":
+            return ("compareAndSwapLong".equals(name) || "compareAndSetLong".equals(name))
+                  ? new String[]{"callCompareAndSwapLong", "(Ljava/lang/Object;Ljava/lang/Object;JJJ)Z"}
+                  : null;
+         case "(Ljava/lang/Object;JLjava/lang/Object;Ljava/lang/Object;)Z":
+            return ("compareAndSwapObject".equals(name) || "compareAndSetObject".equals(name) || "compareAndSetReference".equals(name))
+                  ? new String[]{"callCompareAndSwapObject", "(Ljava/lang/Object;Ljava/lang/Object;JLjava/lang/Object;Ljava/lang/Object;)Z"}
+                  : null;
+         case "(Ljava/lang/Object;JI)I":
+            return "getAndSetInt".equals(name)
+                  ? new String[]{"callGetAndSetInt", "(Ljava/lang/Object;Ljava/lang/Object;JI)I"}
+                  : null;
+         case "(Ljava/lang/Object;JJ)J":
+            return "getAndSetLong".equals(name)
+                  ? new String[]{"callGetAndSetLong", "(Ljava/lang/Object;Ljava/lang/Object;JJ)J"}
+                  : null;
+         case "(Ljava/lang/Object;JLjava/lang/Object;)Ljava/lang/Object;":
+            return ("getAndSetObject".equals(name) || "getAndSetReference".equals(name))
+                  ? new String[]{"callGetAndSetObject", "(Ljava/lang/Object;Ljava/lang/Object;JLjava/lang/Object;)Ljava/lang/Object;"}
+                  : null;
+         case "(Ljava/lang/Object;JJB)V":
+            return "setMemory".equals(name)
+                  ? new String[]{"callSetMemoryObj", "(Ljava/lang/Object;Ljava/lang/Object;JJB)V"}
+                  : null;
+         case "(Ljava/lang/Object;JLjava/lang/Object;JJ)V":
+            return "copyMemory".equals(name)
+                  ? new String[]{"callCopyMemoryObj", "(Ljava/lang/Object;Ljava/lang/Object;JLjava/lang/Object;JJ)V"}
+                  : null;
+         case "(JB)V":
+            return "putByte".equals(name) ? new String[]{"callPutByteAddr", "(Ljava/lang/Object;JB)V"} : null;
+         case "(JS)V":
+            return "putShort".equals(name) ? new String[]{"callPutShortAddr", "(Ljava/lang/Object;JS)V"} : null;
+         case "(JI)V":
+            return "putInt".equals(name) ? new String[]{"callPutIntAddr", "(Ljava/lang/Object;JI)V"} : null;
+         case "(JJ)V":
+            if ("putLong".equals(name)) return new String[]{"callPutLongAddr", "(Ljava/lang/Object;JJ)V"};
+            if ("putAddress".equals(name)) return new String[]{"callPutAddress", "(Ljava/lang/Object;JJ)V"};
+            return null;
+         case "(JJB)V":
+            return "setMemory".equals(name) ? new String[]{"callSetMemoryAddr", "(Ljava/lang/Object;JJB)V"} : null;
+         case "(JJJ)V":
+            return "copyMemory".equals(name) ? new String[]{"callCopyMemoryAddr", "(Ljava/lang/Object;JJJ)V"} : null;
+         default:
+            return null;
+      }
    }
 
-   private static final String[] resolveFieldSetHook(String owner, String name, String desc) {
+   private static final String[] resolveFieldSetHook(String owner, String name, String desc)
+   {
       if (!"java/lang/reflect/Field".equals(owner)) return null;
-      return switch (name) {
-         case "set" -> "(Ljava/lang/Object;Ljava/lang/Object;)V".equals(desc)
-               ? new String[]{"fieldSet", "(Ljava/lang/reflect/Field;Ljava/lang/Object;Ljava/lang/Object;)V"} : null;
-         case "setBoolean" -> "(Ljava/lang/Object;Z)V".equals(desc)
-               ? new String[]{"fieldSetBoolean", "(Ljava/lang/reflect/Field;Ljava/lang/Object;Z)V"} : null;
-         case "setByte" -> "(Ljava/lang/Object;B)V".equals(desc)
-               ? new String[]{"fieldSetByte", "(Ljava/lang/reflect/Field;Ljava/lang/Object;B)V"} : null;
-         case "setShort" -> "(Ljava/lang/Object;S)V".equals(desc)
-               ? new String[]{"fieldSetShort", "(Ljava/lang/reflect/Field;Ljava/lang/Object;S)V"} : null;
-         case "setChar" -> "(Ljava/lang/Object;C)V".equals(desc)
-               ? new String[]{"fieldSetChar", "(Ljava/lang/reflect/Field;Ljava/lang/Object;C)V"} : null;
-         case "setInt" -> "(Ljava/lang/Object;I)V".equals(desc)
-               ? new String[]{"fieldSetInt", "(Ljava/lang/reflect/Field;Ljava/lang/Object;I)V"} : null;
-         case "setLong" -> "(Ljava/lang/Object;J)V".equals(desc)
-               ? new String[]{"fieldSetLong", "(Ljava/lang/reflect/Field;Ljava/lang/Object;J)V"} : null;
-         case "setFloat" -> "(Ljava/lang/Object;F)V".equals(desc)
-               ? new String[]{"fieldSetFloat", "(Ljava/lang/reflect/Field;Ljava/lang/Object;F)V"} : null;
-         case "setDouble" -> "(Ljava/lang/Object;D)V".equals(desc)
-               ? new String[]{"fieldSetDouble", "(Ljava/lang/reflect/Field;Ljava/lang/Object;D)V"} : null;
-         default -> null;
-      };
+      switch (name)
+      {
+         case "set":
+            return "(Ljava/lang/Object;Ljava/lang/Object;)V".equals(desc)
+                  ? new String[]{"fieldSet", "(Ljava/lang/reflect/Field;Ljava/lang/Object;Ljava/lang/Object;)V"} : null;
+         case "setBoolean":
+            return "(Ljava/lang/Object;Z)V".equals(desc)
+                  ? new String[]{"fieldSetBoolean", "(Ljava/lang/reflect/Field;Ljava/lang/Object;Z)V"} : null;
+         case "setByte":
+            return "(Ljava/lang/Object;B)V".equals(desc)
+                  ? new String[]{"fieldSetByte", "(Ljava/lang/reflect/Field;Ljava/lang/Object;B)V"} : null;
+         case "setShort":
+            return "(Ljava/lang/Object;S)V".equals(desc)
+                  ? new String[]{"fieldSetShort", "(Ljava/lang/reflect/Field;Ljava/lang/Object;S)V"} : null;
+         case "setChar":
+            return "(Ljava/lang/Object;C)V".equals(desc)
+                  ? new String[]{"fieldSetChar", "(Ljava/lang/reflect/Field;Ljava/lang/Object;C)V"} : null;
+         case "setInt":
+            return "(Ljava/lang/Object;I)V".equals(desc)
+                  ? new String[]{"fieldSetInt", "(Ljava/lang/reflect/Field;Ljava/lang/Object;I)V"} : null;
+         case "setLong":
+            return "(Ljava/lang/Object;J)V".equals(desc)
+                  ? new String[]{"fieldSetLong", "(Ljava/lang/reflect/Field;Ljava/lang/Object;J)V"} : null;
+         case "setFloat":
+            return "(Ljava/lang/Object;F)V".equals(desc)
+                  ? new String[]{"fieldSetFloat", "(Ljava/lang/reflect/Field;Ljava/lang/Object;F)V"} : null;
+         case "setDouble":
+            return "(Ljava/lang/Object;D)V".equals(desc)
+                  ? new String[]{"fieldSetDouble", "(Ljava/lang/reflect/Field;Ljava/lang/Object;D)V"} : null;
+         default:
+            return null;
+      }
    }
 
-   private static final boolean matchesVarHandleWrite(String owner, String name) {
+   private static final boolean matchesVarHandleWrite(String owner, String name)
+   {
       return "java/lang/invoke/VarHandle".equals(owner)
             && ("set".equals(name) || "setVolatile".equals(name) || "setOpaque".equals(name)
             || "setRelease".equals(name) || "compareAndSet".equals(name) || "getAndSet".equals(name));
@@ -522,72 +596,85 @@ public final class HealthClampAgent {
    private static final String OVERLAY_COORDS_DESC =
          "(Lnet/minecraft/world/entity/LivingEntity;F)I";
 
-   private static final boolean matchesRenderDispatcherCall(String owner, String name, String desc) {
+   private static final boolean matchesRenderDispatcherCall(String owner, String name, String desc)
+   {
       return "net/minecraft/client/renderer/entity/EntityRenderDispatcher".equals(owner)
             && RENDER_DISPATCHER_DESC.equals(desc)
             && ("m_114384_".equals(name) || "render".equals(name));
    }
 
-   private static final boolean matchesShouldRenderCall(String owner, String name, String desc) {
+   private static final boolean matchesShouldRenderCall(String owner, String name, String desc)
+   {
       return "net/minecraft/client/renderer/entity/EntityRenderDispatcher".equals(owner)
             && SHOULD_RENDER_DESC.equals(desc)
             && ("m_114397_".equals(name) || "shouldRender".equals(name));
    }
 
-   private static final boolean matchesOverlayCoordsCall(String owner, String name, String desc) {
+   private static final boolean matchesOverlayCoordsCall(String owner, String name, String desc)
+   {
       return "net/minecraft/client/renderer/entity/LivingEntityRenderer".equals(owner)
             && OVERLAY_COORDS_DESC.equals(desc)
             && ("m_115338_".equals(name) || "getOverlayCoords".equals(name));
    }
 
-   private static final boolean matchesOverlayVCall(String owner, String name, String desc) {
+   private static final boolean matchesOverlayVCall(String owner, String name, String desc)
+   {
       return "net/minecraft/client/renderer/texture/OverlayTexture".equals(owner)
             && "(Z)I".equals(desc)
             && ("m_118096_".equals(name) || "v".equals(name));
    }
 
-   private static final String[] resolveSynchedDataHook(String owner, String name, String desc) {
-      if (!"net/minecraft/network/syncher/SynchedEntityData".equals(owner)) {
+   private static final String[] resolveSynchedDataHook(String owner, String name, String desc)
+   {
+      if (!"net/minecraft/network/syncher/SynchedEntityData".equals(owner))
+      {
          return null;
       }
-      return switch (desc) {
-         case "(Lnet/minecraft/network/syncher/EntityDataAccessor;)Ljava/lang/Object;" ->
-               ("m_135370_".equals(name) || "get".equals(name))
-                     ? new String[]{"synchedGet", "(Lnet/minecraft/network/syncher/SynchedEntityData;Lnet/minecraft/network/syncher/EntityDataAccessor;)Ljava/lang/Object;"}
-                     : null;
-         case "(Lnet/minecraft/network/syncher/EntityDataAccessor;Ljava/lang/Object;)V" ->
-               ("m_135381_".equals(name) || "set".equals(name))
-                     ? new String[]{"synchedSet", "(Lnet/minecraft/network/syncher/SynchedEntityData;Lnet/minecraft/network/syncher/EntityDataAccessor;Ljava/lang/Object;)V"}
-                     : null;
-         case "(Lnet/minecraft/network/syncher/EntityDataAccessor;Ljava/lang/Object;Z)V" ->
-               ("m_276349_".equals(name) || "set".equals(name))
-                     ? new String[]{"synchedSetForce", "(Lnet/minecraft/network/syncher/SynchedEntityData;Lnet/minecraft/network/syncher/EntityDataAccessor;Ljava/lang/Object;Z)V"}
-                     : null;
-         case "(Lnet/minecraft/network/syncher/EntityDataAccessor;)Lnet/minecraft/network/syncher/SynchedEntityData$DataItem;" ->
-               ("m_135379_".equals(name) || "getItem".equals(name))
-                     ? new String[]{"synchedGetItem", "(Lnet/minecraft/network/syncher/SynchedEntityData;Lnet/minecraft/network/syncher/EntityDataAccessor;)Lnet/minecraft/network/syncher/SynchedEntityData$DataItem;"}
-                     : null;
-         default -> null;
-      };
+      switch (desc)
+      {
+         case "(Lnet/minecraft/network/syncher/EntityDataAccessor;)Ljava/lang/Object;":
+            return ("m_135370_".equals(name) || "get".equals(name))
+                  ? new String[]{"synchedGet", "(Lnet/minecraft/network/syncher/SynchedEntityData;Lnet/minecraft/network/syncher/EntityDataAccessor;)Ljava/lang/Object;"}
+                  : null;
+         case "(Lnet/minecraft/network/syncher/EntityDataAccessor;Ljava/lang/Object;)V":
+            return ("m_135381_".equals(name) || "set".equals(name))
+                  ? new String[]{"synchedSet", "(Lnet/minecraft/network/syncher/SynchedEntityData;Lnet/minecraft/network/syncher/EntityDataAccessor;Ljava/lang/Object;)V"}
+                  : null;
+         case "(Lnet/minecraft/network/syncher/EntityDataAccessor;Ljava/lang/Object;Z)V":
+            return ("m_276349_".equals(name) || "set".equals(name))
+                  ? new String[]{"synchedSetForce", "(Lnet/minecraft/network/syncher/SynchedEntityData;Lnet/minecraft/network/syncher/EntityDataAccessor;Ljava/lang/Object;Z)V"}
+                  : null;
+         case "(Lnet/minecraft/network/syncher/EntityDataAccessor;)Lnet/minecraft/network/syncher/SynchedEntityData$DataItem;":
+            return ("m_135379_".equals(name) || "getItem".equals(name))
+                  ? new String[]{"synchedGetItem", "(Lnet/minecraft/network/syncher/SynchedEntityData;Lnet/minecraft/network/syncher/EntityDataAccessor;)Lnet/minecraft/network/syncher/SynchedEntityData$DataItem;"}
+                  : null;
+         default:
+            return null;
+      }
    }
 
-   private static final boolean matchesDirectEntityRendererCall(String owner, String name, String desc) {
+   private static final boolean matchesDirectEntityRendererCall(String owner, String name, String desc)
+   {
       if (owner == null || name == null || desc == null
             || owner.startsWith("net/minecraft/lessiertranscen/")
-            || owner.equals("net/minecraft/client/renderer/entity/EntityRenderDispatcher")) {
+            || owner.equals("net/minecraft/client/renderer/entity/EntityRenderDispatcher"))
+            {
          return false;
       }
-      if (!desc.startsWith("(L") || !desc.endsWith(";FFLcom/mojang/blaze3d/vertex/PoseStack;Lnet/minecraft/client/renderer/MultiBufferSource;I)V")) {
+      if (!desc.startsWith("(L") || !desc.endsWith(";FFLcom/mojang/blaze3d/vertex/PoseStack;Lnet/minecraft/client/renderer/MultiBufferSource;I)V"))
+      {
          return false;
       }
       return "m_7392_".equals(name) || ("render".equals(name) && owner.endsWith("Renderer"));
    }
 
-   static final boolean isEntityGetterCall(String owner, String name, String desc) {
+   static final boolean isEntityGetterCall(String owner, String name, String desc)
+   {
       return resolveEntityGetterHook(owner, name, desc) != null;
    }
 
-   static final boolean isWatchedCall(String owner, String name, String desc) {
+   static final boolean isWatchedCall(String owner, String name, String desc)
+   {
       return resolveEntityGetterHook(owner, name, desc) != null
             || resolveEntityCallHook(owner, name, desc) != null
             || resolveSynchedDataHook(owner, name, desc) != null
@@ -599,7 +686,7 @@ public final class HealthClampAgent {
             || matchesOverlayCoordsCall(owner, name, desc)
             || matchesOverlayVCall(owner, name, desc)
             || matchesDirectEntityRendererCall(owner, name, desc)
-            || TranscenCustomHealth.isWatchedGetter(owner, name, desc)
+            || HealthFieldAnalyser.isWatchedGetter(owner, name, desc)
             || (owner != null && !owner.startsWith("java/") && !owner.startsWith("javax/") && !owner.startsWith("jdk/")
             && matchesHealthCall(name, desc));
    }
@@ -609,18 +696,23 @@ public final class HealthClampAgent {
     * {@code Method.invoke}, and {@code Lookup.defineHiddenClass}, plus health/death declarations on
     * foreign classes. Invoked directly from the JVMTI {@code ClassFileLoadHook} pipeline.
     */
-   static final byte[] rewrite(byte[] classfileBuffer, String dotted, ClassLoader loader) {
-      if (TranscenAllReturn.transcenVisualLibrary(dotted)) {
+   static final byte[] rewrite(byte[] classfileBuffer, String dotted, ClassLoader loader)
+   {
+      if (AllReturnClass.transcenVisualLibrary(dotted))
+      {
          return null;
       }
-      if (classfileBuffer == null || classfileBuffer.length < 8) {
+      if (classfileBuffer == null || classfileBuffer.length < 8)
+      {
          return null;
       }
       final int majorVersion = ((classfileBuffer[6] & 0xFF) << 8) | (classfileBuffer[7] & 0xFF);
-      if (majorVersion < 50) {
+      if (majorVersion < 50)
+      {
          return null;
       }
-      if (dotted == null || dotted.startsWith("net.minecraft.lessiertranscen.")) {
+      if (dotted == null || dotted.startsWith("net.minecraft.lessiertranscen."))
+      {
          return null;
       }
       final boolean canInterceptMh = majorVersion >= 51
@@ -628,31 +720,37 @@ public final class HealthClampAgent {
             && !dotted.startsWith("com.mojang.")
             && !dotted.contains("+0x")
             && !dotted.contains("/0x")
-            && TranscenAllReturn.transcenGameLoader(loader);
+            && AllReturnClass.transcenGameLoader(loader);
       final byte[] originalRecordInput = classfileBuffer;
       ClassReader reader = new ClassReader(classfileBuffer);
-      try {
+      try
+      {
          SUPERS.putIfAbsent(reader.getClassName(), reader.getSuperName());
-      } catch (Throwable ignored) {
+      } catch (Throwable ignored)
+      {
       }
       classfileBuffer = TranscenRecords.transcenNormalize(loader, null, classfileBuffer, reader);
-      if (classfileBuffer != originalRecordInput) {
+      if (classfileBuffer != originalRecordInput)
+      {
          reader = new ClassReader(classfileBuffer);
       }
       final boolean excluded = isExcluded(dotted);
       final boolean forgeCommand = dotted.startsWith("net.minecraftforge.server.command.");
       final boolean mixinOwned = MIXIN_OWNED.contains(dotted);
-      if (excluded && !forgeCommand) {
+      if (excluded && !forgeCommand)
+      {
          return classfileBuffer == originalRecordInput ? null : classfileBuffer;
       }
       final boolean hasTickHook = containsBytes(classfileBuffer, "onEntityTick");
       final boolean hasDeclHook = containsBytes(classfileBuffer, "enterRewritten");
       ClassWriter writer = new ClassWriter(reader, ClassWriter.COMPUTE_MAXS);
       boolean[] changed = {false};
-      reader.accept(new ClassVisitor(Opcodes.ASM9, writer) {
+      reader.accept(new ClassVisitor(Opcodes.ASM9, writer)
+      {
          @Override
          public final MethodVisitor visitMethod(int access, String name, String descriptor, String signature,
-                                          String[] exceptions) {
+                                          String[] exceptions)
+                                          {
             MethodVisitor inner = super.visitMethod(access, name, descriptor, signature, exceptions);
             final boolean tickMethod = !excluded && !mixinOwned && !hasTickHook && (access & Opcodes.ACC_STATIC) == 0
                   && "()V".equals(descriptor) && ("m_8119_".equals(name) || "tick".equals(name));
@@ -661,22 +759,27 @@ public final class HealthClampAgent {
                   || ("()Z".equals(descriptor) && ("m_21224_".equals(name) || "isDeadOrDying".equals(name))));
             final boolean calls = !excluded;
             final boolean getterCalls = !excluded || forgeCommand;
-            if (!declaration && !calls && !tickMethod && !getterCalls) {
+            if (!declaration && !calls && !tickMethod && !getterCalls)
+            {
                return inner;
             }
             final boolean isFloat = "()F".equals(descriptor);
-            return new MethodVisitor(Opcodes.ASM9, inner) {
+            return new MethodVisitor(Opcodes.ASM9, inner)
+            {
                @Override
-               public final void visitCode() {
+               public final void visitCode()
+               {
                   super.visitCode();
-                  if (tickMethod) {
+                  if (tickMethod)
+                  {
                      super.visitVarInsn(Opcodes.ALOAD, 0);
                      super.visitMethodInsn(Opcodes.INVOKESTATIC,
                            "net/minecraft/lessiertranscen/nativecore/EngenderHooks",
                            "onEntityTick", "(Ljava/lang/Object;)V", false);
                      changed[0] = true;
                   }
-                  if (declaration) {
+                  if (declaration)
+                  {
                      super.visitVarInsn(Opcodes.ALOAD, 0);
                      super.visitMethodInsn(Opcodes.INVOKESTATIC,
                            "net/minecraft/lessiertranscen/nativecore/EngenderHooks",
@@ -685,45 +788,56 @@ public final class HealthClampAgent {
                }
 
                @Override
-               public final void visitMethodInsn(int opcode, String owner, String callName, String callDesc, boolean itf) {
-                  if (getterCalls && (opcode == Opcodes.INVOKEVIRTUAL || opcode == Opcodes.INVOKEINTERFACE)) {
+               public final void visitMethodInsn(int opcode, String owner, String callName, String callDesc, boolean itf)
+               {
+                  if (getterCalls && (opcode == Opcodes.INVOKEVIRTUAL || opcode == Opcodes.INVOKEINTERFACE))
+                  {
                      String[] getterHook = resolveEntityGetterHook(owner, callName, callDesc);
-                     if (getterHook != null) {
+                     if (getterHook != null)
+                     {
                         super.visitMethodInsn(Opcodes.INVOKESTATIC, SIGHT_CALLS_OWNER, getterHook[0], getterHook[1], false);
                         changed[0] = true;
                         return;
                      }
                   }
-                  if (calls && (opcode == Opcodes.INVOKEVIRTUAL || opcode == Opcodes.INVOKEINTERFACE)) {
+                  if (calls && (opcode == Opcodes.INVOKEVIRTUAL || opcode == Opcodes.INVOKEINTERFACE))
+                  {
                      String[] entityHook = resolveEntityCallHook(owner, callName, callDesc);
-                     if (entityHook != null) {
+                     if (entityHook != null)
+                     {
                         super.visitMethodInsn(Opcodes.INVOKESTATIC, ENTITY_CALLS_OWNER, entityHook[0], entityHook[1], false);
                         changed[0] = true;
                         return;
                      }
-                     if (!"net.minecraft.network.syncher.SynchedEntityData".equals(dotted)) {
+                     if (!"net.minecraft.network.syncher.SynchedEntityData".equals(dotted))
+                     {
                         String[] synchedHook = resolveSynchedDataHook(owner, callName, callDesc);
-                        if (synchedHook != null) {
+                        if (synchedHook != null)
+                        {
                            super.visitMethodInsn(Opcodes.INVOKESTATIC, ENTITY_CALLS_OWNER, synchedHook[0], synchedHook[1], false);
                            changed[0] = true;
                            return;
                         }
                      }
                   }
-                  if (calls && canInterceptMh && opcode == Opcodes.INVOKEVIRTUAL) {
+                  if (calls && canInterceptMh && opcode == Opcodes.INVOKEVIRTUAL)
+                  {
                      String[] unsafeHook = resolveUnsafeWriteHook(owner, callName, callDesc);
-                     if (unsafeHook != null) {
+                     if (unsafeHook != null)
+                     {
                         super.visitMethodInsn(Opcodes.INVOKESTATIC, UNSAFE_INTERCEPTOR_OWNER, unsafeHook[0], unsafeHook[1], false);
                         changed[0] = true;
                         return;
                      }
                      String[] fieldHook = resolveFieldSetHook(owner, callName, callDesc);
-                     if (fieldHook != null) {
+                     if (fieldHook != null)
+                     {
                         super.visitMethodInsn(Opcodes.INVOKESTATIC, REFLECTION_INTERCEPTOR_OWNER, fieldHook[0], fieldHook[1], false);
                         changed[0] = true;
                         return;
                      }
-                     if (matchesVarHandleWrite(owner, callName) && ((Type.getArgumentsAndReturnSizes(callDesc) >> 2) < 254)) {
+                     if (matchesVarHandleWrite(owner, callName) && ((Type.getArgumentsAndReturnSizes(callDesc) >> 2) < 254))
+                     {
                         super.visitInvokeDynamicInsn(
                               callName,
                               "(Ljava/lang/invoke/VarHandle;" + callDesc.substring(1),
@@ -732,18 +846,20 @@ public final class HealthClampAgent {
                         return;
                      }
                   }
-                  if (calls && opcode == Opcodes.INVOKEVIRTUAL && matchesRenderDispatcherCall(owner, callName, callDesc)) {
+                  if (calls && opcode == Opcodes.INVOKEVIRTUAL && matchesRenderDispatcherCall(owner, callName, callDesc))
+                  {
                      super.visitMethodInsn(Opcodes.INVOKESTATIC,
-                           "net/minecraft/lessiertranscen/client/TranscenSeverRender",
+                           "net/minecraft/lessiertranscen/client/AvatarAbsoluteKillRenderClass",
                            "transcenRenderCall",
                            "(Lnet/minecraft/client/renderer/entity/EntityRenderDispatcher;" + RENDER_DISPATCHER_DESC.substring(1),
                            false);
                      changed[0] = true;
                      return;
                   }
-                  if (calls && opcode == Opcodes.INVOKEVIRTUAL && matchesShouldRenderCall(owner, callName, callDesc)) {
+                  if (calls && opcode == Opcodes.INVOKEVIRTUAL && matchesShouldRenderCall(owner, callName, callDesc))
+                  {
                      super.visitMethodInsn(Opcodes.INVOKESTATIC,
-                           "net/minecraft/lessiertranscen/client/TranscenSeverRender",
+                           "net/minecraft/lessiertranscen/client/AvatarAbsoluteKillRenderClass",
                            "transcenShouldRenderCall",
                            "(Lnet/minecraft/client/renderer/entity/EntityRenderDispatcher;" + SHOULD_RENDER_DESC.substring(1),
                            false);
@@ -753,27 +869,30 @@ public final class HealthClampAgent {
                   if (calls && opcode == Opcodes.INVOKEVIRTUAL
                         && !dotted.startsWith("net.minecraft.client.renderer.entity.")
                         && !"m_7392_".equals(name) && !"render".equals(name)
-                        && matchesDirectEntityRendererCall(owner, callName, callDesc)) {
+                        && matchesDirectEntityRendererCall(owner, callName, callDesc))
+                        {
                      super.visitMethodInsn(Opcodes.INVOKESTATIC,
-                           "net/minecraft/lessiertranscen/client/TranscenSeverRender",
+                           "net/minecraft/lessiertranscen/client/AvatarAbsoluteKillRenderClass",
                            "transcenDirectEntityRender",
                            "(Lnet/minecraft/client/renderer/entity/EntityRenderer;Lnet/minecraft/world/entity/Entity;FFLcom/mojang/blaze3d/vertex/PoseStack;Lnet/minecraft/client/renderer/MultiBufferSource;I)V",
                            false);
                      changed[0] = true;
                      return;
                   }
-                  if (calls && opcode == Opcodes.INVOKESTATIC && matchesOverlayCoordsCall(owner, callName, callDesc)) {
+                  if (calls && opcode == Opcodes.INVOKESTATIC && matchesOverlayCoordsCall(owner, callName, callDesc))
+                  {
                      super.visitMethodInsn(Opcodes.INVOKESTATIC,
-                           "net/minecraft/lessiertranscen/client/TranscenSeverRender",
+                           "net/minecraft/lessiertranscen/client/AvatarAbsoluteKillRenderClass",
                            "transcenOverlayCoordsCall",
                            OVERLAY_COORDS_DESC,
                            false);
                      changed[0] = true;
                      return;
                   }
-                  if (calls && opcode == Opcodes.INVOKESTATIC && matchesOverlayVCall(owner, callName, callDesc)) {
+                  if (calls && opcode == Opcodes.INVOKESTATIC && matchesOverlayVCall(owner, callName, callDesc))
+                  {
                      super.visitMethodInsn(Opcodes.INVOKESTATIC,
-                           "net/minecraft/lessiertranscen/client/TranscenSeverRender",
+                           "net/minecraft/lessiertranscen/client/AvatarAbsoluteKillRenderClass",
                            "transcenOverlayVCall",
                            "(Z)I",
                            false);
@@ -783,7 +902,8 @@ public final class HealthClampAgent {
                   if (calls && opcode == Opcodes.INVOKEVIRTUAL
                         && "java/lang/invoke/MethodHandles$Lookup".equals(owner)
                         && "defineHiddenClass".equals(callName)
-                        && "([BZ[Ljava/lang/invoke/MethodHandles$ClassOption;)Ljava/lang/invoke/MethodHandles$Lookup;".equals(callDesc)) {
+                        && "([BZ[Ljava/lang/invoke/MethodHandles$ClassOption;)Ljava/lang/invoke/MethodHandles$Lookup;".equals(callDesc))
+                        {
                      super.visitMethodInsn(Opcodes.INVOKESTATIC,
                            "net/minecraft/lessiertranscen/nativecore/EngenderHooks", "defineHiddenLookupIntercepted",
                            "(Ljava/lang/Object;[BZ[Ljava/lang/Object;)Ljava/lang/invoke/MethodHandles$Lookup;", false);
@@ -793,7 +913,8 @@ public final class HealthClampAgent {
                   if (calls && opcode == Opcodes.INVOKEVIRTUAL
                         && "java/lang/reflect/Method".equals(owner)
                         && "invoke".equals(callName)
-                        && "(Ljava/lang/Object;[Ljava/lang/Object;)Ljava/lang/Object;".equals(callDesc)) {
+                        && "(Ljava/lang/Object;[Ljava/lang/Object;)Ljava/lang/Object;".equals(callDesc))
+                        {
                      super.visitMethodInsn(Opcodes.INVOKESTATIC,
                            "net/minecraft/lessiertranscen/nativecore/EngenderHooks", "invokeIntercepted",
                            "(Ljava/lang/reflect/Method;Ljava/lang/Object;[Ljava/lang/Object;)Ljava/lang/Object;", false);
@@ -801,9 +922,11 @@ public final class HealthClampAgent {
                      return;
                   }
                   if (calls && canInterceptMh && opcode == Opcodes.INVOKEVIRTUAL
-                        && "java/lang/invoke/MethodHandle".equals(owner)) {
+                        && "java/lang/invoke/MethodHandle".equals(owner))
+                        {
                      if (("invoke".equals(callName) || "invokeExact".equals(callName))
-                           && ((Type.getArgumentsAndReturnSizes(callDesc) >> 2) < 254)) {
+                           && ((Type.getArgumentsAndReturnSizes(callDesc) >> 2) < 254))
+                           {
                         super.visitInvokeDynamicInsn(
                               callName,
                               "(Ljava/lang/invoke/MethodHandle;" + callDesc.substring(1),
@@ -811,8 +934,10 @@ public final class HealthClampAgent {
                         changed[0] = true;
                         return;
                      }
-                     if ("invokeWithArguments".equals(callName)) {
-                        if ("([Ljava/lang/Object;)Ljava/lang/Object;".equals(callDesc)) {
+                     if ("invokeWithArguments".equals(callName))
+                     {
+                        if ("([Ljava/lang/Object;)Ljava/lang/Object;".equals(callDesc))
+                        {
                            super.visitMethodInsn(Opcodes.INVOKESTATIC,
                                  "net/minecraft/lessiertranscen/nativecore/ReflectionInterceptor",
                                  "invokeWithArguments",
@@ -820,7 +945,8 @@ public final class HealthClampAgent {
                            changed[0] = true;
                            return;
                         }
-                        if ("(Ljava/util/List;)Ljava/lang/Object;".equals(callDesc)) {
+                        if ("(Ljava/util/List;)Ljava/lang/Object;".equals(callDesc))
+                        {
                            super.visitMethodInsn(Opcodes.INVOKESTATIC,
                                  "net/minecraft/lessiertranscen/nativecore/ReflectionInterceptor",
                                  "invokeWithArgumentsList",
@@ -830,21 +956,24 @@ public final class HealthClampAgent {
                         }
                      }
                   }
-                  if (calls && (opcode == Opcodes.INVOKEVIRTUAL || opcode == Opcodes.INVOKEINTERFACE || opcode == Opcodes.INVOKESTATIC)) {
-                     if (TranscenCustomHealth.isWatchedFloatGetter(owner, callName, callDesc)) {
+                  if (calls && (opcode == Opcodes.INVOKEVIRTUAL || opcode == Opcodes.INVOKEINTERFACE || opcode == Opcodes.INVOKESTATIC))
+                  {
+                     if (HealthFieldAnalyser.isWatchedFloatGetter(owner, callName, callDesc))
+                     {
                         super.visitInsn(Opcodes.DUP);
                         super.visitMethodInsn(opcode, owner, callName, callDesc, itf);
                         super.visitMethodInsn(Opcodes.INVOKESTATIC,
-                              "net/minecraft/lessiertranscen/nativecore/TranscenCustomHealth", "clampFloat",
+                              "net/minecraft/lessiertranscen/nativecore/HealthFieldAnalyser", "clampFloat",
                               "(Ljava/lang/Object;F)F", false);
                         changed[0] = true;
                         return;
                      }
-                     if (TranscenCustomHealth.isWatchedDoubleGetter(owner, callName, callDesc)) {
+                     if (HealthFieldAnalyser.isWatchedDoubleGetter(owner, callName, callDesc))
+                     {
                         super.visitInsn(Opcodes.DUP);
                         super.visitMethodInsn(opcode, owner, callName, callDesc, itf);
                         super.visitMethodInsn(Opcodes.INVOKESTATIC,
-                              "net/minecraft/lessiertranscen/nativecore/TranscenCustomHealth", "clampDouble",
+                              "net/minecraft/lessiertranscen/nativecore/HealthFieldAnalyser", "clampDouble",
                               "(Ljava/lang/Object;D)D", false);
                         changed[0] = true;
                         return;
@@ -852,16 +981,20 @@ public final class HealthClampAgent {
                   }
                   if (calls && (opcode == Opcodes.INVOKEVIRTUAL || opcode == Opcodes.INVOKEINTERFACE)
                         && !owner.startsWith("java/") && !owner.startsWith("javax/") && !owner.startsWith("jdk/")
-                        && matchesHealthCall(callName, callDesc)) {
+                        && matchesHealthCall(callName, callDesc))
+                        {
                      String hook;
                      String hookDesc;
-                     if ("()F".equals(callDesc)) {
+                     if ("()F".equals(callDesc))
+                     {
                         hook = "custom_getHealth";
                         hookDesc = "(Ljava/lang/Object;)F";
-                     } else if ("m_6084_".equals(callName) || "isAlive".equals(callName)) {
+                     } else if ("m_6084_".equals(callName) || "isAlive".equals(callName))
+                     {
                         hook = "custom_isAlive";
                         hookDesc = "(Ljava/lang/Object;)Z";
-                     } else {
+                     } else
+                     {
                         hook = "custom_isDeadOrDying";
                         hookDesc = "(Ljava/lang/Object;)Z";
                      }
@@ -874,12 +1007,15 @@ public final class HealthClampAgent {
                }
 
                @Override
-               public final void visitInsn(int opcode) {
-                  if (declaration && isFloat && opcode == Opcodes.FRETURN) {
+               public final void visitInsn(int opcode)
+               {
+                  if (declaration && isFloat && opcode == Opcodes.FRETURN)
+                  {
                      super.visitMethodInsn(Opcodes.INVOKESTATIC,
                            "net/minecraft/lessiertranscen/nativecore/EngenderHooks", "clampCurrent", "(F)F", false);
                      changed[0] = true;
-                  } else if (declaration && !isFloat && opcode == Opcodes.IRETURN) {
+                  } else if (declaration && !isFloat && opcode == Opcodes.IRETURN)
+                  {
                      super.visitMethodInsn(Opcodes.INVOKESTATIC,
                            "net/minecraft/lessiertranscen/nativecore/EngenderHooks", "deadCurrent", "(Z)Z", false);
                      changed[0] = true;
@@ -892,12 +1028,16 @@ public final class HealthClampAgent {
       return changed[0] ? writer.toByteArray() : classfileBuffer == originalRecordInput ? null : classfileBuffer;
    }
 
-   private static final boolean containsBytes(byte[] haystack, String needleText) {
+   private static final boolean containsBytes(byte[] haystack, String needleText)
+   {
       byte[] needle = needleText.getBytes(StandardCharsets.UTF_8);
       outer:
-      for (int i = 0; i + needle.length <= haystack.length; i++) {
-         for (int k = 0; k < needle.length; k++) {
-            if (haystack[i + k] != needle[k]) {
+      for (int i = 0; i + needle.length <= haystack.length; i++)
+      {
+         for (int k = 0; k < needle.length; k++)
+         {
+            if (haystack[i + k] != needle[k])
+            {
                continue outer;
             }
          }

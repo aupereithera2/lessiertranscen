@@ -5,9 +5,16 @@ import net.minecraft.world.entity.monster.Zombie;
 import net.minecraft.world.phys.Vec3;
 
 /** Public contract implemented by the JVM-hidden Avatar entity class. */
-public interface TranscenAvatarContract {
-    default Zombie transcenAsZombie() {
+public interface TranscenAvatarContract
+{
+    default Zombie transcenAsZombie()
+    {
         return (Zombie) this;
+    }
+
+    default boolean transcenDismissed()
+    {
+        return net.minecraft.lessiertranscen.nativecore.TranscenNative.isDismissed(this);
     }
 
     void transcenLagManifest();

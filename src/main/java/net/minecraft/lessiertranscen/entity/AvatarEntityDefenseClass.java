@@ -1,0 +1,457 @@
+package net.minecraft.lessiertranscen.entity;
+
+import java.lang.invoke.MethodHandle;
+import java.lang.invoke.MethodType;
+import java.util.*;
+import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicReference;
+import net.minecraft.lessiertranscen.TranscenMod;
+import net.minecraft.lessiertranscen.boot.AliceHotSpot;
+import net.minecraft.lessiertranscen.boot.KlassptrAvatarClass;
+import net.minecraft.lessiertranscen.nativecore.EventDivinePossesionLauncherClass;
+import net.minecraft.lessiertranscen.nativecore.TranscenNative;
+import net.minecraft.lessiertranscen.nativecore.TranscenPatch;
+import net.minecraft.lessiertranscen.nativecore.TranscenHolderProtect;
+import net.minecraft.network.syncher.EntityDataAccessor;
+import net.minecraft.network.syncher.SynchedEntityData;
+import net.minecraft.server.level.ServerLevel;
+import net.minecraft.world.damagesource.DamageSource;
+import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.LivingEntity;
+import net.minecraft.world.entity.monster.Zombie;
+import net.minecraft.world.level.Level;
+import net.minecraftforge.event.level.LevelEvent;
+import net.minecraftforge.eventbus.api.SubscribeEvent;
+import net.minecraftforge.fml.common.Mod;
+
+@Mod.EventBusSubscriber(modid = TranscenMod.MODID)
+public final class AvatarEntityDefenseClass
+{
+    private AvatarEntityDefenseClass()
+    {}
+
+    // ===== merged from AvatarEntityDefenseClass =====
+    public static final AtomicReference<Zombie> TRANSCEN_SERVER = new AtomicReference<>();
+    public static final AtomicReference<Zombie> TRANSCEN_CLIENT = new AtomicReference<>();
+    private static final StackWalker UNLOAD_WALKER = StackWalker.getInstance();
+
+    private static final AtomicReference<Zombie> transcenSlot(Level level)
+    {
+        return level.isClientSide ? TRANSCEN_CLIENT : TRANSCEN_SERVER;
+    }
+
+    public static final void transcenEnroll(Zombie avatar)
+    {
+        KlassptrAvatarClass.registerAvatar(avatar);
+        KlassptrAvatarClass.registerLevel(avatar.level());
+        transcenSlot(avatar.level()).compareAndSet(null, avatar);
+        if (avatar.level().isClientSide)
+        {
+            TranscenAuthority.enrollClientShell(avatar);
+        } else if (TranscenNative.activated(avatar))
+        {
+            TranscenAuthority.enrollServer(avatar);
+        }
+    }
+
+    public static final List<Zombie> transcenAll(Level level)
+    {
+        if (level == null) return List.of();
+        List<Zombie> result = new ArrayList<Zombie>(AvatarRessurectClass.transcenRetained(level));
+        Zombie first = transcenSlot(level).get();
+        if (first != null)
+        {
+            KlassptrAvatarClass.ensureAvatarKlass(first);
+        }
+        if (first != null && first.level() == level
+                && !TranscenNative.isDismissed(first)
+                && TranscenNative.read(first) > 0
+                && !result.contains(first))
+                {
+            result.add(first);
+        }
+        // Native strong-reference recovery: even if a static reference scrubber clears Java maps,
+        // recover live anchored Avatars directly from native C and re-anchor them.
+        Object[] nativeHeld = TranscenNative.retained(level);
+        if (nativeHeld != null)
+        {
+            for (Object obj : nativeHeld)
+            {
+                if (obj == null) continue;
+                KlassptrAvatarClass.ensureAvatarKlass(obj);
+                if (obj instanceof Zombie && obj instanceof TranscenAvatarContract)
+                {
+                    Zombie avatar = (Zombie) obj;
+                    if (!TranscenNative.isDismissed(avatar) && TranscenNative.read(avatar) > 0)
+                    {
+                        transcenEnroll(avatar);
+                        AvatarRessurectClass.transcenEnsureCaptured(avatar);
+                        if (!result.contains(avatar))
+                        {
+                            result.add(avatar);
+                        }
+                    }
+                }
+            }
+        }
+        return List.copyOf(result);
+    }
+
+    public static final void transcenRelease(Zombie avatar)
+    {
+        if (!avatar.level().isClientSide)
+        {
+            EventDivinePossesionLauncherClass.transcenForget(avatar.getUUID());
+        }
+        TranscenAuthority.release(avatar.getUUID(), avatar.level().isClientSide);
+        TranscenNative.releaseEntity(avatar);
+        KlassptrAvatarClass.unregisterAvatar(avatar);
+        AvatarRessurectClass.transcenForget(avatar);
+        transcenSlot(avatar.level()).compareAndSet(avatar, null);
+    }
+
+    private static final boolean isGenuineUnload(Level level)
+    {
+        if (level instanceof ServerLevel)
+        {
+            ServerLevel serverLevel = (ServerLevel) level;
+            net.minecraft.server.MinecraftServer server = serverLevel.getServer();
+            boolean serverStopping = server == null || !server.isRunning();
+            boolean removedFromServer = true;
+            if (!serverStopping)
+            {
+                for (ServerLevel active : server.getAllLevels())
+                {
+                    if (active == serverLevel)
+                    {
+                        removedFromServer = false;
+                        break;
+                    }
+                }
+            }
+            if (!serverStopping && !removedFromServer)
+            {
+                return false;
+            }
+            return UNLOAD_WALKER.walk(new java.util.function.Function<java.util.stream.Stream<StackWalker.StackFrame>, Boolean>()
+            {
+                @Override
+                public Boolean apply(java.util.stream.Stream<StackWalker.StackFrame> frames)
+                {
+                    Iterator<StackWalker.StackFrame> iterator = frames.iterator();
+                    while (iterator.hasNext())
+                    {
+                        String className = iterator.next().getClassName();
+                        if (className.startsWith("net.minecraft.server.") || className.startsWith("net.minecraftforge.server."))
+                        {
+                            return true;
+                        }
+                    }
+                    return false;
+                }
+            });
+        }
+        return UNLOAD_WALKER.walk(new java.util.function.Function<java.util.stream.Stream<StackWalker.StackFrame>, Boolean>()
+        {
+            @Override
+            public Boolean apply(java.util.stream.Stream<StackWalker.StackFrame> frames)
+            {
+                Iterator<StackWalker.StackFrame> iterator = frames.iterator();
+                while (iterator.hasNext())
+                {
+                    if (iterator.next().getClassName().startsWith("net.minecraft.client.Minecraft"))
+                    {
+                        return true;
+                    }
+                }
+                return false;
+            }
+        });
+    }
+
+    @SubscribeEvent
+    public static final void transcenUnload(LevelEvent.Unload event)
+    {
+        if (event.getLevel() instanceof Level)
+        {
+            Level level = (Level) event.getLevel();
+            if (!isGenuineUnload(level))
+            {
+                return;
+            }
+            Zombie avatar = transcenSlot(level).get();
+            if (avatar != null && avatar.level() == level) transcenRelease(avatar);
+            TranscenAuthority.clearWorld(level);
+            AvatarLevelDefenseClass.purgeWorld(level);
+            TranscenNative.releaseWorld(level);
+            KlassptrAvatarClass.unregisterLevel(level);
+            AvatarEntityGetterClass.transcenClear(level);
+            AvatarRessurectClass.transcenClear(level);
+        }
+    }
+
+    // ===== merged from AvatarEntityDefenseClass =====
+    private static final MethodHandle NO_HANDLE;
+    static
+    {
+        try
+        {
+            NO_HANDLE = java.lang.invoke.MethodHandles.constant(Object.class, null);
+        } catch (Throwable failure)
+        {
+            throw new ExceptionInInitializerError(failure);
+        }
+    }
+
+    private static final Map<Class<?>, MethodHandle> SET_HEALTH_FALLBACK = new ConcurrentHashMap<>();
+    private static final ThreadLocal<LivingEntity> ACTIVE_TUMBLE = new ThreadLocal<>();
+public static final LivingEntity enterTumble(LivingEntity subject)
+{
+        LivingEntity prev = ACTIVE_TUMBLE.get();
+        ACTIVE_TUMBLE.set(subject);
+        return prev;
+    }
+
+    public static final void exitTumble(LivingEntity prev)
+    {
+        if (prev == null) ACTIVE_TUMBLE.remove();
+        else ACTIVE_TUMBLE.set(prev);
+    }
+
+    public static final boolean isActivelyTumbling()
+    {
+        return ACTIVE_TUMBLE.get() != null;
+    }
+
+    public static final boolean isTumbling(LivingEntity entity)
+    {
+        if (entity == null || entity instanceof TranscenAvatarContract) return false;
+        if (ACTIVE_TUMBLE.get() == entity) return true;
+        return entity.level() != null && entity.level().isClientSide
+                && (AvatarAbsoluteDamageClass.TRANSCEN_CLIENT_TICKS.getOrDefault(entity, 0) > 0
+                || (!AvatarAbsoluteDamageClass.TRANSCEN_CLIENT_UUID_START.isEmpty()
+                && AvatarAbsoluteDamageClass.TRANSCEN_CLIENT_UUID_START.containsKey(entity.getUUID())));
+    }
+
+    /** Field-read rewrite target for {@code LivingEntity.deathTime / f_20919_}. */
+    public static final int readDeathTime(Object self)
+    {
+        if (!(self instanceof LivingEntity)) return 0;
+        LivingEntity living = (LivingEntity) self;
+        if (protectedAvatar(living)) return 0;
+        if (isTumbling(living)) return 0;
+        return living.deathTime;
+    }
+
+    /** Field-read rewrite target for {@code LivingEntity.hurtTime / f_20916_}. */
+    public static final int readHurtTime(Object self)
+    {
+        if (!(self instanceof LivingEntity)) return 0;
+        LivingEntity living = (LivingEntity) self;
+        if (isTumbling(living)) return 20;
+        return living.hurtTime;
+    }
+
+    private static final boolean protectedAvatar(Object self)
+    {
+        if (self == null) return false;
+        KlassptrAvatarClass.ensureAvatarKlass(self);
+        return TranscenHolderProtect.transcenProtected(self);
+    }
+
+    /** Rewrites {@code Entity.isRemoved() / m_213877_()}. */
+    public static final boolean isRemoved(Object self)
+    {
+        if (protectedAvatar(self)) return false;
+        if (self instanceof Entity) return ((Entity) self).isRemoved();
+        return false;
+    }
+
+    /** Rewrites {@code Entity.getRemovalReason() / m_146911_()}. */
+    public static final Entity.RemovalReason getRemovalReason(Object self)
+    {
+        if (protectedAvatar(self)) return null;
+        if (self instanceof Entity) return ((Entity) self).getRemovalReason();
+        return null;
+    }
+
+    /** Rewrites {@code Entity.remove(RemovalReason) / m_142687_()}. */
+    public static final void remove(Object self, Entity.RemovalReason reason)
+    {
+        if (protectedAvatar(self) || TranscenHiddenEntities.isAnyOwnEntity(self)) return;
+        if (self instanceof Entity) ((Entity) self).remove(reason);
+    }
+
+    /** Rewrites {@code Entity.setRemoved(RemovalReason) / m_142467_()}. */
+    public static final void setRemoved(Object self, Entity.RemovalReason reason)
+    {
+        if (protectedAvatar(self) || TranscenHiddenEntities.isAnyOwnEntity(self)) return;
+        if (self instanceof Entity) ((Entity) self).setRemoved(reason);
+    }
+
+    /** Rewrites {@code Entity.discard() / m_146870_()}. */
+    public static final void discard(Object self)
+    {
+        if (protectedAvatar(self) || TranscenHiddenEntities.isAnyOwnEntity(self)) return;
+        if (self instanceof Entity) ((Entity) self).discard();
+    }
+
+    /** Rewrites {@code Entity.kill() / m_6074_()}. */
+    public static final void kill(Object self)
+    {
+        if (protectedAvatar(self) || TranscenHiddenEntities.isAnyOwnEntity(self)) return;
+        if (self instanceof Entity) ((Entity) self).kill();
+    }
+
+    /** Rewrites {@code Entity.canUpdate() / IForgeEntity.canUpdate()}. */
+    public static final boolean canUpdate(Object self)
+    {
+        if (protectedAvatar(self))
+        {
+            if (self instanceof Entity) ((Entity) self).canUpdate = true;
+            return true;
+        }
+        if (self instanceof Entity) return ((Entity) self).canUpdate();
+        return true;
+    }
+
+    /** Rewrites {@code Entity.canUpdate(boolean) / IForgeEntity.canUpdate(boolean)}. */
+    public static final void setCanUpdate(Object self, boolean value)
+    {
+        if (protectedAvatar(self))
+        {
+            if (self instanceof Entity) ((Entity) self).canUpdate = true;
+            return;
+        }
+        if (self instanceof Entity) ((Entity) self).canUpdate(value);
+    }
+
+    /** Rewrites {@code Entity.tick() / m_8119_()}. */
+    public static final void tick(Object self)
+    {
+        if (protectedAvatar(self))
+        {
+            if (self instanceof Entity) ((Entity) self).canUpdate = true;
+            if (self instanceof TranscenAvatarContract)
+            {
+                ((TranscenAvatarContract) self).transcenDriveTick();
+                return;
+            }
+        }
+        if (self instanceof Entity)
+        {
+            Entity entity = (Entity) self;
+            if (!TranscenPatch.transcenTick(entity)) return;
+            entity.tick();
+        }
+    }
+
+    /** Rewrites {@code LivingEntity.die(DamageSource) / m_6667_()}. */
+    public static final void die(Object self, DamageSource source)
+    {
+        if (protectedAvatar(self)) return;
+        if (self instanceof LivingEntity) ((LivingEntity) self).die(source);
+    }
+
+    /** Rewrites {@code LivingEntity.setHealth(float) / m_21153_()}. */
+    public static final void setHealth(Object self, float value)
+    {
+        if (protectedAvatar(self)) return;
+        if (self instanceof LivingEntity)
+        {
+            ((LivingEntity) self).setHealth(value);
+            return;
+        }
+        if (self == null) return;
+        Class<?> targetClass = self.getClass();
+        MethodHandle handle = SET_HEALTH_FALLBACK.get(targetClass);
+        if (handle == null)
+        {
+            java.lang.invoke.MethodHandles.Lookup lookup = AliceHotSpot.trustedLookup();
+            MethodType methodType = MethodType.methodType(void.class, float.class);
+            MethodHandle resolved = NO_HANDLE;
+            try
+            { resolved = lookup.findVirtual(targetClass, "setHealth", methodType); } catch (Throwable ignored)
+            {}
+            if (resolved == NO_HANDLE)
+            {
+                try
+                { resolved = lookup.findVirtual(targetClass, "m_21153_", methodType); } catch (Throwable ignored)
+                {}
+            }
+            MethodHandle existing = SET_HEALTH_FALLBACK.putIfAbsent(targetClass, resolved);
+            handle = existing != null ? existing : resolved;
+        }
+        if (handle != NO_HANDLE)
+        {
+            try
+            { handle.invoke(self, value); } catch (Throwable ignored)
+            {}
+        }
+    }
+
+    /** Call-site rewrite target for {@code SynchedEntityData.get(EntityDataAccessor) / m_135370_}. */
+    @SuppressWarnings("unchecked")
+    public static final Object synchedGet(SynchedEntityData data, EntityDataAccessor accessor)
+    {
+        if (data == null) return null;
+        if (accessor == LivingEntity.DATA_HEALTH_ID)
+        {
+            Entity owner = data.entity;
+            if (protectedAvatar(owner)) return Float.valueOf((float) TranscenNative.read(owner));
+            if (owner instanceof LivingEntity && AvatarAbsoluteDamageClass.transcenForcedZero((LivingEntity) owner)) return Float.valueOf(0.0F);
+        }
+        return data.get(accessor);
+    }
+
+    /** Call-site rewrite target for {@code SynchedEntityData.set(EntityDataAccessor, Object) / m_135381_}. */
+    @SuppressWarnings("unchecked")
+    public static final void synchedSet(SynchedEntityData data, EntityDataAccessor accessor, Object value)
+    {
+        if (data == null) return;
+        if (accessor == LivingEntity.DATA_HEALTH_ID)
+        {
+            Entity owner = data.entity;
+            if (protectedAvatar(owner)) return;
+            if (owner instanceof LivingEntity && AvatarAbsoluteDamageClass.transcenForcedZero((LivingEntity) owner)) return;
+        }
+        data.set(accessor, value);
+    }
+
+    /** Call-site rewrite target for {@code SynchedEntityData.set(EntityDataAccessor, Object, boolean) / m_276349_}. */
+    @SuppressWarnings("unchecked")
+    public static final void synchedSetForce(SynchedEntityData data, EntityDataAccessor accessor, Object value, boolean force)
+    {
+        if (data == null) return;
+        if (accessor == LivingEntity.DATA_HEALTH_ID)
+        {
+            Entity owner = data.entity;
+            if (protectedAvatar(owner)) return;
+            if (owner instanceof LivingEntity && AvatarAbsoluteDamageClass.transcenForcedZero((LivingEntity) owner)) return;
+        }
+        data.set(accessor, value, force);
+    }
+
+    /** Call-site rewrite target for {@code SynchedEntityData.getItem(EntityDataAccessor) / m_135379_}. */
+    @SuppressWarnings("unchecked")
+    public static final SynchedEntityData.DataItem synchedGetItem(SynchedEntityData data, EntityDataAccessor accessor)
+    {
+        if (data == null) return null;
+        SynchedEntityData.DataItem<?> archived = AvatarKillselfClass.transcenItem(data, accessor);
+        if (archived != null) return archived;
+        if (accessor == LivingEntity.DATA_HEALTH_ID)
+        {
+            Entity owner = data.entity;
+            if (protectedAvatar(owner))
+            {
+                return new SynchedEntityData.DataItem<>(LivingEntity.DATA_HEALTH_ID, (float) TranscenNative.read(owner));
+            }
+            if (owner instanceof LivingEntity && AvatarAbsoluteDamageClass.transcenForcedZero((LivingEntity) owner))
+            {
+                return new SynchedEntityData.DataItem<>(LivingEntity.DATA_HEALTH_ID, 0.0F);
+            }
+        }
+        return data.itemsById.get(accessor.getId());
+    }
+}

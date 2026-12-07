@@ -18,31 +18,38 @@ import net.minecraft.world.entity.LivingEntity;
  * {@code DamageType} holder (only used as an identity carrier) and overrides the three accessors the
  * original's flags used to control. The bypass mixins test {@code instanceof SansDamageSource}.
  */
-public class SansDamageSource extends DamageSource {
-   public SansDamageSource(Holder<DamageType> type) {
+public class SansDamageSource extends DamageSource
+{
+   public SansDamageSource(Holder<DamageType> type)
+   {
       super(type);
    }
 
-   public SansDamageSource(Holder<DamageType> type,net.minecraft.world.entity.Entity direct,net.minecraft.world.entity.Entity owner){super(type,direct,owner);}
+   public SansDamageSource(Holder<DamageType> type,net.minecraft.world.entity.Entity direct,net.minecraft.world.entity.Entity owner)
+   {super(type,direct,owner);}
    @Override
-   public final String getMsgId() {
+   public final String getMsgId()
+   {
       return "sans";
    }
 
    /** 1.12.2's absolute source had no hunger cost. */
    @Override
-   public final float getFoodExhaustion() {
+   public final float getFoodExhaustion()
+   {
       return 0.0F;
    }
 
    /** 1.12.2 had no difficulty scaling. */
    @Override
-   public final boolean scalesWithDifficulty() {
+   public final boolean scalesWithDifficulty()
+   {
       return false;
    }
 
    @Override
-   public final Component getLocalizedDeathMessage(LivingEntity victim) {
+   public final Component getLocalizedDeathMessage(LivingEntity victim)
+   {
       return Component.translatable("death.attack.sans", victim.getDisplayName());
    }
 }
