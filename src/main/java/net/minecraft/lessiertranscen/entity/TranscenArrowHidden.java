@@ -1,0 +1,214 @@
+package net.minecraft.lessiertranscen.entity;
+
+import net.minecraft.lessiertranscen.network.TranscenPackets;
+import java.util.*;
+import net.minecraft.network.FriendlyByteBuf;
+import net.minecraft.network.protocol.Packet;
+import net.minecraft.network.protocol.game.ClientGamePacketListener;
+import net.minecraft.world.damagesource.DamageSource;
+import net.minecraft.world.entity.*;
+import net.minecraft.world.entity.projectile.AbstractArrow;
+import net.minecraft.world.item.*;
+import net.minecraft.world.level.Level;
+import net.minecraft.world.phys.*;
+import net.minecraftforge.entity.IEntityAdditionalSpawnData;
+import net.minecraftforge.network.NetworkHooks;
+
+/** Pure JVM hidden arrow entity defined via JNA {@code JVM_LookupDefineClass}; zero lambdas. */
+public final class TranscenArrowHidden extends AbstractArrow implements IEntityAdditionalSpawnData, TranscenArrowContract {
+    private Vec3 transcenOrigin = Vec3.ZERO;
+    private Vec3 transcenVelocity = Vec3.ZERO;
+    private int transcenAge;
+    private boolean transcenLocked, transcenPositioning, transcenGone;
+    private final Set<UUID> transcenHits = new HashSet<>();
+
+    public TranscenArrowHidden(EntityType<? extends AbstractArrow> type, Level level) {
+        super(type, level);
+        noPhysics = true;
+        setNoGravity(true);
+        pickup = Pickup.DISALLOWED;
+    }
+
+    @Override
+    public final void transcenLaunch(Vec3 position, Vec3 velocity) {
+        transcenOrigin = position;
+        transcenVelocity = velocity;
+        transcenLocked = true;
+        transcenPositioning = true;
+        try {
+            super.setPos(position);
+        } finally {
+            transcenPositioning = false;
+        }
+        super.setDeltaMovement(velocity);
+    }
+
+    @Override
+    public final float getYRot() {
+        return transcenLocked ? (float) Math.toDegrees(Math.atan2(transcenVelocity.x, transcenVelocity.z)) : super.getYRot();
+    }
+
+    @Override
+    public final float getXRot() {
+        return transcenLocked ? (float) Math.toDegrees(Math.atan2(transcenVelocity.y, transcenVelocity.horizontalDistance())) : super.getXRot();
+    }
+
+    @Override
+    public final Vec3 transcenDirection() {
+        return transcenVelocity;
+    }
+
+    @Override
+    public final int transcenLifetime() {
+        return transcenAge;
+    }
+
+    @Override
+    public final void setPos(double x, double y, double z) {
+        if (!transcenLocked || transcenPositioning) {
+            super.setPos(x, y, z);
+        }
+    }
+
+    @Override
+    public final void setDeltaMovement(Vec3 velocity) {
+        if (!transcenLocked) {
+            super.setDeltaMovement(velocity);
+        }
+    }
+
+    @Override
+    public final void setDeltaMovement(double x, double y, double z) {
+        if (!transcenLocked) {
+            super.setDeltaMovement(x, y, z);
+        }
+    }
+
+    @Override
+    public final Vec3 getDeltaMovement() {
+        return transcenLocked ? transcenVelocity : super.getDeltaMovement();
+    }
+
+    @Override
+    public final void lerpTo(double x, double y, double z, float yaw, float pitch, int steps, boolean teleport) {
+        if (!transcenLocked) {
+            super.lerpTo(x, y, z, yaw, pitch, steps, teleport);
+        }
+    }
+
+    @Override
+    public final boolean hurt(DamageSource source, float amount) {
+        return false;
+    }
+
+    @Override
+    public final boolean isPushable() {
+        return false;
+    }
+
+    @Override
+    public final boolean isPickable() {
+        return false;
+    }
+
+    @Override
+    public final boolean canBeCollidedWith() {
+        return false;
+    }
+
+    @Override
+    public final boolean isNoGravity() {
+        return true;
+    }
+
+    @Override
+    protected final ItemStack getPickupItem() {
+        return new ItemStack(Items.ARROW);
+    }
+
+    @Override
+    public final void remove(RemovalReason reason) {}
+
+    @Override
+    public final void setRemoved(RemovalReason reason) {
+        if (transcenGone) {
+            super.setRemoved(reason);
+        }
+    }
+
+    @Override
+    public final void onAddedToWorld() {
+        super.onAddedToWorld();
+        TranscenArrowLifetime.transcenTrack(this);
+    }
+
+    @Override
+    public final void transcenVanish(boolean network) {
+        if (transcenGone) {
+            return;
+        }
+        transcenGone = true;
+        TranscenArrowLifetime.transcenForget(this);
+        if (network && !level().isClientSide) {
+            TranscenPackets.transcenRemove(this, true);
+        }
+        super.setRemoved(RemovalReason.DISCARDED);
+    }
+
+    @Override
+    public final void tick() {
+        if (transcenGone) {
+            return;
+        }
+        baseTick();
+        noPhysics = true;
+        setNoGravity(true);
+        Vec3 start = transcenOrigin.add(transcenVelocity.scale(transcenAge));
+        Vec3 end = transcenOrigin.add(transcenVelocity.scale(++transcenAge));
+        if (!level().isClientSide) {
+            AABB sweep = new AABB(start, end).inflate(1);
+            for (LivingEntity target : level().getEntitiesOfClass(LivingEntity.class, sweep)) {
+                if (target instanceof TranscenAvatarContract || TranscenDamage.transcenIgnored(target)) {
+                    continue;
+                }
+                AABB box = target.getBoundingBox().inflate(0.3);
+                if ((box.contains(start) || box.clip(start, end).isPresent()) && transcenHits.add(target.getUUID())) {
+                    TranscenDamage.apply(target, TranscenDamage.source(level(), this, getOwner()), 100);
+                }
+            }
+        }
+        transcenPositioning = true;
+        try {
+            super.setPos(end.x, end.y, end.z);
+        } finally {
+            transcenPositioning = false;
+        }
+        if (transcenAge >= 20) {
+            transcenVanish(true);
+        }
+    }
+
+    @Override
+    public final void writeSpawnData(FriendlyByteBuf data) {
+        data.writeDouble(transcenOrigin.x);
+        data.writeDouble(transcenOrigin.y);
+        data.writeDouble(transcenOrigin.z);
+        data.writeDouble(transcenVelocity.x);
+        data.writeDouble(transcenVelocity.y);
+        data.writeDouble(transcenVelocity.z);
+        data.writeVarInt(transcenAge);
+    }
+
+    @Override
+    public final void readSpawnData(FriendlyByteBuf data) {
+        Vec3 origin = new Vec3(data.readDouble(), data.readDouble(), data.readDouble());
+        Vec3 velocity = new Vec3(data.readDouble(), data.readDouble(), data.readDouble());
+        transcenAge = data.readVarInt();
+        transcenLaunch(origin, velocity);
+    }
+
+    @Override
+    public final Packet<ClientGamePacketListener> getAddEntityPacket() {
+        return NetworkHooks.getEntitySpawningPacket(this);
+    }
+}

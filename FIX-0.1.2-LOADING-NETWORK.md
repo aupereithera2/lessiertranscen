@@ -1,7 +1,7 @@
 # 0.1.2 loading/connection fix and manifestation BGM
 
 Evidence from the user's running game (2026-11-03):
-- Two read-only thread dumps found the render thread inside TranscenWeave.transcenRecheck -> TranscenAllReturn.transcenForeign. The first dump was at process elapsed 504 seconds; the next still showed the same outer scan. Per-class/per-mod filesystem membership checks and individual VM retransforms ran on the render thread.
+- Two read-only thread dumps found the render thread inside TranscenPatch.transcenRecheck -> TranscenAllReturn.transcenForeign. The first dump was at process elapsed 504 seconds; the next still showed the same outer scan. Per-class/per-mod filesystem membership checks and individual VM retransforms ran on the render thread.
 - latest.log at 05:14:37 reports missing SynchedEntityData while constructing a foreign LivingEntity immediately after the transformation dialogue. The old blanket primitive/void returns included the overridden defineSynchedData initialization invoked by the vanilla Entity constructor.
 - At 05:14:38 the connection closed with readerIndex(1) + length(4) exceeds writerIndex(1). The screenshot matches this disconnect. The old blanket void-return guards also affected registered mod packet encoder callbacks, producing a header-only payload. The log does not identify the specific malformed packet type, so the exact packet class cannot be attributed from this evidence.
 

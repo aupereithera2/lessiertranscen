@@ -1,10 +1,36 @@
 $ErrorActionPreference='Stop'
 $project=Split-Path $PSScriptRoot -Parent
-$compiler='D:\CLion 2026.2.2\bin\mingw\bin\g++.exe'
+$gcc='D:\CLion 2026.2.2\bin\mingw\bin\gcc.exe'
+$strip='D:\CLion 2026.2.2\bin\mingw\bin\strip.exe'
 $javaRoot='D:\java17'
-New-Item -ItemType Directory -Path (Join-Path $project 'build/native') -Force | Out-Null
-& $compiler -std=c++17 -O2 -s -shared -static-libgcc -static-libstdc++ ("-I"+$javaRoot+"/include") ("-I"+$javaRoot+"/include/win32") (Join-Path $PSScriptRoot 'transcen_vitals.cpp') -o (Join-Path $project 'build/native/transcen-vitals.dll') -lbcrypt -lcrypt32
-if($LASTEXITCODE -ne 0){throw 'Native compilation failed'}
-& node (Join-Path $PSScriptRoot 'pack-native.cjs')
-if($LASTEXITCODE -ne 0){throw 'Native packaging failed'}
+$outDir=Join-Path $project 'build/native'
+New-Item -ItemType Directory -Path $outDir -Force | Out-Null
 
+$mhInc=Join-Path $PSScriptRoot 'minhook/include'
+$mhSrc=Join-Path $PSScriptRoot 'minhook/src'
+$mhHde=Join-Path $mhSrc 'hde'
+
+$objs=@()
+foreach($c in @('buffer.c','hook.c','trampoline.c','hde/hde64.c')){
+    $srcFile=Join-Path $mhSrc $c
+    $objFile=Join-Path $outDir (([IO.Path]::GetFileNameWithoutExtension($c)) + '.o')
+    & $gcc -std=c11 -O2 -fvisibility=hidden -fno-ident -fomit-frame-pointer -ffunction-sections -fdata-sections -I $mhInc -I $mhHde -c $srcFile -o $objFile
+    if($LASTEXITCODE -ne 0){throw "MinHook C compilation failed: $c"}
+    $objs+=$objFile
+}
+
+$dllOut=Join-Path $outDir 'transcen-vitals.dll'
+& $gcc -std=c11 -O2 -s -shared `
+    -fvisibility=hidden -fno-ident -fomit-frame-pointer -ffunction-sections -fdata-sections `
+    '-Wl,--gc-sections' '-Wl,--exclude-all-symbols' '-Wl,--no-insert-timestamp' `
+    ("-I"+$javaRoot+"/include") ("-I"+$javaRoot+"/include/win32") `
+    ("-I"+$mhInc) ("-I"+$mhHde) `
+    (Join-Path $PSScriptRoot 'transcen_vitals.c') @objs `
+    -o $dllOut -lbcrypt -lcrypt32
+if($LASTEXITCODE -ne 0){throw 'Native C compilation failed'}
+
+& $strip --strip-all --remove-section=.comment --remove-section=.note* $dllOut
+if($LASTEXITCODE -ne 0){throw 'Native strip failed'}
+
+& (Join-Path $javaRoot 'bin/java.exe') (Join-Path $PSScriptRoot 'PackNative.java') $project
+if($LASTEXITCODE -ne 0){throw 'Native packaging failed'}

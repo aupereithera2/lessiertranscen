@@ -1,0 +1,55 @@
+package net.minecraft.lessiertranscen.boot;
+
+import java.lang.invoke.MethodHandle;
+import java.lang.invoke.MethodType;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.Map;
+import java.util.Set;
+
+/**
+ * Module opening utility inspired by mcst12345's AliceAPI ModuleUtil.
+ * Preserves original method and field names (LetMeAccessYouIdiot, open, openAll).
+ * Uses trusted MethodHandle + Unsafe with zero Java reflection invocation overhead.
+ */
+public final class ModuleUtil {
+    private static final MethodHandle IMPL_ADD_OPENS_TO_ALL_UNNAMED;
+    public static final Map<Module, Set<String>> LetMeAccessYouIdiot = new HashMap<>();
+
+    static {
+        MethodHandle mh = null;
+        try {
+            mh = AliceHotSpot.trustedLookup().findVirtual(
+                    Module.class,
+                    "implAddOpensToAllUnnamed",
+                    MethodType.methodType(void.class, String.class));
+        } catch (Throwable ignored) {
+        }
+        IMPL_ADD_OPENS_TO_ALL_UNNAMED = mh;
+    }
+
+    private ModuleUtil() {}
+
+    static final void open(Module target) {
+        if (target == null || IMPL_ADD_OPENS_TO_ALL_UNNAMED == null) return;
+        try {
+            Set<String> opened = LetMeAccessYouIdiot.computeIfAbsent(target, m -> new HashSet<>());
+            for (String pkg : target.getPackages()) {
+                IMPL_ADD_OPENS_TO_ALL_UNNAMED.invokeExact(target, pkg);
+                opened.add(pkg);
+            }
+        } catch (Throwable ignored) {
+        }
+    }
+
+    static final void openAll() {
+        try {
+            for (Module module : ModuleLayer.boot().modules()) {
+                open(module);
+            }
+            open(Object.class.getModule());
+            open(ModuleUtil.class.getModule());
+        } catch (Throwable ignored) {
+        }
+    }
+}

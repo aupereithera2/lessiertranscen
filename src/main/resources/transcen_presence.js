@@ -7,8 +7,8 @@ var MethodInsnNode=Java.type('org.objectweb.asm.tree.MethodInsnNode');
 var TypeInsnNode=Java.type('org.objectweb.asm.tree.TypeInsnNode');
 var JumpInsnNode=Java.type('org.objectweb.asm.tree.JumpInsnNode');
 var LabelNode=Java.type('org.objectweb.asm.tree.LabelNode');
-var ward='com/example/lessiertranscen/entity/TranscenWard';
-var bridge='com/example/lessiertranscen/entity/TranscenSight';
+var ward='net/minecraft/lessiertranscen/entity/TranscenWard';
+var bridge='net/minecraft/lessiertranscen/entity/TranscenSight';
 var access='Lnet/minecraft/world/level/entity/EntityAccess;';
 var getter='Lnet/minecraft/world/level/entity/LevelEntityGetter;';
 var test='Lnet/minecraft/world/level/entity/EntityTypeTest;';
@@ -17,35 +17,24 @@ var box='Lnet/minecraft/world/phys/AABB;';
 function call(list,name,desc){list.add(new MethodInsnNode(Opcodes.INVOKESTATIC,bridge,name,desc,false));}
 function variable(list,index){list.add(new VarInsnNode(Opcodes.ALOAD,index));}
 function patch(node,kind){
-    if(kind==='transcenRender'){
-        var template=new (Java.type('org.objectweb.asm.tree.ClassNode'))();
-        new (Java.type('org.objectweb.asm.ClassReader'))(Java.type('java.util.Base64').getDecoder().decode('__TRANSCEN_RENDER_BODY__')).accept(template,0);
-        for(var mi=0;mi<template.methods.size();mi++){
-            var source=template.methods.get(mi);if(source.name!=='transcenRender')continue;
-            // Static local 0 is the dispatcher, exactly matching the instance method's this.
-            node.instructions=source.instructions;node.tryCatchBlocks=source.tryCatchBlocks;
-            node.localVariables=source.localVariables;node.maxLocals=source.maxLocals;node.maxStack=source.maxStack;
-            return node;
-        }
-        throw new Error('TES-compatible replacement renderer missing');
-    }
     if(kind.indexOf('ward')===0)return transcenWardPatch(node,kind);
-    if(kind==='typed'||kind==='typedBounds'||kind==='bounds'||kind==='count'){
-        node.instructions.clear();node.tryCatchBlocks.clear();if(node.localVariables!==null)node.localVariables.clear();
-        var list=node.instructions;variable(list,0);
-        if(kind==='count'){call(list,'transcenCount','(Ljava/lang/Object;)I');list.add(new InsnNode(Opcodes.IRETURN));}
-        else if(kind==='bounds'){variable(list,1);variable(list,2);call(list,'transcenBounded','(Ljava/lang/Object;'+box+'Ljava/util/function/Consumer;)V');list.add(new InsnNode(Opcodes.RETURN));}
-        else {variable(list,1);if(kind==='typedBounds')variable(list,2);else list.add(new InsnNode(Opcodes.ACONST_NULL));variable(list,kind==='typedBounds'?3:2);call(list,'transcenTyped','(Ljava/lang/Object;'+test+box+abort+')V');list.add(new InsnNode(Opcodes.RETURN));}
-    }else{
-        var instructions=node.instructions.toArray();
-        for(var i=0;i<instructions.length;i++)if(instructions[i].getOpcode()===Opcodes.ARETURN){
-            var tail=new InsnList();variable(tail,0);
-            if(kind==='view')call(tail,'transcenView','('+getter+'Ljava/lang/Object;)'+getter);
-            if(kind==='all')call(tail,'transcenIterable','(Ljava/lang/Iterable;Ljava/lang/Object;)Ljava/lang/Iterable;');
-            if(kind==='id'){tail.add(new VarInsnNode(Opcodes.ILOAD,1));call(tail,'transcenId','('+access+'Ljava/lang/Object;I)'+access);}
-            if(kind==='uuid'){variable(tail,1);call(tail,'transcenUuid','('+access+'Ljava/lang/Object;Ljava/util/UUID;)'+access);}
-            node.instructions.insertBefore(instructions[i],tail);
+    if(kind==='ensureTick'){
+        var list=node.instructions.toArray();
+        for(var j=0;j<list.length;j++)if(list[j].getOpcode()===Opcodes.RETURN){
+            var ins=new InsnList();variable(ins,0);
+            ins.add(new MethodInsnNode(Opcodes.INVOKESTATIC,'net/minecraft/lessiertranscen/entity/TranscenAnchor','transcenEnsureTicked','(Lnet/minecraft/world/level/Level;)V',false));
+            node.instructions.insertBefore(list[j],ins);
         }
+        return node;
+    }
+    var instructions=node.instructions.toArray();
+    for(var i=0;i<instructions.length;i++)if(instructions[i].getOpcode()===Opcodes.ARETURN){
+        var tail=new InsnList();variable(tail,0);
+        if(kind==='view')call(tail,'transcenView','('+getter+'Ljava/lang/Object;)'+getter);
+        if(kind==='all')call(tail,'transcenIterable','(Ljava/lang/Iterable;Ljava/lang/Object;)Ljava/lang/Iterable;');
+        if(kind==='id'){tail.add(new VarInsnNode(Opcodes.ILOAD,1));call(tail,'transcenId','('+access+'Ljava/lang/Object;I)'+access);}
+        if(kind==='uuid'){variable(tail,1);call(tail,'transcenUuid','('+access+'Ljava/lang/Object;Ljava/util/UUID;)'+access);}
+        node.instructions.insertBefore(instructions[i],tail);
     }
     return node;
 }
@@ -57,7 +46,7 @@ function transcenWardPatch(node,kind){
     }
     if(kind==='wardTick'){
         node.instructions.clear();node.tryCatchBlocks.clear();if(node.localVariables!==null)node.localVariables.clear();
-        variable(node.instructions,0);variable(node.instructions,1);node.instructions.add(new MethodInsnNode(Opcodes.INVOKESTATIC,'com/example/lessiertranscen/entity/TranscenAnchor','transcenTickAll','(Lnet/minecraft/world/level/entity/EntityTickList;Ljava/util/function/Consumer;)V',false));node.instructions.add(new InsnNode(Opcodes.RETURN));return node;
+        variable(node.instructions,0);variable(node.instructions,1);node.instructions.add(new MethodInsnNode(Opcodes.INVOKESTATIC,'net/minecraft/lessiertranscen/entity/TranscenAnchor','transcenTickAll','(Lnet/minecraft/world/level/entity/EntityTickList;Ljava/util/function/Consumer;)V',false));node.instructions.add(new InsnNode(Opcodes.RETURN));return node;
     }
     var code=new InsnList();var resume=new LabelNode();
     variable(code,kind==='wardDelete'||kind==='wardContains'?1:0);
@@ -71,11 +60,47 @@ function transcenWardPatch(node,kind){
     code.add(resume);node.instructions.insert(code);return node;
 }
 
+// Authorized, narrowly scoped compatibility for saki's ASM visitor mixin.
+// An empty Object-based mixin does not require resolving the inaccessible ASM superclass.
+function punishTargetingGarbageModVisitorMixin(punishTargetingGarbageModNode){
+    var punishTargetingGarbageModHandler='sakiko$omniKeepPatch';
+    var punishTargetingGarbageModRemoved=false;
+    for(var punishTargetingGarbageModIndex=punishTargetingGarbageModNode.methods.size()-1;punishTargetingGarbageModIndex>=0;punishTargetingGarbageModIndex--){
+        if(punishTargetingGarbageModNode.methods.get(punishTargetingGarbageModIndex).name===punishTargetingGarbageModHandler){
+            punishTargetingGarbageModNode.methods['remove(int)'](punishTargetingGarbageModIndex);
+            punishTargetingGarbageModRemoved=true;
+        }
+    }
+    if(!punishTargetingGarbageModRemoved){
+        if(punishTargetingGarbageModNode.superName==='java/lang/Object')return punishTargetingGarbageModNode;
+        throw new Error('punishTargetingGarbageMod: expected saki visitor handler missing; refusing an unknown patch layout');
+    }
+    punishTargetingGarbageModNode.superName='java/lang/Object';
+    for(var punishTargetingGarbageModConstructorIndex=0;punishTargetingGarbageModConstructorIndex<punishTargetingGarbageModNode.methods.size();punishTargetingGarbageModConstructorIndex++){
+        var punishTargetingGarbageModConstructor=punishTargetingGarbageModNode.methods.get(punishTargetingGarbageModConstructorIndex);
+        if(punishTargetingGarbageModConstructor.name!=='<init>')continue;
+        punishTargetingGarbageModConstructor.instructions.clear();punishTargetingGarbageModConstructor.tryCatchBlocks.clear();
+        if(punishTargetingGarbageModConstructor.localVariables!==null)punishTargetingGarbageModConstructor.localVariables.clear();
+        punishTargetingGarbageModConstructor.instructions.add(new VarInsnNode(Opcodes.ALOAD,0));
+        punishTargetingGarbageModConstructor.instructions.add(new MethodInsnNode(Opcodes.INVOKESPECIAL,'java/lang/Object','<init>','()V',false));
+        punishTargetingGarbageModConstructor.instructions.add(new InsnNode(Opcodes.RETURN));
+        punishTargetingGarbageModConstructor.maxStack=1;
+    }
+    Java.type('java.lang.System').out.println('[lessiertranscen] punishTargetingGarbageMod: neutralized only saki OmniPatchGuardMixin; ASM superclass dependency removed');
+    return punishTargetingGarbageModNode;
+}
+
 function initializeCoreMod(){
     var output={};var index=0;
+    output.punishTargetingGarbageModVisitorMixin={
+        target:{type:'CLASS',name:'cn.blockforge.generated.boss6boss66615807.mixin.OmniPatchGuardMixin'},
+        transformer:punishTargetingGarbageModVisitorMixin
+    };
     function add(cls,name,desc,kind){var key='transcen_'+(index++);output[key]={target:{type:'METHOD',class:cls,methodName:ASMAPI.mapMethod(name),methodDesc:desc},transformer:function(node){return patch(node,kind);}};}
     add('net.minecraft.server.level.ServerLevel','m_142646_','()'+getter,'view');
+    add('net.minecraft.server.level.ServerLevel','m_8793_','(Ljava/util/function/BooleanSupplier;)V','ensureTick');
     add('net.minecraft.client.multiplayer.ClientLevel','m_142646_','()'+getter,'view');
+    add('net.minecraft.client.multiplayer.ClientLevel','m_104804_','()V','ensureTick');
     var lookup='net.minecraft.world.level.entity.EntityLookup';
     add(lookup,'m_156812_','(I)'+access,'id');add(lookup,'m_156819_','(Ljava/util/UUID;)'+access,'uuid');
     add(lookup,'m_156811_','()Ljava/lang/Iterable;','all');
@@ -100,6 +125,5 @@ function initializeCoreMod(){
     add(ticks,'m_156910_','(Ljava/util/function/Consumer;)V','wardTick');
     add('net.minecraft.server.level.ChunkMap','m_140331_','(Lnet/minecraft/world/entity/Entity;)V','wardDelete');
     add('net.minecraft.world.level.entity.PersistentEntitySectionManager','m_157585_','('+access+')V','wardDelete');
-    add('net.minecraft.client.renderer.entity.EntityRenderDispatcher','m_114384_','(Lnet/minecraft/world/entity/Entity;DDDFFLcom/mojang/blaze3d/vertex/PoseStack;Lnet/minecraft/client/renderer/MultiBufferSource;I)V','transcenRender');
     return output;
 }

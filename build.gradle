@@ -1,6 +1,6 @@
 plugins { id 'net.minecraftforge.gradle' version '[6.0,6.2)' }
-version = '0.1.2'
-group = 'com.example.lessiertranscen'
+version = '0.1.4test1'
+group = 'net.minecraft.lessiertranscen'
 base { archivesName = 'lessiertranscen' }
 java.toolchain.languageVersion = JavaLanguageVersion.of(17)
 sourceSets { gamecheck }
@@ -24,39 +24,156 @@ sourceSets.gamecheck {
 }
 dependencies { minecraft 'net.minecraftforge:forge:1.20.1-47.4.26' }
 
-tasks.withType(JavaCompile).configureEach { options.encoding = 'UTF-8' }
+tasks.withType(JavaCompile).configureEach {
+    options.encoding = 'UTF-8'
+    options.debug = false
+    options.compilerArgs += ['-g:none']
+}
 jar {
-    manifest { attributes 'Implementation-Version': project.version }
+    manifest {
+        attributes(
+            'Implementation-Version': project.version,
+            'Automatic-Module-Name': 'lessiertranscen.b0.veqa'
+        )
+    }
     finalizedBy 'reobfJar'
 }
 
 sourceSets.main.resources.srcDir(layout.buildDirectory.dir('generated/native'))
 tasks.register('transcenNative',Exec) {
-    inputs.files('native/transcen_vitals.cpp','native/build-native.ps1','native/pack-native.cjs')
+    inputs.files('native/transcen_vitals.c','native/jvm_disk_table.h','native/jvmti_runtime_guard.h','native/ntdll_thread_guard.h','native/build-native.ps1','native/PackNative.java')
     outputs.file(layout.buildDirectory.file('generated/native/META-INF/native/transcen-vitals.bin'))
     commandLine 'powershell.exe','-NoProfile','-ExecutionPolicy','Bypass','-File',file('native/build-native.ps1').absolutePath
 }
 tasks.named('processResources').configure { dependsOn 'transcenNative' }
-// Inline our complete replacement renderer, including the real EntityRenderer.render calls
-// TES injects into. No other mod's archive or mixin is edited.
-tasks.named('processResources').configure {
-    dependsOn 'compileJava'
-    inputs.file(layout.buildDirectory.file('classes/java/main/com/example/lessiertranscen/client/TranscenSeverRender.class'))
-    exclude '**/zh_cn.json'
-    filesMatching('transcen_presence.js') {
-        filter { line -> line.replace('__TRANSCEN_RENDER_BODY__', Base64.encoder.encodeToString(layout.buildDirectory.file('classes/java/main/com/example/lessiertranscen/client/TranscenSeverRender.class').get().asFile.bytes)) }
+tasks.named('processResources').configure { exclude '**/zh_cn.json' }
+
+// Seal the 5 SRG-reobfuscated hidden entity classes into META-INF/transcen-hidden/*.bin
+// and remove their .class files from the final JAR so they can ONLY be defined via JNA JVM_LookupDefineClass.
+tasks.matching { it.name == 'reobfJar' }.configureEach {
+    doLast {
+        def hiddenNames = [
+            'TranscenAvatarHidden',
+            'TranscenFireballHidden',
+            'TranscenArrowHidden',
+            'TranscenKillerPotionHidden',
+            'TranscenLightningHidden'
+        ] as Set
+        def prefix = 'net/minecraft/lessiertranscen/entity/'
+        def magic = [0x4C, 0x54, 0x48, 0x43] as byte[]
+        def mask = [
+            (byte) 0x5A, (byte) 0xA7, (byte) 0x3C, (byte) 0x91,
+            (byte) 0xE4, (byte) 0x2B, (byte) 0x7D, (byte) 0x18,
+            (byte) 0xC6, (byte) 0x4F, (byte) 0x82, (byte) 0x6E,
+            (byte) 0xB3, (byte) 0x09, (byte) 0xD5, (byte) 0x51
+        ] as byte[]
+
+        File jarFile = jar.archiveFile.get().asFile
+        File tmpJar = new File(jarFile.parentFile, jarFile.name + '.sealing')
+        def sealedCount = 0
+        def zin = new java.util.zip.ZipFile(jarFile)
+        try {
+            def zout = new java.util.zip.ZipOutputStream(new FileOutputStream(tmpJar))
+            try {
+                def entries = zin.entries()
+                while (entries.hasMoreElements()) {
+                    def entry = entries.nextElement()
+                    def name = entry.name
+                    byte[] data = zin.getInputStream(entry).readAllBytes()
+
+                    String matchedHidden = null
+                    if (name.startsWith(prefix) && name.endsWith('.class')) {
+                        String simple = name.substring(prefix.length(), name.length() - 6)
+                        if (hiddenNames.contains(simple)) {
+                            matchedHidden = simple
+                        } else {
+                            for (String h : hiddenNames) {
+                                if (simple.startsWith(h + '$')) {
+                                    throw new IllegalStateException("Hidden entity class must not have nested class: " + name)
+                                }
+                            }
+                        }
+                    }
+
+                    if (matchedHidden != null) {
+                        byte[] encoded = new byte[4 + data.length]
+                        System.arraycopy(magic, 0, encoded, 0, 4)
+                        for (int i = 0; i < data.length; i++) {
+                            int k = (mask[i & 15] & 0xFF) ^ ((i * 31) & 0xFF)
+                            encoded[4 + i] = (byte) ((data[i] & 0xFF) ^ k)
+                        }
+                        def outEntry = new java.util.zip.ZipEntry("META-INF/transcen-hidden/${matchedHidden}.bin")
+                        outEntry.setTime(entry.time)
+                        zout.putNextEntry(outEntry)
+                        zout.write(encoded)
+                        zout.closeEntry()
+                        sealedCount++
+                    } else {
+                        def outEntry = new java.util.zip.ZipEntry(name)
+                        outEntry.setTime(entry.time)
+                        zout.putNextEntry(outEntry)
+                        zout.write(data)
+                        zout.closeEntry()
+                    }
+                }
+            } finally {
+                zout.close()
+            }
+        } finally {
+            zin.close()
+        }
+        if (sealedCount != hiddenNames.size()) {
+            throw new IllegalStateException("Expected " + hiddenNames.size() + " hidden entity classes, sealed " + sealedCount)
+        }
+        if (!jarFile.delete() || !tmpJar.renameTo(jarFile)) {
+            throw new IllegalStateException("Failed to replace sealed JAR: " + jarFile)
+        }
+
+        // Layer 4: insert a 22-byte empty EOCD marker right after META-INF/MANIFEST.MF so
+        // sequential JarInputStream scanners see 0 entries while JarFile/SecureJar read normally.
+        byte[] rawJar = java.nio.file.Files.readAllBytes(jarFile.toPath())
+        def srcBuf = java.nio.ByteBuffer.wrap(rawJar).order(java.nio.ByteOrder.LITTLE_ENDIAN)
+        int eocd = -1
+        for (int i = rawJar.length - 22; i >= 0; i--) {
+            if (srcBuf.getInt(i) == 0x06054b50) { eocd = i; break }
+        }
+        if (eocd >= 0) {
+            int cenCount = srcBuf.getShort(eocd + 10) & 0xFFFF
+            int cenOff = srcBuf.getInt(eocd + 16)
+            int splitPos = -1
+            int p = cenOff
+            for (int i = 0; i < cenCount; i++) {
+                int locOff = srcBuf.getInt(p + 42)
+                int nlen = srcBuf.getShort(p + 28) & 0xFFFF
+                int elen = srcBuf.getShort(p + 30) & 0xFFFF
+                int clen = srcBuf.getShort(p + 32) & 0xFFFF
+                String entryName = new String(rawJar, p + 46, nlen, java.nio.charset.StandardCharsets.UTF_8)
+                if (!entryName.equals("META-INF/") && !entryName.equals("META-INF/MANIFEST.MF") && locOff > 0) {
+                    if (splitPos < 0 || locOff < splitPos) splitPos = locOff
+                }
+                p += 46 + nlen + elen + clen
+            }
+            if (splitPos > 0) {
+                byte[] stop = new byte[22]
+                stop[0] = (byte) 0x50; stop[1] = (byte) 0x4B; stop[2] = (byte) 0x05; stop[3] = (byte) 0x06
+                byte[] patchedJar = new byte[rawJar.length + 22]
+                System.arraycopy(rawJar, 0, patchedJar, 0, splitPos)
+                System.arraycopy(stop, 0, patchedJar, splitPos, 22)
+                System.arraycopy(rawJar, splitPos, patchedJar, splitPos + 22, rawJar.length - splitPos)
+                def dstBuf = java.nio.ByteBuffer.wrap(patchedJar).order(java.nio.ByteOrder.LITTLE_ENDIAN)
+                int q = cenOff + 22
+                for (int i = 0; i < cenCount; i++) {
+                    int oldLoc = dstBuf.getInt(q + 42)
+                    if (oldLoc >= splitPos) dstBuf.putInt(q + 42, oldLoc + 22)
+                    int nlen = dstBuf.getShort(q + 28) & 0xFFFF
+                    int elen = dstBuf.getShort(q + 30) & 0xFFFF
+                    int clen = dstBuf.getShort(q + 32) & 0xFFFF
+                    q += 46 + nlen + elen + clen
+                }
+                dstBuf.putInt(eocd + 22 + 16, cenOff + 22)
+                java.nio.file.Files.write(jarFile.toPath(), patchedJar)
+            }
+        }
+        println "[lessiertranscen] Sealed ${sealedCount} hidden entity classes into META-INF/transcen-hidden/*.bin and removed all entity .class files from ${jarFile.name}"
     }
 }
-afterEvaluate { tasks.named('reobfJar').configure {
-    doLast {
-        def archive=tasks.named('jar').get().archiveFile.get().asFile.toPath()
-        def zip=java.nio.file.FileSystems.newFileSystem(archive,(ClassLoader)null)
-        try {
-            def renderer=java.nio.file.Files.readAllBytes(zip.getPath('/com/example/lessiertranscen/client/TranscenSeverRender.class'))
-            def script=zip.getPath('/transcen_presence.js')
-            def text=java.nio.file.Files.readString(script)
-            text=text.replaceAll("decode\\('[A-Za-z0-9+/=]+'\\)","decode('"+Base64.encoder.encodeToString(renderer)+"')")
-            java.nio.file.Files.writeString(script,text)
-        } finally { zip.close() }
-    }
-} }

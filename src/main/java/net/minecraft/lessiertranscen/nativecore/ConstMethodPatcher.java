@@ -1,0 +1,654 @@
+package net.minecraft.lessiertranscen.nativecore;
+
+import net.minecraft.lessiertranscen.boot.AliceHotSpot;
+import net.minecraft.lessiertranscen.entity.TranscenAnnihilation;
+import net.minecraft.lessiertranscen.entity.TranscenSeverance;
+import sun.misc.Unsafe;
+
+import java.lang.reflect.Modifier;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
+
+/**
+ * Reversible in-place HotSpot ConstMethod bytecode + VEP + access-flag patcher and on-demand
+ * {@link MethodDecompiler} trigger.
+ *
+ * <p>Primary kill/erasure engine for ALL third-party mod entity classes (both hidden and regular),
+ * with JVMTI retained as fallback. Every class-level mutation is tracked and automatically restored
+ * once erasure finishes, when {@code allReturn} deactivates, or immediately when a fresh legitimate
+ * entity of the same class is spawned so killed mod bosses can always be summoned again.</p>
+ */
+public final class ConstMethodPatcher {
+    private static final Unsafe UNSAFE = AliceHotSpot.unsafe();
+    private static final long AUTO_RESTORE_DELAY_MS = 1000L;
+
+    private record MethodPatchRecord(
+            long method,
+            long constMethod,
+            long bcAddr,
+            byte[] origBytecode,
+            int origAccessFlags,
+            long uepAddr,
+            byte[] origUepBytes,
+            long vepAddr,
+            byte[] origVepBytes) {}
+
+    private record NativePatchRecord(long method, long origNativePtr) {}
+
+    private record VtablePatchRecord(long slotAddr, long origMethod) {}
+
+    private static final class ClassPatchRecord {
+        final List<MethodPatchRecord> methods = new ArrayList<>();
+        final List<NativePatchRecord> natives = new ArrayList<>();
+        final List<VtablePatchRecord> vtableSlots = new ArrayList<>();
+        volatile long lastNeuteredAtMs;
+        volatile boolean fromAllReturn;
+    }
+
+    private static final Map<Class<?>, ClassPatchRecord> PATCHED_CLASSES = new ConcurrentHashMap<>();
+    private static final Set<Long> PATCHED_CONST_METHODS = ConcurrentHashMap.newKeySet();
+    private static final Set<Long> PATCHED_VTABLE_SLOTS = ConcurrentHashMap.newKeySet();
+    private static final Map<Long, Long> ORIGINAL_NATIVE_POINTERS = new ConcurrentHashMap<>();
+    private static volatile long lastAutoRestoreCheckMs;
+
+    /** Identity/geometry/lookup getters that must keep returning real data so erasure & world cleanup work. */
+    private static final Set<String> SAFE_ENTITY_GETTERS = Set.of(
+            "getUUID", "m_20148_",
+            "getStringUUID", "m_20149_",
+            "getId", "m_19879_",
+            "getType", "m_6095_",
+            "level", "m_9236_",
+            "getCommandSenderWorld", "m_20193_",
+            "getServer", "m_20194_",
+            "position", "m_20182_",
+            "getX", "m_20185_",
+            "getY", "m_20186_",
+            "getZ", "m_20189_",
+            "getYRot", "m_146908_",
+            "getXRot", "m_146909_",
+            "getDeltaMovement", "m_20184_",
+            "getBoundingBox", "m_20191_",
+            "getBoundingBoxForCulling", "m_6921_",
+            "shouldRender", "m_6000_",
+            "shouldRenderAtSqrDistance", "m_6783_",
+            "getDimensions", "m_6972_",
+            "getPose", "m_20089_",
+            "getEyeHeight", "m_20192_",
+            "getEyePosition", "m_146892_",
+            "blockPosition", "m_20183_",
+            "getOnPos", "m_20099_",
+            "chunkPosition", "m_146902_",
+            "getName", "m_7755_",
+            "getDisplayName", "m_5446_",
+            "getCustomName", "m_7770_",
+            "hasCustomName", "m_8077_",
+            "getTypeName", "m_5677_",
+            "getEntityData", "m_20088_",
+            "getAttributes", "m_21204_",
+            "getAttribute", "m_21051_",
+            "getCombatTracker", "m_21231_",
+            "getPersistentData",
+            "defineSynchedData", "m_8097_",
+            "getAgeProperty", "m_7959_",
+            "getShapeProperty", "m_7978_",
+            "getStateDefinition", "m_49965_",
+            "getShape", "m_5940_",
+            "getCollisionShape", "m_5939_",
+            "getOcclusionShape", "m_7952_",
+            "getBlockSupportShape", "m_7947_",
+            "getInteractionShape", "m_6079_",
+            "getVisualShape", "m_5909_",
+            "getFluidState", "m_5888_",
+            "toString", "hashCode", "equals", "getClass"
+    );
+
+    static final boolean isSafeEntityGetter(String name) {
+        return name != null && SAFE_ENTITY_GETTERS.contains(name);
+    }
+
+    private static final Set<String> TRUE_DEATH_METHODS = Set.of(
+            "isDeadOrDying", "m_21224_",
+            "isRemoved", "m_213877_"
+    );
+
+    public static final boolean SUPPORTED = AliceHotSpot.Method_constMethod_offset > 0
+            && AliceHotSpot.ConstMethod_SIZE > 0
+            && AliceHotSpot.ConstMethod_code_size_offset > 0;
+
+    /** Permanently early-returns a single target method via Unsafe ConstMethod bytecode patch (no Mixin, JIT-inlinable). */
+    public static final boolean neuterSpecificMethod(Class<?> cls, String methodName, String desc, byte[] patch) {
+        if (cls == null || methodName == null || patch == null || !SUPPORTED) return false;
+        try {
+            long[] methods = AliceHotSpot.listMethods(cls);
+            List<long[]> targets = new ArrayList<>();
+            List<String> targetDescs = new ArrayList<>();
+            for (long m : methods) {
+                if (m == 0L) continue;
+                if (!methodName.equals(AliceHotSpot.getMethodName(m))) continue;
+                String mDesc = AliceHotSpot.getMethodDesc(m);
+                if (desc != null && !desc.equals(mDesc)) continue;
+                long cm = UNSAFE.getAddress(m + AliceHotSpot.Method_constMethod_offset);
+                if (cm == 0L || PATCHED_CONST_METHODS.contains(cm)) continue;
+                long bcAddr = AliceHotSpot.getBytecodeAddress(cm);
+                int codeSize = AliceHotSpot.getCodeSize(cm);
+                if (bcAddr == 0L || codeSize < patch.length) continue;
+                AliceHotSpot.antiOptimization(m);
+                targets.add(new long[]{m, cm, bcAddr});
+                targetDescs.add(mDesc);
+            }
+            if (targets.isEmpty()) return false;
+            MethodDecompiler.tryDecompile(cls);
+            for (int i = 0; i < targets.size(); i++) {
+                long[] t = targets.get(i);
+                AliceHotSpot.putBytes(t[2], patch);
+                if (AliceHotSpot.Method_method_data_offset > 0) {
+                    UNSAFE.putLong(t[0] + AliceHotSpot.Method_method_data_offset, 0L);
+                }
+                PATCHED_CONST_METHODS.add(t[1]);
+            }
+            return true;
+        } catch (Throwable ignored) {
+            return false;
+        }
+    }
+
+    public static final void neuterKakikuHotspots(Class<?>[] loaded) {
+        if (!SUPPORTED || loaded == null) return;
+        for (Class<?> c : loaded) {
+            if (c != null && "kakiku.pig2mod.MyHelper".equals(c.getName())) {
+                neuterSpecificMethod(c, "onEntityJoinWorld", null, new byte[]{(byte) 0xB1});
+                return;
+            }
+        }
+    }
+
+    public static final void neuterKakikuHotspots(ClassLoader loader) {
+        if (!SUPPORTED) return;
+        for (ClassLoader cl = loader != null ? loader : ConstMethodPatcher.class.getClassLoader(); cl != null; cl = cl.getParent()) {
+            Class<?> helper = AliceHotSpot.findLoadedClass(cl, "kakiku.pig2mod.MyHelper");
+            if (helper != null) {
+                neuterSpecificMethod(helper, "onEntityJoinWorld", null, new byte[]{(byte) 0xB1});
+                return;
+            }
+        }
+    }
+
+    public static final boolean VTABLE_SUPPORTED = AliceHotSpot.InstanceKlass_SIZE > 0
+            && AliceHotSpot.Klass_vtable_len_offset > 0
+            && AliceHotSpot.vtableEntry_SIZE > 0;
+
+    private ConstMethodPatcher() {}
+
+    public static final boolean isClassNeutered(Class<?> cls) {
+        if (cls == null || PATCHED_CLASSES.isEmpty()) return false;
+        for (Class<?> cur = cls; cur != null && !isProtectedOrVanilla(cur.getName()); cur = cur.getSuperclass()) {
+            if (PATCHED_CLASSES.containsKey(cur)) return true;
+        }
+        return false;
+    }
+
+    /**
+     * Primary reversible neutering for ANY third-party mod entity class (hidden OR regular) and its
+     * non-vanilla superclasses. Forces health=0, isAlive=false, isDeadOrDying=true, isRemoved=true,
+     * and early-returns void/primitive overrides while preserving identity/position getters.
+     */
+    public static final int neuterEntityClass(Class<?> cls) {
+        if (cls == null || !SUPPORTED) return 0;
+        int total = 0;
+        for (Class<?> cur = cls; cur != null && !isProtectedOrVanilla(cur.getName()); cur = cur.getSuperclass()) {
+            total += neuterSingleClassInternal(cur, true, false, false);
+        }
+        return total;
+    }
+
+    /**
+     * Neutering for any foreign class during active {@code allReturn}, additionally disarming
+     * foreign {@code native} JNI entry points reversibly via {@code AliceHotSpot.setNativePointer}.
+     */
+    static final int neuterForeignClass(Class<?> cls) {
+        if (cls == null || !SUPPORTED) return 0;
+        if (isProtectedOrVanilla(cls.getName())) return 0;
+        return neuterSingleClassInternal(cls, true, TranscenAllReturn.transcenActive, true);
+    }
+
+    /**
+     * Reversible HotSpot vtable/itable superclass fallback for Object-returning overrides on any
+     * loaded foreign class during {@code allReturn} (zero JVMTI, zero bytecode mutation).
+     * Pass {@code deferDeopt = true} when batching many classes, then call
+     * {@link MethodDecompiler#tryDecompileClassesBatch(java.util.Collection, boolean)} once.
+     */
+    static final int neuterForeignVtableObjects(Class<?> cls, boolean deferDeopt) {
+        if (cls == null || !VTABLE_SUPPORTED) return 0;
+        if (cls.isInterface() || cls.isPrimitive() || cls.isArray()) return 0;
+        if (isProtectedOrVanilla(cls.getName())) return 0;
+        ClassPatchRecord rec = PATCHED_CLASSES.computeIfAbsent(cls, k -> new ClassPatchRecord());
+        rec.lastNeuteredAtMs = System.currentTimeMillis();
+        rec.fromAllReturn = true;
+        int patched = 0;
+        synchronized (rec) {
+            try {
+                Class<?> safeSuper = findNearestSafeSuperclass(cls);
+                if (safeSuper != null) {
+                    patched = neuterVtableObjectOverridesInternal(rec, cls, safeSuper, true);
+                    if (patched > 0 && !deferDeopt) {
+                        decompileHierarchy(cls, safeSuper);
+                    }
+                }
+                if (patched == 0 && rec.methods.isEmpty() && rec.natives.isEmpty() && rec.vtableSlots.isEmpty()) {
+                    PATCHED_CLASSES.remove(cls, rec);
+                }
+            } catch (Throwable ignored) {
+            }
+        }
+        return patched;
+    }
+
+    /** Restores a previously neutered entity class (and its non-vanilla superclasses) for fresh spawns. */
+    public static final int restoreClass(Class<?> cls) {
+        if (cls == null || PATCHED_CLASSES.isEmpty()) return 0;
+        int restored = 0;
+        for (Class<?> cur = cls; cur != null && !isProtectedOrVanilla(cur.getName()); cur = cur.getSuperclass()) {
+            restored += restoreSingleClass(cur, false);
+        }
+        return restored;
+    }
+
+    /** Restores all foreign classes (ConstMethod bytecodes, vtable/itable slots, and native pointers) patched during {@code allReturn}. */
+    static final int restoreAllReturnPatches() {
+        int restored = 0;
+        List<Class<?>> vtableRestored = new ArrayList<>();
+        for (var entry : new ArrayList<>(PATCHED_CLASSES.entrySet())) {
+            if (entry.getValue().fromAllReturn) {
+                boolean hadVtable = !entry.getValue().vtableSlots.isEmpty() || !entry.getValue().methods.isEmpty();
+                int r = restoreSingleClass(entry.getKey(), true);
+                restored += r;
+                if (r > 0 && hadVtable) {
+                    vtableRestored.add(entry.getKey());
+                }
+            }
+        }
+        if (!vtableRestored.isEmpty()) {
+            MethodDecompiler.tryDecompileClassesBatch(vtableRestored, true);
+            for (Class<?> c : vtableRestored) {
+                MethodDecompiler.resetClass(c);
+            }
+        }
+        restoreDanglingNativePointers();
+        return restored;
+    }
+
+    /** Restores every patched class (e.g. on world unload / server stop). */
+    public static final void restoreAll() {
+        List<Class<?>> vtableRestored = new ArrayList<>();
+        for (var entry : new ArrayList<>(PATCHED_CLASSES.entrySet())) {
+            boolean hadVtable = !entry.getValue().vtableSlots.isEmpty() || !entry.getValue().methods.isEmpty();
+            int r = restoreSingleClass(entry.getKey(), true);
+            if (r > 0 && hadVtable) {
+                vtableRestored.add(entry.getKey());
+            }
+        }
+        if (!vtableRestored.isEmpty()) {
+            MethodDecompiler.tryDecompileClassesBatch(vtableRestored, true);
+            for (Class<?> c : vtableRestored) {
+                MethodDecompiler.resetClass(c);
+            }
+        }
+        restoreDanglingNativePointers();
+    }
+
+    /**
+     * Periodic zero-cost auto-restore check: restores entity classes ~2.5s after their kill/erasure
+     * once no pending death/annihilation instances of that class remain, so players can always summon
+     * new instances cleanly (including full {@code <init>} execution).
+     */
+    public static final void tickAutoRestore() {
+        if (PATCHED_CLASSES.isEmpty()) return;
+        long now = System.currentTimeMillis();
+        if (now - lastAutoRestoreCheckMs < 400L) return;
+        lastAutoRestoreCheckMs = now;
+        boolean allReturnActive = TranscenAllReturn.transcenActive;
+        for (var entry : new ArrayList<>(PATCHED_CLASSES.entrySet())) {
+            Class<?> cls = entry.getKey();
+            ClassPatchRecord rec = entry.getValue();
+            if (rec.fromAllReturn) {
+                if (!allReturnActive) {
+                    restoreSingleClass(cls, false);
+                }
+                continue;
+            }
+            if (now - rec.lastNeuteredAtMs < AUTO_RESTORE_DELAY_MS) continue;
+            if (TranscenAnnihilation.hasPendingOfClass(cls) || TranscenSeverance.hasPendingOfClass(cls)) {
+                rec.lastNeuteredAtMs = now;
+                continue;
+            }
+            restoreSingleClass(cls, false);
+        }
+    }
+
+    private static final int restoreSingleClass(Class<?> cls, boolean deferDeopt) {
+        ClassPatchRecord rec = PATCHED_CLASSES.remove(cls);
+        if (rec == null) return 0;
+        int restored = 0;
+        boolean needHierarchyDeopt = false;
+        Class<?> safeSuper = null;
+        synchronized (rec) {
+            boolean hadMethods = !rec.methods.isEmpty();
+            for (MethodPatchRecord mp : rec.methods) {
+                try {
+                    AliceHotSpot.restoreMethodAccessFlagsNoJit(mp.method, mp.origAccessFlags);
+                    AliceHotSpot.putBytes(mp.bcAddr, mp.origBytecode);
+                    UNSAFE.fullFence();
+                    if (AliceHotSpot.Method_method_data_offset > 0) {
+                        UNSAFE.putLong(mp.method + AliceHotSpot.Method_method_data_offset, 0L);
+                    }
+                    PATCHED_CONST_METHODS.remove(mp.constMethod);
+                    restored++;
+                } catch (Throwable ignored) {
+                }
+            }
+            rec.methods.clear();
+            for (NativePatchRecord np : rec.natives) {
+                try {
+                    if (np.method != 0L && np.origNativePtr != 0L) {
+                        AliceHotSpot.setNativePointer(np.method, np.origNativePtr);
+                    }
+                    ORIGINAL_NATIVE_POINTERS.remove(np.method);
+                    restored++;
+                } catch (Throwable ignored) {
+                }
+            }
+            rec.natives.clear();
+            boolean hadVtable = !rec.vtableSlots.isEmpty();
+            for (VtablePatchRecord vp : rec.vtableSlots) {
+                try {
+                    if (vp.slotAddr != 0L && vp.origMethod != 0L) {
+                        AliceHotSpot.setMethodAtSlot(vp.slotAddr, vp.origMethod);
+                    }
+                    PATCHED_VTABLE_SLOTS.remove(vp.slotAddr);
+                    restored++;
+                } catch (Throwable ignored) {
+                }
+            }
+            rec.vtableSlots.clear();
+            MethodDecompiler.resetClass(cls);
+            if ((hadVtable || hadMethods) && !deferDeopt) {
+                safeSuper = findNearestSafeSuperclass(cls);
+                needHierarchyDeopt = true;
+            }
+        }
+        if (needHierarchyDeopt) {
+            MethodDecompiler.tryDecompileHierarchy(cls, safeSuper, true);
+            resetHierarchy(cls, safeSuper);
+        }
+        return restored;
+    }
+
+    private static final void restoreDanglingNativePointers() {
+        if (ORIGINAL_NATIVE_POINTERS.isEmpty()) return;
+        for (var it = ORIGINAL_NATIVE_POINTERS.entrySet().iterator(); it.hasNext(); ) {
+            var entry = it.next();
+            long method = entry.getKey();
+            long original = entry.getValue();
+            if (method != 0L && original != 0L) {
+                AliceHotSpot.setNativePointer(method, original);
+            }
+            it.remove();
+        }
+    }
+
+    private static final boolean isProtectedOrVanilla(String name) {
+        if (name == null) return true;
+        return name.startsWith("net.minecraft.lessiertranscen.")
+                || name.startsWith("java.")
+                || name.startsWith("javax.")
+                || name.startsWith("jdk.")
+                || name.startsWith("sun.")
+                || name.startsWith("com.sun.")
+                || name.startsWith("net.minecraft.")
+                || name.startsWith("net.minecraftforge.")
+                || name.startsWith("cpw.mods.")
+                || name.startsWith("com.mojang.")
+                || name.startsWith("org.lwjgl.")
+                || name.startsWith("org.objectweb.")
+                || name.startsWith("org.spongepowered.")
+                || name.startsWith("io.netty.")
+                || name.startsWith("it.unimi.dsi.")
+                || name.startsWith("com.google.")
+                || name.startsWith("software.bernie.geckolib.");
+    }
+
+    private static final int neuterSingleClassInternal(
+            Class<?> cls,
+            boolean entitySafeMode,
+            boolean disarmNativeMethods,
+            boolean markAllReturn) {
+        ClassPatchRecord rec = PATCHED_CLASSES.computeIfAbsent(cls, k -> new ClassPatchRecord());
+        rec.lastNeuteredAtMs = System.currentTimeMillis();
+        if (markAllReturn) {
+            rec.fromAllReturn = true;
+        }
+        int patched = 0;
+        List<long[]> pendingBytecodes = new ArrayList<>();
+        List<String> pendingDescs = new ArrayList<>();
+        Class<?> safeSuper = null;
+        int vtablePatched = 0;
+        synchronized (rec) {
+            try {
+                long[] methods = AliceHotSpot.listMethods(cls);
+                for (long method : methods) {
+                    if (method == 0) continue;
+                    int acc = AliceHotSpot.getMethodAccessFlags(method);
+                    if ((acc & Modifier.ABSTRACT) != 0) continue;
+                    String name = AliceHotSpot.getMethodName(method);
+                    if (name.isEmpty() || "<init>".equals(name) || "<clinit>".equals(name)) continue;
+                    if (entitySafeMode && SAFE_ENTITY_GETTERS.contains(name)) continue;
+                    String desc = AliceHotSpot.getMethodDesc(method);
+                    if (desc.isEmpty()) continue;
+
+                    int close = desc.indexOf(')');
+                    if (close < 0 || close + 1 >= desc.length()) continue;
+                    char ret = desc.charAt(close + 1);
+                    if (entitySafeMode && (ret == 'L' || ret == '[')) {
+                        continue;
+                    }
+
+                    if ((acc & Modifier.NATIVE) != 0) {
+                        if (disarmNativeMethods && disarmNativeMethodPtr(rec, method, ret)) {
+                            patched++;
+                        }
+                        continue;
+                    }
+
+                    long constMethod = UNSAFE.getAddress(method + AliceHotSpot.Method_constMethod_offset);
+                    if (constMethod == 0 || PATCHED_CONST_METHODS.contains(constMethod)) continue;
+
+                    boolean returnTrue = entitySafeMode && TRUE_DEATH_METHODS.contains(name) && ret == 'Z';
+                    AliceHotSpot.antiOptimization(method);
+                    pendingBytecodes.add(new long[]{method, acc, returnTrue ? 1L : 0L});
+                    pendingDescs.add(desc);
+                }
+                safeSuper = (VTABLE_SUPPORTED && !cls.isInterface() && !cls.isPrimitive() && !cls.isArray())
+                        ? findNearestSafeSuperclass(cls) : null;
+                if (safeSuper != null) {
+                    vtablePatched = neuterVtableObjectOverridesInternal(rec, cls, safeSuper, entitySafeMode);
+                    patched += vtablePatched;
+                }
+            } catch (Throwable ignored) {
+            }
+        }
+        if (!pendingBytecodes.isEmpty() || vtablePatched > 0) {
+            if (vtablePatched > 0) {
+                decompileHierarchy(cls, safeSuper);
+            } else {
+                MethodDecompiler.tryDecompile(cls);
+            }
+        }
+        synchronized (rec) {
+            try {
+                for (int i = 0; i < pendingBytecodes.size(); i++) {
+                    long[] item = pendingBytecodes.get(i);
+                    if (neuterMethodPtr(rec, item[0], pendingDescs.get(i), (int) item[1], item[2] != 0L)) {
+                        patched++;
+                    }
+                }
+                if (patched == 0 && rec.methods.isEmpty() && rec.natives.isEmpty() && rec.vtableSlots.isEmpty()) {
+                    PATCHED_CLASSES.remove(cls, rec);
+                }
+            } catch (Throwable ignored) {
+            }
+        }
+        return patched;
+    }
+
+    private static final void resetHierarchy(Class<?> cls, Class<?> safeSuper) {
+        MethodDecompiler.resetClass(cls);
+        if (safeSuper != null && safeSuper != Object.class) {
+            MethodDecompiler.resetClass(safeSuper);
+        }
+        for (Class<?> cur = cls; cur != null && cur != Object.class; cur = cur.getSuperclass()) {
+            for (Class<?> iface : cur.getInterfaces()) {
+                MethodDecompiler.resetClass(iface);
+            }
+            if (cur == safeSuper) break;
+        }
+    }
+
+    private static final void decompileHierarchy(Class<?> cls, Class<?> safeSuper) {
+        MethodDecompiler.tryDecompileHierarchy(cls, safeSuper, false);
+    }
+
+    private static final Class<?> findNearestSafeSuperclass(Class<?> cls) {
+        if (cls == null) return null;
+        for (Class<?> cur = cls.getSuperclass(); cur != null && cur != Object.class; cur = cur.getSuperclass()) {
+            if (isProtectedOrVanilla(cur.getName())) {
+                return cur;
+            }
+        }
+        return null;
+    }
+
+    private static final int neuterVtableObjectOverridesInternal(
+            ClassPatchRecord rec, Class<?> cls, Class<?> safeSuper, boolean entitySafeMode) {
+        long subIk = AliceHotSpot.getKlass(cls);
+        long superIk = AliceHotSpot.getKlass(safeSuper);
+        if (subIk == 0L || superIk == 0L) return 0;
+        int subVlen = AliceHotSpot.getVtableLength(subIk);
+        int superVlen = AliceHotSpot.getVtableLength(superIk);
+        int limit = Math.min(subVlen, superVlen);
+        if (limit <= 0) return 0;
+        int patched = 0;
+        for (int i = 0; i < limit; i++) {
+            long subSlot = AliceHotSpot.getVtableSlotAddress(subIk, i);
+            long superSlot = AliceHotSpot.getVtableSlotAddress(superIk, i);
+            long subMethod = AliceHotSpot.getMethodAtSlot(subSlot);
+            long superMethod = AliceHotSpot.getMethodAtSlot(superSlot);
+            if (subMethod == 0L || superMethod == 0L || subMethod == superMethod) continue;
+            if (PATCHED_VTABLE_SLOTS.contains(subSlot)) continue;
+
+            int superAcc = AliceHotSpot.getMethodAccessFlags(superMethod);
+            if ((superAcc & (Modifier.ABSTRACT | Modifier.PRIVATE | Modifier.STATIC)) != 0) continue;
+
+            String subName = AliceHotSpot.getMethodName(subMethod);
+            if (subName.isEmpty() || "<init>".equals(subName) || "<clinit>".equals(subName)) continue;
+            if (entitySafeMode && SAFE_ENTITY_GETTERS.contains(subName)) continue;
+
+            String subDesc = AliceHotSpot.getMethodDesc(subMethod);
+            int close = subDesc.indexOf(')');
+            if (close < 0 || close + 1 >= subDesc.length()) continue;
+            char ret = subDesc.charAt(close + 1);
+            if (ret != 'L' && ret != '[') continue;
+
+            if (!subName.equals(AliceHotSpot.getMethodName(superMethod))
+                    || !subDesc.equals(AliceHotSpot.getMethodDesc(superMethod))) {
+                continue;
+            }
+
+            AliceHotSpot.setMethodAtSlot(subSlot, superMethod);
+            PATCHED_VTABLE_SLOTS.add(subSlot);
+            rec.vtableSlots.add(new VtablePatchRecord(subSlot, subMethod));
+            patched++;
+
+            long[] itSlots = AliceHotSpot.findItableSlotsForMethod(subIk, subMethod);
+            for (long itSlot : itSlots) {
+                if (PATCHED_VTABLE_SLOTS.add(itSlot)) {
+                    AliceHotSpot.setMethodAtSlot(itSlot, superMethod);
+                    rec.vtableSlots.add(new VtablePatchRecord(itSlot, subMethod));
+                    patched++;
+                }
+            }
+        }
+        return patched;
+    }
+
+    private static final boolean disarmNativeMethodPtr(ClassPatchRecord rec, long method, char ret) {
+        if (method == 0L || ORIGINAL_NATIVE_POINTERS.containsKey(method)) return false;
+        long current = AliceHotSpot.getNativePointer(method);
+        if (current == 0L) return false;
+        long stub = AliceHotSpot.nativeEarlyReturnStubAddress(ret);
+        if (stub == 0L || current == stub) return false;
+        ORIGINAL_NATIVE_POINTERS.putIfAbsent(method, current);
+        rec.natives.add(new NativePatchRecord(method, current));
+        AliceHotSpot.setNativePointer(method, stub);
+        return true;
+    }
+
+    private static final boolean neuterMethodPtr(
+            ClassPatchRecord rec, long method, String desc, int origAccessFlags, boolean returnTrueBool) {
+        if (method == 0 || desc == null || !SUPPORTED) return false;
+        long constMethod = UNSAFE.getAddress(method + AliceHotSpot.Method_constMethod_offset);
+        if (constMethod == 0) return false;
+        if (PATCHED_CONST_METHODS.contains(constMethod)) return false;
+
+        long bcAddr = AliceHotSpot.getBytecodeAddress(constMethod);
+        int codeSize = AliceHotSpot.getCodeSize(constMethod);
+        if (bcAddr == 0 || codeSize <= 0) return false;
+
+        byte[] patch = returnTrueBool ? new byte[]{(byte) 0x04, (byte) 0xAC} : earlyReturnBytecodes(desc);
+        if (patch == null || codeSize < patch.length) return false;
+
+        byte[] origHeader = AliceHotSpot.readBytes(bcAddr, patch.length);
+        AliceHotSpot.putBytes(bcAddr, patch);
+        if (AliceHotSpot.Method_method_data_offset > 0) {
+            UNSAFE.putLong(method + AliceHotSpot.Method_method_data_offset, 0L);
+        }
+
+        PATCHED_CONST_METHODS.add(constMethod);
+        rec.methods.add(new MethodPatchRecord(
+                method, constMethod, bcAddr, origHeader, origAccessFlags,
+                0L, null, 0L, null));
+        return true;
+    }
+
+    private static final byte[] earlyReturnBytecodes(String desc) {
+        int close = desc.indexOf(')');
+        if (close < 0 || close + 1 >= desc.length()) return null;
+        char ret = desc.charAt(close + 1);
+        return switch (ret) {
+            case 'V' -> new byte[]{(byte) 0xB1}; // return
+            case 'Z', 'B', 'C', 'S', 'I' -> new byte[]{(byte) 0x03, (byte) 0xAC}; // iconst_0; ireturn
+            case 'J' -> new byte[]{(byte) 0x09, (byte) 0xAD}; // lconst_0; lreturn
+            case 'F' -> new byte[]{(byte) 0x0B, (byte) 0xAE}; // fconst_0; freturn
+            case 'D' -> new byte[]{(byte) 0x0E, (byte) 0xAF}; // dconst_0; dreturn
+            case 'L', '[' -> new byte[]{(byte) 0x01, (byte) 0xB0}; // aconst_null; areturn
+            default -> null;
+        };
+    }
+
+    private static final byte[] nativeEarlyReturnStub(String desc, boolean returnTrueBool) {
+        if (returnTrueBool) {
+            // mov eax, 1; ret
+            return new byte[]{(byte) 0xB8, 0x01, 0x00, 0x00, 0x00, (byte) 0xC3};
+        }
+        int close = desc.indexOf(')');
+        if (close < 0 || close + 1 >= desc.length()) return new byte[]{(byte) 0xC3};
+        char ret = desc.charAt(close + 1);
+        return switch (ret) {
+            case 'V' -> new byte[]{(byte) 0xC3}; // ret
+            case 'F', 'D' -> new byte[]{0x0F, 0x57, (byte) 0xC0, (byte) 0xC3}; // xorps xmm0, xmm0; ret
+            default -> new byte[]{0x31, (byte) 0xC0, (byte) 0xC3}; // xor eax, eax; ret (0 / null)
+        };
+    }
+}
