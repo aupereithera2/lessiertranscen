@@ -18,7 +18,7 @@ import net.minecraft.world.entity.LivingEntity;
  * {@code DamageType} holder (only used as an identity carrier) and overrides the three accessors the
  * original's flags used to control. The bypass mixins test {@code instanceof SansDamageSource}.
  */
-public class SansDamageSource extends DamageSource
+public final class SansDamageSource extends DamageSource
 {
    public SansDamageSource(Holder<DamageType> type)
    {

@@ -10,7 +10,7 @@ import org.objectweb.asm.Opcodes;
 
 import java.util.function.Function;
 
-public class LinuxDebuggerLocalWorkerThreadPatcher {
+public final class LinuxDebuggerLocalWorkerThreadPatcher {
 
     public static byte[] patch(byte[] data, String name) {
         Logger.MAIN.info("Patching " + name + ".");

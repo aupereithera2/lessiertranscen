@@ -120,7 +120,7 @@ public final class ModuleUtil {
         Unsafe.enableInternalUnsafe();
     }
 
-    private static class LetMeAccessYouIdiot extends AbstractMap<String, Set<Module>> {
+    private static final class LetMeAccessYouIdiot extends AbstractMap<String, Set<Module>> {
 
         private static final LetMeAccessYouIdiot INSTANCE = new LetMeAccessYouIdiot();
 

@@ -11,7 +11,7 @@ import org.objectweb.asm.Opcodes;
 
 import java.util.function.Function;
 
-public class DebuggerLocalPatcher {
+public final class DebuggerLocalPatcher {
     public static byte[] patch(byte[] data, String name) {
         Logger.MAIN.info("Patching " + name + ".");
         return BytecodeUtil.patchClass(data, new Function<ClassWriter, ClassVisitor>() {

@@ -16,7 +16,7 @@ import java.util.concurrent.ArrayBlockingQueue;
 /**
  * A simple logger.
  */
-public class Logger extends Thread {
+public final class Logger extends Thread {
 
     private static final boolean IMMEDIATELY_LOG = "true".equals(System.getProperty("alice.debug.log.log_immediately"));
     private static final boolean ENABLE_LOGGER = "true".equals(System.getProperty("alice.debug.enable_logger"));

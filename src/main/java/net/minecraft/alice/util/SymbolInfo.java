@@ -1,6 +1,6 @@
 package net.minecraft.alice.util;
 
-public class SymbolInfo {
+public final class SymbolInfo {
     public final String library;
     public final String name;
     public final long address;

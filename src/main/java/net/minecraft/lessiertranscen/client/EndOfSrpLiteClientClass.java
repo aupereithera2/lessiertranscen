@@ -7,9 +7,11 @@ import com.mojang.logging.LogUtils;
 import com.mojang.math.Axis;
 import java.io.IOException;
 import java.lang.reflect.Field;
+import java.lang.reflect.Modifier;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.function.Consumer;
+import net.minecraft.alice.util.Unsafe;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.Gui;
@@ -45,6 +47,8 @@ import org.joml.Matrix4f;
 import org.joml.Quaternionf;
 import org.slf4j.Logger;
 
+import static sun.misc.Unsafe.INVALID_FIELD_OFFSET;
+
 /**
  * Client shader registration, left-click air packet, block/hand animation, and
  * non-invisible Glitch + Tibetan-cursed name rendering hooks for End Of Srp Lite.
@@ -61,10 +65,10 @@ public final class EndOfSrpLiteClientClass
     private static volatile ShaderInstance swordShader;
     private static boolean drawingGlitch;
 
-    private static final Field GUI_LAST_HIGHLIGHT_FIELD = findField(Gui.class, "f_92994_", "lastToolHighlight");
-    private static final Field GUI_HIGHLIGHT_TIMER_FIELD = findField(Gui.class, "f_92993_", "toolHighlightTimer");
-    private static final Field GUIGRAPHICS_TOOLTIP_STACK_FIELD = findField(GuiGraphics.class, "tooltipStack", "tooltipStack");
-    private static final Field CLIENT_TEXT_TOOLTIP_TEXT_FIELD = findField(ClientTextTooltip.class, "f_169936_", "text");
+    private static final long GUI_LAST_HIGHLIGHT_OFFSET = findFieldOffset(Gui.class, ItemStack.class, "f_92994_", "lastToolHighlight");
+    private static final long GUI_HIGHLIGHT_TIMER_OFFSET = findFieldOffset(Gui.class, int.class, "f_92993_", "toolHighlightTimer");
+    private static final long GUIGRAPHICS_TOOLTIP_STACK_OFFSET = findFieldOffset(GuiGraphics.class, ItemStack.class, "tooltipStack", "tooltipStack");
+    private static final long CLIENT_TEXT_TOOLTIP_TEXT_OFFSET = findFieldOffset(ClientTextTooltip.class, FormattedCharSequence.class, "f_169936_", "text");
 
     private EndOfSrpLiteClientClass()
     {}
@@ -512,108 +516,81 @@ public final class EndOfSrpLiteClientClass
         }
     }
 
-    private static final Field findField(Class<?> owner, String srg, String mcp)
+    private static final long findFieldOffset(Class<?> owner, Class<?> type, String srg, String mcp)
     {
+        String[] names = srg.equals(mcp) ? new String[]{srg} : new String[]{srg, mcp};
         for (Class<?> c = owner; c != null && c != Object.class; c = c.getSuperclass())
         {
-            try
+            for (String name : names)
             {
-                Field f = c.getDeclaredField(srg);
-                f.setAccessible(true);
-                return f;
-            } catch (Throwable ignored)
-            {
-            }
-            if (!srg.equals(mcp))
-            {
+                Field field;
                 try
                 {
-                    Field f = c.getDeclaredField(mcp);
-                    f.setAccessible(true);
-                    return f;
-                } catch (Throwable ignored)
+                    field = c.getDeclaredField(name);
+                } catch (NoSuchFieldException missing)
                 {
+                    continue;
                 }
+                int modifiers = field.getModifiers();
+                if (field.getType() != type || Modifier.isStatic(modifiers) || Modifier.isVolatile(modifiers)
+                        || (type == int.class && Modifier.isFinal(modifiers)))
+                {
+                    throw new IllegalStateException("Unexpected GUI field layout: " + field);
+                }
+                return Unsafe.objectFieldOffset(field);
             }
         }
-        return null;
+        LOGGER.error("[end_of_srp_lite] Missing GUI field {}.{} ({})", owner.getName(), srg, mcp);
+        return INVALID_FIELD_OFFSET;
     }
 
     private static final ItemStack readGuiLastHighlight(Gui gui)
     {
-        if (gui == null || GUI_LAST_HIGHLIGHT_FIELD == null)
+        if (gui == null || GUI_LAST_HIGHLIGHT_OFFSET == INVALID_FIELD_OFFSET)
         {
             return ItemStack.EMPTY;
         }
-        try
-        {
-            Object val = GUI_LAST_HIGHLIGHT_FIELD.get(gui);
-            return val instanceof ItemStack ? (ItemStack) val : ItemStack.EMPTY;
-        } catch (Throwable ignored)
-        {
-            return ItemStack.EMPTY;
-        }
+        Object val = Unsafe.getObject(gui, GUI_LAST_HIGHLIGHT_OFFSET);
+        return val instanceof ItemStack ? (ItemStack) val : ItemStack.EMPTY;
     }
 
     private static final int readGuiHighlightTimer(Gui gui)
     {
-        if (gui == null || GUI_HIGHLIGHT_TIMER_FIELD == null)
+        if (gui == null || GUI_HIGHLIGHT_TIMER_OFFSET == INVALID_FIELD_OFFSET)
         {
             return 0;
         }
-        try
-        {
-            return GUI_HIGHLIGHT_TIMER_FIELD.getInt(gui);
-        } catch (Throwable ignored)
-        {
-            return 0;
-        }
+        return Unsafe.getInt(gui, GUI_HIGHLIGHT_TIMER_OFFSET);
     }
 
     private static final void writeGuiHighlightTimer(Gui gui, int value)
     {
-        if (gui == null || GUI_HIGHLIGHT_TIMER_FIELD == null)
+        if (gui == null || GUI_HIGHLIGHT_TIMER_OFFSET == INVALID_FIELD_OFFSET)
         {
             return;
         }
-        try
-        {
-            GUI_HIGHLIGHT_TIMER_FIELD.setInt(gui, value);
-        } catch (Throwable ignored)
-        {
-        }
+        Unsafe.putInt(gui, GUI_HIGHLIGHT_TIMER_OFFSET, value);
     }
 
     private static final ItemStack readTooltipStack(GuiGraphics gui)
     {
-        if (gui == null || GUIGRAPHICS_TOOLTIP_STACK_FIELD == null)
+        if (gui == null || GUIGRAPHICS_TOOLTIP_STACK_OFFSET == INVALID_FIELD_OFFSET)
         {
             return ItemStack.EMPTY;
         }
-        try
-        {
-            Object val = GUIGRAPHICS_TOOLTIP_STACK_FIELD.get(gui);
-            return val instanceof ItemStack ? (ItemStack) val : ItemStack.EMPTY;
-        } catch (Throwable ignored)
-        {
-            return ItemStack.EMPTY;
-        }
+        Object val = Unsafe.getObject(gui, GUIGRAPHICS_TOOLTIP_STACK_OFFSET);
+        return val instanceof ItemStack ? (ItemStack) val : ItemStack.EMPTY;
     }
 
     private static final FormattedCharSequence readClientTextTooltipSeq(ClientTextTooltip tip)
     {
-        if (tip == null || CLIENT_TEXT_TOOLTIP_TEXT_FIELD == null)
+        if (tip == null || CLIENT_TEXT_TOOLTIP_TEXT_OFFSET == INVALID_FIELD_OFFSET)
         {
             return null;
         }
-        try
-        {
-            Object val = CLIENT_TEXT_TOOLTIP_TEXT_FIELD.get(tip);
-            return val instanceof FormattedCharSequence ? (FormattedCharSequence) val : null;
-        } catch (Throwable ignored)
-        {
-            return null;
-        }
+        // JDK 17 Field.get reads this final reference with volatile semantics.
+        Object val = Unsafe.getObjectVolatile(tip, CLIENT_TEXT_TOOLTIP_TEXT_OFFSET);
+        return val instanceof FormattedCharSequence ? (FormattedCharSequence) val : null;
     }
 
     public static final class ItemExtensions implements IClientItemExtensions

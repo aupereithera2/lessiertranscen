@@ -5,7 +5,7 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.net.URL;
 
-public class IOUtil {
+public final class IOUtil {
 
     public static InputStream getInputStream(byte[] data) {
         return new ByteArrayInputStream(data);

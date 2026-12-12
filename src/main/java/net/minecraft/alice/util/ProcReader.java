@@ -81,7 +81,7 @@ public final class ProcReader {
         }
     }
 
-    public static class MemoryMapping {
+    public static final class MemoryMapping {
         public String addressRangeStart;
         public String addressRangeEnd;
         public String permissions;
@@ -301,7 +301,7 @@ public final class ProcReader {
         return mappings;
     }
 
-    public static class ElfSymbolInfo {
+    public static final class ElfSymbolInfo {
         public final long offset;
         public final long size;
         public final int type;
