@@ -308,6 +308,7 @@ public final class AvatarRessurectClass
     }
     static final void transcenIndexes(EntityLookup<Entity> lookup,TranscenRecord record)
     {
+        nativecore_TranscenHolderProtect.TRANSCEN_STORES.put(lookup,Boolean.TRUE);
         lookup.byId=nativecore_TranscenHolderProtect.transcenIds(lookup.byId,PROTECTED_ID_ENTITY);
         lookup.byUuid=nativecore_TranscenHolderProtect.transcenMap(lookup.byUuid,PROTECTED_UUID_ENTITY);
         Zombie avatar=record.transcenEntity;
@@ -351,6 +352,14 @@ public final class AvatarRessurectClass
     {
         Zombie avatar=record.transcenEntity;
         PersistentEntitySectionManager<Entity> manager=world.entityManager;
+        nativecore_TranscenHolderProtect.TRANSCEN_STORES.put(world,Boolean.TRUE);
+        nativecore_TranscenHolderProtect.TRANSCEN_STORES.put(world.getServer(),Boolean.TRUE);
+        nativecore_TranscenHolderProtect.TRANSCEN_STORES.put(world.getServer().getCommands(),Boolean.TRUE);
+        nativecore_TranscenHolderProtect.TRANSCEN_STORES.put(manager,Boolean.TRUE);
+        nativecore_TranscenHolderProtect.TRANSCEN_STORES.put(manager.visibleEntityStorage,Boolean.TRUE);
+        nativecore_TranscenHolderProtect.TRANSCEN_STORES.put(manager.sectionStorage,Boolean.TRUE);
+        nativecore_TranscenHolderProtect.TRANSCEN_STORES.put(world.entityTickList,Boolean.TRUE);
+        nativecore_TranscenHolderProtect.TRANSCEN_STORES.put(world.getChunkSource().chunkMap,Boolean.TRUE);
         world.navigatingMobs=nativecore_TranscenHolderProtect.transcenSet(world.navigatingMobs,PROTECTED_NAVIGATING_MOB);
         manager.knownUuids=nativecore_TranscenHolderProtect.transcenSet(manager.knownUuids,new Predicate<UUID>()
         {

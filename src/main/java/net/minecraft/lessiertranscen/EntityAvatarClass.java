@@ -53,9 +53,9 @@ public final class EntityAvatarClass extends Zombie
     private final AvatarSkillsClass transcenRain = new AvatarSkillsClass();
     private final EventDivinePossessionProcessClass transcenManifestation = new EventDivinePossessionProcessClass();
 
-    private boolean transcenMovement;
+    private final ThreadLocal<Boolean> transcenMovement = new ThreadLocal<>();
     private final long transcenEpoch;
-    private boolean transcenRotation;
+    private final ThreadLocal<Boolean> transcenRotation = new ThreadLocal<>();
     private final boolean transcenHurtVisual;
     private float transcenSentYaw = Float.NaN, transcenSentPitch, transcenSentHead, transcenSentBody;
 
@@ -111,13 +111,13 @@ public final class EntityAvatarClass extends Zombie
     private static final boolean transcenRotationAllowed(Zombie base)
     {
         EntityAvatarClass self = (EntityAvatarClass) base;
-        return !nativecore_TranscenNative.isAnchored(self) || self.transcenRotation || nativecore_TranscenNative.isDismissed(self);
+        return !nativecore_TranscenNative.isAnchored(self) || Boolean.TRUE.equals(self.transcenRotation.get()) || nativecore_TranscenNative.isDismissed(self);
     }
 
     private static final void transcenSetRotationWindow(Zombie base, boolean open)
     {
         EntityAvatarClass self = (EntityAvatarClass) base;
-        self.transcenRotation = open;
+        if(open)self.transcenRotation.set(Boolean.TRUE);else self.transcenRotation.remove();
     }
 
     private static final boolean transcenHurtVisualAllowed(Zombie base)
@@ -129,7 +129,7 @@ public final class EntityAvatarClass extends Zombie
     private static final void transcenOrientation(Zombie base, float yaw, float pitch, float head, float body) throws Throwable
     {
         EntityAvatarClass self = (EntityAvatarClass) base;
-        self.transcenRotation = true;
+        self.transcenRotation.set(Boolean.TRUE);
         try
         {
             SUPER_SET_YROT.invokeExact(base, yaw);
@@ -138,7 +138,7 @@ public final class EntityAvatarClass extends Zombie
             SUPER_SET_YBODY_ROT.invokeExact(base, body);
         } finally
         {
-            self.transcenRotation = false;
+            self.transcenRotation.remove();
         }
     }
 
@@ -149,47 +149,47 @@ public final class EntityAvatarClass extends Zombie
         {
             return;
         }
-        self.transcenRotation = true;
+        self.transcenRotation.set(Boolean.TRUE);
         try
         {
             SUPER_SET_YROT.invokeExact(base, (float) (net.minecraft.util.Mth.atan2(-movement.x, movement.z) * net.minecraft.util.Mth.RAD_TO_DEG));
             SUPER_SET_YBODY_ROT.invokeExact(base, self.getYRot());
         } finally
         {
-            self.transcenRotation = false;
+            self.transcenRotation.remove();
         }
     }
 
     private static final void transcenLook(Zombie base, LivingEntity target)
     {
         EntityAvatarClass self = (EntityAvatarClass) base;
-        self.transcenRotation = true;
+        self.transcenRotation.set(Boolean.TRUE);
         try
         {
             self.lookControl.setLookAt(target, 35, 35);
         } finally
         {
-            self.transcenRotation = false;
+            self.transcenRotation.remove();
         }
     }
 
     private static final void transcenLook(Zombie base, Vec3 point)
     {
         EntityAvatarClass self = (EntityAvatarClass) base;
-        self.transcenRotation = true;
+        self.transcenRotation.set(Boolean.TRUE);
         try
         {
             self.lookControl.setLookAt(point.x, point.y, point.z);
         } finally
         {
-            self.transcenRotation = false;
+            self.transcenRotation.remove();
         }
     }
 
     private static final boolean transcenPositionAllowed(Zombie base)
     {
         EntityAvatarClass self = (EntityAvatarClass) base;
-        return !nativecore_TranscenNative.isAnchored(self) || self.transcenMovement || nativecore_TranscenNative.isDismissed(self);
+        return !nativecore_TranscenNative.isAnchored(self) || Boolean.TRUE.equals(self.transcenMovement.get()) || nativecore_TranscenNative.isDismissed(self);
     }
 
     private static final void transcenDismiss(Zombie base)
@@ -555,7 +555,7 @@ public final class EntityAvatarClass extends Zombie
     @Override
     public final void setPos(double x, double y, double z)
     {
-        if (!nativecore_TranscenNative.isAnchored(this) || transcenMovement)
+        if (!nativecore_TranscenNative.isAnchored(this) || Boolean.TRUE.equals(transcenMovement.get()))
         {
             super.setPos(x, y, z);
         } else if (x != getX() || y != getY() || z != getZ())
@@ -579,7 +579,7 @@ public final class EntityAvatarClass extends Zombie
     private static final void transcenRelocate(Zombie base, double x, double y, double z) throws Throwable
     {
         EntityAvatarClass self = (EntityAvatarClass) base;
-        self.transcenMovement = true;
+        self.transcenMovement.set(Boolean.TRUE);
         try
         {
             self.xo = self.getX();
@@ -588,20 +588,20 @@ public final class EntityAvatarClass extends Zombie
             SUPER_SET_POS.invokeExact(base, x, y, z);
         } finally
         {
-            self.transcenMovement = false;
+            self.transcenMovement.remove();
         }
     }
 
     private static final void transcenAdvance(Zombie base, Vec3 movement) throws Throwable
     {
         EntityAvatarClass self = (EntityAvatarClass) base;
-        self.transcenMovement = true;
+        self.transcenMovement.set(Boolean.TRUE);
         try
         {
             SUPER_MOVE.invokeExact(base, MoverType.SELF, movement);
         } finally
         {
-            self.transcenMovement = false;
+            self.transcenMovement.remove();
         }
     }
 

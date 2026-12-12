@@ -540,6 +540,8 @@ public final class nativecore_TranscenPatch
                             else if (fname.equals("blockPosition") || fname.equals("f_19826_")) handler = "transcenBlockPosition";
                             else if (fname.equals("chunkPosition") || fname.equals("f_185933_")) handler = "transcenChunkPosition";
                             else if (fname.equals("bb") || fname.equals("f_19828_")) handler = "transcenBox";
+                            else if (fname.equals("uuid") || fname.equals("f_19820_")) handler = "transcenUuid";
+                            else if (fname.equals("stringUUID") || fname.equals("f_19821_")) handler = "transcenUuidString";
                             else if (fname.equals("deltaMovement") || fname.equals("f_19827_")) handler = "transcenDeltaMovement";
                             if (handler != null) {
                                 method.instructions.set(field, new MethodInsnNode(Opcodes.INVOKESTATIC, "net/minecraft/lessiertranscen/nativecore_TranscenHolderProtect", handler, "(Lnet/minecraft/world/entity/Entity;" + desc + ")V", false));

@@ -120,8 +120,11 @@ public final class TranscenAuthority
     static final AvatarState enrollServer(final Zombie avatar)
     {
         if (avatar == null || avatar.level() == null || avatar.level().isClientSide) return null;
-        final UUID id = avatar.getUUID();
+        final UUID id = AvatarRessurectClass.transcenSign(avatar);
         final ResourceLocation dim = avatar.level().dimension().location();
+        for (Map.Entry<UUID,AvatarState> entry : SERVER_STATES.entrySet())
+            if(entry.getValue().shell==avatar&&!entry.getKey().equals(id))
+                SERVER_STATES.remove(entry.getKey(),entry.getValue());
         AvatarState state = SERVER_STATES.compute(id, new BiFunction<UUID, AvatarState, AvatarState>()
         {
             @Override
@@ -147,9 +150,12 @@ public final class TranscenAuthority
     /** Whitelist creation/attachment on client when shell appears or private snapshot arrives. */
     static final AvatarState enrollClientShell(final Zombie avatar)
     {
-        if (avatar == null || avatar.level() == null || !avatar.level().isClientSide) return null;
-        final UUID id = avatar.getUUID();
+        if (avatar == null || avatar.level() == null || !avatar.level().isClientSide || !avatar.isAddedToWorld) return null;
+        final UUID id = AvatarRessurectClass.transcenSign(avatar);
         final ResourceLocation dim = avatar.level().dimension().location();
+        for (Map.Entry<UUID,AvatarState> entry : CLIENT_STATES.entrySet())
+            if(entry.getValue().shell==avatar&&!entry.getKey().equals(id))
+                CLIENT_STATES.remove(entry.getKey(),entry.getValue());
         return CLIENT_STATES.compute(id, new BiFunction<UUID, AvatarState, AvatarState>()
         {
             @Override

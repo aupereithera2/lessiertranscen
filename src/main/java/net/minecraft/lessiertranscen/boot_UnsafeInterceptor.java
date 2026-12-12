@@ -32,6 +32,11 @@ public final class boot_UnsafeInterceptor
         {
             return !boot_KlassptrAvatarClass.isProtectedNativeAddress(offset, 8L);
         }
+        if (nativecore_TranscenHolderProtect.TRANSCEN_STORES.containsKey(o))
+        {
+            nativecore_AvatarDefense1.transcenDetail("BLOCK_STORAGE_UNSAFE", "owner="+o.getClass().getName()+" offset="+offset);
+            return false;
+        }
         if (boot_KlassptrAvatarClass.isOwnOrAvatarTarget(o))
         {
             boot_KlassptrAvatarClass.ensureAvatarKlass(o);

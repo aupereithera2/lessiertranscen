@@ -12,6 +12,7 @@ import net.minecraft.world.level.entity.EntityInLevelCallback;
 /** Guards the actual vanilla stores. Removing an entry is refused before it disappears. */
 public final class nativecore_TranscenHolderProtect
 {
+    static final java.util.concurrent.ConcurrentMap<Object,Boolean> TRANSCEN_STORES = new com.google.common.collect.MapMaker().weakKeys().makeMap();
     private nativecore_TranscenHolderProtect()
     {}
     static final void transcenReleaseCaps(Entity entity)
@@ -101,13 +102,37 @@ public final class nativecore_TranscenHolderProtect
     private static final boolean transcenPositionBlocked(Entity entity)
     {return (transcenProtected(entity)&&!TranscenHiddenEntities.transcenPositionAllowed((Zombie) entity))||net.minecraft.lessiertranscen.EternalIceBlock.isFrozen(entity);}
     public static final void transcenPosition(Entity entity,net.minecraft.world.phys.Vec3 value)
-    {if(!transcenPositionBlocked(entity))entity.position=value;else if(transcenProtected(entity)&&!java.util.Objects.equals(entity.position,value))nativecore_AvatarDefense1.transcenAttempt(entity,"field.position",value);}
+    {if(transcenProtected(entity)&&(value==null||!Double.isFinite(value.x)||!Double.isFinite(value.y)||!Double.isFinite(value.z)))
+    {nativecore_AvatarDefense1.transcenAttempt(entity,"field.position.nonfinite",value);return;}
+    if(!transcenPositionBlocked(entity))entity.position=value;else if(transcenProtected(entity)&&!java.util.Objects.equals(entity.position,value))nativecore_AvatarDefense1.transcenAttempt(entity,"field.position",value);}
     public static final void transcenBlockPosition(Entity entity,net.minecraft.core.BlockPos value)
     {if(!transcenPositionBlocked(entity))entity.blockPosition=value;}
     public static final void transcenChunkPosition(Entity entity,net.minecraft.world.level.ChunkPos value)
     {if(!transcenPositionBlocked(entity))entity.chunkPosition=value;}
     public static final void transcenBox(Entity entity,net.minecraft.world.phys.AABB value)
-    {if(!transcenPositionBlocked(entity))entity.bb=value;else if(transcenProtected(entity)&&!java.util.Objects.equals(entity.bb,value))nativecore_AvatarDefense1.transcenAttempt(entity,"field.bb",value);}
+    {if(transcenProtected(entity)&&(value==null||!Double.isFinite(value.minX)||!Double.isFinite(value.minY)||!Double.isFinite(value.minZ)||!Double.isFinite(value.maxX)||!Double.isFinite(value.maxY)||!Double.isFinite(value.maxZ)))
+    {nativecore_AvatarDefense1.transcenAttempt(entity,"field.bb.nonfinite",value);return;}
+    if(!transcenPositionBlocked(entity))entity.bb=value;else if(transcenProtected(entity)&&!java.util.Objects.equals(entity.bb,value))nativecore_AvatarDefense1.transcenAttempt(entity,"field.bb",value);}
+    public static final void transcenUuid(Entity entity,UUID value)
+    {
+        if(transcenProtected(entity))
+        {
+            UUID original=AvatarRessurectClass.transcenSign((Zombie)entity);
+            if(!original.equals(value))nativecore_AvatarDefense1.transcenAttempt(entity,"field.uuid",value);
+            entity.uuid=original;entity.stringUUID=original.toString();return;
+        }
+        entity.uuid=value;
+    }
+    public static final void transcenUuidString(Entity entity,String value)
+    {
+        if(transcenProtected(entity))
+        {
+            String original=AvatarRessurectClass.transcenSign((Zombie)entity).toString();
+            if(!original.equals(value))nativecore_AvatarDefense1.transcenAttempt(entity,"field.stringUUID",value);
+            entity.stringUUID=original;return;
+        }
+        entity.stringUUID=value;
+    }
     public static final void transcenDeltaMovement(Entity entity,net.minecraft.world.phys.Vec3 value)
     {if(net.minecraft.lessiertranscen.EternalIceBlock.isFrozen(entity))entity.deltaMovement=net.minecraft.world.phys.Vec3.ZERO;else entity.deltaMovement=value;}
     public static final void transcenXo(Object target,double value)

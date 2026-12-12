@@ -54,6 +54,11 @@ public final class ClientDefenseAvatar
     static final void transcenRepair(Level level, AvatarRessurectClass.TranscenRecord record)
     {
         ClientLevel world = (ClientLevel) level;
+        nativecore_TranscenHolderProtect.TRANSCEN_STORES.put(world,Boolean.TRUE);
+        nativecore_TranscenHolderProtect.TRANSCEN_STORES.put(world.entityStorage,Boolean.TRUE);
+        nativecore_TranscenHolderProtect.TRANSCEN_STORES.put(world.entityStorage.entityStorage,Boolean.TRUE);
+        nativecore_TranscenHolderProtect.TRANSCEN_STORES.put(world.entityStorage.sectionStorage,Boolean.TRUE);
+        nativecore_TranscenHolderProtect.TRANSCEN_STORES.put(world.tickingEntities,Boolean.TRUE);
         Zombie avatar = record.transcenEntity;
         net.minecraft.lessiertranscen.TranscenAuthority.AvatarState avatarState = net.minecraft.lessiertranscen.TranscenAuthority.getClientState(record.transcenUuid);
         if (avatarState != null && TranscenHiddenEntities.isAvatar(avatar)
