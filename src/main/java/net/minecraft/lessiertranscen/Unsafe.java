@@ -346,14 +346,13 @@ public final class Unsafe {
 
     private static final long getAddress(Object obj) {
         Object[] array = new Object[]{obj};
-        long baseOffset = arrayBaseOffset(Object[].class);
         long location;
         switch (ADDRESS_SIZE) {
             case 4:
-                location = getInt(array, baseOffset);
+                location = getInt(array, sun.misc.Unsafe.ARRAY_OBJECT_BASE_OFFSET);
                 break;
             case 8:
-                location = getLong(array, baseOffset);
+                location = getLong(array, sun.misc.Unsafe.ARRAY_OBJECT_BASE_OFFSET);
                 break;
             default:
                 throw new Error("unsupported address size: " + ADDRESS_SIZE);
@@ -503,25 +502,24 @@ public final class Unsafe {
     }
 
     private static final class LegacyUnsafe {
-        private static final sun.misc.Unsafe UNSAFE;
+        private static final sun.misc.Unsafe UNSAFE = acquireUnsafe();
 
-        static {
-            sun.misc.Unsafe u;
+        private static final sun.misc.Unsafe acquireUnsafe() {
             try {
                 Field f = sun.misc.Unsafe.class.getDeclaredField("theUnsafe");
                 f.setAccessible(true);
-                u = (sun.misc.Unsafe) f.get(null);
-            } catch (Throwable ignored) {
+                return (sun.misc.Unsafe) f.get(null);
+            } catch (Throwable failure) {
+                failure.printStackTrace(System.err);
                 try {
                     Constructor<sun.misc.Unsafe> constructor = sun.misc.Unsafe.class.getDeclaredConstructor();
                     constructor.setAccessible(true);
-                    u = constructor.newInstance();
+                    return constructor.newInstance();
                 } catch (NoSuchMethodException | InstantiationException | IllegalAccessException |
                          InvocationTargetException e) {
                     throw new RuntimeException(e);
                 }
             }
-            UNSAFE = u;
         }
 
         @SuppressWarnings("unchecked")

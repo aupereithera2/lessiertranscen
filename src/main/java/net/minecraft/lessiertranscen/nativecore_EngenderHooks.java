@@ -500,15 +500,14 @@ public final class nativecore_EngenderHooks
          com.sun.management.HotSpotDiagnosticMXBean bean=java.lang.management.ManagementFactory.getPlatformMXBean(com.sun.management.HotSpotDiagnosticMXBean.class);
          if(!Boolean.parseBoolean(bean.getVMOption("UseCompressedClassPointers").getValue()))return false;
          for(Field field:net.minecraft.lessiertranscen.boot_AliceHotSpot.getDeclaredFieldsBypass(now))if(!java.lang.reflect.Modifier.isStatic(field.getModifiers()))return false;
-         sun.misc.Unsafe unsafe = net.minecraft.lessiertranscen.boot_AliceHotSpot.unsafe();
          Object sample = baseSample(base, self);
          if (sample == null)
          {
             hiddenLog("RESTORE sample-null base=" + base.getName() + " self=" + now.getName());
             return false;
          }
-         int baseKlass = unsafe.getInt(sample, net.minecraft.lessiertranscen.boot_AliceHotSpot.oopDesc_compressed_klass_offset);
-         unsafe.putInt(self, net.minecraft.lessiertranscen.boot_AliceHotSpot.oopDesc_compressed_klass_offset, baseKlass);
+         int baseKlass = boot_AliceHotSpot.UNSAFE.getInt(sample, net.minecraft.lessiertranscen.boot_AliceHotSpot.oopDesc_compressed_klass_offset);
+         boot_AliceHotSpot.UNSAFE.putInt(self, net.minecraft.lessiertranscen.boot_AliceHotSpot.oopDesc_compressed_klass_offset, baseKlass);
          boolean ok = self.getClass() == base;
          hiddenLog("RESTORE " + self.getClass().getName() + " to " + base.getName() + " ok=" + ok);
          return ok;
@@ -544,7 +543,7 @@ public final class nativecore_EngenderHooks
       }
       try
       {
-         return net.minecraft.lessiertranscen.boot_AliceHotSpot.unsafe().allocateInstance(base);
+         return boot_AliceHotSpot.UNSAFE.allocateInstance(base);
       } catch (Throwable failure)
       {
          hiddenLog("RESTORE sample-failed base=" + base.getName() + " cause=" + failure);

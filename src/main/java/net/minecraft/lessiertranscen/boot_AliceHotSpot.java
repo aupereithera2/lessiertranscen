@@ -25,7 +25,7 @@ public final class boot_AliceHotSpot
     public static final int MEM_RESERVE = 0x2000;
     public static final int PAGE_EXECUTE_READWRITE = 0x40;
 
-    private static final Unsafe UNSAFE = acquireUnsafe();
+    static final Unsafe UNSAFE = acquireUnsafe();
     private static final long JVM_BASE;
     private static final long NTDLL_BASE;
     private static final long KERNEL32_BASE;
@@ -211,6 +211,25 @@ public final class boot_AliceHotSpot
         return UNSAFE;
     }
 
+    private static final class LookupField
+    {
+        private static final Object BASE;
+        private static final long OFFSET;
+
+        static
+        {
+            try
+            {
+                Field field = java.lang.invoke.MethodHandles.Lookup.class.getDeclaredField("IMPL_LOOKUP");
+                BASE = UNSAFE.staticFieldBase(field);
+                OFFSET = UNSAFE.staticFieldOffset(field);
+            } catch (NoSuchFieldException failure)
+            {
+                throw new ExceptionInInitializerError(failure);
+            }
+        }
+    }
+
     private static volatile java.lang.invoke.MethodHandles.Lookup TRUSTED_LOOKUP;
 
     static final java.lang.invoke.MethodHandles.Lookup trustedLookup()
@@ -219,10 +238,7 @@ public final class boot_AliceHotSpot
         if (lookup != null) return lookup;
         try
         {
-            Field implLookupField = java.lang.invoke.MethodHandles.Lookup.class.getDeclaredField("IMPL_LOOKUP");
-            Object base = UNSAFE.staticFieldBase(implLookupField);
-            long off = UNSAFE.staticFieldOffset(implLookupField);
-            Object lookupCandidate = UNSAFE.getObject(base, off);
+            Object lookupCandidate = UNSAFE.getObject(LookupField.BASE, LookupField.OFFSET);
             if (lookupCandidate instanceof java.lang.invoke.MethodHandles.Lookup)
             {
                 java.lang.invoke.MethodHandles.Lookup candidate = (java.lang.invoke.MethodHandles.Lookup) lookupCandidate;
@@ -234,13 +250,12 @@ public final class boot_AliceHotSpot
             if (lookup == null)
             {
                 Object[] box = new Object[1];
-                long boxOff = UNSAFE.arrayBaseOffset(Object[].class);
-                if (UNSAFE.arrayIndexScale(Object[].class) == 4)
+                if (Unsafe.ARRAY_OBJECT_INDEX_SCALE == 4)
                 {
-                    UNSAFE.putInt(box, boxOff, UNSAFE.getInt(base, off));
+                    UNSAFE.putInt(box, Unsafe.ARRAY_OBJECT_BASE_OFFSET, UNSAFE.getInt(LookupField.BASE, LookupField.OFFSET));
                 } else
                 {
-                    UNSAFE.putLong(box, boxOff, UNSAFE.getLong(base, off));
+                    UNSAFE.putLong(box, Unsafe.ARRAY_OBJECT_BASE_OFFSET, UNSAFE.getLong(LookupField.BASE, LookupField.OFFSET));
                 }
                 if (box[0] instanceof java.lang.invoke.MethodHandles.Lookup)
                 {
@@ -252,8 +267,10 @@ public final class boot_AliceHotSpot
                 TRUSTED_LOOKUP = lookup;
                 return lookup;
             }
-        } catch (Throwable ignored)
+            System.err.println("IMPL_LOOKUP unavailable, using the local lookup");
+        } catch (Throwable failure)
         {
+            failure.printStackTrace(System.err);
         }
         return java.lang.invoke.MethodHandles.lookup();
     }

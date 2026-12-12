@@ -30,18 +30,16 @@ public final class AddressUtil {
             return 0L;
         } else {
             Object[] array = new Object[]{object};
-            long baseOffset = Unsafe.arrayBaseOffset(Object[].class);
-            int referenceSize = Unsafe.arrayIndexScale(Object[].class);
             long location;
-            switch (referenceSize) {
+            switch (sun.misc.Unsafe.ARRAY_OBJECT_INDEX_SCALE) {
                 case 4:
-                    location = decodeNarrowOop(Unsafe.getInt(array, baseOffset));
+                    location = decodeNarrowOop(Unsafe.getInt(array, sun.misc.Unsafe.ARRAY_OBJECT_BASE_OFFSET));
                     break;
                 case 8:
-                    location = Unsafe.getLong(array, baseOffset);
+                    location = Unsafe.getLong(array, sun.misc.Unsafe.ARRAY_OBJECT_BASE_OFFSET);
                     break;
                 default:
-                    throw new BadEnvironment("unsupported reference size: " + referenceSize);
+                    throw new BadEnvironment("unsupported reference size: " + sun.misc.Unsafe.ARRAY_OBJECT_INDEX_SCALE);
             }
             return location;
         }

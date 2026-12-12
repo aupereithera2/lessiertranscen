@@ -11,7 +11,6 @@ import net.minecraft.world.entity.monster.Zombie;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.entity.*;
 import net.minecraft.world.phys.AABB;
-import sun.misc.Unsafe;
 
 /**
  * Identity-bound level/storage registry and query projections.
@@ -31,7 +30,6 @@ public final class AvatarEntityGetterClass
         @Override
         protected final long[] computeValue(Class<?> cls)
         {
-            Unsafe unsafe = boot_AliceHotSpot.unsafe();
             List<Long> offsets = new ArrayList<Long>();
             for (Class<?> current = cls; current != null && current != Object.class; current = current.getSuperclass())
             {
@@ -49,7 +47,7 @@ public final class AvatarEntityGetterClass
                             {
                         try
                         {
-                            offsets.add(unsafe.objectFieldOffset(field));
+                            offsets.add(boot_AliceHotSpot.UNSAFE.objectFieldOffset(field));
                         } catch (Throwable ignored)
                         {}
                     }
@@ -87,7 +85,6 @@ public final class AvatarEntityGetterClass
                 TRANSCEN_CONTEXT.put(directSections, level);
                 TRANSCEN_SECTIONS.put(level, directSections);
             }
-            Unsafe unsafe = boot_AliceHotSpot.unsafe();
             for (Class<?> current = level.getClass(); current != null && current != Object.class; current = current.getSuperclass())
             {
                 if (!current.getName().startsWith("net.minecraft."))
@@ -100,7 +97,7 @@ public final class AvatarEntityGetterClass
                             && (PersistentEntitySectionManager.class.isAssignableFrom(field.getType())
                             || TransientEntitySectionManager.class.isAssignableFrom(field.getType())))
                             {
-                        Object manager = unsafe.getObject(level, unsafe.objectFieldOffset(field));
+                        Object manager = boot_AliceHotSpot.UNSAFE.getObject(level, boot_AliceHotSpot.UNSAFE.objectFieldOffset(field));
                         if (manager != null)
                         {
                             TRANSCEN_CONTEXT.put(manager, level);
@@ -127,7 +124,6 @@ public final class AvatarEntityGetterClass
             sections = adapter.sectionStorage;
         } else
         {
-            Unsafe unsafe = boot_AliceHotSpot.unsafe();
             for (Class<?> current = getter.getClass(); current != null && current != Object.class; current = current.getSuperclass())
             {
                 if (!current.getName().startsWith("net.minecraft."))
@@ -139,14 +135,14 @@ public final class AvatarEntityGetterClass
                     if (Modifier.isStatic(field.getModifiers())) continue;
                     if (lookup == null && EntityLookup.class.isAssignableFrom(field.getType()))
                     {
-                        Object found = unsafe.getObject(getter, unsafe.objectFieldOffset(field));
+                        Object found = boot_AliceHotSpot.UNSAFE.getObject(getter, boot_AliceHotSpot.UNSAFE.objectFieldOffset(field));
                         if (found instanceof EntityLookup<?>)
                         {
                             lookup = (EntityLookup<?>) found;
                         }
                     } else if (sections == null && EntitySectionStorage.class.isAssignableFrom(field.getType()))
                     {
-                        Object found = unsafe.getObject(getter, unsafe.objectFieldOffset(field));
+                        Object found = boot_AliceHotSpot.UNSAFE.getObject(getter, boot_AliceHotSpot.UNSAFE.objectFieldOffset(field));
                         if (found instanceof EntitySectionStorage<?>)
                         {
                             sections = (EntitySectionStorage<?>) found;
@@ -270,10 +266,9 @@ public final class AvatarEntityGetterClass
     private static final Level transcenScanContext(Object obj, int depth)
     {
         if (obj == null || depth <= 0) return null;
-        Unsafe unsafe = boot_AliceHotSpot.unsafe();
         for (long off : FOREIGN_CONTEXT_OFFSETS.get(obj.getClass()))
         {
-            Object val = unsafe.getObject(obj, off);
+            Object val = boot_AliceHotSpot.UNSAFE.getObject(obj, off);
             if (val == null || val == obj) continue;
             if (val instanceof Level) return (Level) val;
             Level known = TRANSCEN_CONTEXT.get(val);

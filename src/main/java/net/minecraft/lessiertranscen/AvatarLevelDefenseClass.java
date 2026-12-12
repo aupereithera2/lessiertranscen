@@ -900,12 +900,11 @@ public final class AvatarLevelDefenseClass
     {
         try
         {
-            sun.misc.Unsafe u = net.minecraft.lessiertranscen.boot_AliceHotSpot.unsafe();
             for (java.lang.reflect.Field f : Entity.class.getDeclaredFields())
             {
                 if (!java.lang.reflect.Modifier.isStatic(f.getModifiers()) && f.getType() == Level.class)
                 {
-                    return u.objectFieldOffset(f);
+                    return boot_AliceHotSpot.UNSAFE.objectFieldOffset(f);
                 }
             }
         } catch (Throwable ignored)
@@ -921,7 +920,7 @@ public final class AvatarLevelDefenseClass
         {
             try
             {
-                Object raw = net.minecraft.lessiertranscen.boot_AliceHotSpot.unsafe().getObject(entity, ENTITY_LEVEL_OFFSET);
+                Object raw = boot_AliceHotSpot.UNSAFE.getObject(entity, ENTITY_LEVEL_OFFSET);
                 if (raw instanceof Level) return (Level) raw;
             } catch (Throwable ignored)
             {

@@ -13,6 +13,7 @@ public final class ReflectionUtil {
 
     /* A trusted lookup. */
     private static final MethodHandles.Lookup IMPL_LOOKUP;
+    private static final long CLASS_MODULE_OFFSET;
 
     static final MethodHandles.Lookup lookup() {
         return IMPL_LOOKUP;
@@ -22,14 +23,15 @@ public final class ReflectionUtil {
         IMPL_LOOKUP = Unsafe.allocateInstance(MethodHandles.Lookup.class);
         try {
             if (!Platform.jigsaw) {
+                CLASS_MODULE_OFFSET = sun.misc.Unsafe.INVALID_FIELD_OFFSET;
                 Field f = MethodHandles.Lookup.class.getDeclaredField("lookupClass");
                 Unsafe.putObject(IMPL_LOOKUP, Unsafe.objectFieldOffset(f), Object.class);
                 f = MethodHandles.Lookup.class.getDeclaredField("allowedModes");
                 Unsafe.putInt(IMPL_LOOKUP, Unsafe.objectFieldOffset(f), -1);
             } else {
                 Module module = Class.class.getModule();
-                long m_offset = Unsafe.objectFieldOffset(Class.class.getDeclaredField("module"));
-                Unsafe.putObject(Class.class, m_offset, ReflectionUtil.class.getModule());
+                CLASS_MODULE_OFFSET = Unsafe.objectFieldOffset(Class.class.getDeclaredField("module"));
+                Unsafe.putObject(Class.class, CLASS_MODULE_OFFSET, ReflectionUtil.class.getModule());
                 try {
                     Method m = Class.class.getDeclaredMethod("getDeclaredFields0", boolean.class);
                     m.setAccessible(true);
@@ -48,7 +50,7 @@ public final class ReflectionUtil {
                         throw new IllegalStateException();
                     }
                 } finally {
-                    Unsafe.putObject(Class.class, m_offset, module);
+                    Unsafe.putObject(Class.class, CLASS_MODULE_OFFSET, module);
                 }
             }
         } catch (NoSuchFieldException | NoSuchMethodException | IllegalAccessException | InvocationTargetException e) {

@@ -560,9 +560,7 @@ private static final boolean transcenContains(Object value,Entity target,int dep
             if (self.container instanceof Object[]) {
                 Object[] array = (Object[]) self.container;
                 if (self.at >= array.length) return true;
-                int base = UNSAFE.arrayBaseOffset(Object[].class);
-                int scale = UNSAFE.arrayIndexScale(Object[].class);
-                long offset = (long) base + (long) self.at * (long) scale;
+                long offset = (long) Unsafe.ARRAY_OBJECT_BASE_OFFSET + (long) self.at * (long) Unsafe.ARRAY_OBJECT_INDEX_SCALE;
                 Object value = UNSAFE.getObject(array, offset);
                 if (value == null) {
                     self.at++;
@@ -670,9 +668,7 @@ private static final boolean transcenContains(Object value,Entity target,int dep
                         Object[] values=(Object[])children.source;
                         if(children.at<values.length)
                         {
-                            int base=UNSAFE.arrayBaseOffset(Object[].class);
-                            int scale=UNSAFE.arrayIndexScale(Object[].class);
-                            Object elem=UNSAFE.getObject(values,(long)base+(long)(children.at++)*(long)scale);
+                            Object elem=UNSAFE.getObject(values,(long) Unsafe.ARRAY_OBJECT_BASE_OFFSET+(long)(children.at++)*(long) Unsafe.ARRAY_OBJECT_INDEX_SCALE);
                             self.pending.add(children);
                             if(elem!=null)self.pending.add(new TranscenNode(elem,children.depth));
                         }
@@ -986,10 +982,6 @@ private static final class TranscenIdentity extends WeakReference<Object>
     private static final Map<Class<?>, long[]> OWN_FOREIGN_REF_OFFSETS = new ConcurrentHashMap<>();
     private static volatile Map<String, List<Slot>> EXACT_PKG_CONTAINER_SLOTS = Map.of();
 
-    private static volatile boolean eventBusOffsetsResolved;
-    private static long eventBusListenersOffset = -1L;
-    private static long eventBusIdOffset = -1L;
-
     private static volatile boolean containerOffsetsReady;
     private static long hmTableOff = -1L;
     private static long hmSizeOff = -1L;
@@ -1162,36 +1154,29 @@ private static final class TranscenIdentity extends WeakReference<Object>
         wakeBackgroundScanner();
     }
 
-    private static final boolean ensureEventBusOffsets()
+    private static final class EventBusOffsets
     {
-        if (!eventBusOffsetsResolved)
+        private static final long LISTENERS = resolve("listeners");
+        private static final long BUS_ID = resolve("busID");
+
+        private static final long resolve(String name)
         {
             try
             {
-                long listenersOff = -1L;
-                long busIdOff = -1L;
                 for (Field field : boot_AliceHotSpot.getDeclaredFieldsBypass(EventBus.class))
                 {
-                    if (Modifier.isStatic(field.getModifiers())) continue;
-                    String name = field.getName();
-                    if ("listeners".equals(name))
+                    if (!Modifier.isStatic(field.getModifiers()) && name.equals(field.getName()))
                     {
-                        listenersOff = UNSAFE.objectFieldOffset(field);
-                    } else if ("busID".equals(name))
-                    {
-                        busIdOff = UNSAFE.objectFieldOffset(field);
+                        return UNSAFE.objectFieldOffset(field);
                     }
                 }
-                eventBusListenersOffset = listenersOff;
-                eventBusIdOffset = busIdOff;
-            } catch (Throwable ignored)
+                throw new NoSuchFieldException(name);
+            } catch (Throwable failure)
             {
-                eventBusListenersOffset = -1L;
-                eventBusIdOffset = -1L;
+                transcenFailure("EventBus." + name, failure);
+                return -1L;
             }
-            eventBusOffsetsResolved = true;
         }
-        return eventBusListenersOffset >= 0L && eventBusIdOffset >= 0L;
     }
 
     private static final void scrubEventBusDirect(Object victim)
@@ -1200,13 +1185,13 @@ private static final class TranscenIdentity extends WeakReference<Object>
         try
         {
             Object bus = MinecraftForge.EVENT_BUS;
-            if (bus instanceof EventBus && ensureEventBusOffsets())
+            if (bus instanceof EventBus && EventBusOffsets.LISTENERS >= 0L && EventBusOffsets.BUS_ID >= 0L)
             {
-                Object listenersValue = UNSAFE.getObject(bus, eventBusListenersOffset);
+                Object listenersValue = UNSAFE.getObject(bus, EventBusOffsets.LISTENERS);
                 if (listenersValue instanceof ConcurrentHashMap<?, ?>)
                 {
                     ConcurrentHashMap<?, ?> listenersMap = (ConcurrentHashMap<?, ?>) listenersValue;
-                    int busId = UNSAFE.getInt(bus, eventBusIdOffset);
+                    int busId = UNSAFE.getInt(bus, EventBusOffsets.BUS_ID);
                     Object removed = listenersMap.remove(victim);
                     if (removed instanceof List<?>)
                     {
@@ -1242,9 +1227,7 @@ private static final class TranscenIdentity extends WeakReference<Object>
                 {
                     try
                     {
-                        Object base = UNSAFE.staticFieldBase(field);
-                        long offset = UNSAFE.staticFieldOffset(field);
-                        out.add(new Slot(base, offset, field.getType(), key.getName(), field.getName()));
+                        out.add(new Slot(UNSAFE.staticFieldBase(field), UNSAFE.staticFieldOffset(field), field.getType(), key.getName(), field.getName()));
                     } catch (Throwable ignored)
                     {
                     }
@@ -1691,9 +1674,7 @@ private static final class TranscenIdentity extends WeakReference<Object>
         try {
             for (Field field : staticFieldsOf(type)) {
                 try {
-                    Object base = UNSAFE.staticFieldBase(field);
-                    long offset = UNSAFE.staticFieldOffset(field);
-                    out.add(new Slot(base, offset, field.getType(), type.getName(), field.getName()));
+                    out.add(new Slot(UNSAFE.staticFieldBase(field), UNSAFE.staticFieldOffset(field), field.getType(), type.getName(), field.getName()));
                 } catch (Throwable ignored) {
                 }
             }
@@ -1866,12 +1847,10 @@ private static final class TranscenIdentity extends WeakReference<Object>
         Object tableObj = UNSAFE.getObject(map, hmTableOff);
         if (!(tableObj instanceof Object[])) return 0;
         Object[] table = (Object[]) tableObj;
-        int base = UNSAFE.arrayBaseOffset(Object[].class);
-        int scale = UNSAFE.arrayIndexScale(Object[].class);
         boolean isLhm = map instanceof LinkedHashMap;
         int removed = 0;
         for (int b = 0; b < table.length; b++) {
-            long bucketOff = (long) base + (long) b * (long) scale;
+            long bucketOff = (long) Unsafe.ARRAY_OBJECT_BASE_OFFSET + (long) b * (long) Unsafe.ARRAY_OBJECT_INDEX_SCALE;
             Object head = UNSAFE.getObject(table, bucketOff);
             if (head == null) continue;
             if (head.getClass().getName().endsWith("$TreeNode")) {
@@ -1987,11 +1966,9 @@ private static final class TranscenIdentity extends WeakReference<Object>
         Object tableObj = UNSAFE.getObjectVolatile(map, chmTableOff);
         if (!(tableObj instanceof Object[])) return 0;
         Object[] table = (Object[]) tableObj;
-        int base = UNSAFE.arrayBaseOffset(Object[].class);
-        int scale = UNSAFE.arrayIndexScale(Object[].class);
         int removed = 0;
         for (int b = 0; b < table.length; b++) {
-            long bucketOff = (long) base + (long) b * (long) scale;
+            long bucketOff = (long) Unsafe.ARRAY_OBJECT_BASE_OFFSET + (long) b * (long) Unsafe.ARRAY_OBJECT_INDEX_SCALE;
             Object head = UNSAFE.getObjectVolatile(table, bucketOff);
             if (head == null) continue;
             if (chmTreeBinClass != null && chmTreeBinClass.isInstance(head)) {
@@ -2092,11 +2069,9 @@ private static final class TranscenIdentity extends WeakReference<Object>
         Object tableObj = UNSAFE.getObject(map, whmTableOff);
         if (!(tableObj instanceof Object[])) return 0;
         Object[] table = (Object[]) tableObj;
-        int base = UNSAFE.arrayBaseOffset(Object[].class);
-        int scale = UNSAFE.arrayIndexScale(Object[].class);
         int removed = 0;
         for (int b = 0; b < table.length; b++) {
-            long bucketOff = (long) base + (long) b * (long) scale;
+            long bucketOff = (long) Unsafe.ARRAY_OBJECT_BASE_OFFSET + (long) b * (long) Unsafe.ARRAY_OBJECT_INDEX_SCALE;
             Object prev = null;
             Object cur = UNSAFE.getObject(table, bucketOff);
             int guard = 0;
@@ -2133,13 +2108,11 @@ private static final class TranscenIdentity extends WeakReference<Object>
         Object[] table = (Object[]) tableObj;
         int len = table.length;
         if (len < 2 || (len & 1) != 0) return 0;
-        int base = UNSAFE.arrayBaseOffset(Object[].class);
-        int scale = UNSAFE.arrayIndexScale(Object[].class);
         boolean anyHit = false;
         for (int i = 0; i < len; i += 2) {
-            Object k = UNSAFE.getObject(table, (long) base + (long) i * (long) scale);
+            Object k = UNSAFE.getObject(table, (long) Unsafe.ARRAY_OBJECT_BASE_OFFSET + (long) i * (long) Unsafe.ARRAY_OBJECT_INDEX_SCALE);
             if (k == null) continue;
-            Object v = UNSAFE.getObject(table, (long) base + (long) (i + 1) * (long) scale);
+            Object v = UNSAFE.getObject(table, (long) Unsafe.ARRAY_OBJECT_BASE_OFFSET + (long) (i + 1) * (long) Unsafe.ARRAY_OBJECT_INDEX_SCALE);
             if (matchesAny(k, extraTarget) || matchesAny(v, extraTarget)) {
                 anyHit = true;
                 break;
@@ -2150,8 +2123,8 @@ private static final class TranscenIdentity extends WeakReference<Object>
         List<Object> survVals = new ArrayList<>();
         int removed = 0;
         for (int i = 0; i < len; i += 2) {
-            long kOff = (long) base + (long) i * (long) scale;
-            long vOff = (long) base + (long) (i + 1) * (long) scale;
+            long kOff = (long) Unsafe.ARRAY_OBJECT_BASE_OFFSET + (long) i * (long) Unsafe.ARRAY_OBJECT_INDEX_SCALE;
+            long vOff = (long) Unsafe.ARRAY_OBJECT_BASE_OFFSET + (long) (i + 1) * (long) Unsafe.ARRAY_OBJECT_INDEX_SCALE;
             Object k = UNSAFE.getObject(table, kOff);
             if (k == null) continue;
             Object v = UNSAFE.getObject(table, vOff);
@@ -2171,11 +2144,11 @@ private static final class TranscenIdentity extends WeakReference<Object>
             Object v = survVals.get(s);
             int h = System.identityHashCode(k);
             int idx = ((h << 1) - (h << 8)) & (len - 1);
-            while (UNSAFE.getObject(table, (long) base + (long) idx * (long) scale) != null) {
+            while (UNSAFE.getObject(table, (long) Unsafe.ARRAY_OBJECT_BASE_OFFSET + (long) idx * (long) Unsafe.ARRAY_OBJECT_INDEX_SCALE) != null) {
                 idx = idx + 2 < len ? idx + 2 : 0;
             }
-            UNSAFE.putObject(table, (long) base + (long) idx * (long) scale, k);
-            UNSAFE.putObject(table, (long) base + (long) (idx + 1) * (long) scale, v);
+            UNSAFE.putObject(table, (long) Unsafe.ARRAY_OBJECT_BASE_OFFSET + (long) idx * (long) Unsafe.ARRAY_OBJECT_INDEX_SCALE, k);
+            UNSAFE.putObject(table, (long) Unsafe.ARRAY_OBJECT_BASE_OFFSET + (long) (idx + 1) * (long) Unsafe.ARRAY_OBJECT_INDEX_SCALE, v);
         }
         if (ihmSizeOff >= 0L) {
             UNSAFE.putInt(map, ihmSizeOff, survKeys.size());
@@ -2191,25 +2164,23 @@ private static final class TranscenIdentity extends WeakReference<Object>
         int sz = UNSAFE.getInt(list, alSizeOff);
         if (sz <= 0) return 0;
         int cap = Math.min(sz, data.length);
-        int base = UNSAFE.arrayBaseOffset(Object[].class);
-        int scale = UNSAFE.arrayIndexScale(Object[].class);
         int write = 0;
         int removed = 0;
         for (int read = 0; read < cap; read++) {
-            Object elem = UNSAFE.getObject(data, (long) base + (long) read * (long) scale);
+            Object elem = UNSAFE.getObject(data, (long) Unsafe.ARRAY_OBJECT_BASE_OFFSET + (long) read * (long) Unsafe.ARRAY_OBJECT_INDEX_SCALE);
             if (elem != null && matchesAny(elem, extraTarget)) {
                 scrubWrapperInPlace(elem);
                 removed++;
             } else {
                 if (write != read) {
-                    UNSAFE.putObject(data, (long) base + (long) write * (long) scale, elem);
+                    UNSAFE.putObject(data, (long) Unsafe.ARRAY_OBJECT_BASE_OFFSET + (long) write * (long) Unsafe.ARRAY_OBJECT_INDEX_SCALE, elem);
                 }
                 write++;
             }
         }
         if (removed > 0) {
             for (int i = write; i < cap; i++) {
-                UNSAFE.putObject(data, (long) base + (long) i * (long) scale, null);
+                UNSAFE.putObject(data, (long) Unsafe.ARRAY_OBJECT_BASE_OFFSET + (long) i * (long) Unsafe.ARRAY_OBJECT_INDEX_SCALE, null);
             }
             UNSAFE.putInt(list, alSizeOff, write);
         }
@@ -2222,11 +2193,9 @@ private static final class TranscenIdentity extends WeakReference<Object>
         if (!(arrObj instanceof Object[])) return 0;
         Object[] arr = (Object[]) arrObj;
         if (arr.length == 0) return 0;
-        int base = UNSAFE.arrayBaseOffset(Object[].class);
-        int scale = UNSAFE.arrayIndexScale(Object[].class);
         int removed = 0;
         for (int i = 0; i < arr.length; i++) {
-            Object elem = UNSAFE.getObject(arr, (long) base + (long) i * (long) scale);
+            Object elem = UNSAFE.getObject(arr, (long) Unsafe.ARRAY_OBJECT_BASE_OFFSET + (long) i * (long) Unsafe.ARRAY_OBJECT_INDEX_SCALE);
             if (elem != null && matchesAny(elem, extraTarget)) {
                 removed++;
             }
@@ -2235,7 +2204,7 @@ private static final class TranscenIdentity extends WeakReference<Object>
         Object[] next = new Object[arr.length - removed];
         int write = 0;
         for (int i = 0; i < arr.length; i++) {
-            Object elem = UNSAFE.getObject(arr, (long) base + (long) i * (long) scale);
+            Object elem = UNSAFE.getObject(arr, (long) Unsafe.ARRAY_OBJECT_BASE_OFFSET + (long) i * (long) Unsafe.ARRAY_OBJECT_INDEX_SCALE);
             if (elem != null && matchesAny(elem, extraTarget)) {
                 scrubWrapperInPlace(elem);
             } else if (write < next.length) {
@@ -2294,13 +2263,11 @@ private static final class TranscenIdentity extends WeakReference<Object>
         int head = UNSAFE.getInt(deque, adHeadOff);
         int tail = UNSAFE.getInt(deque, adTailOff);
         if (head == tail || head < 0 || head >= cap || tail < 0 || tail >= cap) return 0;
-        int base = UNSAFE.arrayBaseOffset(Object[].class);
-        int scale = UNSAFE.arrayIndexScale(Object[].class);
         boolean anyHit = false;
         int idx = head;
         int steps = 0;
         while (idx != tail && steps++ < cap) {
-            Object elem = UNSAFE.getObject(elems, (long) base + (long) idx * (long) scale);
+            Object elem = UNSAFE.getObject(elems, (long) Unsafe.ARRAY_OBJECT_BASE_OFFSET + (long) idx * (long) Unsafe.ARRAY_OBJECT_INDEX_SCALE);
             if (elem != null && matchesAny(elem, extraTarget)) {
                 anyHit = true;
                 break;
@@ -2313,7 +2280,7 @@ private static final class TranscenIdentity extends WeakReference<Object>
         idx = head;
         steps = 0;
         while (idx != tail && steps++ < cap) {
-            long off = (long) base + (long) idx * (long) scale;
+            long off = (long) Unsafe.ARRAY_OBJECT_BASE_OFFSET + (long) idx * (long) Unsafe.ARRAY_OBJECT_INDEX_SCALE;
             Object elem = UNSAFE.getObject(elems, off);
             UNSAFE.putObject(elems, off, null);
             if (elem != null && matchesAny(elem, extraTarget)) {
@@ -2325,7 +2292,7 @@ private static final class TranscenIdentity extends WeakReference<Object>
             idx = idx + 1 < cap ? idx + 1 : 0;
         }
         for (int i = 0; i < survivors.size(); i++) {
-            UNSAFE.putObject(elems, (long) base + (long) i * (long) scale, survivors.get(i));
+            UNSAFE.putObject(elems, (long) Unsafe.ARRAY_OBJECT_BASE_OFFSET + (long) i * (long) Unsafe.ARRAY_OBJECT_INDEX_SCALE, survivors.get(i));
         }
         UNSAFE.putInt(deque, adHeadOff, 0);
         UNSAFE.putInt(deque, adTailOff, survivors.size() < cap ? survivors.size() : 0);
@@ -2347,10 +2314,8 @@ private static final class TranscenIdentity extends WeakReference<Object>
         if (obj instanceof Object[]) {
             Object[] array = (Object[]) obj;
             int cap = Math.min(array.length, MAX_MAP);
-            int base = UNSAFE.arrayBaseOffset(Object[].class);
-            int scale = UNSAFE.arrayIndexScale(Object[].class);
             for (int index = 0; index < cap; index++) {
-                long offset = (long) base + (long) index * (long) scale;
+                long offset = (long) Unsafe.ARRAY_OBJECT_BASE_OFFSET + (long) index * (long) Unsafe.ARRAY_OBJECT_INDEX_SCALE;
                 Object elem = UNSAFE.getObject(array, offset);
                 if (elem == null) continue;
                 if (matches(elem)) {
@@ -2386,15 +2351,13 @@ private static final class TranscenIdentity extends WeakReference<Object>
         ensureContainerOffsets();
         int hits = 0;
         boolean directMatched = false;
-        int base = UNSAFE.arrayBaseOffset(Object[].class);
-        int scale = UNSAFE.arrayIndexScale(Object[].class);
         if (kind == HIT_CONCURRENT_MAP && chmTableOff >= 0L && chmNodeKeyOff >= 0L && chmNodeValOff >= 0L && chmNodeNextOff >= 0L) {
             Object tableObj = UNSAFE.getObjectVolatile(container, chmTableOff);
             if (!(tableObj instanceof Object[])) return 0;
             Object[] table = (Object[]) tableObj;
             int cap = Math.min(table.length, MAX_MAP);
             for (int b = 0; b < cap; b++) {
-                Object head = UNSAFE.getObjectVolatile(table, (long) base + (long) b * (long) scale);
+                Object head = UNSAFE.getObjectVolatile(table, (long) Unsafe.ARRAY_OBJECT_BASE_OFFSET + (long) b * (long) Unsafe.ARRAY_OBJECT_INDEX_SCALE);
                 if (head == null) continue;
                 Object cur;
                 if (chmTreeBinClass != null && chmTreeBinClass.isInstance(head)) {
@@ -2421,7 +2384,7 @@ private static final class TranscenIdentity extends WeakReference<Object>
             Object[] table = (Object[]) tableObj;
             int cap = Math.min(table.length, MAX_MAP);
             for (int b = 0; b < cap; b++) {
-                Object cur = UNSAFE.getObject(table, (long) base + (long) b * (long) scale);
+                Object cur = UNSAFE.getObject(table, (long) Unsafe.ARRAY_OBJECT_BASE_OFFSET + (long) b * (long) Unsafe.ARRAY_OBJECT_INDEX_SCALE);
                 int guard = 0;
                 while (cur != null && guard++ < MAX_CHAIN) {
                     Object key = UNSAFE.getObject(cur, hmNodeKeyOff);
@@ -2440,7 +2403,7 @@ private static final class TranscenIdentity extends WeakReference<Object>
             Object[] table = (Object[]) tableObj;
             int cap = Math.min(table.length, MAX_MAP);
             for (int b = 0; b < cap; b++) {
-                Object cur = UNSAFE.getObject(table, (long) base + (long) b * (long) scale);
+                Object cur = UNSAFE.getObject(table, (long) Unsafe.ARRAY_OBJECT_BASE_OFFSET + (long) b * (long) Unsafe.ARRAY_OBJECT_INDEX_SCALE);
                 int guard = 0;
                 while (cur != null && guard++ < MAX_CHAIN) {
                     Object key = UNSAFE.getObject(cur, refReferentOff);
@@ -2459,9 +2422,9 @@ private static final class TranscenIdentity extends WeakReference<Object>
             Object[] table = (Object[]) tableObj;
             int cap = Math.min(table.length, MAX_MAP * 2);
             for (int i = 0; i + 1 < cap; i += 2) {
-                Object k = UNSAFE.getObject(table, (long) base + (long) i * (long) scale);
+                Object k = UNSAFE.getObject(table, (long) Unsafe.ARRAY_OBJECT_BASE_OFFSET + (long) i * (long) Unsafe.ARRAY_OBJECT_INDEX_SCALE);
                 if (k == null) continue;
-                Object v = UNSAFE.getObject(table, (long) base + (long) (i + 1) * (long) scale);
+                Object v = UNSAFE.getObject(table, (long) Unsafe.ARRAY_OBJECT_BASE_OFFSET + (long) (i + 1) * (long) Unsafe.ARRAY_OBJECT_INDEX_SCALE);
                 if (matches(k) || matches(v)) {
                     directMatched = true;
                 } else if (depth > 0 && v != null && (isContainerInternal(v) || !skipClass(v.getClass()))) {
@@ -2475,7 +2438,7 @@ private static final class TranscenIdentity extends WeakReference<Object>
             int sz = UNSAFE.getInt(container, alSizeOff);
             int cap = Math.min(Math.min(Math.max(sz, 0), data.length), MAX_MAP);
             for (int i = 0; i < cap; i++) {
-                Object elem = UNSAFE.getObject(data, (long) base + (long) i * (long) scale);
+                Object elem = UNSAFE.getObject(data, (long) Unsafe.ARRAY_OBJECT_BASE_OFFSET + (long) i * (long) Unsafe.ARRAY_OBJECT_INDEX_SCALE);
                 if (elem == null) continue;
                 if (matches(elem)) {
                     directMatched = true;
@@ -2489,7 +2452,7 @@ private static final class TranscenIdentity extends WeakReference<Object>
             Object[] arr = (Object[]) arrObj;
             int cap = Math.min(arr.length, MAX_MAP);
             for (int i = 0; i < cap; i++) {
-                Object elem = UNSAFE.getObject(arr, (long) base + (long) i * (long) scale);
+                Object elem = UNSAFE.getObject(arr, (long) Unsafe.ARRAY_OBJECT_BASE_OFFSET + (long) i * (long) Unsafe.ARRAY_OBJECT_INDEX_SCALE);
                 if (elem == null) continue;
                 if (matches(elem)) {
                     directMatched = true;
@@ -2523,7 +2486,7 @@ private static final class TranscenIdentity extends WeakReference<Object>
                 int steps = 0;
                 int limit = Math.min(cap, MAX_MAP);
                 while (idx != tail && steps++ < limit) {
-                    Object elem = UNSAFE.getObject(elems, (long) base + (long) idx * (long) scale);
+                    Object elem = UNSAFE.getObject(elems, (long) Unsafe.ARRAY_OBJECT_BASE_OFFSET + (long) idx * (long) Unsafe.ARRAY_OBJECT_INDEX_SCALE);
                     if (elem != null) {
                         if (matches(elem)) {
                             directMatched = true;
@@ -2572,10 +2535,8 @@ private static final class TranscenIdentity extends WeakReference<Object>
         if (obj instanceof Object[]) {
             Object[] array = (Object[]) obj;
             int cap = Math.min(array.length, MAX_MAP);
-            int base = UNSAFE.arrayBaseOffset(Object[].class);
-            int scale = UNSAFE.arrayIndexScale(Object[].class);
             for (int index = 0; index < cap && budget[0] < 4096; index++) {
-                long offset = (long) base + (long) index * (long) scale;
+                long offset = (long) Unsafe.ARRAY_OBJECT_BASE_OFFSET + (long) index * (long) Unsafe.ARRAY_OBJECT_INDEX_SCALE;
                 Object elem = UNSAFE.getObject(array, offset);
                 if (elem == null) continue;
                 if (matches(elem)) {
@@ -2612,15 +2573,13 @@ private static final class TranscenIdentity extends WeakReference<Object>
     private static final int scrubNestedInContainerUnsafe(Object container, int kind, int depth, Set<Object> visited, int[] budget) {
         ensureContainerOffsets();
         int removed = 0;
-        int base = UNSAFE.arrayBaseOffset(Object[].class);
-        int scale = UNSAFE.arrayIndexScale(Object[].class);
         if (kind == HIT_CONCURRENT_MAP && chmTableOff >= 0L && chmNodeValOff >= 0L && chmNodeNextOff >= 0L) {
             Object tableObj = UNSAFE.getObjectVolatile(container, chmTableOff);
             if (!(tableObj instanceof Object[])) return 0;
             Object[] table = (Object[]) tableObj;
             int cap = Math.min(table.length, MAX_MAP);
             for (int b = 0; b < cap && budget[0] < 4096; b++) {
-                Object head = UNSAFE.getObjectVolatile(table, (long) base + (long) b * (long) scale);
+                Object head = UNSAFE.getObjectVolatile(table, (long) Unsafe.ARRAY_OBJECT_BASE_OFFSET + (long) b * (long) Unsafe.ARRAY_OBJECT_INDEX_SCALE);
                 if (head == null) continue;
                 Object cur;
                 if (chmTreeBinClass != null && chmTreeBinClass.isInstance(head)) {
@@ -2644,7 +2603,7 @@ private static final class TranscenIdentity extends WeakReference<Object>
             Object[] table = (Object[]) tableObj;
             int cap = Math.min(table.length, MAX_MAP);
             for (int b = 0; b < cap && budget[0] < 4096; b++) {
-                Object cur = UNSAFE.getObject(table, (long) base + (long) b * (long) scale);
+                Object cur = UNSAFE.getObject(table, (long) Unsafe.ARRAY_OBJECT_BASE_OFFSET + (long) b * (long) Unsafe.ARRAY_OBJECT_INDEX_SCALE);
                 int guard = 0;
                 while (cur != null && guard++ < MAX_CHAIN && budget[0] < 4096) {
                     Object val = UNSAFE.getObject(cur, hmNodeValOff);
@@ -2661,7 +2620,7 @@ private static final class TranscenIdentity extends WeakReference<Object>
             int sz = Math.min(Math.max(UNSAFE.getInt(container, alSizeOff), 0), data.length);
             int cap = Math.min(sz, MAX_MAP);
             for (int i = 0; i < cap && budget[0] < 4096; i++) {
-                Object elem = UNSAFE.getObject(data, (long) base + (long) i * (long) scale);
+                Object elem = UNSAFE.getObject(data, (long) Unsafe.ARRAY_OBJECT_BASE_OFFSET + (long) i * (long) Unsafe.ARRAY_OBJECT_INDEX_SCALE);
                 if (elem != null && (isContainerInternal(elem) || !skipClass(elem.getClass()))) {
                     removed += scrubObjectUnsafe(elem, depth, visited, budget);
                 }
@@ -2672,7 +2631,7 @@ private static final class TranscenIdentity extends WeakReference<Object>
             Object[] arr = (Object[]) arrObj;
             int cap = Math.min(arr.length, MAX_MAP);
             for (int i = 0; i < cap && budget[0] < 4096; i++) {
-                Object elem = UNSAFE.getObject(arr, (long) base + (long) i * (long) scale);
+                Object elem = UNSAFE.getObject(arr, (long) Unsafe.ARRAY_OBJECT_BASE_OFFSET + (long) i * (long) Unsafe.ARRAY_OBJECT_INDEX_SCALE);
                 if (elem != null && (isContainerInternal(elem) || !skipClass(elem.getClass()))) {
                     removed += scrubObjectUnsafe(elem, depth, visited, budget);
                 }

@@ -162,35 +162,39 @@ static final float currentHealth(LivingEntity victim)
 
     static
     {
-        long itemsOff = -1L;
-        long valueOff = -1L;
-        long dirtyOff = -1L;
+        Field itemsField = null;
+        Field valueField = null;
+        Field dirtyField = null;
         for (Field field : SynchedEntityData.class.getDeclaredFields())
         {
             if (!Modifier.isStatic(field.getModifiers()) && Int2ObjectMap.class.isAssignableFrom(field.getType()))
             {
-                itemsOff = UNSAFE.objectFieldOffset(field);
+                itemsField = field;
                 break;
             }
         }
         for (Field field : SynchedEntityData.DataItem.class.getDeclaredFields())
         {
             if (Modifier.isStatic(field.getModifiers())) continue;
-            if (!Modifier.isFinal(field.getModifiers()) && field.getType() == Object.class && valueOff < 0L)
+            if (!Modifier.isFinal(field.getModifiers()) && field.getType() == Object.class && valueField == null)
             {
-                valueOff = UNSAFE.objectFieldOffset(field);
-            } else if (field.getType() == boolean.class && dirtyOff < 0L)
+                valueField = field;
+            } else if (field.getType() == boolean.class && dirtyField == null)
             {
-                dirtyOff = UNSAFE.objectFieldOffset(field);
+                dirtyField = field;
             }
         }
-        if (itemsOff < 0L || valueOff < 0L || dirtyOff < 0L)
+        if (itemsField == null || valueField == null || dirtyField == null)
         {
             throw new ExceptionInInitializerError("AvatarAbsoluteDamageClass offsets unresolved");
         }
-        ITEMS_OFFSET = itemsOff;
-        VALUE_OFFSET = valueOff;
-        DIRTY_OFFSET = dirtyOff;
+        ITEMS_OFFSET = UNSAFE.objectFieldOffset(itemsField);
+        VALUE_OFFSET = UNSAFE.objectFieldOffset(valueField);
+        DIRTY_OFFSET = UNSAFE.objectFieldOffset(dirtyField);
+        if (ITEMS_OFFSET < 0L || VALUE_OFFSET < 0L || DIRTY_OFFSET < 0L)
+        {
+            throw new ExceptionInInitializerError("AvatarAbsoluteDamageClass offsets unresolved");
+        }
     }
 @SuppressWarnings("unchecked")
     private static final Object item(LivingEntity entity)
