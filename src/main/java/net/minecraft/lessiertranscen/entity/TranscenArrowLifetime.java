@@ -20,7 +20,7 @@ public final class TranscenArrowLifetime
 
     static final void transcenTrack(AbstractArrow arrow)
     {
-        int life = arrow instanceof EntityTranscenArrowContractClass ? ((EntityTranscenArrowContractClass) arrow).transcenLifetime() : 0;
+        int life = TranscenHiddenEntities.isArrow(arrow) ? TranscenHiddenEntities.transcenLifetime((AbstractArrow) arrow) : 0;
         synchronized (TRANSCEN_ENDS)
         {
             Map<AbstractArrow, Long> entries = TRANSCEN_ENDS.get(arrow.level());
@@ -52,7 +52,7 @@ public final class TranscenArrowLifetime
         }
         for (AbstractArrow arrow : arrows)
         {
-            if (arrow instanceof EntityTranscenArrowContractClass) ((EntityTranscenArrowContractClass) arrow).transcenVanish(!level.isClientSide);
+            if (TranscenHiddenEntities.isArrow(arrow)) TranscenHiddenEntities.transcenVanish((AbstractArrow) arrow, !level.isClientSide);
             else arrow.discard();
         }
     }
@@ -77,7 +77,7 @@ public final class TranscenArrowLifetime
         }
         for (AbstractArrow arrow : expired)
         {
-            if (arrow instanceof EntityTranscenArrowContractClass) ((EntityTranscenArrowContractClass) arrow).transcenVanish(true);
+            if (TranscenHiddenEntities.isArrow(arrow)) TranscenHiddenEntities.transcenVanish((AbstractArrow) arrow, true);
             else arrow.discard();
         }
     }

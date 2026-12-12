@@ -1,5 +1,9 @@
 package net.minecraft.lessiertranscen.entity;
 
+import net.minecraft.lessiertranscen.nativecore.TranscenNative;
+import net.minecraft.server.level.ServerLevel;
+import net.minecraft.world.entity.LivingEntity;
+import net.minecraft.world.phys.Vec3;
 import net.minecraft.lessiertranscen.TranscenMod;
 import net.minecraft.lessiertranscen.boot.AliceHotSpot;
 import net.minecraft.lessiertranscen.nativecore.AvatarDefense1;
@@ -65,11 +69,7 @@ public final class TranscenHiddenEntities
 
     public static final boolean isAnyOwnEntity(Object value)
     {
-        return value instanceof TranscenAvatarContract
-                || value instanceof EntityFireballContractClass
-                || value instanceof EntityTranscenArrowContractClass
-                || value instanceof EntityKillerPotionContract
-                || value instanceof EntityTranscenLighningContract;
+        return value != null && isOwnHiddenClass(value.getClass());
     }
 
     public static final boolean isOwnHiddenClass(Class<?> cls)
@@ -80,6 +80,290 @@ public final class TranscenHiddenEntities
                 || cls == arrowClass
                 || cls == killerPotionClass
                 || cls == lightningClass;
+    }
+
+    public static final boolean isAvatar(Object value)
+    {
+        return value != null && value.getClass() == avatarClass;
+    }
+
+    public static final boolean isFireball(Object value)
+    {
+        return value != null && value.getClass() == fireballClass;
+    }
+
+    public static final boolean isArrow(Object value)
+    {
+        return value != null && value.getClass() == arrowClass;
+    }
+
+    public static final boolean isKillerPotion(Object value)
+    {
+        return value != null && value.getClass() == killerPotionClass;
+    }
+
+    public static final boolean isLightning(Object value)
+    {
+        return value != null && value.getClass() == lightningClass;
+    }
+
+    private static final MethodHandle bind(Class<?> owner, String name, Class<?> result, Class<?>... parameters)
+    {
+        try
+        {
+            return LOOKUP.findStatic(owner, name, MethodType.methodType(result, parameters));
+        } catch (ReflectiveOperationException failure)
+        {
+            throw new IllegalStateException("Cannot bind " + owner.getName() + "." + name, failure);
+        }
+    }
+
+    // Resolve the same superclass implementation as invokespecial, in Mojmap or SRG.
+    static final MethodHandle parentMethod(MethodHandles.Lookup caller, String mojmap, String srg, Class<?>... parameters)
+    {
+        Class<?> owner = caller.lookupClass();
+        Class<?> parent = owner.getSuperclass();
+        MethodType type = MethodType.methodType(void.class, parameters);
+        MethodType adapted = type.insertParameterTypes(0, parent);
+        try
+        {
+            return caller.findSpecial(parent, mojmap, type, owner).asType(adapted);
+        } catch (NoSuchMethodException unmapped)
+        {
+            try
+            {
+                return caller.findSpecial(parent, srg, type, owner).asType(adapted);
+            } catch (ReflectiveOperationException failure)
+            {
+                failure.addSuppressed(unmapped);
+                throw new IllegalStateException("Cannot bind " + parent.getName() + "." + srg + type, failure);
+            }
+        } catch (IllegalAccessException failure)
+        {
+            throw new IllegalStateException("Cannot bind " + parent.getName() + "." + mojmap + type, failure);
+        }
+    }
+
+    @SuppressWarnings("unchecked")
+    private static final <T extends Throwable> RuntimeException propagate(Throwable failure) throws T
+    {
+        throw (T) failure;
+    }
+
+    private static final class AvatarMethods
+    {
+        private static final Class<?> TYPE = ensureAvatar();
+        private static final MethodHandle LAG_MANIFEST = bind(TYPE, "transcenLagManifest", void.class, Zombie.class);
+        private static final MethodHandle MANIFESTED = bind(TYPE, "transcenManifested", boolean.class, Zombie.class);
+        private static final MethodHandle ROTATION_ALLOWED = bind(TYPE, "transcenRotationAllowed", boolean.class, Zombie.class);
+        private static final MethodHandle SET_ROTATION_WINDOW = bind(TYPE, "transcenSetRotationWindow", void.class, Zombie.class, boolean.class);
+        private static final MethodHandle HURT_VISUAL_ALLOWED = bind(TYPE, "transcenHurtVisualAllowed", boolean.class, Zombie.class);
+        private static final MethodHandle ORIENTATION = bind(TYPE, "transcenOrientation", void.class, Zombie.class, float.class, float.class, float.class, float.class);
+        private static final MethodHandle FACE = bind(TYPE, "transcenFace", void.class, Zombie.class, Vec3.class);
+        private static final MethodHandle LOOK_TARGET = bind(TYPE, "transcenLook", void.class, Zombie.class, LivingEntity.class);
+        private static final MethodHandle LOOK_POINT = bind(TYPE, "transcenLook", void.class, Zombie.class, Vec3.class);
+        private static final MethodHandle POSITION_ALLOWED = bind(TYPE, "transcenPositionAllowed", boolean.class, Zombie.class);
+        private static final MethodHandle DISMISS = bind(TYPE, "transcenDismiss", void.class, Zombie.class);
+        private static final MethodHandle SANITIZE_CLIENT = bind(TYPE, "transcenSanitizeClient", void.class, Zombie.class);
+        private static final MethodHandle REFRESH = bind(TYPE, "transcenRefresh", void.class, Zombie.class);
+        private static final MethodHandle RELOCATE = bind(TYPE, "transcenRelocate", void.class, Zombie.class, double.class, double.class, double.class);
+        private static final MethodHandle ADVANCE = bind(TYPE, "transcenAdvance", void.class, Zombie.class, Vec3.class);
+        private static final MethodHandle DRIVE_TICK = bind(TYPE, "transcenDriveTick", void.class, Zombie.class);
+        private static final MethodHandle INDEPENDENT_WORLD_TICK = bind(TYPE, "transcenIndependentWorldTick", void.class, Zombie.class, ServerLevel.class, LivingEntity.class, int.class);
+    }
+
+    private static final class FireballMethods
+    {
+        private static final Class<?> TYPE = ensureFireball();
+        private static final MethodHandle SPENT = bind(TYPE, "transcenSpent", boolean.class, LargeFireball.class);
+        private static final MethodHandle DISCARD = bind(TYPE, "transcenDiscard", void.class, LargeFireball.class);
+        private static final MethodHandle LAUNCH = bind(TYPE, "transcenLaunch", void.class, LargeFireball.class, Vec3.class, Vec3.class);
+    }
+
+    private static final class ArrowMethods
+    {
+        private static final Class<?> TYPE = ensureArrow();
+        private static final MethodHandle LAUNCH = bind(TYPE, "transcenLaunch", void.class, AbstractArrow.class, Vec3.class, Vec3.class);
+        private static final MethodHandle DIRECTION = bind(TYPE, "transcenDirection", Vec3.class, AbstractArrow.class);
+        private static final MethodHandle LIFETIME = bind(TYPE, "transcenLifetime", int.class, AbstractArrow.class);
+        private static final MethodHandle VANISH = bind(TYPE, "transcenVanish", void.class, AbstractArrow.class, boolean.class);
+    }
+
+    private static final class KillerPotionMethods
+    {
+        private static final Class<?> TYPE = ensureKillerPotion();
+        private static final MethodHandle DISCARD = bind(TYPE, "transcenDiscard", void.class, ThrownPotion.class);
+    }
+
+    private static final class LightningMethods
+    {
+        private static final Class<?> TYPE = ensureLightning();
+        private static final MethodHandle SET_ATTACKER = bind(TYPE, "setAttacker", void.class, LightningBolt.class, LivingEntity.class);
+        private static final MethodHandle DISCARD = bind(TYPE, "transcenDiscard", void.class, LightningBolt.class);
+    }
+
+    static final void transcenLagManifest(Zombie self)
+    {
+        try { AvatarMethods.LAG_MANIFEST.invokeExact(self); }
+        catch (Throwable failure) { throw propagate(failure); }
+    }
+
+    static final boolean transcenManifested(Zombie self)
+    {
+        try { return (boolean) AvatarMethods.MANIFESTED.invokeExact(self); }
+        catch (Throwable failure) { throw propagate(failure); }
+    }
+
+    public static final boolean transcenRotationAllowed(Zombie self)
+    {
+        try { return (boolean) AvatarMethods.ROTATION_ALLOWED.invokeExact(self); }
+        catch (Throwable failure) { throw propagate(failure); }
+    }
+
+    static final void transcenSetRotationWindow(Zombie self, boolean open)
+    {
+        try { AvatarMethods.SET_ROTATION_WINDOW.invokeExact(self, open); }
+        catch (Throwable failure) { throw propagate(failure); }
+    }
+
+    public static final boolean transcenHurtVisualAllowed(Zombie self)
+    {
+        try { return (boolean) AvatarMethods.HURT_VISUAL_ALLOWED.invokeExact(self); }
+        catch (Throwable failure) { throw propagate(failure); }
+    }
+
+    public static final void transcenOrientation(Zombie self, float yaw, float pitch, float head, float body)
+    {
+        try { AvatarMethods.ORIENTATION.invokeExact(self, yaw, pitch, head, body); }
+        catch (Throwable failure) { throw propagate(failure); }
+    }
+
+    static final void transcenFace(Zombie self, Vec3 movement)
+    {
+        try { AvatarMethods.FACE.invokeExact(self, movement); }
+        catch (Throwable failure) { throw propagate(failure); }
+    }
+
+    static final void transcenLook(Zombie self, LivingEntity target)
+    {
+        try { AvatarMethods.LOOK_TARGET.invokeExact(self, target); }
+        catch (Throwable failure) { throw propagate(failure); }
+    }
+
+    static final void transcenLook(Zombie self, Vec3 point)
+    {
+        try { AvatarMethods.LOOK_POINT.invokeExact(self, point); }
+        catch (Throwable failure) { throw propagate(failure); }
+    }
+
+    public static final boolean transcenPositionAllowed(Zombie self)
+    {
+        try { return (boolean) AvatarMethods.POSITION_ALLOWED.invokeExact(self); }
+        catch (Throwable failure) { throw propagate(failure); }
+    }
+
+    public static final void transcenDismiss(Zombie self)
+    {
+        // Check the actual caller before invokeExact adds method-handle frames.
+        if (!TranscenNative.isOwnCaller()) return;
+        try { AvatarMethods.DISMISS.invokeExact(self); }
+        catch (Throwable failure) { throw propagate(failure); }
+    }
+
+    public static final void transcenSanitizeClient(Zombie self)
+    {
+        try { AvatarMethods.SANITIZE_CLIENT.invokeExact(self); }
+        catch (Throwable failure) { throw propagate(failure); }
+    }
+
+    static final void transcenRefresh(Zombie self)
+    {
+        try { AvatarMethods.REFRESH.invokeExact(self); }
+        catch (Throwable failure) { throw propagate(failure); }
+    }
+
+    public static final void transcenRelocate(Zombie self, double x, double y, double z)
+    {
+        try { AvatarMethods.RELOCATE.invokeExact(self, x, y, z); }
+        catch (Throwable failure) { throw propagate(failure); }
+    }
+
+    static final void transcenAdvance(Zombie self, Vec3 movement)
+    {
+        try { AvatarMethods.ADVANCE.invokeExact(self, movement); }
+        catch (Throwable failure) { throw propagate(failure); }
+    }
+
+    static final void transcenDriveTick(Zombie self)
+    {
+        try { AvatarMethods.DRIVE_TICK.invokeExact(self); }
+        catch (Throwable failure) { throw propagate(failure); }
+    }
+
+    static final void transcenIndependentWorldTick(Zombie self, ServerLevel world, LivingEntity target, int ageTicks)
+    {
+        try { AvatarMethods.INDEPENDENT_WORLD_TICK.invokeExact(self, world, target, ageTicks); }
+        catch (Throwable failure) { throw propagate(failure); }
+    }
+
+    public static final boolean transcenSpent(LargeFireball self)
+    {
+        try { return (boolean) FireballMethods.SPENT.invokeExact(self); }
+        catch (Throwable failure) { throw propagate(failure); }
+    }
+
+    static final void transcenDiscard(LargeFireball self)
+    {
+        try { FireballMethods.DISCARD.invokeExact(self); }
+        catch (Throwable failure) { throw propagate(failure); }
+    }
+
+    static final void transcenLaunch(LargeFireball self, Vec3 origin, Vec3 direction)
+    {
+        try { FireballMethods.LAUNCH.invokeExact(self, origin, direction); }
+        catch (Throwable failure) { throw propagate(failure); }
+    }
+
+    public static final void transcenLaunch(AbstractArrow self, Vec3 position, Vec3 velocity)
+    {
+        try { ArrowMethods.LAUNCH.invokeExact(self, position, velocity); }
+        catch (Throwable failure) { throw propagate(failure); }
+    }
+
+    public static final Vec3 transcenDirection(AbstractArrow self)
+    {
+        try { return (Vec3) ArrowMethods.DIRECTION.invokeExact(self); }
+        catch (Throwable failure) { throw propagate(failure); }
+    }
+
+    static final int transcenLifetime(AbstractArrow self)
+    {
+        try { return (int) ArrowMethods.LIFETIME.invokeExact(self); }
+        catch (Throwable failure) { throw propagate(failure); }
+    }
+
+    public static final void transcenVanish(AbstractArrow self, boolean network)
+    {
+        try { ArrowMethods.VANISH.invokeExact(self, network); }
+        catch (Throwable failure) { throw propagate(failure); }
+    }
+
+    public static final void transcenDiscard(ThrownPotion self)
+    {
+        try { KillerPotionMethods.DISCARD.invokeExact(self); }
+        catch (Throwable failure) { throw propagate(failure); }
+    }
+
+    static final void setAttacker(LightningBolt self, LivingEntity value)
+    {
+        try { LightningMethods.SET_ATTACKER.invokeExact(self, value); }
+        catch (Throwable failure) { throw propagate(failure); }
+    }
+
+    static final void transcenDiscard(LightningBolt self)
+    {
+        try { LightningMethods.DISCARD.invokeExact(self); }
+        catch (Throwable failure) { throw propagate(failure); }
     }
 
     private static final Class<?> ensureAvatar()

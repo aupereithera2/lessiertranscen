@@ -24,7 +24,7 @@ public final class AvatarAIClass
     // ===== merged from AvatarAIClass =====
 public static final boolean enemy(LivingEntity livingEntity, Zombie self)
 {
-        return livingEntity != self && !(livingEntity instanceof TranscenAvatarContract) && !AvatarAbsoluteDamageClass.transcenIgnored(livingEntity);
+        return livingEntity != self && !(TranscenHiddenEntities.isAvatar(livingEntity)) && !AvatarAbsoluteDamageClass.transcenIgnored(livingEntity);
     }
 
     public static final void tick(Zombie self)
@@ -75,7 +75,7 @@ public static final boolean enemy(LivingEntity livingEntity, Zombie self)
             Vec3 aim = target.getBoundingBox().getCenter().add(motion.scale(4)).subtract(origin);
             LargeFireball ball = TranscenHiddenEntities.newFireball(world);
             ball.setOwner(self);
-            ((EntityFireballContractClass) ball).transcenLaunch(origin, aim);
+            TranscenHiddenEntities.transcenLaunch((LargeFireball) ball, origin, aim);
             AvatarRessurectClass.transcenAddEntityDirect(world, ball);
         }
         if (ageTicks % 60 == 0)
@@ -106,7 +106,7 @@ public static final boolean enemy(LivingEntity livingEntity, Zombie self)
                 LivingEntity strikeTarget = hostileMobs.get(index);
                 LightningBolt bolt = TranscenHiddenEntities.newLightning(world);
                 bolt.setPos(strikeTarget.position());
-                ((EntityTranscenLighningContract) bolt).setAttacker(self);
+                TranscenHiddenEntities.setAttacker((LightningBolt) bolt, self);
                 AvatarRessurectClass.transcenAddEntityDirect(world, bolt);
             }
         }
@@ -136,7 +136,7 @@ public static final boolean enemy(LivingEntity livingEntity, Zombie self)
     public static final class FlightGoal extends Goal
     {
     private final Zombie avatar;
-    private final TranscenAvatarContract contract;
+    private final Zombie contract;
     private Vec3 waypoint;
     private Vec3 drift = Vec3.ZERO;
     private int chooseIn;
@@ -149,7 +149,7 @@ public static final boolean enemy(LivingEntity livingEntity, Zombie self)
     public FlightGoal(Zombie avatar)
     {
         this.avatar = avatar;
-        this.contract = (TranscenAvatarContract) avatar;
+        this.contract = (Zombie) avatar;
         setFlags(EnumSet.of(Flag.MOVE, Flag.LOOK));
     }
 
@@ -162,7 +162,7 @@ public static final boolean enemy(LivingEntity livingEntity, Zombie self)
 
     public final void tick()
     {
-        if (contract.transcenManifested())
+        if (TranscenHiddenEntities.transcenManifested(contract))
         { avatar.setDeltaMovement(Vec3.ZERO); return; }
         LivingEntity target = avatar.getTarget();
         if (target == null || !AvatarAIClass.enemy(target, avatar))
@@ -205,8 +205,8 @@ public static final boolean enemy(LivingEntity livingEntity, Zombie self)
             chooseIn = 0;
         }
         avatar.setDeltaMovement(next);
-        contract.transcenFace(next);
-        contract.transcenLook(target);
+        TranscenHiddenEntities.transcenFace(contract, next);
+        TranscenHiddenEntities.transcenLook(contract, target);
     }
 
     private static final Vec3 transcenIdleBound(FlightGoal self, Vec3 movement)
@@ -256,7 +256,7 @@ public static final boolean enemy(LivingEntity livingEntity, Zombie self)
         self.transcenIdleGround.clear();
         if (self.avatar.getY() < transcenIdleFloor(self, self.avatar.getX(), self.avatar.getZ()))
         {
-            self.contract.transcenRelocate(self.avatar.getX(), transcenIdleFloor(self, self.avatar.getX(), self.avatar.getZ()), self.avatar.getZ());
+            TranscenHiddenEntities.transcenRelocate(self.contract, self.avatar.getX(), transcenIdleFloor(self, self.avatar.getX(), self.avatar.getZ()), self.avatar.getZ());
         }
         if (self.transcenIdleCenter == null)
         { self.transcenIdleCenter = self.avatar.position(); self.waypoint = null; self.chooseIn = 0; self.stagedTarget = null; self.staged = false; }
@@ -289,10 +289,10 @@ public static final boolean enemy(LivingEntity livingEntity, Zombie self)
             self.chooseIn = 0;
         }
         self.avatar.setDeltaMovement(next);
-        self.contract.transcenFace(next);
+        TranscenHiddenEntities.transcenFace(self.contract, next);
         if (next.lengthSqr() > .0001)
         {
-            self.contract.transcenLook(new Vec3(self.avatar.getX() + next.x * 8, self.avatar.getEyeY() + next.y * 8, self.avatar.getZ() + next.z * 8));
+            TranscenHiddenEntities.transcenLook(self.contract, new Vec3(self.avatar.getX() + next.x * 8, self.avatar.getEyeY() + next.y * 8, self.avatar.getZ() + next.z * 8));
         }
     }
 
@@ -314,12 +314,12 @@ public static final boolean enemy(LivingEntity livingEntity, Zombie self)
     public static final class TargetGoal extends Goal
     {
     private final Zombie transcenAvatar;
-    private final TranscenAvatarContract transcenContract;
+    private final Zombie transcenContract;
 
     public TargetGoal(Zombie avatar)
     {
         transcenAvatar = avatar;
-        transcenContract = (TranscenAvatarContract) avatar;
+        transcenContract = (Zombie) avatar;
         setFlags(EnumSet.of(Flag.TARGET));
     }
 
@@ -330,7 +330,7 @@ public static final boolean enemy(LivingEntity livingEntity, Zombie self)
 
     public final void tick()
     {
-        if (transcenContract.transcenManifested())
+        if (TranscenHiddenEntities.transcenManifested(transcenContract))
         { transcenAvatar.setTarget(null); return; }
         LivingEntity current = transcenAvatar.getTarget();
         if (current != null && AvatarAIClass.enemy(current, transcenAvatar) && transcenAvatar.level().getEntity(current.getId()) == current && transcenAvatar.distanceToSqr(current) <= 512D * 512) return;

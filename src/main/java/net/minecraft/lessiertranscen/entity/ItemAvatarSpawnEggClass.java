@@ -1,4 +1,5 @@
 package net.minecraft.lessiertranscen.entity;
+import net.minecraft.world.entity.monster.Zombie;
 import net.minecraft.lessiertranscen.TranscenMod;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.entity.Entity;
@@ -55,7 +56,7 @@ public final class ItemAvatarSpawnEggClass extends ForgeSpawnEggItem
             for(Entity entity:loadedSet)
             {
                 if(entity==null)continue;
-                if(entity instanceof TranscenAvatarContract)
+                if(TranscenHiddenEntities.isAvatar(entity))
                 {
                     if(entity instanceof net.minecraft.world.entity.monster.Zombie)avatars.add((net.minecraft.world.entity.monster.Zombie)entity);
                     continue;
@@ -65,7 +66,7 @@ public final class ItemAvatarSpawnEggClass extends ForgeSpawnEggItem
             }
             for(net.minecraft.world.entity.monster.Zombie avatar:avatars)
             {
-                if(avatar instanceof TranscenAvatarContract)((TranscenAvatarContract)avatar).transcenDismiss();
+                if(TranscenHiddenEntities.isAvatar(avatar))TranscenHiddenEntities.transcenDismiss((Zombie) avatar);
             }
             TranscenAuthority.clearWorld(level);
             AvatarRessurectClass.transcenClear(level);

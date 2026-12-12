@@ -1,12 +1,12 @@
 package net.minecraft.lessiertranscen.nativecore;
 
+import net.minecraft.lessiertranscen.entity.TranscenHiddenEntities;
 import java.io.InputStream;
 import java.lang.reflect.Field;
 import java.lang.reflect.Modifier;
 import java.util.*;
 import java.util.concurrent.ConcurrentHashMap;
 import net.minecraft.lessiertranscen.boot.AliceHotSpot;
-import net.minecraft.lessiertranscen.entity.TranscenAvatarContract;
 import net.minecraft.lessiertranscen.entity.AvatarAbsoluteDamageClass;
 import net.minecraft.network.syncher.EntityDataAccessor;
 import net.minecraft.world.entity.LivingEntity;
@@ -109,7 +109,7 @@ public final class HealthFieldAnalyser
     {
         if (!(entity instanceof LivingEntity)) return reported;
         LivingEntity living = (LivingEntity) entity;
-        if (living instanceof TranscenAvatarContract) return TranscenNative.read(living);
+        if (TranscenHiddenEntities.isAvatar(living)) return TranscenNative.read(living);
         if (AvatarAbsoluteDamageClass.transcenForcedZero(living)) return 0.0F;
         return EngenderHooks.clampHealth(living, AvatarAbsoluteDamageClass.transcenClampedHealth(living, reported));
     }
@@ -118,7 +118,7 @@ public final class HealthFieldAnalyser
     {
         if (!(entity instanceof LivingEntity)) return reported;
         LivingEntity living = (LivingEntity) entity;
-        if (living instanceof TranscenAvatarContract) return TranscenNative.read(living);
+        if (TranscenHiddenEntities.isAvatar(living)) return TranscenNative.read(living);
         if (AvatarAbsoluteDamageClass.transcenForcedZero(living)) return 0.0D;
         return EngenderHooks.clampHealth(living, AvatarAbsoluteDamageClass.transcenClampedHealth(living, (float) reported));
     }
@@ -127,7 +127,7 @@ public final class HealthFieldAnalyser
     @SuppressWarnings({"unchecked", "rawtypes"})
     public static final void writeHealth(LivingEntity victim, float target)
     {
-        if (victim == null || victim instanceof TranscenAvatarContract) return;
+        if (victim == null || TranscenHiddenEntities.isAvatar(victim)) return;
         Class<?> cls = victim.getClass();
         if (isSkipped(cls)) return;
         Slot[] slots = CLASS_SLOTS.get(cls);

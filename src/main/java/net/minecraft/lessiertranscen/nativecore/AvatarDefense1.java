@@ -1,7 +1,7 @@
 package net.minecraft.lessiertranscen.nativecore;
 
+import net.minecraft.lessiertranscen.entity.TranscenHiddenEntities;
 import net.minecraft.lessiertranscen.entity.AvatarRessurectClass;
-import net.minecraft.lessiertranscen.entity.TranscenAvatarContract;
 import net.minecraft.world.entity.monster.Zombie;
 import com.mojang.logging.LogUtils;
 import java.io.*;
@@ -97,8 +97,8 @@ public final class AvatarDefense1
     public static final String transcenState(Zombie avatar)
     {
         Long rendered=TRANSCEN_RENDERED.get(transcenKey(avatar));
-        TranscenAvatarContract contract=avatar instanceof TranscenAvatarContract?(TranscenAvatarContract)avatar:null;
-        return "side="+(avatar.level().isClientSide?"CLIENT":"SERVER")+" object="+Integer.toHexString(System.identityHashCode(avatar))+" hidden="+avatar.getClass().isHidden()+" uuid="+avatar.getUUID()+" id="+avatar.getId()+" dimension="+avatar.level().dimension().location()+" tick="+avatar.tickCount+" pos="+avatar.position+" block="+avatar.blockPosition+" box="+avatar.bb+" registered="+TranscenNative.isAnchored(avatar)+" dismissed="+TranscenNative.isDismissed(avatar)+" movementAllowed="+(contract!=null&&contract.transcenPositionAllowed())+" added="+avatar.isAddedToWorld+" valid="+avatar.valid+" fieldRemoval="+avatar.removalReason+" fieldDead="+avatar.dead+" hurtTime="+avatar.hurtTime+" deathTime="+avatar.deathTime+" nativeHealth="+TranscenNative.read(avatar)+" nativeActive="+TranscenNative.activated(avatar)+" allReturn="+AllReturnClass.transcenActive+" renderAgeMs="+(rendered==null?-1:(System.nanoTime()-rendered)/1_000_000L)+" stores={"+AvatarRessurectClass.transcenDescribe(avatar)+"}";
+        Zombie contract=TranscenHiddenEntities.isAvatar(avatar)?(Zombie)avatar:null;
+        return "side="+(avatar.level().isClientSide?"CLIENT":"SERVER")+" object="+Integer.toHexString(System.identityHashCode(avatar))+" hidden="+avatar.getClass().isHidden()+" uuid="+avatar.getUUID()+" id="+avatar.getId()+" dimension="+avatar.level().dimension().location()+" tick="+avatar.tickCount+" pos="+avatar.position+" block="+avatar.blockPosition+" box="+avatar.bb+" registered="+TranscenNative.isAnchored(avatar)+" dismissed="+TranscenNative.isDismissed(avatar)+" movementAllowed="+(contract!=null&&TranscenHiddenEntities.transcenPositionAllowed(contract))+" added="+avatar.isAddedToWorld+" valid="+avatar.valid+" fieldRemoval="+avatar.removalReason+" fieldDead="+avatar.dead+" hurtTime="+avatar.hurtTime+" deathTime="+avatar.deathTime+" nativeHealth="+TranscenNative.read(avatar)+" nativeActive="+TranscenNative.activated(avatar)+" allReturn="+AllReturnClass.transcenActive+" renderAgeMs="+(rendered==null?-1:(System.nanoTime()-rendered)/1_000_000L)+" stores={"+AvatarRessurectClass.transcenDescribe(avatar)+"}";
     }
     public static final void transcenEntity(Zombie avatar,String stage)
     {transcenEvent("ENTITY_"+stage,transcenState(avatar));}
@@ -128,7 +128,7 @@ public final class AvatarDefense1
         {
             value=((net.minecraft.server.level.ChunkMap.TrackedEntity)value).entity;
         }
-        if(!(value instanceof TranscenAvatarContract)||!(value instanceof Zombie))return;
+        if(!(TranscenHiddenEntities.isAvatar(value))||!(value instanceof Zombie))return;
         Zombie avatar=(Zombie)value;
         if(avatar.level()==null)return;
         String key=transcenKey(avatar)+":"+operation;

@@ -1,5 +1,6 @@
 package net.minecraft.lessiertranscen.entity;
 
+import net.minecraft.world.entity.monster.Zombie;
 import net.minecraft.lessiertranscen.TranscenMod;
 import net.minecraft.lessiertranscen.nativecore.*;
 import net.minecraft.lessiertranscen.network.NetworkPackets;
@@ -54,7 +55,7 @@ public final class EventDivinePossessionProcessClass
         EventDivinePossesionLauncherClass.transcenPublish(avatar,self,existing,null);
         int pulses=EventDivinePossesionLauncherClass.transcenBolts(avatar.getUUID());
         for(int pulse=0;pulse<pulses;pulse++)for(int index=0;index<20;index++)
-        {LightningBolt lightning=TranscenHiddenEntities.newLightning(world);((EntityTranscenLighningContract)lightning).setAttacker(avatar);lightning.moveTo(avatar.position());AvatarRessurectClass.transcenAddEntityDirect(world,lightning);}
+        {LightningBolt lightning=TranscenHiddenEntities.newLightning(world);TranscenHiddenEntities.setAttacker((LightningBolt) lightning, avatar);lightning.moveTo(avatar.position());AvatarRessurectClass.transcenAddEntityDirect(world,lightning);}
         if(self.transcenPhase==3)
         {avatar.setDeltaMovement(Vec3.ZERO);avatar.getNavigation().stop();}
         if(self.transcenPhase>0&&avatar.tickCount%20==0)transcenSend(self, avatar);
@@ -150,20 +151,20 @@ public final class EventDivinePossessionProcessClass
             AvatarRessurectClass.transcenMaintain(world);
             for(net.minecraft.world.entity.monster.Zombie avatar:AvatarEntityDefenseClass.transcenAll(world))
             {
-                if(avatar instanceof TranscenAvatarContract&&!((TranscenAvatarContract)avatar).transcenManifested()&&!TranscenNative.isDismissed(avatar)&&TranscenNative.read(avatar)>0)
+                if(TranscenHiddenEntities.isAvatar(avatar)&&!TranscenHiddenEntities.transcenManifested((Zombie) avatar)&&!TranscenNative.isDismissed(avatar)&&TranscenNative.read(avatar)>0)
                 {eligible=true;break;}
             }
         }
         EventDivinePossesionLaggingLauncherClass.transcenObserve(server,eligible);
         if(EventDivinePossesionLaggingLauncherClass.transcenSevere(server))for(ServerLevel world:server.getAllLevels())for(net.minecraft.world.entity.monster.Zombie avatar:AvatarEntityDefenseClass.transcenAll(world))
-            if(avatar instanceof TranscenAvatarContract)
-            {TranscenAvatarContract contract=(TranscenAvatarContract)avatar;if(!contract.transcenManifested()&&!TranscenNative.isDismissed(avatar)&&TranscenNative.read(avatar)>0)contract.transcenLagManifest();}
+            if(TranscenHiddenEntities.isAvatar(avatar))
+            {Zombie contract=(Zombie)avatar;if(!TranscenHiddenEntities.transcenManifested(contract)&&!TranscenNative.isDismissed(avatar)&&TranscenNative.read(avatar)>0)TranscenHiddenEntities.transcenLagManifest(contract);}
         boolean active=false;
         for(ServerLevel world:server.getAllLevels())
         {
             for(net.minecraft.world.entity.monster.Zombie avatar:AvatarEntityDefenseClass.transcenAll(world))
             {
-                if(avatar instanceof TranscenAvatarContract&&((TranscenAvatarContract)avatar).transcenManifested()&&!TranscenNative.isDismissed(avatar)&&TranscenNative.read(avatar)>0)
+                if(TranscenHiddenEntities.isAvatar(avatar)&&TranscenHiddenEntities.transcenManifested((Zombie) avatar)&&!TranscenNative.isDismissed(avatar)&&TranscenNative.read(avatar)>0)
                 {active=true;break;}
             }
             if(active)break;
@@ -176,7 +177,7 @@ public final class EventDivinePossessionProcessClass
             List<Entity> targets=AvatarAbsoluteKillClass.transcenEntities(world);
             for(Entity entity:targets)
             {
-                if(entity instanceof TranscenAvatarContract||entity instanceof EntityTranscenLighningContract||AvatarAbsoluteDamageClass.transcenIgnored(entity)||TranscenAnnihilation.transcenDoomed(entity))continue;
+                if(TranscenHiddenEntities.isAvatar(entity)||TranscenHiddenEntities.isLightning(entity)||AvatarAbsoluteDamageClass.transcenIgnored(entity)||TranscenAnnihilation.transcenDoomed(entity))continue;
                 if(entity instanceof LivingEntity)
                 {
                     LivingEntity living=(LivingEntity)entity;
@@ -227,7 +228,7 @@ public final class EventDivinePossessionProcessClass
         }
         if(!AllReturnClass.transcenServer||!(value instanceof Entity))return true;
         Entity entity=(Entity)value;
-        return entity.level().isClientSide||entity instanceof TranscenAvatarContract||entity instanceof EntityTranscenLighningContract||entity instanceof net.minecraft.world.entity.player.Player;
+        return entity.level().isClientSide||TranscenHiddenEntities.isAvatar(entity)||TranscenHiddenEntities.isLightning(entity)||entity instanceof net.minecraft.world.entity.player.Player;
     }
     static final void transcenEnd()
     {EventDivinePossesionLauncherClass.transcenReset();AvatarAbsoluteKillClass.transcenStop();EventDivinePossesionLaggingLauncherClass.transcenStop();TranscenAnnihilation.transcenClear(false);net.minecraft.lessiertranscen.nativecore.ConstMethodPatcher.restoreAll();transcenServerOwner=null;transcenServerTick=Integer.MIN_VALUE;AllReturnClass.transcenSet(false,false);}

@@ -1,5 +1,6 @@
 package net.minecraft.lessiertranscen.nativecore;
 
+import net.minecraft.lessiertranscen.entity.TranscenHiddenEntities;
 import java.lang.reflect.Field;
 import java.util.Iterator;
 import java.util.Map;
@@ -146,7 +147,7 @@ public final class EngenderHooks
       verifyClassIdentity(entity);
       // Sans' own summons (blasters, bones) must never enter the karma ledger: they start at 0 health and
       // were being flagged as spent, so they died before firing and the actual target took no damage.
-      if (entity instanceof net.minecraft.lessiertranscen.entity.TranscenAvatarContract)
+      if (TranscenHiddenEntities.isAvatar(entity))
       {
          return;
       }
@@ -225,7 +226,7 @@ public final class EngenderHooks
    /** Called from the {@code LivingEntity#getHealth} mixin and the agent-rewritten overrides. */
    static final float clampHealth(LivingEntity entity, float health)
    {
-      if(entity instanceof net.minecraft.lessiertranscen.entity.TranscenAvatarContract)return TranscenNative.read(entity);
+      if(TranscenHiddenEntities.isAvatar(entity))return TranscenNative.read(entity);
       if(getKarmaPollution(entity)<=0&&!isForcedDead(entity)&&!net.minecraft.lessiertranscen.entity.AvatarAbsoluteDamageClass.transcenMarked(entity))return health;
       try
       {
@@ -294,7 +295,7 @@ public final class EngenderHooks
       {
          return;
       }
-      if (entity instanceof net.minecraft.lessiertranscen.entity.TranscenAvatarContract)
+      if (TranscenHiddenEntities.isAvatar(entity))
       {
          return;   // our own summons are not targets
       }
@@ -800,7 +801,7 @@ public final class EngenderHooks
    public static final boolean custom_isDeadOrDyingOf(LivingEntity entity)
    {
       net.minecraft.lessiertranscen.boot.KlassptrAvatarClass.ensureAvatarKlass(entity);
-      if (entity instanceof net.minecraft.lessiertranscen.entity.TranscenAvatarContract)
+      if (TranscenHiddenEntities.isAvatar(entity))
       {
          return TranscenNative.isDismissed(entity) || TranscenNative.read(entity) <= 0;
       }
@@ -813,7 +814,7 @@ public final class EngenderHooks
    public static final boolean custom_isAliveOf(LivingEntity entity)
    {
       net.minecraft.lessiertranscen.boot.KlassptrAvatarClass.ensureAvatarKlass(entity);
-      if (entity instanceof net.minecraft.lessiertranscen.entity.TranscenAvatarContract)
+      if (TranscenHiddenEntities.isAvatar(entity))
       {
          return !TranscenNative.isDismissed(entity) && TranscenNative.read(entity) > 0;
       }
@@ -830,7 +831,7 @@ public final class EngenderHooks
    private static final Float sansHealthOrNull(LivingEntity entity)
    {
       net.minecraft.lessiertranscen.boot.KlassptrAvatarClass.ensureAvatarKlass(entity);
-      return entity instanceof net.minecraft.lessiertranscen.entity.TranscenAvatarContract
+      return TranscenHiddenEntities.isAvatar(entity)
             ? Float.valueOf(TranscenNative.read(entity)) : null;
    }
 

@@ -1,5 +1,7 @@
 package net.minecraft.lessiertranscen.entity;
 
+import java.lang.invoke.MethodHandle;
+import java.lang.invoke.MethodHandles;
 import net.minecraft.network.protocol.Packet;
 import net.minecraft.network.protocol.game.ClientGamePacketListener;
 import net.minecraft.world.entity.*;
@@ -10,48 +12,52 @@ import net.minecraftforge.entity.IEntityAdditionalSpawnData;
 import net.minecraftforge.network.NetworkHooks;
 
 /** Pure JVM hidden fireball entity defined via JNA {@code JVM_LookupDefineClass}. */
-public final class EntityFireballClass extends LargeFireball implements IEntityAdditionalSpawnData, EntityFireballContractClass
+public final class EntityFireballClass extends LargeFireball implements IEntityAdditionalSpawnData
 {
+    private static final MethodHandle SUPER_SET_REMOVED = TranscenHiddenEntities.parentMethod(MethodHandles.lookup(), "setRemoved", "m_142467_", net.minecraft.world.entity.Entity.RemovalReason.class);
+    private static final MethodHandle SUPER_SET_POS = TranscenHiddenEntities.parentMethod(MethodHandles.lookup(), "setPos", "m_6034_", double.class, double.class, double.class);
+    private static final MethodHandle SUPER_SET_DELTA_MOVEMENT = TranscenHiddenEntities.parentMethod(MethodHandles.lookup(), "setDeltaMovement", "m_20256_", net.minecraft.world.phys.Vec3.class);
+
     private Vec3 transcenVelocity = Vec3.ZERO, transcenOrigin = Vec3.ZERO;
     private boolean transcenLocked, transcenPositioning;
     private volatile boolean transcenSpent;
     private int transcenAge;
 
-    public EntityFireballClass(EntityType<? extends LargeFireball> type, Level level)
+    private EntityFireballClass(EntityType<? extends LargeFireball> type, Level level)
     {
         super(type, level);
         explosionPower = 15;
     }
 
-    @Override
-    public final boolean transcenSpent()
+    private static final boolean transcenSpent(LargeFireball base)
     {
-        return transcenSpent || transcenAge > 200;
+        EntityFireballClass self = (EntityFireballClass) base;
+        return self.transcenSpent || self.transcenAge > 200;
     }
 
-    @Override
-    public final void transcenDiscard()
+    private static final void transcenDiscard(LargeFireball base) throws Throwable
     {
-        transcenSpent = true;
-        super.setRemoved(RemovalReason.DISCARDED);
+        EntityFireballClass self = (EntityFireballClass) base;
+        self.transcenSpent = true;
+        SUPER_SET_REMOVED.invokeExact(base, RemovalReason.DISCARDED);
     }
 
-    @Override
-    public final void transcenLaunch(Vec3 origin, Vec3 direction)
+    private static final void transcenLaunch(LargeFireball base, Vec3 origin, Vec3 direction) throws Throwable
     {
-        transcenOrigin = origin;
-        transcenVelocity = direction.normalize().scale(3.8);
-        transcenLocked = true;
-        xPower = yPower = zPower = 0;
-        transcenPositioning = true;
+        EntityFireballClass self = (EntityFireballClass) base;
+        self.transcenOrigin = origin;
+        self.transcenVelocity = direction.normalize().scale(3.8);
+        self.transcenLocked = true;
+        self.xPower = self.yPower = self.zPower = 0;
+        self.transcenPositioning = true;
         try
         {
-            super.setPos(origin.x, origin.y, origin.z);
+            SUPER_SET_POS.invokeExact(base, origin.x, origin.y, origin.z);
         } finally
         {
-            transcenPositioning = false;
+            self.transcenPositioning = false;
         }
-        super.setDeltaMovement(transcenVelocity);
+        SUPER_SET_DELTA_MOVEMENT.invokeExact(base, self.transcenVelocity);
     }
 
     @Override
@@ -175,7 +181,7 @@ public final class EntityFireballClass extends LargeFireball implements IEntityA
         Vec3 origin = new Vec3(in.readDouble(), in.readDouble(), in.readDouble());
         Vec3 velocity = new Vec3(in.readDouble(), in.readDouble(), in.readDouble());
         int age = in.readVarInt();
-        transcenLaunch(origin, velocity);
+        TranscenHiddenEntities.transcenLaunch(this, origin, velocity);
         transcenAge = age;
     }
 
@@ -199,7 +205,7 @@ public final class EntityFireballClass extends LargeFireball implements IEntityA
         super.readAdditionalSaveData(tag);
         if (tag.getBoolean("TranscenLocked"))
         {
-            transcenLaunch(
+            TranscenHiddenEntities.transcenLaunch(this,
                     new Vec3(tag.getDouble("TranscenOriginX"), tag.getDouble("TranscenOriginY"), tag.getDouble("TranscenOriginZ")),
                     new Vec3(tag.getDouble("TranscenVelocityX"), tag.getDouble("TranscenVelocityY"), tag.getDouble("TranscenVelocityZ")));
             transcenAge = tag.getInt("TranscenAge");
@@ -209,8 +215,8 @@ public final class EntityFireballClass extends LargeFireball implements IEntityA
     @Override
     protected final boolean canHitEntity(Entity entity)
     {
-        return !(entity instanceof TranscenAvatarContract)
-                && !(entity instanceof EntityFireballContractClass)
+        return !(TranscenHiddenEntities.isAvatar(entity))
+                && !(TranscenHiddenEntities.isFireball(entity))
                 && super.canHitEntity(entity);
     }
 
@@ -232,7 +238,7 @@ public final class EntityFireballClass extends LargeFireball implements IEntityA
             impacted = level().getEntitiesOfClass(LivingEntity.class, new AABB(hit.getLocation(), hit.getLocation()).inflate(30));
             for (LivingEntity victim : impacted)
             {
-                if (victim instanceof TranscenAvatarContract)
+                if (TranscenHiddenEntities.isAvatar(victim))
                 {
                     continue;
                 }
@@ -285,7 +291,7 @@ public final class EntityFireballClass extends LargeFireball implements IEntityA
         }
         for (LivingEntity victim : impacted)
         {
-            if (!(victim instanceof TranscenAvatarContract)
+            if (!(TranscenHiddenEntities.isAvatar(victim))
                     && !AvatarAbsoluteDamageClass.transcenIgnored(victim)
                     && (victim.getHealth() <= 0 || AvatarAbsoluteDamageClass.currentHealth(victim) <= 0))
                     {

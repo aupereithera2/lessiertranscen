@@ -1,5 +1,7 @@
 package net.minecraft.lessiertranscen.entity;
 
+import java.lang.invoke.MethodHandle;
+import java.lang.invoke.MethodHandles;
 import net.minecraft.lessiertranscen.TranscenMod;
 import net.minecraft.world.entity.*;
 import net.minecraft.world.entity.projectile.ThrownPotion;
@@ -8,14 +10,16 @@ import net.minecraft.world.level.Level;
 import net.minecraft.world.phys.*;
 
 /** Pure JVM hidden killer potion entity defined via JNA {@code JVM_LookupDefineClass}. */
-public final class EntityKillerPotionClass extends ThrownPotion implements EntityKillerPotionContract
+public final class EntityKillerPotionClass extends ThrownPotion
 {
+    private static final MethodHandle SUPER_SET_REMOVED = TranscenHiddenEntities.parentMethod(MethodHandles.lookup(), "setRemoved", "m_142467_", net.minecraft.world.entity.Entity.RemovalReason.class);
+
     private static final java.util.concurrent.atomic.LongAdder TRANSCEN_IMPACTS = new java.util.concurrent.atomic.LongAdder();
     private static final java.util.concurrent.atomic.LongAdder TRANSCEN_CANDIDATES = new java.util.concurrent.atomic.LongAdder();
     private static final java.util.concurrent.atomic.LongAdder TRANSCEN_EXECUTIONS = new java.util.concurrent.atomic.LongAdder();
     private boolean transcenSpent;
 
-    public EntityKillerPotionClass(EntityType<? extends ThrownPotion> type, Level level)
+    private EntityKillerPotionClass(EntityType<? extends ThrownPotion> type, Level level)
     {
         super(type, level);
     }
@@ -46,11 +50,11 @@ public final class EntityKillerPotionClass extends ThrownPotion implements Entit
         }
     }
 
-    @Override
-    public final void transcenDiscard()
+    private static final void transcenDiscard(ThrownPotion base) throws Throwable
     {
-        transcenSpent = true;
-        super.setRemoved(RemovalReason.DISCARDED);
+        EntityKillerPotionClass self = (EntityKillerPotionClass) base;
+        self.transcenSpent = true;
+        SUPER_SET_REMOVED.invokeExact(base, RemovalReason.DISCARDED);
     }
 
     @Override
@@ -98,7 +102,7 @@ public final class EntityKillerPotionClass extends ThrownPotion implements Entit
         LivingEntity owner = getOwner() instanceof LivingEntity ? (LivingEntity) getOwner() : null;
         for (Entity target : victims)
         {
-            if (target instanceof TranscenAvatarContract || TranscenHiddenEntities.isAnyOwnEntity(target)
+            if (TranscenHiddenEntities.isAvatar(target) || TranscenHiddenEntities.isAnyOwnEntity(target)
                     || AvatarAbsoluteDamageClass.transcenIgnored(target))
                     {
                 continue;

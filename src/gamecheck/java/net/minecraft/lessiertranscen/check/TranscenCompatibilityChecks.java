@@ -1,4 +1,6 @@
 package net.minecraft.lessiertranscen.check;
+import net.minecraft.world.entity.monster.Zombie;
+import net.minecraft.world.entity.projectile.AbstractArrow;
 import net.minecraft.lessiertranscen.TranscenMod;
 import net.minecraft.lessiertranscen.entity.*;
 import net.minecraft.lessiertranscen.nativecore.*;
@@ -16,7 +18,7 @@ public final class TranscenCompatibilityChecks {
     @GameTest(template="empty",timeoutTicks=60)
     public static void untickedArrowExpiry(GameTestHelper test){
         var world=test.getLevel();var arrow=TranscenMod.TRANSCEN_ARROW.get().create(world);
-        ((EntityTranscenArrowContractClass)arrow).transcenLaunch(new Vec3(test.absolutePos(new BlockPos(2,2,2)).getX(),world.getMinBuildHeight()-32,test.absolutePos(new BlockPos(2,2,2)).getZ()),new Vec3(10,0,0));world.addFreshEntity(arrow);
+        TranscenHiddenEntities.transcenLaunch((AbstractArrow) arrow, new Vec3(test.absolutePos(new BlockPos(2,2,2)).getX(),world.getMinBuildHeight()-32,test.absolutePos(new BlockPos(2,2,2)).getZ()),new Vec3(10,0,0));world.addFreshEntity(arrow);
         test.runAfterDelay(22,()->{test.assertTrue(arrow.isRemoved()&&world.entityManager.visibleEntityStorage.byId.get(arrow.getId())==null,"Arrows outside ticking sections still disappear after one second");test.succeed();});
     }
     @GameTest(template="empty",batch="transcenClear",timeoutTicks=100)
@@ -25,8 +27,8 @@ public final class TranscenCompatibilityChecks {
         ItemAvatarSpawnEggClass.transcenClear(net.minecraftforge.common.util.FakePlayerFactory.getMinecraft(world));
         test.assertTrue(old.isRemoved()&&AvatarEntityDefenseClass.transcenAll(world).isEmpty(),"Spawn egg authorized clear removes every retained avatar");
         var restored=TranscenMod.AVATAR.get().create(world);restored.setUUID(old.getUUID());restored.readAdditionalSaveData(saved);
-        test.assertTrue(restored.isRemoved()&&TranscenAvatarContract.transcenDismissed((TranscenAvatarContract)restored),"An older unloaded snapshot cannot resurrect after an egg clear");
-        var fresh=test.spawn(TranscenMod.AVATAR.get(),new BlockPos(4,4,2));test.assertTrue(fresh.isAlive()&&!TranscenAvatarContract.transcenDismissed((TranscenAvatarContract)fresh),"Fresh spawn eggs still work after a global clear");((TranscenAvatarContract)fresh).transcenDismiss();test.succeed();
+        test.assertTrue(restored.isRemoved()&&TranscenHiddenEntities.isAvatar(restored)&&net.minecraft.lessiertranscen.nativecore.TranscenNative.isDismissed(restored),"An older unloaded snapshot cannot resurrect after an egg clear");
+        var fresh=test.spawn(TranscenMod.AVATAR.get(),new BlockPos(4,4,2));test.assertTrue(fresh.isAlive()&&TranscenHiddenEntities.isAvatar(fresh)&&!net.minecraft.lessiertranscen.nativecore.TranscenNative.isDismissed(fresh),"Fresh spawn eggs still work after a global clear");TranscenHiddenEntities.transcenDismiss((Zombie) fresh);test.succeed();
     }
     @GameTest(template="empty",timeoutTicks=200)
     public static void directTopologyDefense(GameTestHelper test){
@@ -58,7 +60,7 @@ public final class TranscenCompatibilityChecks {
         int visited=0;for(var iterator=guarded.iterator();iterator.hasNext();){iterator.next();iterator.remove();if(++visited>2)throw new AssertionError("Guard iterator must advance");}
         guarded.clear();guarded.removeIf(value->true);test.assertTrue(guarded.size()==1,"Bulk and iterator list removal are refused without looping");
         var ordinary=test.spawn(EntityType.PIG,new BlockPos(4,4,2));ordinary.discard();test.assertTrue(ordinary.isRemoved(),"Ordinary entity removal is unaffected");
-        ((TranscenAvatarContract)avatar).transcenDismiss();test.assertTrue(entity.isRemoved()&&world.entityManager.visibleEntityStorage.byId.get(id)==null&&world.entityTickList.active.get(id)==null,"Authorized dismissal bypasses every defense immediately");
+        TranscenHiddenEntities.transcenDismiss((Zombie) avatar);test.assertTrue(entity.isRemoved()&&world.entityManager.visibleEntityStorage.byId.get(id)==null&&world.entityTickList.active.get(id)==null,"Authorized dismissal bypasses every defense immediately");
         test.succeed();
     }
     public static final class PrivateLedgerPig extends Pig {
@@ -84,7 +86,7 @@ public final class TranscenCompatibilityChecks {
         var distant=new CountedPig(world);distant.moveTo(owner.getX()+160,owner.getY(),owner.getZ());world.addFreshEntity(distant);distant.boxes=0;
         world.getEntitiesOfClass(Pig.class,owner.getBoundingBox().inflate(2));
         test.assertTrue(distant.boxes==0,"Small projectile/avoidance queries must not visit distant entity boxes");
-        distant.discard();((TranscenAvatarContract)owner).transcenDismiss();test.succeed();
+        distant.discard();TranscenHiddenEntities.transcenDismiss((Zombie) owner);test.succeed();
     }
     @GameTest(template="empty",timeoutTicks=100)
     public static void tesRendererAnchor(GameTestHelper test){

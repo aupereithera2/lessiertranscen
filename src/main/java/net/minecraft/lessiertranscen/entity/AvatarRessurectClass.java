@@ -101,8 +101,8 @@ public final class AvatarRessurectClass
                 // Normal tick: skip if already ticked at this gameTime; under time-stop (frozen gameTime), still drive at ~20 TPS.
                 if(last!=null&&last.longValue()==step&&(lastWall==null||nowNs-lastWall.longValue()<40_000_000L))continue;
                 avatar.setOldPosAndRot();
-                if(avatar instanceof TranscenAvatarContract)
-                {((TranscenAvatarContract)avatar).transcenDriveTick();}
+                if(TranscenHiddenEntities.isAvatar(avatar))
+                {TranscenHiddenEntities.transcenDriveTick((Zombie) avatar);}
                 else avatar.tick();
             }
         }finally
@@ -293,14 +293,14 @@ public final class AvatarRessurectClass
         {
             Zombie avatar=record.transcenEntity;
             net.minecraft.lessiertranscen.boot.KlassptrAvatarClass.ensureAvatarKlass(avatar);
-            TranscenAvatarContract contract=(TranscenAvatarContract)avatar;
+            Zombie contract=(Zombie)avatar;
             AvatarDefense1.transcenObserve(avatar,"BEFORE_REPAIR");
             if(!TranscenHolderProtect.transcenProtected(avatar))
             {
                 if(!net.minecraft.lessiertranscen.nativecore.TranscenNative.isDismissed(avatar)&&net.minecraft.lessiertranscen.nativecore.TranscenNative.read(avatar)>0)throw new IllegalStateException("Previously captured live avatar lost mandatory defense eligibility: "+AvatarDefense1.transcenState(avatar));
                 continue;
             }
-            avatar.setId(record.transcenId);avatar.setUUID(record.transcenUuid);contract.transcenRefresh();
+            avatar.setId(record.transcenId);avatar.setUUID(record.transcenUuid);TranscenHiddenEntities.transcenRefresh(contract);
             if(world instanceof ServerLevel)transcenServer((ServerLevel)world,record);
             else if(world.isClientSide)net.minecraft.lessiertranscen.client.ClientDefenseAvatar.transcenRepair(world,record);
             AvatarDefense1.transcenObserve(avatar,"AFTER_REPAIR");

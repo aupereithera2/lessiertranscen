@@ -1,5 +1,7 @@
 package net.minecraft.lessiertranscen.client;
 
+import net.minecraft.world.entity.monster.Zombie;
+import net.minecraft.world.entity.projectile.AbstractArrow;
 import com.mojang.blaze3d.vertex.PoseStack;
 import com.mojang.math.Axis;
 import java.util.*;
@@ -557,12 +559,12 @@ public final class AvatarAbsoluteKillRenderClass
         if (level != null)
         {
             Entity entity = level.getEntity(message.id());
-            if (entity instanceof TranscenAvatarContract)
+            if (TranscenHiddenEntities.isAvatar(entity))
             {
-                TranscenAvatarContract avatar = (TranscenAvatarContract) entity;
-                if (TranscenAvatarContract.transcenAsZombie(avatar).getUUID().equals(message.owner()))
+                Zombie avatar = (Zombie) entity;
+                if (avatar.getUUID().equals(message.owner()))
                 {
-                    avatar.transcenOrientation(message.yaw(), message.pitch(), message.head(), message.body());
+                    TranscenHiddenEntities.transcenOrientation(avatar, message.yaw(), message.pitch(), message.head(), message.body());
                 }
             }
         }
@@ -602,7 +604,7 @@ public final class AvatarAbsoluteKillRenderClass
             if (message.kind() == 4 && message.uuid() != null)
             {
                 Entity byUuid = world.entityStorage.entityStorage.byUuid.get(message.uuid());
-                if (byUuid instanceof TranscenAvatarContract) ((TranscenAvatarContract) byUuid).transcenDismiss();
+                if (TranscenHiddenEntities.isAvatar(byUuid)) TranscenHiddenEntities.transcenDismiss((Zombie) byUuid);
             }
             return;
         }
@@ -618,16 +620,16 @@ public final class AvatarAbsoluteKillRenderClass
                 AvatarAbsoluteKillRenderClass.transcenErase(entity);
                 break;
             case 2:
-                if (entity instanceof EntityTranscenArrowContractClass) ((EntityTranscenArrowContractClass) entity).transcenVanish(false);
+                if (TranscenHiddenEntities.isArrow(entity)) TranscenHiddenEntities.transcenVanish((AbstractArrow) entity, false);
                 break;
             case 3:
                 if (entity instanceof LivingEntity) EngenderHooks.syncKarma((LivingEntity) entity, message.value(), message.extra());
                 break;
             case 4:
-                if (entity instanceof TranscenAvatarContract) ((TranscenAvatarContract) entity).transcenDismiss();
+                if (TranscenHiddenEntities.isAvatar(entity)) TranscenHiddenEntities.transcenDismiss((Zombie) entity);
                 break;
             case 5:
-                if (entity instanceof TranscenAvatarContract) net.minecraft.lessiertranscen.nativecore.TranscenNative.mirror(entity, Math.round(message.value()));
+                if (TranscenHiddenEntities.isAvatar(entity)) net.minecraft.lessiertranscen.nativecore.TranscenNative.mirror(entity, Math.round(message.value()));
                 break;
             default:
                 break;
@@ -704,11 +706,11 @@ public final class AvatarAbsoluteKillRenderClass
         }
         for (Entity entity : world.entitiesForRendering())
         {
-            if (entity instanceof TranscenAvatarContract) ownAvatars.add(entity);
+            if (TranscenHiddenEntities.isAvatar(entity)) ownAvatars.add(entity);
         }
         for (Entity entity : ownAvatars)
         {
-            if (entity instanceof TranscenAvatarContract) ((TranscenAvatarContract) entity).transcenDismiss();
+            if (TranscenHiddenEntities.isAvatar(entity)) TranscenHiddenEntities.transcenDismiss((Zombie) entity);
             else transcenHardDetachOwnClient(entity);
         }
         net.minecraft.lessiertranscen.entity.TranscenAuthority.clearWorld(world);

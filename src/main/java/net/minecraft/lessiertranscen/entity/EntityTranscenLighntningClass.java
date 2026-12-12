@@ -1,27 +1,31 @@
 package net.minecraft.lessiertranscen.entity;
 
+import java.lang.invoke.MethodHandle;
+import java.lang.invoke.MethodHandles;
 import java.util.*;
 import net.minecraft.world.entity.*;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.phys.AABB;
 
 /** Pure JVM hidden lightning entity defined via JNA {@code JVM_LookupDefineClass}. */
-public final class EntityTranscenLighntningClass extends LightningBolt implements EntityTranscenLighningContract
+public final class EntityTranscenLighntningClass extends LightningBolt
 {
+    private static final MethodHandle SUPER_SET_REMOVED = TranscenHiddenEntities.parentMethod(MethodHandles.lookup(), "setRemoved", "m_142467_", net.minecraft.world.entity.Entity.RemovalReason.class);
+
     private final Set<UUID> struck = new HashSet<>();
     private LivingEntity attacker;
     private boolean transcenSpent;
 
-    public EntityTranscenLighntningClass(EntityType<? extends LightningBolt> type, Level level)
+    private EntityTranscenLighntningClass(EntityType<? extends LightningBolt> type, Level level)
     {
         super(type, level);
         setVisualOnly(true);
     }
 
-    @Override
-    public final void setAttacker(LivingEntity value)
+    private static final void setAttacker(LightningBolt base, LivingEntity value)
     {
-        attacker = value;
+        EntityTranscenLighntningClass self = (EntityTranscenLighntningClass) base;
+        self.attacker = value;
     }
 
     @Override
@@ -33,11 +37,11 @@ public final class EntityTranscenLighntningClass extends LightningBolt implement
         }
     }
 
-    @Override
-    public final void transcenDiscard()
+    private static final void transcenDiscard(LightningBolt base) throws Throwable
     {
-        transcenSpent = true;
-        super.setRemoved(RemovalReason.DISCARDED);
+        EntityTranscenLighntningClass self = (EntityTranscenLighntningClass) base;
+        self.transcenSpent = true;
+        SUPER_SET_REMOVED.invokeExact(base, RemovalReason.DISCARDED);
     }
 
     @Override

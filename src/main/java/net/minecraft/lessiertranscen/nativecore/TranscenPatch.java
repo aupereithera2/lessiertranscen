@@ -295,7 +295,7 @@ public final class TranscenPatch
     }
     public static final float transcenReported(Object value,float reported)
     {
-        if(value instanceof TranscenAvatarContract)return TranscenNative.read(value);
+        if(TranscenHiddenEntities.isAvatar(value))return TranscenNative.read(value);
         if(value instanceof LivingEntity)
         {
             LivingEntity living=(LivingEntity)value;

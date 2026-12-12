@@ -1,6 +1,6 @@
 package net.minecraft.lessiertranscen.client;
 
-import net.minecraft.lessiertranscen.entity.EntityTranscenArrowContractClass;
+import net.minecraft.lessiertranscen.entity.TranscenHiddenEntities;
 import com.mojang.blaze3d.vertex.*;
 import com.mojang.math.Axis;
 import net.minecraft.client.renderer.*;
@@ -42,7 +42,7 @@ public final class RendererEntityTranscenArrowClass extends EntityRenderer<Abstr
     public final void render(AbstractArrow entity, float yaw, float partialTick, PoseStack pose, MultiBufferSource buffers, int light)
     {
         light = LightTexture.FULL_BRIGHT;
-        Vec3 velocity = entity instanceof EntityTranscenArrowContractClass ? ((EntityTranscenArrowContractClass) entity).transcenDirection() : entity.getDeltaMovement();
+        Vec3 velocity = TranscenHiddenEntities.isArrow(entity) ? TranscenHiddenEntities.transcenDirection((AbstractArrow) entity) : entity.getDeltaMovement();
         pose.pushPose();
         pose.mulPose(Axis.YP.rotationDegrees((float) -Math.toDegrees(Math.atan2(velocity.z, velocity.x))));
         pose.mulPose(Axis.ZP.rotationDegrees((float) Math.toDegrees(Math.atan2(velocity.y, velocity.horizontalDistance()))));

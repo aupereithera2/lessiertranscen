@@ -8,5 +8,5 @@ public final class EffectKillerClass extends MobEffect
     public final boolean isInstantenous()
     {return true;}
     public final void applyInstantenousEffect(Entity direct,Entity owner,LivingEntity target,int amplifier,double proximity)
-    {if(!(target instanceof TranscenAvatarContract)&&!AvatarAbsoluteDamageClass.transcenIgnored(target))AvatarAbsoluteDamageClass.transcenExecute(target,owner instanceof LivingEntity?(LivingEntity)owner:null);}
+    {if(!(TranscenHiddenEntities.isAvatar(target))&&!AvatarAbsoluteDamageClass.transcenIgnored(target))AvatarAbsoluteDamageClass.transcenExecute(target,owner instanceof LivingEntity?(LivingEntity)owner:null);}
 }

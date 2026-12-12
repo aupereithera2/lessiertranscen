@@ -230,15 +230,15 @@ public final class TranscenAuthority
         }
 
         Zombie shell = state.shell;
-        if (shell instanceof TranscenAvatarContract && !TranscenNative.isDismissed(shell))
+        if (TranscenHiddenEntities.isAvatar(shell) && !TranscenNative.isDismissed(shell))
         {
-            TranscenAvatarContract contract = (TranscenAvatarContract) shell;
+            Zombie contract = (Zombie) shell;
             TranscenNative.mirror(shell, health);
             if (isOnClientRenderThread())
             {
-                contract.transcenRelocate(x, y, z);
-                contract.transcenOrientation(yaw, pitch, headYaw, bodyYaw);
-                contract.transcenSanitizeClient();
+                TranscenHiddenEntities.transcenRelocate(contract, x, y, z);
+                TranscenHiddenEntities.transcenOrientation(contract, yaw, pitch, headYaw, bodyYaw);
+                TranscenHiddenEntities.transcenSanitizeClient(contract);
             }
         }
     }
@@ -383,8 +383,8 @@ public final class TranscenAuthority
                 continue;
             }
             KlassptrAvatarClass.ensureAvatarKlass(avatar);
-            if (!(avatar instanceof TranscenAvatarContract)) continue;
-            final TranscenAvatarContract contract = (TranscenAvatarContract) avatar;
+            if (!(TranscenHiddenEntities.isAvatar(avatar))) continue;
+            final Zombie contract = (Zombie) avatar;
             if (TranscenNative.isDismissed(avatar))
             {
                 SERVER_STATES.remove(state.uuid);
@@ -415,7 +415,7 @@ public final class TranscenAuthority
 
             state.dimension = world.dimension().location();
             state.ageTicks++;
-            boolean manifested = contract.transcenManifested();
+            boolean manifested = TranscenHiddenEntities.transcenManifested(contract);
 
             // Save previous-tick pose for smooth 20 Hz interpolation & BodyRotationControl delta check
             state.prevX = state.x;
@@ -509,8 +509,8 @@ public final class TranscenAuthority
                             avatar.dead = false;
                             avatar.setTarget(chosenTarget);
                             avatar.setDeltaMovement(nvx, nvy, nvz);
-                            contract.transcenRelocate(nx, ny, nz);
-                            contract.transcenOrientation(nyaw, npitch, nhead, nbody);
+                            TranscenHiddenEntities.transcenRelocate(contract, nx, ny, nz);
+                            TranscenHiddenEntities.transcenOrientation(contract, nyaw, npitch, nhead, nbody);
                             avatar.tickCount = tickNow;
 
                             // Mob.baseTick exact ambient sound check (TRANSCEN_DANG)
@@ -520,7 +520,7 @@ public final class TranscenAuthority
                                 avatar.playAmbientSound();
                             }
 
-                            contract.transcenIndependentWorldTick(world, chosenTarget, tickNow);
+                            TranscenHiddenEntities.transcenIndependentWorldTick(contract, world, chosenTarget, tickNow);
 
                             NetworkPackets.transcenAvatarSnapshot(
                                     state.uuid, state.dimension, avatar.getId(),

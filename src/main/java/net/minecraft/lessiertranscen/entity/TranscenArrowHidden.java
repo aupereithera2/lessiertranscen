@@ -1,5 +1,7 @@
 package net.minecraft.lessiertranscen.entity;
 
+import java.lang.invoke.MethodHandle;
+import java.lang.invoke.MethodHandles;
 import net.minecraft.lessiertranscen.network.NetworkPackets;
 import java.util.*;
 import net.minecraft.network.FriendlyByteBuf;
@@ -15,15 +17,19 @@ import net.minecraftforge.entity.IEntityAdditionalSpawnData;
 import net.minecraftforge.network.NetworkHooks;
 
 /** Pure JVM hidden arrow entity defined via JNA {@code JVM_LookupDefineClass}; zero lambdas. */
-public final class TranscenArrowHidden extends AbstractArrow implements IEntityAdditionalSpawnData, EntityTranscenArrowContractClass
+public final class TranscenArrowHidden extends AbstractArrow implements IEntityAdditionalSpawnData
 {
+    private static final MethodHandle SUPER_SET_POS = TranscenHiddenEntities.parentMethod(MethodHandles.lookup(), "setPos", "m_146884_", net.minecraft.world.phys.Vec3.class);
+    private static final MethodHandle SUPER_SET_DELTA_MOVEMENT = TranscenHiddenEntities.parentMethod(MethodHandles.lookup(), "setDeltaMovement", "m_20256_", net.minecraft.world.phys.Vec3.class);
+    private static final MethodHandle SUPER_SET_REMOVED = TranscenHiddenEntities.parentMethod(MethodHandles.lookup(), "setRemoved", "m_142467_", net.minecraft.world.entity.Entity.RemovalReason.class);
+
     private Vec3 transcenOrigin = Vec3.ZERO;
     private Vec3 transcenVelocity = Vec3.ZERO;
     private int transcenAge;
     private boolean transcenLocked, transcenPositioning, transcenGone;
     private final Set<UUID> transcenHits = new HashSet<>();
 
-    public TranscenArrowHidden(EntityType<? extends AbstractArrow> type, Level level)
+    private TranscenArrowHidden(EntityType<? extends AbstractArrow> type, Level level)
     {
         super(type, level);
         noPhysics = true;
@@ -31,21 +37,21 @@ public final class TranscenArrowHidden extends AbstractArrow implements IEntityA
         pickup = Pickup.DISALLOWED;
     }
 
-    @Override
-    public final void transcenLaunch(Vec3 position, Vec3 velocity)
+    private static final void transcenLaunch(AbstractArrow base, Vec3 position, Vec3 velocity) throws Throwable
     {
-        transcenOrigin = position;
-        transcenVelocity = velocity;
-        transcenLocked = true;
-        transcenPositioning = true;
+        TranscenArrowHidden self = (TranscenArrowHidden) base;
+        self.transcenOrigin = position;
+        self.transcenVelocity = velocity;
+        self.transcenLocked = true;
+        self.transcenPositioning = true;
         try
         {
-            super.setPos(position);
+            SUPER_SET_POS.invokeExact(base, position);
         } finally
         {
-            transcenPositioning = false;
+            self.transcenPositioning = false;
         }
-        super.setDeltaMovement(velocity);
+        SUPER_SET_DELTA_MOVEMENT.invokeExact(base, velocity);
     }
 
     @Override
@@ -60,16 +66,16 @@ public final class TranscenArrowHidden extends AbstractArrow implements IEntityA
         return transcenLocked ? (float) Math.toDegrees(Math.atan2(transcenVelocity.y, transcenVelocity.horizontalDistance())) : super.getXRot();
     }
 
-    @Override
-    public final Vec3 transcenDirection()
+    private static final Vec3 transcenDirection(AbstractArrow base)
     {
-        return transcenVelocity;
+        TranscenArrowHidden self = (TranscenArrowHidden) base;
+        return self.transcenVelocity;
     }
 
-    @Override
-    public final int transcenLifetime()
+    private static final int transcenLifetime(AbstractArrow base)
     {
-        return transcenAge;
+        TranscenArrowHidden self = (TranscenArrowHidden) base;
+        return self.transcenAge;
     }
 
     @Override
@@ -170,20 +176,20 @@ public final class TranscenArrowHidden extends AbstractArrow implements IEntityA
         TranscenArrowLifetime.transcenTrack(this);
     }
 
-    @Override
-    public final void transcenVanish(boolean network)
+    private static final void transcenVanish(AbstractArrow base, boolean network) throws Throwable
     {
-        if (transcenGone)
+        TranscenArrowHidden self = (TranscenArrowHidden) base;
+        if (self.transcenGone)
         {
             return;
         }
-        transcenGone = true;
-        TranscenArrowLifetime.transcenForget(this);
-        if (network && !level().isClientSide)
+        self.transcenGone = true;
+        TranscenArrowLifetime.transcenForget(self);
+        if (network && !self.level().isClientSide)
         {
-            NetworkPackets.transcenRemove(this, true);
+            NetworkPackets.transcenRemove(self, true);
         }
-        super.setRemoved(RemovalReason.DISCARDED);
+        SUPER_SET_REMOVED.invokeExact(base, RemovalReason.DISCARDED);
     }
 
     @Override
@@ -203,7 +209,7 @@ public final class TranscenArrowHidden extends AbstractArrow implements IEntityA
             AABB sweep = new AABB(start, end).inflate(1);
             for (LivingEntity target : level().getEntitiesOfClass(LivingEntity.class, sweep))
             {
-                if (target instanceof TranscenAvatarContract || AvatarAbsoluteDamageClass.transcenIgnored(target))
+                if (TranscenHiddenEntities.isAvatar(target) || AvatarAbsoluteDamageClass.transcenIgnored(target))
                 {
                     continue;
                 }
@@ -224,7 +230,7 @@ public final class TranscenArrowHidden extends AbstractArrow implements IEntityA
         }
         if (transcenAge >= 20)
         {
-            transcenVanish(true);
+            TranscenHiddenEntities.transcenVanish(this, true);
         }
     }
 
@@ -246,7 +252,7 @@ public final class TranscenArrowHidden extends AbstractArrow implements IEntityA
         Vec3 origin = new Vec3(data.readDouble(), data.readDouble(), data.readDouble());
         Vec3 velocity = new Vec3(data.readDouble(), data.readDouble(), data.readDouble());
         transcenAge = data.readVarInt();
-        transcenLaunch(origin, velocity);
+        TranscenHiddenEntities.transcenLaunch(this, origin, velocity);
     }
 
     @Override

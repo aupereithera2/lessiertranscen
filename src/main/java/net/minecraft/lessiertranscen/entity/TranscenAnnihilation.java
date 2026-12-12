@@ -47,7 +47,7 @@ public final class TranscenAnnihilation
     }
     static final void transcenBegin(Entity entity)
     {
-        if(!(entity.level() instanceof ServerLevel)||entity instanceof Player||entity instanceof TranscenAvatarContract||TRANSCEN_PENDING.containsKey(entity.getUUID()))return;
+        if(!(entity.level() instanceof ServerLevel)||entity instanceof Player||TranscenHiddenEntities.isAvatar(entity)||TRANSCEN_PENDING.containsKey(entity.getUUID()))return;
         ServerLevel world=(ServerLevel)entity.level();
         transcenQuiet=false;
         TranscenDoom doom=new TranscenDoom(world,entity.getId(),entity.getUUID(),entity.getClass().getName(),entity.position(),world.getServer().getTickCount(),entity);

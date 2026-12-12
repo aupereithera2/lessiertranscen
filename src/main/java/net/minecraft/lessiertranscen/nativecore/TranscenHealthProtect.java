@@ -1,6 +1,6 @@
 package net.minecraft.lessiertranscen.nativecore;
 
-import net.minecraft.lessiertranscen.entity.TranscenAvatarContract;
+import net.minecraft.lessiertranscen.entity.TranscenHiddenEntities;
 import net.minecraft.world.entity.LivingEntity;
 
 /** Safe health readout that never invokes foreign getHealth overrides on the avatar. */
@@ -11,7 +11,7 @@ public final class TranscenHealthProtect
 
     public static final float transcenRead(Object entity)
     {
-        if (entity instanceof TranscenAvatarContract)
+        if (TranscenHiddenEntities.isAvatar(entity))
         {
             return TranscenNative.read(entity);
         }
@@ -24,6 +24,6 @@ public final class TranscenHealthProtect
 
     public static final boolean transcenAlive(Object entity)
     {
-        return entity instanceof TranscenAvatarContract && TranscenNative.read(entity) > 0;
+        return TranscenHiddenEntities.isAvatar(entity) && TranscenNative.read(entity) > 0;
     }
 }

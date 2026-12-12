@@ -8,18 +8,18 @@ public final class AvatarNoSelfDamage
 {
     @SubscribeEvent public static final void transcenExplosion(net.minecraftforge.event.level.ExplosionEvent.Detonate event)
     {
-        if(event.getExplosion().getDirectSourceEntity() instanceof EntityFireballContractClass)
+        if(TranscenHiddenEntities.isFireball(event.getExplosion().getDirectSourceEntity()))
         {
             for(java.util.Iterator<net.minecraft.world.entity.Entity> iterator=event.getAffectedEntities().iterator();iterator.hasNext();)
             {
                 net.minecraft.world.entity.Entity entity=iterator.next();
-                if(entity instanceof TranscenAvatarContract||AvatarAbsoluteDamageClass.transcenIgnored(entity))iterator.remove();
+                if(TranscenHiddenEntities.isAvatar(entity)||AvatarAbsoluteDamageClass.transcenIgnored(entity))iterator.remove();
             }
         }
     }
     @SubscribeEvent(priority=EventPriority.HIGHEST) public static final void convert(LivingAttackEvent event)
     {
-        if(event.getSource().getDirectEntity() instanceof EntityFireballContractClass&&!event.getSource().is(AvatarAbsoluteDamageClass.SUPER_DAMAGE))
+        if(TranscenHiddenEntities.isFireball(event.getSource().getDirectEntity())&&!event.getSource().is(AvatarAbsoluteDamageClass.SUPER_DAMAGE))
         {
             event.setCanceled(true);AvatarAbsoluteDamageClass.apply(event.getEntity(),event.getSource(),event.getAmount());
         }

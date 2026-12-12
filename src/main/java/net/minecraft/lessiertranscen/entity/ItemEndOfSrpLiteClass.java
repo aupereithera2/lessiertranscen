@@ -451,7 +451,7 @@ public final class ItemEndOfSrpLiteClass extends Item implements IForgeItem
         {
             return true;
         }
-        return target instanceof TranscenAvatarContract
+        return TranscenHiddenEntities.isAvatar(target)
                 || TranscenHiddenEntities.isAnyOwnEntity(target)
                 || AvatarAbsoluteDamageClass.transcenIgnored(target);
     }

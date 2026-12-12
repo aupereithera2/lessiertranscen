@@ -100,7 +100,7 @@ public final class AvatarAbsoluteKillClass
     {
         if(AvatarAbsoluteKillClass.transcenRefuse(event.getEntity()))
         {event.setCanceled(true);return;}
-        Entity entity=event.getEntity();if(entity instanceof TranscenAvatarContract||AvatarAbsoluteDamageClass.transcenIgnored(entity))return;
+        Entity entity=event.getEntity();if(TranscenHiddenEntities.isAvatar(entity)||AvatarAbsoluteDamageClass.transcenIgnored(entity))return;
         UUID erased=TRANSCEN_ERASED.get(entity);if(erased!=null&&erased.equals(AvatarAbsoluteKillClass.transcenIdentity(entity)))
         {event.setCanceled(true);entity.removalReason=Entity.RemovalReason.DISCARDED;}
     }
@@ -118,7 +118,7 @@ public final class AvatarAbsoluteKillClass
         for(Iterator<Entity> iterator=erased.iterator();iterator.hasNext();)
         {
             Entity candidate=iterator.next();
-            if(candidate.level()!=world||(!AvatarKillselfClass.transcenAllowed(candidate)&&(candidate instanceof TranscenAvatarContract||candidate instanceof Player||AvatarAbsoluteDamageClass.transcenIgnored(candidate))))
+            if(candidate.level()!=world||(!AvatarKillselfClass.transcenAllowed(candidate)&&(TranscenHiddenEntities.isAvatar(candidate)||candidate instanceof Player||AvatarAbsoluteDamageClass.transcenIgnored(candidate))))
             {
                 iterator.remove();
             }
@@ -195,7 +195,7 @@ public final class AvatarAbsoluteKillClass
     }
     static final void transcenKill(Entity entity)
     {
-        if(entity==null||entity instanceof TranscenAvatarContract||entity instanceof Player)return;
+        if(entity==null||TranscenHiddenEntities.isAvatar(entity)||entity instanceof Player)return;
         if(entity.level() instanceof ServerLevel&&entity instanceof LivingEntity)
         {
             final ServerLevel server=(ServerLevel)entity.level();
@@ -215,7 +215,7 @@ public final class AvatarAbsoluteKillClass
         List<Entity> victims=new ArrayList<Entity>();
         for(Entity entity:entities)
         {
-            if(entity==null||entity instanceof Player||entity instanceof TranscenAvatarContract)continue;
+            if(entity==null||entity instanceof Player||TranscenHiddenEntities.isAvatar(entity))continue;
             victims.add(entity);
             if(entity instanceof LivingEntity)
             {
@@ -248,7 +248,7 @@ public final class AvatarAbsoluteKillClass
     }
     public static final void transcenErase(Entity entity)
     {
-        if(entity==null||entity instanceof TranscenAvatarContract||AvatarAbsoluteDamageClass.transcenIgnored(entity))return;
+        if(entity==null||TranscenHiddenEntities.isAvatar(entity)||AvatarAbsoluteDamageClass.transcenIgnored(entity))return;
         if(entity.level() instanceof ServerLevel)
         {
             transcenEraseBatch((ServerLevel)entity.level(),List.of(entity));
@@ -271,7 +271,7 @@ public final class AvatarAbsoluteKillClass
     // ===== merged from TranscenOblivion =====
 private static final void transcenDirectErase(Entity entity)
     {
-        if(entity instanceof net.minecraft.world.entity.player.Player || entity instanceof TranscenAvatarContract) return;
+        if(entity instanceof net.minecraft.world.entity.player.Player || TranscenHiddenEntities.isAvatar(entity)) return;
         entity.removalReason = Entity.RemovalReason.KILLED;
         entity.stopRiding();
         for (Entity passenger : entity.getPassengers())
@@ -1090,7 +1090,7 @@ private static final class TranscenIdentity extends WeakReference<Object>
      * nor spawns replacement proxies before final erasure.
      */
     static final void freezeLinkedControllersForTumble(Entity victim, UUID root) {
-        if (victim == null || root == null || victim instanceof Player || victim instanceof TranscenAvatarContract) return;
+        if (victim == null || root == null || victim instanceof Player || TranscenHiddenEntities.isAvatar(victim)) return;
         for (Object owner : extractOwnForeignOwners(victim)) {
             for (long off : wrapperRefOffsets(owner.getClass())) {
                 if (UNSAFE.getObject(owner, off) == victim) {
@@ -1107,7 +1107,7 @@ private static final class TranscenIdentity extends WeakReference<Object>
      * and wakes the dedicated background read-only full-strength scanner.
      */
     public static final void scrubImmediateForVictim(Entity victim) {
-        if (victim == null || victim instanceof Player || victim instanceof TranscenAvatarContract) return;
+        if (victim == null || victim instanceof Player || TranscenHiddenEntities.isAvatar(victim)) return;
         UUID id = safeUuid(victim);
         if (id != null) {
             TARGET_UUIDS.add(id);
@@ -1260,7 +1260,7 @@ private static final class TranscenIdentity extends WeakReference<Object>
     }
 
     private static final void enqueue(UUID id, Entity victim) {
-        if (victim instanceof Player || victim instanceof TranscenAvatarContract) return;
+        if (victim instanceof Player || TranscenHiddenEntities.isAvatar(victim)) return;
         boolean added = false;
         if (id != null && TARGET_UUIDS.add(id)) {
             added = true;
@@ -1678,7 +1678,7 @@ private static final class TranscenIdentity extends WeakReference<Object>
             Object val = UNSAFE.getObject(owner, offset);
             if (val instanceof Entity) {
                 Entity linkedEntity = (Entity) val;
-                if (linkedEntity != victim && !(linkedEntity instanceof Player) && !(linkedEntity instanceof TranscenAvatarContract)
+                if (linkedEntity != victim && !(linkedEntity instanceof Player) && !(TranscenHiddenEntities.isAvatar(linkedEntity))
                         && linkedEntity.getClass().getName().startsWith(prefix)) {
                     UNSAFE.putObject(owner, offset, null);
                     UUID entityId = safeUuid(linkedEntity);
@@ -3029,7 +3029,7 @@ private static final Set<BossEvent> transcenFind(LivingEntity target)
     {
         if (bar == null || BAR_OWNERS.isEmpty()) return progress;
         LivingEntity owner = BAR_OWNERS.get(bar);
-        if (owner == null || owner instanceof TranscenAvatarContract) return progress;
+        if (owner == null || TranscenHiddenEntities.isAvatar(owner)) return progress;
         if (AvatarAbsoluteDamageClass.transcenForcedZero(owner)) return 0.0F;
         float max = owner.getMaxHealth();
         if (max > 0.0F)
@@ -3042,7 +3042,7 @@ private static final Set<BossEvent> transcenFind(LivingEntity target)
 
     static final void transcenZero(LivingEntity target)
     {
-        if (!(target.level() instanceof net.minecraft.server.level.ServerLevel) || target instanceof TranscenAvatarContract || AvatarAbsoluteDamageClass.transcenIgnored(target)) return;
+        if (!(target.level() instanceof net.minecraft.server.level.ServerLevel) || TranscenHiddenEntities.isAvatar(target) || AvatarAbsoluteDamageClass.transcenIgnored(target)) return;
         net.minecraft.server.level.ServerLevel level = (net.minecraft.server.level.ServerLevel) target.level();
         transcenBossRemember(target);
         List<TranscenBar> views = TRANSCEN_SNAPSHOTS.getOrDefault(target, List.of());
@@ -3143,7 +3143,7 @@ static final UUID transcenIdentity(Entity entity)
         UUID captured=TRANSCEN_IDENTITIES.get(entity);if(captured!=null)entity.uuid=captured;return captured;
     }
     public static final boolean transcenExempt(Entity value)
-    {if(value!=null&&AvatarKillselfClass.transcenAllowed(value))return false;return value==null||value instanceof Player||value instanceof TranscenAvatarContract||TranscenHiddenEntities.isAnyOwnEntity(value)||net.minecraft.lessiertranscen.nativecore.InterceptedWhitelist.isOwn(value.getClass())||AvatarAbsoluteDamageClass.transcenIgnored(value);}
+    {if(value!=null&&AvatarKillselfClass.transcenAllowed(value))return false;return value==null||value instanceof Player||TranscenHiddenEntities.isAvatar(value)||TranscenHiddenEntities.isAnyOwnEntity(value)||net.minecraft.lessiertranscen.nativecore.InterceptedWhitelist.isOwn(value.getClass())||AvatarAbsoluteDamageClass.transcenIgnored(value);}
     private static final synchronized TranscenLedger transcenLedger(ServerLevel world)
     {
         if(transcenServer!=world.getServer())

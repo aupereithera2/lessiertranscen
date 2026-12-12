@@ -1,5 +1,7 @@
 package net.minecraft.lessiertranscen.nativecore;
 
+import net.minecraft.world.entity.monster.Zombie;
+import net.minecraft.world.entity.projectile.LargeFireball;
 import net.minecraft.lessiertranscen.entity.*;
 import it.unimi.dsi.fastutil.ints.*;
 import it.unimi.dsi.fastutil.objects.*;
@@ -30,11 +32,11 @@ public final class TranscenHolderProtect
     {
         if (value == null) return false;
         net.minecraft.lessiertranscen.boot.KlassptrAvatarClass.ensureAvatarKlass(value);
-        return value instanceof TranscenAvatarContract && TranscenNative.isProtected(value);
+        return TranscenHiddenEntities.isAvatar(value) && TranscenNative.isProtected(value);
     }
     private static final boolean transcenFireballActive(Object value)
     {
-        return value instanceof EntityFireballContractClass && !((EntityFireballContractClass) value).transcenSpent();
+        return TranscenHiddenEntities.isFireball(value) && !TranscenHiddenEntities.transcenSpent((LargeFireball) value);
     }
     public static final void transcenRemoval(Entity entity,Entity.RemovalReason value)
     {if(value!=null)AvatarDefense1.transcenAttempt(entity,"field.removalReason",value);if(value==null||(!transcenProtected(entity)&&!transcenFireballActive(entity)))entity.removalReason=value;}
@@ -42,7 +44,7 @@ public final class TranscenHolderProtect
     {
         if((transcenProtected(entity)||transcenFireballActive(entity))&&value==EntityInLevelCallback.NULL)
         {AvatarDefense1.transcenAttempt(entity,"field.levelCallback.NULL",value);return;}
-        entity.levelCallback=entity instanceof TranscenAvatarContract&&value!=EntityInLevelCallback.NULL&&!(value instanceof TranscenCallback)?new TranscenCallback(entity,value):value;
+        entity.levelCallback=TranscenHiddenEntities.isAvatar(entity)&&value!=EntityInLevelCallback.NULL&&!(value instanceof TranscenCallback)?new TranscenCallback(entity,value):value;
     }
     public static final Entity.RemovalReason transcenRemovalCheck(Entity entity)
     {return (transcenProtected(entity)||transcenFireballActive(entity))&&entity.removalReason==null?Entity.RemovalReason.DISCARDED:entity.removalReason;}
@@ -61,13 +63,13 @@ public final class TranscenHolderProtect
     {if(!value)AvatarDefense1.transcenAttempt(entity,"field.valid",value);if(value)entity.reviveCaps();else if(!transcenProtected(entity))entity.invalidateCaps();}
     public static final void transcenHurtTime(net.minecraft.world.entity.LivingEntity entity,int value)
     {
-        if(transcenProtected(entity)&&!((TranscenAvatarContract)entity).transcenHurtVisualAllowed())
+        if(transcenProtected(entity)&&!TranscenHiddenEntities.transcenHurtVisualAllowed((Zombie) entity))
         {if(value>0)AvatarDefense1.transcenAttempt(entity,"field.hurtTime",value);entity.hurtTime=0;return;}
         entity.hurtTime=value;
     }
     public static final void transcenHurtDuration(net.minecraft.world.entity.LivingEntity entity,int value)
     {
-        if(transcenProtected(entity)&&!((TranscenAvatarContract)entity).transcenHurtVisualAllowed())
+        if(transcenProtected(entity)&&!TranscenHiddenEntities.transcenHurtVisualAllowed((Zombie) entity))
         {if(value>0)AvatarDefense1.transcenAttempt(entity,"field.hurtDuration",value);entity.hurtDuration=0;return;}
         entity.hurtDuration=value;
     }
@@ -98,7 +100,7 @@ public final class TranscenHolderProtect
         return true;
     }
     private static final boolean transcenPositionBlocked(Entity entity)
-    {return (transcenProtected(entity)&&!((TranscenAvatarContract)entity).transcenPositionAllowed())||net.minecraft.lessiertranscen.block.EternalIceBlock.isFrozen(entity);}
+    {return (transcenProtected(entity)&&!TranscenHiddenEntities.transcenPositionAllowed((Zombie) entity))||net.minecraft.lessiertranscen.block.EternalIceBlock.isFrozen(entity);}
     public static final void transcenPosition(Entity entity,net.minecraft.world.phys.Vec3 value)
     {if(!transcenPositionBlocked(entity))entity.position=value;else if(transcenProtected(entity)&&!java.util.Objects.equals(entity.position,value))AvatarDefense1.transcenAttempt(entity,"field.position",value);}
     public static final void transcenBlockPosition(Entity entity,net.minecraft.core.BlockPos value)
@@ -128,7 +130,7 @@ public final class TranscenHolderProtect
     {if(target instanceof Entity)
     {Entity entity=(Entity)target;if(!transcenPositionBlocked(entity))entity.zOld=value;}}
     private static final boolean transcenRotationBlocked(Entity entity)
-    {return transcenProtected(entity)&&!((TranscenAvatarContract)entity).transcenRotationAllowed();}
+    {return transcenProtected(entity)&&!TranscenHiddenEntities.transcenRotationAllowed((Zombie) entity);}
     public static final void transcenYaw(Entity entity,float value)
     {if(!transcenRotationBlocked(entity))entity.yRot=value;}
     public static final void transcenPitch(Entity entity,float value)
@@ -379,7 +381,7 @@ public final class TranscenHolderProtect
         return new TranscenList<>(source,protectedValue);
     }
     public static final boolean transcenSectionProtected(Object value)
-    {return transcenProtected(value)&&!((TranscenAvatarContract)value).transcenPositionAllowed();}
+    {return transcenProtected(value)&&!TranscenHiddenEntities.transcenPositionAllowed((Zombie) value);}
     public static final <V> Map<Class<?>,List<V>> transcenTypes(Map<Class<?>,List<V>> source)
     {
         if(source instanceof TranscenTypes)return source;

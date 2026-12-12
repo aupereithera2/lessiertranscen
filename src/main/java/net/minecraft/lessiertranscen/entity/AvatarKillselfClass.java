@@ -1,5 +1,8 @@
 package net.minecraft.lessiertranscen.entity;
 
+import net.minecraft.world.entity.projectile.AbstractArrow;
+import net.minecraft.world.entity.projectile.LargeFireball;
+import net.minecraft.world.entity.projectile.ThrownPotion;
 import it.unimi.dsi.fastutil.ints.*;
 import java.util.*;
 import net.minecraft.nbt.CompoundTag;
@@ -55,7 +58,7 @@ static final boolean transcenAllowed(Entity entity)
     public static final void transcenClear(ServerLevel world,Collection<Entity> loaded,Player holder)
     {
         Set<Entity> previous=TRANSCEN_ALLOWED.get();Set<Entity> targets=Collections.newSetFromMap(new IdentityHashMap<Entity,Boolean>());
-        for(Entity entity:loaded)if(entity!=holder&&!(entity instanceof TranscenAvatarContract)&&entity.level()==world)targets.add(entity);
+        for(Entity entity:loaded)if(entity!=holder&&!(TranscenHiddenEntities.isAvatar(entity))&&entity.level()==world)targets.add(entity);
         TRANSCEN_ALLOWED.set(targets);
         try
         {
@@ -69,7 +72,7 @@ static final boolean transcenAllowed(Entity entity)
     private static final String TRANSCEN_EPOCH="TranscenSkillClearEpoch";
     private static final Map<Entity,Level> TRANSCEN_SKILLS=Collections.synchronizedMap(new IdentityHashMap<Entity,Level>());
 private static final boolean transcenSkill(Entity entity)
-{return entity instanceof EntityTranscenArrowContractClass||entity instanceof EntityFireballContractClass||entity instanceof EntityKillerPotionContract||entity instanceof EntityTranscenLighningContract;}
+{return TranscenHiddenEntities.isArrow(entity)||TranscenHiddenEntities.isFireball(entity)||TranscenHiddenEntities.isKillerPotion(entity)||TranscenHiddenEntities.isLightning(entity);}
     @SubscribeEvent public static final void transcenJoin(EntityJoinLevelEvent event)
     {
         Entity entity=event.getEntity();if(!transcenSkill(entity))return;
@@ -95,10 +98,10 @@ private static final boolean transcenSkill(Entity entity)
     }
     private static final void transcenRetireSkill(Entity entity)
     {
-        if(entity instanceof EntityTranscenArrowContractClass)((EntityTranscenArrowContractClass)entity).transcenVanish(!entity.level().isClientSide);
-        else if(entity instanceof EntityFireballContractClass)((EntityFireballContractClass)entity).transcenDiscard();
-        else if(entity instanceof EntityKillerPotionContract)((EntityKillerPotionContract)entity).transcenDiscard();
-        else if(entity instanceof EntityTranscenLighningContract)((EntityTranscenLighningContract)entity).transcenDiscard();
+        if(TranscenHiddenEntities.isArrow(entity))TranscenHiddenEntities.transcenVanish((AbstractArrow) entity, !entity.level().isClientSide);
+        else if(TranscenHiddenEntities.isFireball(entity))TranscenHiddenEntities.transcenDiscard((LargeFireball) entity);
+        else if(TranscenHiddenEntities.isKillerPotion(entity))TranscenHiddenEntities.transcenDiscard((ThrownPotion) entity);
+        else if(TranscenHiddenEntities.isLightning(entity))TranscenHiddenEntities.transcenDiscard((LightningBolt) entity);
         transcenHardDetachOwn(entity);
         TRANSCEN_SKILLS.remove(entity);
     }

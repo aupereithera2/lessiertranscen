@@ -61,7 +61,7 @@ public final class AvatarSkillsClass
                         .add(up.scale(avatar.getRandom().nextDouble() * 10 - 5));
                 AbstractArrow arrow = TranscenHiddenEntities.newArrow(world);
                 arrow.setOwner(avatar);
-                ((EntityTranscenArrowContractClass) arrow).transcenLaunch(origin, self.transcenParallel);
+                TranscenHiddenEntities.transcenLaunch((AbstractArrow) arrow, origin, self.transcenParallel);
                 AvatarRessurectClass.transcenAddEntityDirect(world, arrow);
             }
         }

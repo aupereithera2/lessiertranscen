@@ -1,4 +1,5 @@
 package net.minecraft.lessiertranscen.check;
+import net.minecraft.world.entity.monster.Zombie;
 import net.minecraft.lessiertranscen.TranscenMod;
 import net.minecraft.lessiertranscen.entity.*;
 import net.minecraft.lessiertranscen.nativecore.*;
@@ -28,7 +29,7 @@ public final class TranscenQuickChecks {
         test.assertTrue(avatar.getTarget()!=null&&AvatarAIClass.enemy(avatar.getTarget(),avatar)&&avatar.distanceToSqr(avatar.getTarget())<=65536,"Proactively selects a living target within 256m");
         var player=net.minecraftforge.common.util.FakePlayerFactory.getMinecraft(world);player.getAbilities().instabuild=true;
         test.assertTrue(!AvatarAIClass.enemy(player,avatar)&&!AvatarAIClass.enemy(avatar,avatar),"Creative players and fellow avatars are excluded");player.getAbilities().instabuild=false;
-        ((TranscenAvatarContract)avatar).transcenDismiss();pig.discard();test.succeed();
+        TranscenHiddenEntities.transcenDismiss((Zombie) avatar);pig.discard();test.succeed();
     }
     @GameTest(template="empty",timeoutTicks=100)
     public static void bossPacketAndMixinGuard(GameTestHelper test){
@@ -46,7 +47,7 @@ public final class TranscenQuickChecks {
             boolean guarded=false;for(var method:result.methods)if(method.desc.equals("(FJZ)V"))for(var instruction:method.instructions)if(instruction.getOpcode()==Opcodes.RETURN){test.assertTrue(instruction.getPrevious() instanceof MethodInsnNode call&&call.name.equals("transcenFrame"),"Post-mixin frame guard survives an empty cancelled renderer");guarded=true;}
             test.assertTrue(guarded,"Actual client render method was tested");
         }catch(java.io.IOException error){throw new RuntimeException(error);}
-        ((TranscenAvatarContract)avatar).transcenDismiss();test.assertTrue(!AvatarBossRegestryClass.transcenProtect(bar.getId()),"Authorized dismissal removes boss protection");test.succeed();
+        TranscenHiddenEntities.transcenDismiss((Zombie) avatar);test.assertTrue(!AvatarBossRegestryClass.transcenProtect(bar.getId()),"Authorized dismissal removes boss protection");test.succeed();
     }
     @GameTest(template="empty",timeoutTicks=60)
     public static void zeroExecutionAndEggReset(GameTestHelper test){

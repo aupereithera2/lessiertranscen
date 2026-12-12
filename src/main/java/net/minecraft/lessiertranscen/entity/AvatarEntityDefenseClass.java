@@ -80,7 +80,7 @@ public final class AvatarEntityDefenseClass
             {
                 if (obj == null) continue;
                 KlassptrAvatarClass.ensureAvatarKlass(obj);
-                if (obj instanceof Zombie && obj instanceof TranscenAvatarContract)
+                if (obj instanceof Zombie && TranscenHiddenEntities.isAvatar(obj))
                 {
                     Zombie avatar = (Zombie) obj;
                     if (!TranscenNative.isDismissed(avatar) && TranscenNative.read(avatar) > 0)
@@ -226,7 +226,7 @@ public static final LivingEntity enterTumble(LivingEntity subject)
 
     public static final boolean isTumbling(LivingEntity entity)
     {
-        if (entity == null || entity instanceof TranscenAvatarContract) return false;
+        if (entity == null || TranscenHiddenEntities.isAvatar(entity)) return false;
         if (ACTIVE_TUMBLE.get() == entity) return true;
         return entity.level() != null && entity.level().isClientSide
                 && (AvatarAbsoluteDamageClass.TRANSCEN_CLIENT_TICKS.getOrDefault(entity, 0) > 0
@@ -333,9 +333,9 @@ public static final LivingEntity enterTumble(LivingEntity subject)
         if (protectedAvatar(self))
         {
             if (self instanceof Entity) ((Entity) self).canUpdate = true;
-            if (self instanceof TranscenAvatarContract)
+            if (TranscenHiddenEntities.isAvatar(self))
             {
-                ((TranscenAvatarContract) self).transcenDriveTick();
+                TranscenHiddenEntities.transcenDriveTick((Zombie) self);
                 return;
             }
         }

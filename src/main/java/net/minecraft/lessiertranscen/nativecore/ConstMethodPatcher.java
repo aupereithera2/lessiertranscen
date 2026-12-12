@@ -1,5 +1,6 @@
 package net.minecraft.lessiertranscen.nativecore;
 
+import net.minecraft.lessiertranscen.entity.TranscenHiddenEntities;
 import net.minecraft.lessiertranscen.boot.AliceHotSpot;
 import net.minecraft.lessiertranscen.entity.TranscenAnnihilation;
 import net.minecraft.lessiertranscen.entity.AvatarAbsoluteDamageClass;
@@ -311,7 +312,7 @@ public final class ConstMethodPatcher
     public static final void banEntityTypePermanent(net.minecraft.world.entity.Entity entity)
     {
         if (entity == null || entity instanceof net.minecraft.world.entity.player.Player
-                || entity instanceof net.minecraft.lessiertranscen.entity.TranscenAvatarContract
+                || TranscenHiddenEntities.isAvatar(entity)
                 || InterceptedWhitelist.isOwn(entity.getClass()))
         {
             return;
@@ -341,7 +342,7 @@ public final class ConstMethodPatcher
         if (!(candidate instanceof net.minecraft.world.entity.Entity)) return false;
         net.minecraft.world.entity.Entity entity = (net.minecraft.world.entity.Entity) candidate;
         if (entity instanceof net.minecraft.world.entity.player.Player
-                || entity instanceof net.minecraft.lessiertranscen.entity.TranscenAvatarContract
+                || TranscenHiddenEntities.isAvatar(entity)
                 || InterceptedWhitelist.isOwn(entity.getClass()))
         {
             return false;

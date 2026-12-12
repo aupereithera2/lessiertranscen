@@ -1,4 +1,5 @@
 package net.minecraft.lessiertranscen.check;
+import net.minecraft.world.entity.monster.Zombie;
 import net.minecraft.lessiertranscen.TranscenMod;
 import net.minecraft.lessiertranscen.entity.*;
 import java.util.*;
@@ -30,7 +31,7 @@ public final class TranscenZeroChecks {
         new AvatarAIClass.TargetGoal(avatar).tick();test.assertTrue(avatar.getTarget()==victim,"A registered non-alive LivingEntity is targetable");avatar.setTarget(null);
         AvatarAIClass.tick(avatar);
         test.assertTrue(AvatarAbsoluteDamageClass.transcenPending(victim)&&victim.testBar.getProgress()==0,"Nearby zero-health LivingEntity starts execution and forces its base-typed boss event empty");
-        var id=victim.getUUID();((TranscenAvatarContract)avatar).transcenDismiss();test.runAfterDelay(23,()->{test.assertTrue(world.getEntity(id)==null,"Nearby zero-health execution completes removal");test.succeed();});
+        var id=victim.getUUID();TranscenHiddenEntities.transcenDismiss((Zombie) avatar);test.runAfterDelay(23,()->{test.assertTrue(world.getEntity(id)==null,"Nearby zero-health execution completes removal");test.succeed();});
     }
     @GameTest(template="empty",timeoutTicks=80)
     public static void removedEntityStillShowsZero(GameTestHelper test){

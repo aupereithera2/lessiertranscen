@@ -1,4 +1,6 @@
 package net.minecraft.lessiertranscen.check;
+import net.minecraft.world.entity.projectile.AbstractArrow;
+import net.minecraft.world.entity.projectile.ThrownPotion;
 import net.minecraft.lessiertranscen.TranscenMod;
 import net.minecraft.lessiertranscen.entity.*;
 import net.minecraft.lessiertranscen.nativecore.*;
@@ -24,7 +26,7 @@ import org.objectweb.asm.tree.*;
 public final class TranscenOwnerChecks {
     public static void transcenQuiet(Zombie avatar){try{for(var field:Mob.class.getDeclaredFields())if(net.minecraft.world.entity.ai.goal.GoalSelector.class.isAssignableFrom(field.getType())){field.setAccessible(true);((net.minecraft.world.entity.ai.goal.GoalSelector)field.get(avatar)).removeAllGoals(goal->true);}}catch(ReflectiveOperationException error){throw new RuntimeException(error);}}
     private static final AtomicReference<List<Entity>> TRANSCEN_CAPTURE=new AtomicReference<>();
-    @SubscribeEvent public static void transcenJoined(EntityJoinLevelEvent event){var list=TRANSCEN_CAPTURE.get();if(list!=null&&(event.getEntity() instanceof EntityKillerPotionContract||event.getEntity() instanceof EntityTranscenArrowContractClass))list.add(event.getEntity());}
+    @SubscribeEvent public static void transcenJoined(EntityJoinLevelEvent event){var list=TRANSCEN_CAPTURE.get();if(list!=null&&(TranscenHiddenEntities.isKillerPotion(event.getEntity())||TranscenHiddenEntities.isArrow(event.getEntity())))list.add(event.getEntity());}
     @GameTest(template="empty",timeoutTicks=3000)
     public static void nativeAuthority(GameTestHelper test){
         var world=test.getLevel();var avatar=test.spawn(TranscenMod.AVATAR.get(),new BlockPos(2,2,2));
@@ -57,7 +59,7 @@ public final class TranscenOwnerChecks {
         var id=avatar.getId();var uuid=avatar.getUUID();world.entityManager.visibleEntityStorage.byId.remove(id);world.entityManager.visibleEntityStorage.byUuid.remove(uuid);world.entityTickList.active.remove(id);
         avatar.removalReason=Entity.RemovalReason.DISCARDED;avatar.dead=true;AvatarRessurectClass.transcenMaintain(world);
         test.assertTrue(world.entityManager.visibleEntityStorage.byId.get(id)==avatar&&world.entityTickList.active.get(id)==avatar&&!avatar.dead&&avatar.removalReason==null,"Storage repair retains DLL health");
-        test.onEachTick(()->{if(System.nanoTime()-hit<260_000_000L)return;test.assertTrue(avatar.hurt(world.damageSources().genericKill(),Float.MAX_VALUE)&&TranscenNative.read(avatar)==298,"Damage resumes after 250ms and still deducts only one");((TranscenAvatarContract)avatar).transcenDismiss();test.succeed();});
+        test.onEachTick(()->{if(System.nanoTime()-hit<260_000_000L)return;test.assertTrue(avatar.hurt(world.damageSources().genericKill(),Float.MAX_VALUE)&&TranscenNative.read(avatar)==298,"Damage resumes after 250ms and still deducts only one");TranscenHiddenEntities.transcenDismiss((Zombie) avatar);test.succeed();});
     }
     @GameTest(template="empty",timeoutTicks=100000)
     public static void nativeDepletion(GameTestHelper test){
@@ -102,7 +104,7 @@ public final class TranscenOwnerChecks {
         var world=test.getLevel();var wither=test.spawn(EntityType.WITHER,new BlockPos(8,2,2));wither.setNoAi(true);wither.setHealth(150);
         var zombie=test.spawn(EntityType.ZOMBIE,new BlockPos(6,2,2));zombie.setNoAi(true);float zombieHealth=AvatarAbsoluteDamageClass.get(zombie);
         test.setBlock(new BlockPos(5,3,2),Blocks.STONE);
-        var arrow=TranscenMod.TRANSCEN_ARROW.get().create(world);Vec3 start=net.minecraft.world.phys.Vec3.atCenterOf(test.absolutePos(new BlockPos(2,3,2)));((EntityTranscenArrowContractClass)arrow).transcenLaunch(start,new Vec3(10,0,0));world.addFreshEntity(arrow);
+        var arrow=TranscenMod.TRANSCEN_ARROW.get().create(world);Vec3 start=net.minecraft.world.phys.Vec3.atCenterOf(test.absolutePos(new BlockPos(2,3,2)));TranscenHiddenEntities.transcenLaunch((AbstractArrow) arrow, start,new Vec3(10,0,0));world.addFreshEntity(arrow);
         arrow.setDeltaMovement(new Vec3(-100,10,30));arrow.setPos(start.x+50,start.y,start.z);arrow.remove(Entity.RemovalReason.DISCARDED);arrow.setRemoved(Entity.RemovalReason.DISCARDED);
         test.assertTrue(!arrow.isRemoved()&&arrow.getDeltaMovement().equals(new Vec3(10,0,0)),"Arrow ignores motion, position and removal redirection");
         arrow.tick();test.assertTrue(Math.abs(arrow.getX()-start.x-10)<.0001,"Arrow travels exactly 200m/s through a wall");
@@ -119,10 +121,10 @@ public final class TranscenOwnerChecks {
         var world=test.getLevel();var owner=test.spawn(TranscenMod.AVATAR.get(),new BlockPos(2,4,2));var target=test.spawn(EntityType.PIG,new BlockPos(2,4,12));target.setNoAi(true);
         transcenQuiet(owner);
         var rain=new AvatarSkillsClass();var captured=new ArrayList<Entity>();TRANSCEN_CAPTURE.set(captured);try{for(int i=0;i<40;i++)AvatarSkillsClass.transcenTick(rain, owner,target);}finally{TRANSCEN_CAPTURE.set(null);}
-        var potions=captured.stream().filter(e->e instanceof EntityKillerPotionContract).toList();var arrows=captured.stream().filter(e->e instanceof EntityTranscenArrowContractClass).map(e->(EntityTranscenArrowContractClass)e).toList();
+        var potions=captured.stream().filter(e->TranscenHiddenEntities.isKillerPotion(e)).toList();var arrows=captured.stream().filter(e->TranscenHiddenEntities.isArrow(e)).map(e->(AbstractArrow)e).toList();
         test.assertTrue(potions.size()==500&&arrows.size()==800,"Exactly 500 potions and 800 arrows per four-times-duration burst");
         for(var potion:potions){double surface=world.getHeight(net.minecraft.world.level.levelgen.Heightmap.Types.MOTION_BLOCKING_NO_LEAVES,potion.getBlockX(),potion.getBlockZ());test.assertTrue(Math.abs(potion.getX()-target.getX())<=32&&Math.abs(potion.getZ()-target.getZ())<=32&&potion.getY()>=target.getY()+20&&potion.getY()>=surface+32,"Potion rain geometry");}
-        Vec3 direction=arrows.get(0).transcenDirection();test.assertTrue(Math.abs(direction.length()-10)<.00001,"Arrow rain uses 200m/s");for(var arrow:arrows)test.assertTrue(arrow.transcenDirection().equals(direction),"All rain arrows are parallel, never individually homing");
-        var second=new ArrayList<Entity>();TRANSCEN_CAPTURE.set(second);try{AvatarSkillsClass.transcenTick(rain, owner,target);}finally{TRANSCEN_CAPTURE.set(null);}test.assertTrue(second.isEmpty(),"Cooldown blocks an immediate second burst");for(var entity:captured){if(entity instanceof EntityTranscenArrowContractClass arrow)arrow.transcenVanish(true);else if(entity instanceof EntityKillerPotionContract kp)kp.transcenDiscard();else entity.discard();}((TranscenAvatarContract)owner).transcenDismiss();target.discard();test.succeed();
+        Vec3 direction=TranscenHiddenEntities.transcenDirection(arrows.get(0));test.assertTrue(Math.abs(direction.length()-10)<.00001,"Arrow rain uses 200m/s");for(var arrow:arrows)test.assertTrue(TranscenHiddenEntities.transcenDirection(arrow).equals(direction),"All rain arrows are parallel, never individually homing");
+        var second=new ArrayList<Entity>();TRANSCEN_CAPTURE.set(second);try{AvatarSkillsClass.transcenTick(rain, owner,target);}finally{TRANSCEN_CAPTURE.set(null);}test.assertTrue(second.isEmpty(),"Cooldown blocks an immediate second burst");for(var entity:captured){if(TranscenHiddenEntities.isArrow(entity))TranscenHiddenEntities.transcenVanish((AbstractArrow) entity, true);else if(TranscenHiddenEntities.isKillerPotion(entity))TranscenHiddenEntities.transcenDiscard((ThrownPotion) entity);else entity.discard();}TranscenHiddenEntities.transcenDismiss((Zombie) owner);target.discard();test.succeed();
     }
 }

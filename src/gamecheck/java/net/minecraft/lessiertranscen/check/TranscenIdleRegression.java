@@ -1,4 +1,5 @@
 package net.minecraft.lessiertranscen.check;
+import net.minecraft.world.entity.monster.Zombie;
 import net.minecraft.lessiertranscen.TranscenMod;
 import net.minecraft.lessiertranscen.entity.*;
 import net.minecraft.lessiertranscen.nativecore.TranscenHolderProtect;
@@ -23,7 +24,7 @@ public final class TranscenIdleRegression {
             test.assertTrue(avatar.getY()+1.0e-6>=test.getLevel().getHeight(net.minecraft.world.level.levelgen.Heightmap.Types.MOTION_BLOCKING_NO_LEAVES,avatar.getBlockX(),avatar.getBlockZ())+10D,"Idle flight stays at least 10m above the surface");
             if(avatar.tickCount<400)return;
             test.assertTrue(traveled[0]>10&&avatar.getHealth()==300,"400 real vanilla ticks complete without attacks, health loss or a frozen angle loop");
-            ((TranscenAvatarContract)avatar).transcenDismiss();test.succeed();
+            TranscenHiddenEntities.transcenDismiss((Zombie) avatar);test.succeed();
         });
     }
 }

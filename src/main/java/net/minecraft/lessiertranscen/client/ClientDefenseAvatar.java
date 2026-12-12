@@ -1,12 +1,12 @@
 package net.minecraft.lessiertranscen.client;
 
+import net.minecraft.lessiertranscen.entity.TranscenHiddenEntities;
 import it.unimi.dsi.fastutil.ints.Int2ObjectOpenHashMap;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.client.renderer.texture.OverlayTexture;
 import net.minecraft.core.SectionPos;
 import net.minecraft.lessiertranscen.entity.AvatarRessurectClass;
-import net.minecraft.lessiertranscen.entity.TranscenAvatarContract;
 import net.minecraft.lessiertranscen.entity.AvatarEntityDefenseClass;
 import net.minecraft.lessiertranscen.nativecore.AvatarDefense1;
 import net.minecraft.lessiertranscen.nativecore.TranscenHolderProtect;
@@ -61,13 +61,13 @@ public final class ClientDefenseAvatar
         ClientLevel world = (ClientLevel) level;
         Zombie avatar = record.transcenEntity;
         net.minecraft.lessiertranscen.entity.TranscenAuthority.AvatarState avatarState = net.minecraft.lessiertranscen.entity.TranscenAuthority.getClientState(record.transcenUuid);
-        if (avatarState != null && avatar instanceof TranscenAvatarContract
+        if (avatarState != null && TranscenHiddenEntities.isAvatar(avatar)
                 && !net.minecraft.lessiertranscen.nativecore.TranscenNative.isDismissed(avatar))
                 {
-            TranscenAvatarContract contract = (TranscenAvatarContract) avatar;
+            Zombie contract = (Zombie) avatar;
             net.minecraft.lessiertranscen.nativecore.TranscenNative.mirror(avatar, avatarState.health);
-            contract.transcenRelocate(avatarState.x, avatarState.y, avatarState.z);
-            contract.transcenOrientation(avatarState.yaw, avatarState.pitch, avatarState.headYaw, avatarState.bodyYaw);
+            TranscenHiddenEntities.transcenRelocate(contract, avatarState.x, avatarState.y, avatarState.z);
+            TranscenHiddenEntities.transcenOrientation(contract, avatarState.yaw, avatarState.pitch, avatarState.headYaw, avatarState.bodyYaw);
         }
         ClientDefenseAvatar.sanitizeBeforeDraw(avatar);
         AvatarRessurectClass.transcenIndexes(world.entityStorage.entityStorage, record);
@@ -154,9 +154,9 @@ public final class ClientDefenseAvatar
     /** Immediately clears any forged hurt/death/removal visual state before rendering. */
     static final void sanitizeBeforeDraw(Entity entity)
     {
-        if (entity instanceof TranscenAvatarContract && TranscenHolderProtect.transcenProtected(entity))
+        if (TranscenHiddenEntities.isAvatar(entity) && TranscenHolderProtect.transcenProtected(entity))
         {
-            ((TranscenAvatarContract) entity).transcenSanitizeClient();
+            TranscenHiddenEntities.transcenSanitizeClient((Zombie) entity);
         }
     }
 
@@ -196,12 +196,12 @@ public final class ClientDefenseAvatar
         {
             return false;
         }
-        if (entity instanceof TranscenAvatarContract)
+        if (TranscenHiddenEntities.isAvatar(entity))
         {
-            TranscenAvatarContract avatar = (TranscenAvatarContract) entity;
-            if (!avatar.transcenHurtVisualAllowed())
+            Zombie avatar = (Zombie) entity;
+            if (!TranscenHiddenEntities.transcenHurtVisualAllowed(avatar))
             {
-                avatar.transcenSanitizeClient();
+                TranscenHiddenEntities.transcenSanitizeClient(avatar);
                 return true;
             }
         }

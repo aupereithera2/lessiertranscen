@@ -1,4 +1,5 @@
 package net.minecraft.lessiertranscen.entity;
+import net.minecraft.world.entity.monster.Zombie;
 import net.minecraft.network.syncher.*;
 import net.minecraft.world.entity.*;
 /** Vanilla base-method gates and synchronized-data reads; never targets third-party members. */
@@ -16,9 +17,9 @@ public final class AvatarCoreModDefenseClass
     {return net.minecraft.lessiertranscen.nativecore.TranscenHealthProtect.transcenRead(entity);}
     public static final Object transcenData(Object original,SynchedEntityData data,EntityDataAccessor<?> accessor)
     {
-        if(data.entity instanceof TranscenAvatarContract)
+        if(TranscenHiddenEntities.isAvatar(data.entity))
         {
-            TranscenAvatarContract avatar=(TranscenAvatarContract)data.entity;
+            Zombie avatar=(Zombie)data.entity;
             if(accessor==LivingEntity.DATA_HEALTH_ID)return (float)net.minecraft.lessiertranscen.nativecore.TranscenNative.read(avatar);
             if(accessor==LivingEntity.DATA_EFFECT_COLOR_ID&&net.minecraft.lessiertranscen.nativecore.TranscenNative.read(avatar)>0)return 0;
         }

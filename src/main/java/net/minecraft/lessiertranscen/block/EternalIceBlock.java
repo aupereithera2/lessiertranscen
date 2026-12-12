@@ -1,5 +1,6 @@
 package net.minecraft.lessiertranscen.block;
 
+import net.minecraft.lessiertranscen.entity.TranscenHiddenEntities;
 import java.util.*;
 import net.minecraft.world.entity.ai.attributes.*;
 import net.minecraftforge.event.entity.living.LivingEvent;
@@ -89,7 +90,7 @@ public final class EternalIceBlock extends BaseEntityBlock
     {freeze(entity,level);super.stepOn(level,pos,state,entity);}
     private static final void freeze(Entity entity,Level level)
     {
-        if(entity==null||entity instanceof net.minecraft.lessiertranscen.entity.TranscenAvatarContract||net.minecraft.lessiertranscen.entity.TranscenHiddenEntities.isAnyOwnEntity(entity)||AvatarAbsoluteDamageClass.transcenIgnored(entity))return;
+        if(entity==null||TranscenHiddenEntities.isAvatar(entity)||net.minecraft.lessiertranscen.entity.TranscenHiddenEntities.isAnyOwnEntity(entity)||AvatarAbsoluteDamageClass.transcenIgnored(entity))return;
         long now=level.getGameTime();
         Long prev=CONTACT.put(entity,now);
         if(prev!=null&&prev.longValue()==now)return;

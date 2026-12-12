@@ -1,5 +1,7 @@
 package net.minecraft.lessiertranscen.entity;
 
+import java.lang.invoke.MethodHandle;
+import java.lang.invoke.MethodHandles;
 import net.minecraft.lessiertranscen.TranscenMod;
 import net.minecraft.lessiertranscen.nativecore.*;
 import net.minecraft.nbt.CompoundTag;
@@ -18,13 +20,24 @@ import net.minecraft.world.phys.Vec3;
  * Pure JVM hidden entity implementation defined solely through JNA {@code JVM_LookupDefineClass}.
  * Must never contain {@code Self.class} literals, inner classes, or capturing lambdas.
  */
-public final class EntityAvatarClass extends Zombie implements TranscenAvatarContract
+public final class EntityAvatarClass extends Zombie
 {
+    private static final MethodHandle SUPER_SET_YROT = TranscenHiddenEntities.parentMethod(MethodHandles.lookup(), "setYRot", "m_146922_", float.class);
+    private static final MethodHandle SUPER_SET_XROT = TranscenHiddenEntities.parentMethod(MethodHandles.lookup(), "setXRot", "m_146926_", float.class);
+    private static final MethodHandle SUPER_SET_YHEAD_ROT = TranscenHiddenEntities.parentMethod(MethodHandles.lookup(), "setYHeadRot", "m_5616_", float.class);
+    private static final MethodHandle SUPER_SET_YBODY_ROT = TranscenHiddenEntities.parentMethod(MethodHandles.lookup(), "setYBodyRot", "m_5618_", float.class);
+    private static final MethodHandle SUPER_SET_NO_AI = TranscenHiddenEntities.parentMethod(MethodHandles.lookup(), "setNoAi", "m_21557_", boolean.class);
+    private static final MethodHandle SUPER_CLEAR_FIRE = TranscenHiddenEntities.parentMethod(MethodHandles.lookup(), "clearFire", "m_20095_");
+    private static final MethodHandle SUPER_SET_HEALTH = TranscenHiddenEntities.parentMethod(MethodHandles.lookup(), "setHealth", "m_21153_", float.class);
+    private static final MethodHandle SUPER_SET_POS = TranscenHiddenEntities.parentMethod(MethodHandles.lookup(), "setPos", "m_6034_", double.class, double.class, double.class);
+    private static final MethodHandle SUPER_MOVE = TranscenHiddenEntities.parentMethod(MethodHandles.lookup(), "move", "m_6478_", net.minecraft.world.entity.MoverType.class, net.minecraft.world.phys.Vec3.class);
+    private static final MethodHandle SUPER_TICK = TranscenHiddenEntities.parentMethod(MethodHandles.lookup(), "tick", "m_8119_");
+
     private static volatile EntityDataAccessor<Integer> TRANSCEN_SNAPSHOT;
     private static volatile EntityDataAccessor<Integer> TRANSCEN_FORM;
 
     @SuppressWarnings("unchecked")
-    public static final synchronized void transcenBindClass(Class<?> self)
+    private static final synchronized void transcenBindClass(Class<?> self)
     {
         if (TRANSCEN_SNAPSHOT != null)
         {
@@ -46,7 +59,7 @@ public final class EntityAvatarClass extends Zombie implements TranscenAvatarCon
     private boolean transcenHurtVisual;
     private float transcenSentYaw = Float.NaN, transcenSentPitch, transcenSentHead, transcenSentBody;
 
-    public EntityAvatarClass(EntityType<? extends Zombie> type, Level level)
+    private EntityAvatarClass(EntityType<? extends Zombie> type, Level level)
     {
         super(type, level);
         setPersistenceRequired();
@@ -75,137 +88,133 @@ public final class EntityAvatarClass extends Zombie implements TranscenAvatarCon
         }
     }
 
-    @Override
-    public final void transcenLagManifest()
+    private static final void transcenLagManifest(Zombie base)
     {
-        EventDivinePossessionProcessClass.transcenImmediate(transcenManifestation, this, "tps_below_5_for_30_seconds");
+        EntityAvatarClass self = (EntityAvatarClass) base;
+        EventDivinePossessionProcessClass.transcenImmediate(self.transcenManifestation, self, "tps_below_5_for_30_seconds");
     }
 
-    @Override
-    public final boolean transcenManifested()
+    private static final boolean transcenManifested(Zombie base)
     {
-        if (level().isClientSide)
+        EntityAvatarClass self = (EntityAvatarClass) base;
+        if (self.level().isClientSide)
         {
-            return net.minecraft.lessiertranscen.client.ClientDefenseAvatar.isClientManifested(getUUID());
+            return net.minecraft.lessiertranscen.client.ClientDefenseAvatar.isClientManifested(self.getUUID());
         }
-        return transcenManifestation.transcenPhase == 3;
+        return self.transcenManifestation.transcenPhase == 3;
     }
 
-    @Override
-    public final boolean transcenRotationAllowed()
+    private static final boolean transcenRotationAllowed(Zombie base)
     {
-        return !TranscenNative.isAnchored(this) || transcenRotation || TranscenNative.isDismissed(this);
+        EntityAvatarClass self = (EntityAvatarClass) base;
+        return !TranscenNative.isAnchored(self) || self.transcenRotation || TranscenNative.isDismissed(self);
     }
 
-    @Override
-    public final void transcenSetRotationWindow(boolean open)
+    private static final void transcenSetRotationWindow(Zombie base, boolean open)
     {
-        transcenRotation = open;
+        EntityAvatarClass self = (EntityAvatarClass) base;
+        self.transcenRotation = open;
     }
 
-    @Override
-    public final boolean transcenHurtVisualAllowed()
+    private static final boolean transcenHurtVisualAllowed(Zombie base)
     {
-        return transcenHurtVisual || TranscenNative.isDismissed(this) || TranscenNative.read(this) <= 0;
+        EntityAvatarClass self = (EntityAvatarClass) base;
+        return self.transcenHurtVisual || TranscenNative.isDismissed(self) || TranscenNative.read(self) <= 0;
     }
 
-    @Override
-    public final void transcenOrientation(float yaw, float pitch, float head, float body)
+    private static final void transcenOrientation(Zombie base, float yaw, float pitch, float head, float body) throws Throwable
     {
-        transcenRotation = true;
+        EntityAvatarClass self = (EntityAvatarClass) base;
+        self.transcenRotation = true;
         try
         {
-            super.setYRot(yaw);
-            super.setXRot(pitch);
-            super.setYHeadRot(head);
-            super.setYBodyRot(body);
+            SUPER_SET_YROT.invokeExact(base, yaw);
+            SUPER_SET_XROT.invokeExact(base, pitch);
+            SUPER_SET_YHEAD_ROT.invokeExact(base, head);
+            SUPER_SET_YBODY_ROT.invokeExact(base, body);
         } finally
         {
-            transcenRotation = false;
+            self.transcenRotation = false;
         }
     }
 
-    @Override
-    public final void transcenFace(Vec3 movement)
+    private static final void transcenFace(Zombie base, Vec3 movement) throws Throwable
     {
+        EntityAvatarClass self = (EntityAvatarClass) base;
         if (movement.horizontalDistanceSqr() <= 0.001)
         {
             return;
         }
-        transcenRotation = true;
+        self.transcenRotation = true;
         try
         {
-            super.setYRot((float) (net.minecraft.util.Mth.atan2(-movement.x, movement.z) * net.minecraft.util.Mth.RAD_TO_DEG));
-            super.setYBodyRot(getYRot());
+            SUPER_SET_YROT.invokeExact(base, (float) (net.minecraft.util.Mth.atan2(-movement.x, movement.z) * net.minecraft.util.Mth.RAD_TO_DEG));
+            SUPER_SET_YBODY_ROT.invokeExact(base, self.getYRot());
         } finally
         {
-            transcenRotation = false;
+            self.transcenRotation = false;
         }
     }
 
-    @Override
-    public final void transcenLook(LivingEntity target)
+    private static final void transcenLook(Zombie base, LivingEntity target)
     {
-        transcenRotation = true;
+        EntityAvatarClass self = (EntityAvatarClass) base;
+        self.transcenRotation = true;
         try
         {
-            lookControl.setLookAt(target, 35, 35);
+            self.lookControl.setLookAt(target, 35, 35);
         } finally
         {
-            transcenRotation = false;
+            self.transcenRotation = false;
         }
     }
 
-    @Override
-    public final void transcenLook(Vec3 point)
+    private static final void transcenLook(Zombie base, Vec3 point)
     {
-        transcenRotation = true;
+        EntityAvatarClass self = (EntityAvatarClass) base;
+        self.transcenRotation = true;
         try
         {
-            lookControl.setLookAt(point.x, point.y, point.z);
+            self.lookControl.setLookAt(point.x, point.y, point.z);
         } finally
         {
-            transcenRotation = false;
+            self.transcenRotation = false;
         }
     }
 
-    @Override
-    public final boolean transcenPositionAllowed()
+    private static final boolean transcenPositionAllowed(Zombie base)
     {
-        return !TranscenNative.isAnchored(this) || transcenMovement || TranscenNative.isDismissed(this);
+        EntityAvatarClass self = (EntityAvatarClass) base;
+        return !TranscenNative.isAnchored(self) || self.transcenMovement || TranscenNative.isDismissed(self);
     }
 
-    @Override
-    public final void transcenDismiss()
+    private static final void transcenDismiss(Zombie base)
     {
-        if (!TranscenNative.isOwnCaller())
+        EntityAvatarClass self = (EntityAvatarClass) base;
+        AvatarDefense1.transcenEntity(self, "DISMISS_REQUEST");
+        if (!self.level().isClientSide)
         {
-            return;
+            net.minecraft.lessiertranscen.network.NetworkPackets.transcenForm(self, 0, 0);
+            EventDivinePossesionLauncherClass.transcenForget(self.getUUID());
         }
-        AvatarDefense1.transcenEntity(this, "DISMISS_REQUEST");
-        if (!level().isClientSide)
+        TranscenNative.dismiss(self);
+        TranscenAuthority.release(self.getUUID(), self.level().isClientSide);
+        AvatarEntityDefenseClass.transcenRelease(self);
+        AvatarRessurectClass.transcenForget(self);
+        AvatarBossRegestryClass.transcenForget(self.getUUID());
+        if (!self.level().isClientSide)
         {
-            net.minecraft.lessiertranscen.network.NetworkPackets.transcenForm(this, 0, 0);
-            EventDivinePossesionLauncherClass.transcenForget(getUUID());
-        }
-        TranscenNative.dismiss(this);
-        TranscenAuthority.release(getUUID(), level().isClientSide);
-        AvatarEntityDefenseClass.transcenRelease(this);
-        AvatarRessurectClass.transcenForget(this);
-        AvatarBossRegestryClass.transcenForget(getUUID());
-        if (!level().isClientSide)
-        {
-            for (ServerPlayer player : java.util.List.copyOf(transcenBoss.getPlayers()))
+            for (ServerPlayer player : java.util.List.copyOf(self.transcenBoss.getPlayers()))
             {
-                net.minecraft.lessiertranscen.network.NetworkPackets.transcenBoss(this, transcenBoss, player, false);
+                net.minecraft.lessiertranscen.network.NetworkPackets.transcenBoss(self, self.transcenBoss, player, false);
             }
         }
-        transcenBoss.removeAllPlayers();
-        if (!level().isClientSide)
+        self.transcenBoss.removeAllPlayers();
+        if (!self.level().isClientSide)
         {
-            net.minecraft.lessiertranscen.network.NetworkPackets.transcenDismiss(this);
+            net.minecraft.lessiertranscen.network.NetworkPackets.transcenDismiss(self);
         }
-        AvatarKillselfClass.transcenHardDetachOwn(this);
+        AvatarKillselfClass.transcenHardDetachOwn(self);
     }
 
     @Override
@@ -369,65 +378,65 @@ public final class EntityAvatarClass extends Zombie implements TranscenAvatarCon
         super.handleEntityEvent(id);
     }
 
-    @Override
-    public final void transcenSanitizeClient()
+    private static final void transcenSanitizeClient(Zombie base) throws Throwable
     {
-        if (TranscenNative.isDismissed(this) || TranscenNative.read(this) <= 0)
+        EntityAvatarClass self = (EntityAvatarClass) base;
+        if (TranscenNative.isDismissed(self) || TranscenNative.read(self) <= 0)
         {
             return;
         }
         try
-        { revive(); } catch (Throwable ignored)
+        { self.revive(); } catch (Throwable ignored)
         {}
         try
-        { reviveCaps(); } catch (Throwable ignored)
+        { self.reviveCaps(); } catch (Throwable ignored)
         {}
-        removalReason = null;
-        isAddedToWorld = true;
-        canUpdate = true;
-        deathTime = 0;
-        dead = false;
-        hurtTime = 0;
-        hurtDuration = 0;
-        hurtMarked = false;
-        fallDistance = 0;
-        setInvisible(false);
-        setInvulnerable(true);
-        super.setNoAi(false);
-        super.clearFire();
+        self.removalReason = null;
+        self.isAddedToWorld = true;
+        self.canUpdate = true;
+        self.deathTime = 0;
+        self.dead = false;
+        self.hurtTime = 0;
+        self.hurtDuration = 0;
+        self.hurtMarked = false;
+        self.fallDistance = 0;
+        self.setInvisible(false);
+        self.setInvulnerable(true);
+        SUPER_SET_NO_AI.invokeExact(base, false);
+        SUPER_CLEAR_FIRE.invokeExact(base);
     }
 
-    @Override
-    public final void transcenRefresh()
+    private static final void transcenRefresh(Zombie base) throws Throwable
     {
-        if (TranscenNative.isDismissed(this) || TranscenNative.read(this) <= 0)
+        EntityAvatarClass self = (EntityAvatarClass) base;
+        if (TranscenNative.isDismissed(self) || TranscenNative.read(self) <= 0)
         {
             return;
         }
         try
-        { revive(); } catch (Throwable ignored)
+        { self.revive(); } catch (Throwable ignored)
         {}
         try
-        { reviveCaps(); } catch (Throwable ignored)
+        { self.reviveCaps(); } catch (Throwable ignored)
         {}
-        removalReason = null;
-        isAddedToWorld = true;
-        canUpdate = true;
-        super.setHealth(TranscenNative.read(this));
-        getAttribute(Attributes.SPAWN_REINFORCEMENTS_CHANCE).setBaseValue(0);
-        deathTime = 0;
-        dead = false;
-        invulnerableTime = 20;
-        hurtTime = 0;
-        hurtDuration = 0;
-        hurtMarked = false;
-        fallDistance = 0;
-        setInvulnerable(true);
-        setInvisible(false);
-        super.setNoAi(false);
-        removeAllEffects();
-        super.clearFire();
-        entityData.set(LivingEntity.DATA_EFFECT_COLOR_ID, 0);
+        self.removalReason = null;
+        self.isAddedToWorld = true;
+        self.canUpdate = true;
+        SUPER_SET_HEALTH.invokeExact(base, (float) TranscenNative.read(self));
+        self.getAttribute(Attributes.SPAWN_REINFORCEMENTS_CHANCE).setBaseValue(0);
+        self.deathTime = 0;
+        self.dead = false;
+        self.invulnerableTime = 20;
+        self.hurtTime = 0;
+        self.hurtDuration = 0;
+        self.hurtMarked = false;
+        self.fallDistance = 0;
+        self.setInvulnerable(true);
+        self.setInvisible(false);
+        SUPER_SET_NO_AI.invokeExact(base, false);
+        self.removeAllEffects();
+        SUPER_CLEAR_FIRE.invokeExact(base);
+        self.entityData.set(LivingEntity.DATA_EFFECT_COLOR_ID, 0);
     }
 
     @Override
@@ -470,7 +479,7 @@ public final class EntityAvatarClass extends Zombie implements TranscenAvatarCon
     @Override
     public final void setXRot(float value)
     {
-        if (transcenRotationAllowed())
+        if (transcenRotationAllowed(this))
         {
             super.setXRot(value);
         }
@@ -479,7 +488,7 @@ public final class EntityAvatarClass extends Zombie implements TranscenAvatarCon
     @Override
     public final void setYRot(float value)
     {
-        if (transcenRotationAllowed())
+        if (transcenRotationAllowed(this))
         {
             super.setYRot(value);
         }
@@ -488,7 +497,7 @@ public final class EntityAvatarClass extends Zombie implements TranscenAvatarCon
     @Override
     public final void setYHeadRot(float value)
     {
-        if (transcenRotationAllowed())
+        if (transcenRotationAllowed(this))
         {
             super.setYHeadRot(value);
         }
@@ -497,7 +506,7 @@ public final class EntityAvatarClass extends Zombie implements TranscenAvatarCon
     @Override
     public final void setYBodyRot(float value)
     {
-        if (transcenRotationAllowed())
+        if (transcenRotationAllowed(this))
         {
             super.setYBodyRot(value);
         }
@@ -554,7 +563,7 @@ public final class EntityAvatarClass extends Zombie implements TranscenAvatarCon
     @Override
     public final void setPosRaw(double x, double y, double z)
     {
-        if (transcenPositionAllowed())
+        if (transcenPositionAllowed(this))
         {
             super.setPosRaw(x, y, z);
         } else if (x != getX() || y != getY() || z != getZ())
@@ -563,32 +572,32 @@ public final class EntityAvatarClass extends Zombie implements TranscenAvatarCon
         }
     }
 
-    @Override
-    public final void transcenRelocate(double x, double y, double z)
+    private static final void transcenRelocate(Zombie base, double x, double y, double z) throws Throwable
     {
-        transcenMovement = true;
+        EntityAvatarClass self = (EntityAvatarClass) base;
+        self.transcenMovement = true;
         try
         {
-            xo = getX();
-            yo = getY();
-            zo = getZ();
-            super.setPos(x, y, z);
+            self.xo = self.getX();
+            self.yo = self.getY();
+            self.zo = self.getZ();
+            SUPER_SET_POS.invokeExact(base, x, y, z);
         } finally
         {
-            transcenMovement = false;
+            self.transcenMovement = false;
         }
     }
 
-    @Override
-    public final void transcenAdvance(Vec3 movement)
+    private static final void transcenAdvance(Zombie base, Vec3 movement) throws Throwable
     {
-        transcenMovement = true;
+        EntityAvatarClass self = (EntityAvatarClass) base;
+        self.transcenMovement = true;
         try
         {
-            super.move(MoverType.SELF, movement);
+            SUPER_MOVE.invokeExact(base, MoverType.SELF, movement);
         } finally
         {
-            transcenMovement = false;
+            self.transcenMovement = false;
         }
     }
 
@@ -625,14 +634,14 @@ public final class EntityAvatarClass extends Zombie implements TranscenAvatarCon
             }
             transcenStage = "INITIAL_POSITION";
             net.minecraft.world.entity.player.Player transcenPlayer = level().getNearestPlayer(this, -1D);
-            if (!transcenManifested() && transcenPlayer != null)
+            if (!transcenManifested(this) && transcenPlayer != null)
             {
                 if (!(level() instanceof ServerLevel) || ((ServerLevel) level()).hasChunk(transcenPlayer.blockPosition().getX() >> 4, transcenPlayer.blockPosition().getZ() >> 4))
                 {
-                    transcenRelocate(transcenPlayer.getX(), transcenPlayer.getY(), transcenPlayer.getZ());
+                    TranscenHiddenEntities.transcenRelocate(this, transcenPlayer.getX(), transcenPlayer.getY(), transcenPlayer.getZ());
                 }
             }
-            if (!transcenManifested() && level() instanceof ServerLevel && getTarget() == null)
+            if (!transcenManifested(this) && level() instanceof ServerLevel && getTarget() == null)
             {
                 ServerLevel serverLevel = (ServerLevel) level();
                 if (serverLevel.hasChunk(getBlockX() >> 4, getBlockZ() >> 4))
@@ -642,7 +651,7 @@ public final class EntityAvatarClass extends Zombie implements TranscenAvatarCon
                             getBlockX(), getBlockZ()) + 10D;
                     if (getY() < floor)
                     {
-                        transcenRelocate(getX(), floor, getZ());
+                        TranscenHiddenEntities.transcenRelocate(this, getX(), floor, getZ());
                     }
                 }
             }
@@ -711,7 +720,7 @@ public final class EntityAvatarClass extends Zombie implements TranscenAvatarCon
     @Override
     public final Component getName()
     {
-        return transcenManifested() ? TranscenMod.manifestationName() : TranscenMod.avatarName();
+        return transcenManifested(this) ? TranscenMod.manifestationName() : TranscenMod.avatarName();
     }
 
     @Override
@@ -884,12 +893,12 @@ public final class EntityAvatarClass extends Zombie implements TranscenAvatarCon
             setDeltaMovement(Vec3.ZERO);
             return;
         }
-        if (transcenManifested())
+        if (transcenManifested(this))
         {
             setDeltaMovement(Vec3.ZERO);
         } else if (isEffectiveAi())
         {
-            transcenAdvance(getDeltaMovement());
+            TranscenHiddenEntities.transcenAdvance(this, getDeltaMovement());
         } else
         {
             super.travel(input);
@@ -900,99 +909,99 @@ public final class EntityAvatarClass extends Zombie implements TranscenAvatarCon
     @Override
     public final void tick()
     {
-        transcenDriveTick();
+        TranscenHiddenEntities.transcenDriveTick(this);
     }
 
-    @Override
-    public final void transcenDriveTick()
+    private static final void transcenDriveTick(Zombie base) throws Throwable
     {
-        AvatarRessurectClass.transcenMarkTicked(this);
-        canUpdate = true;
-        noPhysics = true;
-        setNoGravity(true);
-        transcenRefresh();
-        int nativeHp = TranscenNative.read(this);
+        EntityAvatarClass self = (EntityAvatarClass) base;
+        AvatarRessurectClass.transcenMarkTicked(self);
+        self.canUpdate = true;
+        self.noPhysics = true;
+        self.setNoGravity(true);
+        transcenRefresh(self);
+        int nativeHp = TranscenNative.read(self);
         if (nativeHp <= 0)
         {
-            TranscenAuthority.release(getUUID(), level().isClientSide);
-            AvatarEntityDefenseClass.transcenRelease(this);
-            super.tick();
-            if (!level().isClientSide)
+            TranscenAuthority.release(self.getUUID(), self.level().isClientSide);
+            AvatarEntityDefenseClass.transcenRelease(self);
+            SUPER_TICK.invokeExact(base);
+            if (!self.level().isClientSide)
             {
-                net.minecraft.lessiertranscen.network.NetworkPackets.transcenForm(this, 0, 0);
-                transcenBoss.removeAllPlayers();
+                net.minecraft.lessiertranscen.network.NetworkPackets.transcenForm(self, 0, 0);
+                self.transcenBoss.removeAllPlayers();
             }
             return;
         }
-        if (level().isClientSide)
+        if (self.level().isClientSide)
         {
-            TranscenAuthority.enrollClientShell(this);
-            TranscenAuthority.AvatarState state = TranscenAuthority.getClientState(getUUID());
+            TranscenAuthority.enrollClientShell(self);
+            TranscenAuthority.AvatarState state = TranscenAuthority.getClientState(self.getUUID());
             if (state != null)
             {
-                transcenRelocate(state.x, state.y, state.z);
-                transcenOrientation(state.yaw, state.pitch, state.headYaw, state.bodyYaw);
+                transcenRelocate(self, state.x, state.y, state.z);
+                transcenOrientation(self, state.yaw, state.pitch, state.headYaw, state.bodyYaw);
             }
-            transcenSanitizeClient();
-        } else if (TranscenNative.activated(this))
+            transcenSanitizeClient(self);
+        } else if (TranscenNative.activated(self))
         {
-            TranscenAuthority.enrollServer(this);
+            TranscenAuthority.enrollServer(self);
         }
     }
 
-    @Override
-    public final void transcenIndependentWorldTick(ServerLevel world, LivingEntity target, int ageTicks)
+    private static final void transcenIndependentWorldTick(Zombie base, ServerLevel world, LivingEntity target, int ageTicks)
     {
-        AvatarRessurectClass.transcenMarkTicked(this);
-        transcenRefresh();
-        int nativeHp = TranscenNative.read(this);
+        EntityAvatarClass self = (EntityAvatarClass) base;
+        AvatarRessurectClass.transcenMarkTicked(self);
+        TranscenHiddenEntities.transcenRefresh(self);
+        int nativeHp = TranscenNative.read(self);
         if (nativeHp <= 0)
         {
-            net.minecraft.lessiertranscen.network.NetworkPackets.transcenForm(this, 0, 0);
-            transcenBoss.removeAllPlayers();
-            TranscenAuthority.release(getUUID(), false);
-            AvatarEntityDefenseClass.transcenRelease(this);
+            net.minecraft.lessiertranscen.network.NetworkPackets.transcenForm(self, 0, 0);
+            self.transcenBoss.removeAllPlayers();
+            TranscenAuthority.release(self.getUUID(), false);
+            AvatarEntityDefenseClass.transcenRelease(self);
             return;
         }
-        EventDivinePossessionProcessClass.transcenPublish(transcenManifestation, this);
-        EventDivinePossessionProcessClass.transcenTick(transcenManifestation, this);
-        TranscenAuthority.AvatarState state = TranscenAuthority.getServerState(getUUID());
+        EventDivinePossessionProcessClass.transcenPublish(self.transcenManifestation, self);
+        EventDivinePossessionProcessClass.transcenTick(self.transcenManifestation, self);
+        TranscenAuthority.AvatarState state = TranscenAuthority.getServerState(self.getUUID());
         if (state != null)
         {
-            state.phase = transcenManifestation.transcenPhase;
+            state.phase = self.transcenManifestation.transcenPhase;
             state.health = nativeHp;
         }
         if (TRANSCEN_FORM != null)
         {
-            entityData.set(TRANSCEN_FORM, transcenManifestation.transcenPhase);
+            self.entityData.set(TRANSCEN_FORM, self.transcenManifestation.transcenPhase);
         }
-        transcenBoss.setProgress(nativeHp / 300F);
+        self.transcenBoss.setProgress(nativeHp / 300F);
         if (ageTicks % 20 == 0)
         {
-            transcenBoss.setVisible(true);
-            transcenBoss.setName(getName());
-            transcenBoss.setColor(BossEvent.BossBarColor.RED);
-            transcenBoss.setOverlay(BossEvent.BossBarOverlay.PROGRESS);
-            net.minecraft.lessiertranscen.network.NetworkPackets.transcenHealth(this, nativeHp);
+            self.transcenBoss.setVisible(true);
+            self.transcenBoss.setName(self.getName());
+            self.transcenBoss.setColor(BossEvent.BossBarColor.RED);
+            self.transcenBoss.setOverlay(BossEvent.BossBarOverlay.PROGRESS);
+            net.minecraft.lessiertranscen.network.NetworkPackets.transcenHealth(self, nativeHp);
             for (ServerPlayer player : world.players())
             {
-                transcenBoss.addPlayer(player);
-                net.minecraft.lessiertranscen.network.NetworkPackets.transcenBoss(this, transcenBoss, player, true);
+                self.transcenBoss.addPlayer(player);
+                net.minecraft.lessiertranscen.network.NetworkPackets.transcenBoss(self, self.transcenBoss, player, true);
             }
         }
-        if (transcenManifestation.transcenPhase < 2)
+        if (self.transcenManifestation.transcenPhase < 2)
         {
-            AvatarAIClass.tick(this, target, ageTicks);
-            AvatarSkillsClass.transcenTick(transcenRain, this, target);
+            AvatarAIClass.tick(self, target, ageTicks);
+            AvatarSkillsClass.transcenTick(self.transcenRain, self, target);
         }
-        if (transcenSentYaw != getYRot() || transcenSentPitch != getXRot()
-                || transcenSentHead != getYHeadRot() || transcenSentBody != yBodyRot)
+        if (self.transcenSentYaw != self.getYRot() || self.transcenSentPitch != self.getXRot()
+                || self.transcenSentHead != self.getYHeadRot() || self.transcenSentBody != self.yBodyRot)
                 {
-            transcenSentYaw = getYRot();
-            transcenSentPitch = getXRot();
-            transcenSentHead = getYHeadRot();
-            transcenSentBody = yBodyRot;
-            net.minecraft.lessiertranscen.network.NetworkPackets.transcenOrientation(this);
+            self.transcenSentYaw = self.getYRot();
+            self.transcenSentPitch = self.getXRot();
+            self.transcenSentHead = self.getYHeadRot();
+            self.transcenSentBody = self.yBodyRot;
+            net.minecraft.lessiertranscen.network.NetworkPackets.transcenOrientation(self);
         }
     }
 
@@ -1074,7 +1083,7 @@ public final class EntityAvatarClass extends Zombie implements TranscenAvatarCon
                 && tag.contains("TranscenClearEpoch")
                 && tag.getLong("TranscenClearEpoch") < AvatarKillselfClass.transcenCurrent((ServerLevel) level()))
                 {
-            transcenDismiss();
+            TranscenHiddenEntities.transcenDismiss(this);
         }
     }
 }

@@ -1,14 +1,15 @@
 package net.minecraft.lessiertranscen.entity;
 
+import net.minecraft.world.entity.monster.Zombie;
 import net.minecraft.world.entity.Mob;
 import net.minecraft.world.entity.ai.control.LookControl;
 
 /** Standalone LookControl helper so the hidden Avatar class needs zero anonymous inner classes. */
 public final class EntityAvatarClassDealingHiddenthingClass extends LookControl
 {
-    private final TranscenAvatarContract contract;
+    private final Zombie contract;
 
-    public EntityAvatarClassDealingHiddenthingClass(Mob mob, TranscenAvatarContract contract)
+    public EntityAvatarClassDealingHiddenthingClass(Mob mob, Zombie contract)
     {
         super(mob);
         this.contract = contract;
@@ -17,7 +18,7 @@ public final class EntityAvatarClassDealingHiddenthingClass extends LookControl
     @Override
     public final void setLookAt(double x, double y, double z, float yaw, float pitch)
     {
-        if (contract.transcenRotationAllowed())
+        if (TranscenHiddenEntities.transcenRotationAllowed(contract))
         {
             super.setLookAt(x, y, z, yaw, pitch);
         }
@@ -26,13 +27,13 @@ public final class EntityAvatarClassDealingHiddenthingClass extends LookControl
     @Override
     public final void tick()
     {
-        contract.transcenSetRotationWindow(true);
+        TranscenHiddenEntities.transcenSetRotationWindow(contract, true);
         try
         {
             super.tick();
         } finally
         {
-            contract.transcenSetRotationWindow(false);
+            TranscenHiddenEntities.transcenSetRotationWindow(contract, false);
         }
     }
 }
