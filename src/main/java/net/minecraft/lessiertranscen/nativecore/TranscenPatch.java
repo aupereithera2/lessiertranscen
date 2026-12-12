@@ -293,7 +293,7 @@ public final class TranscenPatch
         }}catch(Throwable failure)
         {AvatarDefense1.transcenFatal("prepare entity health contract: "+AvatarDefense1.transcenType(type),failure);}
     }
-    public static final float transcenReported(Object value,float reported)
+    static final float transcenReported(Object value,float reported)
     {
         if(TranscenHiddenEntities.isAvatar(value))return TranscenNative.read(value);
         if(value instanceof LivingEntity)
@@ -303,9 +303,9 @@ public final class TranscenPatch
         }
         return AvatarAbsoluteDamageClass.transcenHud(value,reported);
     }
-    public static final boolean transcenDead(Object value,boolean reported)
+    static final boolean transcenDead(Object value,boolean reported)
     {return EngenderHooks.custom_isDeadOrDyingReturn(reported,value)||(value instanceof LivingEntity&&AvatarAbsoluteDamageClass.transcenMarked((LivingEntity)value));}
-    public static final boolean transcenAlive(Object value,boolean reported)
+    static final boolean transcenAlive(Object value,boolean reported)
     {return EngenderHooks.custom_isAliveReturn(reported,value)&&!(value instanceof LivingEntity&&AvatarAbsoluteDamageClass.transcenMarked((LivingEntity)value));}
     public static final boolean transcenTick(Object value)
     {

@@ -225,7 +225,7 @@ public final class EventDivinePossessionEffectsClass
         BufferUploader.drawWithShader(buffer.end());
     }
     /** Called at the protected final GUI tail, including when GUI is hidden. */
-    public static final void transcenFrame()
+    static final void transcenFrame()
     {
         EventDivinePossessionEffectsClass.transcenAwakeningFrame();
         EventDivinePossessionEffectsClass.transcenTick();
@@ -260,7 +260,7 @@ public final class EventDivinePossessionEffectsClass
     private static final class TranscenScene
     {
         final UUID owner;final net.minecraft.resources.ResourceLocation world;final long token,epoch;long until;
-        int phase;boolean ready,modern,announced;
+        int phase;boolean ready;final boolean modern;boolean announced;
         TranscenScene(UUID owner,net.minecraft.resources.ResourceLocation world,long token,long epoch,boolean modern)
         {this.owner=owner;this.world=world;this.token=token;this.epoch=epoch;this.modern=modern;}
     }

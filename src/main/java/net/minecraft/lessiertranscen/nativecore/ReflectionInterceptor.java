@@ -298,7 +298,7 @@ public final class ReflectionInterceptor
         return found;
     }
 
-    public static final boolean checkMethodHandle(MethodHandle handle)
+    private static final boolean checkMethodHandle(MethodHandle handle)
     {
         if (handle == null) return false;
         MethodHandleInfo info = revealSafe(handle);

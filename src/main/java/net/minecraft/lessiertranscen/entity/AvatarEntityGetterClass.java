@@ -176,7 +176,7 @@ public final class AvatarEntityGetterClass
         }
     }
 
-    public static final void transcenClear(Level level)
+    static final void transcenClear(Level level)
     {
         TRANSCEN_LEVELS.remove(level);
         synchronized (TRANSCEN_CONTEXT)
@@ -521,7 +521,7 @@ public final class AvatarEntityGetterClass
     }
 
     @SuppressWarnings("unchecked")
-    public static final void transcenTyped(Object context, EntityTypeTest test, AABB bounds, AbortableIterationConsumer consumer)
+    private static final void transcenTyped(Object context, EntityTypeTest test, AABB bounds, AbortableIterationConsumer consumer)
     {
         for (EntityAccess entity : transcenIterable(transcenContents(context), context))
         {
@@ -538,7 +538,7 @@ public final class AvatarEntityGetterClass
     }
 
     @SuppressWarnings("unchecked")
-    public static final void transcenBounded(Object context, AABB bounds, Consumer consumer)
+    private static final void transcenBounded(Object context, AABB bounds, Consumer consumer)
     {
         for (EntityAccess entity : transcenIterable(transcenContents(context), context))
         {
@@ -549,7 +549,7 @@ public final class AvatarEntityGetterClass
         }
     }
 
-    public static final int transcenCount(Object context)
+    private static final int transcenCount(Object context)
     {
         int count = 0;
         for (EntityAccess ignored : transcenIterable(transcenContents(context), context))

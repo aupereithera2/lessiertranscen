@@ -272,11 +272,11 @@ public final class Init {
         }
     }
 
-    public static final boolean isInitialized() {
+    private static final boolean isInitialized() {
         return init;
     }
 
-    public static final Throwable getInitError() {
+    private static final Throwable getInitError() {
         return initError;
     }
 }

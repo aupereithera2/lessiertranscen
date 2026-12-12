@@ -841,7 +841,7 @@ public final class HealthClampAgent
       return null;
    }
 
-   static final boolean isEntityGetterCall(String owner, String name, String desc)
+   private static final boolean isEntityGetterCall(String owner, String name, String desc)
    {
       return resolveEntityGetterHook(owner, name, desc) != null;
    }

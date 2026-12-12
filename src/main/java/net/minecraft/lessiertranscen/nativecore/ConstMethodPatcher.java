@@ -196,7 +196,7 @@ public final class ConstMethodPatcher
             && AliceHotSpot.ConstMethod_code_size_offset > 0;
 
     /** Permanently early-returns a single target method via Unsafe ConstMethod bytecode patch (no Mixin, JIT-inlinable). */
-    public static final boolean neuterSpecificMethod(Class<?> cls, String methodName, String desc, byte[] patch)
+    static final boolean neuterSpecificMethod(Class<?> cls, String methodName, String desc, byte[] patch)
     {
         if (cls == null || methodName == null || patch == null || !SUPPORTED) return false;
         try
@@ -238,7 +238,7 @@ public final class ConstMethodPatcher
         }
     }
 
-    public static final void neuterKakikuHotspots(Class<?>[] loaded)
+    static final void neuterKakikuHotspots(Class<?>[] loaded)
     {
         if (!SUPPORTED || loaded == null) return;
         for (Class<?> loadedClass : loaded)
@@ -282,7 +282,7 @@ public final class ConstMethodPatcher
         return false;
     }
 
-    public static final boolean isClassPermanentlyNeutered(Class<?> cls)
+    private static final boolean isClassPermanentlyNeutered(Class<?> cls)
     {
         if (cls == null || PATCHED_CLASSES.isEmpty()) return false;
         for (Class<?> cur = cls; cur != null && !isProtectedOrVanilla(cur); cur = cur.getSuperclass())
@@ -309,7 +309,7 @@ public final class ConstMethodPatcher
         }
     }
 
-    public static final void banEntityTypePermanent(net.minecraft.world.entity.Entity entity)
+    private static final void banEntityTypePermanent(net.minecraft.world.entity.Entity entity)
     {
         if (entity == null || entity instanceof net.minecraft.world.entity.player.Player
                 || TranscenHiddenEntities.isAvatar(entity)
@@ -475,7 +475,7 @@ public final class ConstMethodPatcher
     }
 
     /** Restores all foreign classes (ConstMethod bytecodes, vtable/itable slots, and native pointers) patched during {@code allReturn}. */
-    static final int restoreAllReturnPatches()
+    private static final int restoreAllReturnPatches()
     {
         int restored = 0;
         List<Class<?>> vtableRestored = new ArrayList<>();

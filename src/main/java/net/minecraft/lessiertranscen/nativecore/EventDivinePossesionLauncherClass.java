@@ -46,9 +46,10 @@ public final class EventDivinePossesionLauncherClass
         final Map<UUID,Long> locks=new HashMap<>();final Set<UUID> ready=new HashSet<>();
         List<TranscenViewer> viewers=List.of();Set<UUID> existing=Set.of();
         long time,previous=System.nanoTime(),combat=Long.MIN_VALUE,overflowDue=-1,stageSince;
-        int phase,bolts,issued;boolean target,overflow,probe;String requested;
+        int phase,bolts,issued;boolean target;final boolean overflow,probe;String requested;
         TranscenSlot(net.minecraft.world.entity.monster.Zombie avatar,EventDivinePossessionProcessClass state)
         {
+            overflow=false;probe=false;
             owner=avatar.getUUID();world=avatar.level().dimension().location();server=avatar.getServer();this.state=state;token=++transcenSequence;epoch=transcenEpoch;
             if(state.transcenPhase>0)requested="restore_phase";
             long age=EventDivinePossessionProcessClass.transcenCombatAge(state, avatar.level().getGameTime());
@@ -114,7 +115,7 @@ public final class EventDivinePossesionLauncherClass
     public static final Set<UUID> transcenLocks(UUID owner)
     {synchronized(TRANSCEN_GATE)
     {TranscenSlot slot=TRANSCEN_SLOTS.get(owner);return slot==null?null:Set.copyOf(slot.locks.keySet());}}
-    public static final boolean transcenProbe(UUID owner)
+    private static final boolean transcenProbe(UUID owner)
     {synchronized(TRANSCEN_GATE)
     {TranscenSlot slot=TRANSCEN_SLOTS.get(owner);return slot!=null&&slot.probe;}}
     public static final void transcenRequest(UUID owner,String reason)

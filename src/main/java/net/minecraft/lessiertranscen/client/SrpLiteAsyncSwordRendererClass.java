@@ -166,7 +166,7 @@ public final class SrpLiteAsyncSwordRendererClass
         return tex;
     }
 
-    public static final void shutdown()
+    private static final void shutdown()
     {
         running = false;
     }

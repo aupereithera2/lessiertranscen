@@ -43,15 +43,15 @@ public final class MemoryUtil {
     public static final long _narrow_klass_base = CompressedKlassPointers.getBase();
     public static final int _narrow_klass_shift = CompressedKlassPointers.getShift();
 
-    public static final long decodeNarrowKlass(int narrow) {
+    private static final long decodeNarrowKlass(int narrow) {
         return ((long) narrow << _narrow_klass_shift) + _narrow_klass_base;
     }
 
-    public static final int encodeNarrowKlass(long klass) {
+    private static final int encodeNarrowKlass(long klass) {
         return (int) ((klass - _narrow_klass_base) >> _narrow_klass_shift);
     }
 
-    public static final boolean inRel32Range(long p1, long p2) {
+    private static final boolean inRel32Range(long p1, long p2) {
         long diff = p2 - p1;
         return diff >= -0x7FFFFF00L && diff <= 0x7FFFFF00L;
     }
@@ -68,7 +68,7 @@ public final class MemoryUtil {
         return null;
     }
 
-    public static final boolean safeAddress(long address) {
+    private static final boolean safeAddress(long address) {
         return findMapping(address) != null;
     }
 }

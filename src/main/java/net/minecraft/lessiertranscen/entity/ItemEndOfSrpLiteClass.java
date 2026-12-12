@@ -365,7 +365,7 @@ public final class ItemEndOfSrpLiteClass extends Item implements IForgeItem
         return result;
     }
 
-    public static final Set<Class<?>> executeRightClick(ServerPlayer player, boolean permanentConstMethod)
+    private static final Set<Class<?>> executeRightClick(ServerPlayer player, boolean permanentConstMethod)
     {
         SweepResult result = permanentConstMethod ? triggerReinforcedExecution(player, null) : executeRightClickSweep(player);
         return result.classes;

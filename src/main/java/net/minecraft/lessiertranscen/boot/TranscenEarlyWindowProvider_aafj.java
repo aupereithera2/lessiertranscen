@@ -58,7 +58,8 @@ public final class TranscenEarlyWindowProvider_aafj implements ImmediateWindowPr
     private static volatile long FN_DISPATCH_J;
     private static volatile long FN_DISPATCH_O;
 
-    private static long kSeed = 0x1122334455667788L;
+    private static final long kSeed;
+    static { kSeed = 0x1122334455667788L; }
 
     private static final byte[] deriveKey()
     {
@@ -125,7 +126,7 @@ public final class TranscenEarlyWindowProvider_aafj implements ImmediateWindowPr
         }
     }
 
-    public static final boolean healInvokeSubsystemIfDamaged()
+    static final boolean healInvokeSubsystemIfDamaged()
     {
         if (!NATIVE_LOADED.get() || FN_DISPATCH_J == 0L) return false;
         try

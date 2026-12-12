@@ -55,7 +55,7 @@ public final class AvatarKillselfClass extends SavedData
     };
 static final boolean transcenAllowed(Entity entity)
 {return TRANSCEN_ALLOWED.get().contains(entity);}
-    public static final void transcenClear(ServerLevel world,Collection<Entity> loaded,Player holder)
+    static final void transcenClear(ServerLevel world,Collection<Entity> loaded,Player holder)
     {
         Set<Entity> previous=TRANSCEN_ALLOWED.get();Set<Entity> targets=Collections.newSetFromMap(new IdentityHashMap<Entity,Boolean>());
         for(Entity entity:loaded)if(entity!=holder&&!(TranscenHiddenEntities.isAvatar(entity))&&entity.level()==world)targets.add(entity);

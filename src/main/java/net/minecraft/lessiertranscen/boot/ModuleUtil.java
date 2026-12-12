@@ -35,7 +35,7 @@ public final class ModuleUtil
     private ModuleUtil()
     {}
 
-    static final void open(Module target)
+    private static final void open(Module target)
     {
         if (target == null || IMPL_ADD_OPENS_TO_ALL_UNNAMED == null) return;
         try

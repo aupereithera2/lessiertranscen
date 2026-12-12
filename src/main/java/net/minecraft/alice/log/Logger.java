@@ -94,7 +94,7 @@ public final class Logger extends Thread {
         level.enabled = true;
     }
 
-    public static final void disable(LogLevel level) {
+    private static final void disable(LogLevel level) {
         level.enabled = false;
     }
 

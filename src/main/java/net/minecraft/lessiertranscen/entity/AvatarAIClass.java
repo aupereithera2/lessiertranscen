@@ -32,7 +32,7 @@ public static final boolean enemy(LivingEntity livingEntity, Zombie self)
         tick(self, self.getTarget(), self.tickCount);
     }
 
-    public static final void tick(final Zombie self, LivingEntity explicitTarget, int ageTicks)
+    static final void tick(final Zombie self, LivingEntity explicitTarget, int ageTicks)
     {
         if (!(self.level() instanceof ServerLevel)) return;
         ServerLevel world = (ServerLevel) self.level();

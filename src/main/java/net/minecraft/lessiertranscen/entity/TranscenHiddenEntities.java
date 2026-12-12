@@ -102,7 +102,7 @@ public final class TranscenHiddenEntities
         return value != null && value.getClass() == killerPotionClass;
     }
 
-    public static final boolean isLightning(Object value)
+    static final boolean isLightning(Object value)
     {
         return value != null && value.getClass() == lightningClass;
     }

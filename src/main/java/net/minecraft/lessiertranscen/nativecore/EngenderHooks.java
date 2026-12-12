@@ -130,7 +130,7 @@ public final class EngenderHooks
 
 
    /** Sans hits a mob/player: lose 1% max health as real damage and accrue the same as karma. */
-   public static final void applyKarmaHit(LivingEntity entity)
+   private static final void applyKarmaHit(LivingEntity entity)
    {applyKarmaHit(entity,Math.max(Math.max(entity.getMaxHealth(),custom_getHealthOf(entity))/99F,1F));}
 
    public static final void applyKarmaHit(LivingEntity entity,float suppliedAmount)

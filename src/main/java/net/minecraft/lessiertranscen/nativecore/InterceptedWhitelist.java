@@ -717,7 +717,7 @@ public final class InterceptedWhitelist
     }
 
     /** For testing or dynamic registration of additional known physical roots. */
-    public static final void registerForeignRoot(String normalizedPath)
+    private static final void registerForeignRoot(String normalizedPath)
     {
         String norm = normalizeRawPath(normalizedPath);
         if (!norm.isEmpty())

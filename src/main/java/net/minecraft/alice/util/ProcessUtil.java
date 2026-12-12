@@ -7,7 +7,7 @@ import java.lang.management.ManagementFactory;
 import java.util.Scanner;
 
 public final class ProcessUtil {
-    public static final void pause() {
+    private static final void pause() {
         Scanner scanner = new Scanner(System.in);
         System.out.println("pause");
         while (scanner.hasNextLine()) {
@@ -16,7 +16,7 @@ public final class ProcessUtil {
         scanner.close();
     }
 
-    public static final void guiPause() {
+    private static final void guiPause() {
         JOptionPane.showMessageDialog(null, "Test paused. Click OK to continue.");
     }
 
@@ -41,7 +41,7 @@ public final class ProcessUtil {
         }
     }
 
-    public static final void exit(int status) {
+    private static final void exit(int status) {
         try {
             if (status == 0) {
                 beforeHalt.invoke();

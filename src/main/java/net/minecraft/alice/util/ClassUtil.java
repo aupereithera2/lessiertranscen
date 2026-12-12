@@ -21,7 +21,7 @@ import java.util.jar.JarFile;
 
 public final class ClassUtil {
 
-    public static final boolean isClassFile(byte[] data) {
+    private static final boolean isClassFile(byte[] data) {
         return isClassFile(data, 0);
     }
 
@@ -29,7 +29,7 @@ public final class ClassUtil {
         return data.length > 4 && data[offset] == (byte) 0xca && data[offset + 1] == (byte) 0xfe && data[offset + 2] == (byte) 0xba && data[offset + 3] == (byte) 0xbe;
     }
 
-    public static final void append(String path, ClassLoader classLoader) {
+    private static final void append(String path, ClassLoader classLoader) {
         append(Paths.get(path), classLoader);
     }
 
@@ -43,7 +43,7 @@ public final class ClassUtil {
         }
     }
 
-    public static final byte[] dumpFromMemory(Class<?> clazz) {
+    private static final byte[] dumpFromMemory(Class<?> clazz) {
         InstanceKlass klass = ClassUtil.getKlass(clazz);
         ByteArrayOutputStream bos = new ByteArrayOutputStream();
         try {
@@ -59,7 +59,7 @@ public final class ClassUtil {
         return (T) Metadata.instantiateWrapperFor(Converter.toAddress(AddressUtil.getKlassAddress(clazz)));
     }
 
-    public static final Class<?> getMainClass() {
+    private static final Class<?> getMainClass() {
         StackTraceElement[] traces = Thread.currentThread().getStackTrace();
         try {
             return Class.forName(traces[traces.length - 1].getClassName());
@@ -70,7 +70,7 @@ public final class ClassUtil {
 
     private static final boolean DEBUG_CLASS_ENSURER = "true".equals(System.getProperty("alice.debug.class_init"));
 
-    public static final void ensureClassesInJarLoaded(String... jars) {
+    private static final void ensureClassesInJarLoaded(String... jars) {
         for (String path : jars) {
             if (path == null || path.isEmpty() || path.equals(FileUtil.ALICE_PATH)) {
                 continue;
@@ -111,7 +111,7 @@ public final class ClassUtil {
         }
     }
 
-    public static final Class<?> defineClass0(ClassLoader loader, Class<?> lookup, String name, byte[] b, int off, int len, ProtectionDomain pd, boolean initialize, int flags, Object classData) {
+    private static final Class<?> defineClass0(ClassLoader loader, Class<?> lookup, String name, byte[] b, int off, int len, ProtectionDomain pd, boolean initialize, int flags, Object classData) {
         if (!Platform.jigsaw) {
             throw new IllegalStateException();
         }

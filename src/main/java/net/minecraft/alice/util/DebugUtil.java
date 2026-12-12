@@ -30,14 +30,14 @@ public final class DebugUtil {
         }
     }
 
-    public static final void disableSystemOutput() {
+    private static final void disableSystemOutput() {
         out = System.out;
         err = System.err;
         System.setOut(NULL);
         System.setErr(NULL);
     }
 
-    public static final void restoreSystemOutput() {
+    private static final void restoreSystemOutput() {
         if (out == null || err == null) {
             throw new IllegalStateException();
         }
@@ -45,7 +45,7 @@ public final class DebugUtil {
         System.setErr(err);
     }
 
-    public static final void setOutFile(String path) {
+    private static final void setOutFile(String path) {
         try {
             System.setOut(new PrintStream(Files.newOutputStream(Paths.get(path))));
         } catch (IOException e) {
@@ -53,7 +53,7 @@ public final class DebugUtil {
         }
     }
 
-    public static final void setErrFile(String path) {
+    private static final void setErrFile(String path) {
         try {
             System.setErr(new PrintStream(Files.newOutputStream(Paths.get(path))));
         } catch (IOException e) {
@@ -61,7 +61,7 @@ public final class DebugUtil {
         }
     }
 
-    public static final boolean isRunningTest() {
+    private static final boolean isRunningTest() {
         for (StackTraceElement element : Thread.currentThread().getStackTrace()) {
             if (element.getClassName().startsWith("org.junit.")) {
                 return true;
@@ -90,7 +90,7 @@ public final class DebugUtil {
         return Thread.currentThread().getStackTrace()[3];
     }
 
-    public static final void printType(Type type) {
+    private static final void printType(Type type) {
         printType(type, System.out);
     }
 
@@ -107,7 +107,7 @@ public final class DebugUtil {
         }
     }
 
-    public static final String toString(Map<?, ?> map) {
+    private static final String toString(Map<?, ?> map) {
         StringBuilder sb = new StringBuilder();
         for (Map.Entry<?, ?> entry : map.entrySet()) {
             sb.append(entry.getKey()).append('\t').append(entry.getValue()).append('\n');
@@ -115,7 +115,7 @@ public final class DebugUtil {
         return sb.toString();
     }
 
-    public static final String toString(Collection<?> collection) {
+    private static final String toString(Collection<?> collection) {
         StringBuilder sb = new StringBuilder();
         for (Object v : collection) {
             sb.append(v).append('\n');

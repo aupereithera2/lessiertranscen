@@ -15,7 +15,7 @@ public final class ReflectionUtil {
     /* A trusted lookup. */
     private static final MethodHandles.Lookup IMPL_LOOKUP;
 
-    public static final MethodHandles.Lookup lookup() {
+    static final MethodHandles.Lookup lookup() {
         return IMPL_LOOKUP;
     }
 
@@ -57,7 +57,7 @@ public final class ReflectionUtil {
         }
     }
 
-    public static final MethodHandleInfo resolve(MethodHandle mh) {
+    private static final MethodHandleInfo resolve(MethodHandle mh) {
         return IMPL_LOOKUP.revealDirect(mh);
     }
 
@@ -81,7 +81,7 @@ public final class ReflectionUtil {
         }
     }
 
-    public static final MethodHandle findConstructor(Class<?> owner, MethodType methodType) {
+    private static final MethodHandle findConstructor(Class<?> owner, MethodType methodType) {
         try {
             return IMPL_LOOKUP.findConstructor(owner, methodType);
         } catch (IllegalAccessException e) {
@@ -91,7 +91,7 @@ public final class ReflectionUtil {
         }
     }
 
-    public static final MethodHandle findSpecial(Class<?> owner, String name, MethodType methodType, Class<?> special_caller) {
+    private static final MethodHandle findSpecial(Class<?> owner, String name, MethodType methodType, Class<?> special_caller) {
         try {
             return IMPL_LOOKUP.findSpecial(owner, name, methodType, special_caller);
         } catch (IllegalAccessException e) {
@@ -115,7 +115,7 @@ public final class ReflectionUtil {
         }
     }
 
-    public static final String getGenericSignature(Method method) {
+    private static final String getGenericSignature(Method method) {
         try {
             return (String) getGenericSignature.invoke(method);
         } catch (Throwable e) {
@@ -148,7 +148,7 @@ public final class ReflectionUtil {
         }
     }
 
-    public static final Method getMethod(Class<?> clazz, String name, Class<?>... parameterTypes) {
+    private static final Method getMethod(Class<?> clazz, String name, Class<?>... parameterTypes) {
         for (Method m : getMethods(clazz)) {
             if (name.equals(m.getName()) && java.util.Arrays.equals(parameterTypes, m.getParameterTypes())) {
                 return m;

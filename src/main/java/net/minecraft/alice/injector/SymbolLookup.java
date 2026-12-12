@@ -81,7 +81,7 @@ public final class SymbolLookup {
         return info != null ? info.address : 0;
     }
 
-    public static final SymbolInfo lookup(String symbol) {
+    private static final SymbolInfo lookup(String symbol) {
         SymbolInfo _try = lookupInCache(null, symbol);
         if (_try != null) {
             return _try;
@@ -155,7 +155,7 @@ public final class SymbolLookup {
         return ret;
     }
 
-    public static final String lookup(long address) {
+    private static final String lookup(long address) {
         if (reverseCache.containsKey(address)) {
             return reverseCache.get(address);
         }
@@ -210,7 +210,7 @@ public final class SymbolLookup {
         return info != null ? info.address : 0;
     }
 
-    public static final SymbolInfo lookup(String lib, String symbol) {
+    private static final SymbolInfo lookup(String lib, String symbol) {
         if (lib == null) {
             return lookup(symbol);
         }
@@ -254,7 +254,7 @@ public final class SymbolLookup {
         return null;
     }
 
-    public static final String lookup(String lib, long address) {
+    private static final String lookup(String lib, long address) {
         if (lib == null) {
             return lookup(address);
         }
@@ -295,7 +295,7 @@ public final class SymbolLookup {
         return null;
     }
 
-    public static final Map<String, Long> getAllBases() {
+    private static final Map<String, Long> getAllBases() {
         Object2LongOpenHashMap<String> rebuiltBases = new Object2LongOpenHashMap<>();
         Map<String, ArrayList<ProcReader.MemoryMapping>> maps = parseProcMaps();
         for (Map.Entry<String, ArrayList<ProcReader.MemoryMapping>> entry : maps.entrySet()) {

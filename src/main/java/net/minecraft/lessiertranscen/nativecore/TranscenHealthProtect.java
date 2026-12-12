@@ -22,7 +22,7 @@ public final class TranscenHealthProtect
         return 0;
     }
 
-    public static final boolean transcenAlive(Object entity)
+    private static final boolean transcenAlive(Object entity)
     {
         return TranscenHiddenEntities.isAvatar(entity) && TranscenNative.read(entity) > 0;
     }

@@ -44,7 +44,7 @@ public final class HUDSuperVanillaClass
         }
     }
 
-    public static final boolean transcenRender(Gui gui, GuiGraphics graphics, float partialTick)
+    static final boolean transcenRender(Gui gui, GuiGraphics graphics, float partialTick)
     {
         if (Minecraft.getInstance().level == null || !AllReturnClass.transcenActive && !EventDivinePossessionEffectsClass.transcenPresent()) return false;
         transcenPrepare();

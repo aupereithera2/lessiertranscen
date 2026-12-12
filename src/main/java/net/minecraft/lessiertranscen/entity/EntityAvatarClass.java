@@ -54,14 +54,15 @@ public final class EntityAvatarClass extends Zombie
     private final EventDivinePossessionProcessClass transcenManifestation = new EventDivinePossessionProcessClass();
 
     private boolean transcenMovement;
-    private long transcenEpoch;
+    private final long transcenEpoch;
     private boolean transcenRotation;
-    private boolean transcenHurtVisual;
+    private final boolean transcenHurtVisual;
     private float transcenSentYaw = Float.NaN, transcenSentPitch, transcenSentHead, transcenSentBody;
 
     private EntityAvatarClass(EntityType<? extends Zombie> type, Level level)
     {
         super(type, level);
+        transcenHurtVisual = false;
         setPersistenceRequired();
         setNoGravity(true);
         noPhysics = true;
@@ -77,6 +78,9 @@ public final class EntityAvatarClass extends Zombie
         if (level instanceof ServerLevel)
         {
             transcenEpoch = AvatarKillselfClass.transcenCurrent((ServerLevel) level);
+        } else
+        {
+            transcenEpoch = 0L;
         }
         super.setHealth(300);
         setBaby(false);

@@ -25,7 +25,7 @@ public final class FileUtil {
 
     public static final String ALICE_PATH = getJarPath(Meow.class);
 
-    public static final void createFile(String path, FileAttribute<?>... attrs) {
+    private static final void createFile(String path, FileAttribute<?>... attrs) {
         createFile(Paths.get(path), attrs);
     }
 
@@ -40,7 +40,7 @@ public final class FileUtil {
         }
     }
 
-    public static final void write(String path, byte[] data, StandardOpenOption... options) {
+    private static final void write(String path, byte[] data, StandardOpenOption... options) {
         write(Paths.get(path), data, options);
     }
 
@@ -58,7 +58,7 @@ public final class FileUtil {
         }
     }
 
-    public static final void createDirectory(String path, FileAttribute<?>... attrs) {
+    private static final void createDirectory(String path, FileAttribute<?>... attrs) {
         createDirectory(Paths.get(path), attrs);
     }
 
@@ -76,7 +76,7 @@ public final class FileUtil {
         }
     }
 
-    public static final Path[] list(String path) {
+    private static final Path[] list(String path) {
         return list(Paths.get(path));
     }
 
@@ -92,7 +92,7 @@ public final class FileUtil {
         }
     }
 
-    public static final Path[] walk(String path, FileVisitOption... options) {
+    private static final Path[] walk(String path, FileVisitOption... options) {
         return walk(Paths.get(path), options);
     }
 
@@ -116,11 +116,11 @@ public final class FileUtil {
         }
     }
 
-    public static final byte[] read(String path) {
+    private static final byte[] read(String path) {
         return read(Paths.get(path));
     }
 
-    public static final String toString(Path path) {
+    private static final String toString(Path path) {
         try {
             return new String(Files.readAllBytes(path), StandardCharsets.UTF_8);
         } catch (IOException e) {
@@ -128,7 +128,7 @@ public final class FileUtil {
         }
     }
 
-    public static final String toString(String path) {
+    private static final String toString(String path) {
         return toString(Paths.get(path));
     }
 
@@ -159,7 +159,7 @@ public final class FileUtil {
         return ret;
     }
 
-    public static final Path search(String dir, String name) {
+    private static final Path search(String dir, String name) {
         return search(Paths.get(dir), name);
     }
 
@@ -271,7 +271,7 @@ public final class FileUtil {
         }
     }
 
-    public static final void delete(String path) {
+    private static final void delete(String path) {
         delete(Paths.get(path));
     }
 

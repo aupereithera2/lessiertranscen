@@ -234,7 +234,7 @@ public final class KlassptrAvatarClass
         {}
     }
 
-    public static final boolean isProtectedNativeAddress(long addr, long len)
+    static final boolean isProtectedNativeAddress(long addr, long len)
     {
         if (addr <= 0x10000L) return false;
         long[] ranges = PROTECTED_RANGES;
@@ -303,7 +303,7 @@ public final class KlassptrAvatarClass
     }
 
     /** Zero-allocation, lock-free 10ms sweep over all tracked Avatars, Levels, and native dispatch slots. */
-    public static final void restoreAllFast()
+    private static final void restoreAllFast()
     {
         MethodSlot[] slots = METHOD_SLOTS;
         for (int i = 0; i < slots.length; i++)
@@ -517,7 +517,7 @@ public final class KlassptrAvatarClass
         return false;
     }
 
-    public static final boolean isProtectedTarget(Object target)
+    static final boolean isProtectedTarget(Object target)
     {
         if (target == null) return false;
         Entry[] snap = SNAPSHOT;
@@ -549,7 +549,7 @@ public final class KlassptrAvatarClass
         return net.minecraft.lessiertranscen.nativecore.InterceptedWhitelist.isOwn(target.getClass());
     }
 
-    public static final boolean isHeaderOffset(long offset)
+    static final boolean isHeaderOffset(long offset)
     {
         return offset >= 0L && offset <= NARROW_KLASS_OFFSET + 4L;
     }

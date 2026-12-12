@@ -17,12 +17,12 @@ import java.lang.reflect.Method;
 
 public final class Converter {
 
-    public static final sun.jvm.hotspot.oops.Method convert(MethodInfo info) {
+    private static final sun.jvm.hotspot.oops.Method convert(MethodInfo info) {
         InstanceKlass klass = ClassUtil.getKlass(info.holder);
         return klass.findMethod(info.name, info.descriptor);
     }
 
-    public static final MethodHandle convert(sun.jvm.hotspot.oops.Method method) {
+    private static final MethodHandle convert(sun.jvm.hotspot.oops.Method method) {
         try {
             Class<?> holder = MemoryUtil.getObject(method.getMethodHolder().getJavaMirror().getHandle());
             String name = method.getName().asString();
@@ -69,7 +69,7 @@ public final class Converter {
         }
     }
 
-    public static final MethodHandle unreflect(Method method) {
+    private static final MethodHandle unreflect(Method method) {
         try {
             return ReflectionUtil.lookup().unreflect(method);
         } catch (IllegalAccessException e) {
@@ -81,7 +81,7 @@ public final class Converter {
         return HSDB.debugger.getAddressValue(addr);
     }
 
-    public static final long getAddressValue(VMObject vmObject) {
+    private static final long getAddressValue(VMObject vmObject) {
         return getAddressValue(vmObject.getAddress());
     }
 

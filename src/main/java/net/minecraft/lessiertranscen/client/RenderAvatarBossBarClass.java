@@ -24,7 +24,7 @@ public final class RenderAvatarBossBarClass
     {}
     static final int transcenOffset(int original)
     {Minecraft minecraft=Minecraft.getInstance();return minecraft.level==null?original:original+19*(AvatarBossRegestryClass.transcenBars(minecraft.level).size()+AvatarAbsoluteDamageClass.transcenBars(minecraft.level).size());}
-    public static final void transcenFrame()
+    static final void transcenFrame()
     {
         Minecraft transcenMinecraft=Minecraft.getInstance();
         net.minecraft.lessiertranscen.nativecore.EventDivinePossesionLaggingLauncherClass.clientLevelAbsent=transcenMinecraft.level==null;

@@ -111,7 +111,7 @@ public final class HSDB {
         DIRECT_CLDG_READY = directReady;
     }
 
-    public static final boolean isDirectCldgReady() {
+    private static final boolean isDirectCldgReady() {
         return DIRECT_CLDG_READY;
     }
 

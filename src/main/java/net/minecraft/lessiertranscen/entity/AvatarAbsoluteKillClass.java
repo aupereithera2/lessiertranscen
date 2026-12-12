@@ -193,7 +193,7 @@ public final class AvatarAbsoluteKillClass
         }
         }
     }
-    static final void transcenKill(Entity entity)
+    private static final void transcenKill(Entity entity)
     {
         if(entity==null||TranscenHiddenEntities.isAvatar(entity)||entity instanceof Player)return;
         if(entity.level() instanceof ServerLevel&&entity instanceof LivingEntity)
@@ -959,7 +959,7 @@ private static final class TranscenIdentity extends WeakReference<Object>
             {return task.apply(first,second);}}
         };
     }
-    public static final synchronized void transcenClear()
+    private static final synchronized void transcenClear()
     {TRANSCEN_LINKS.clear();TRANSCEN_RETIRED.clear();TRANSCEN_CONTEXT.remove();transcenEnabled=false;}
 
     // ===== merged from AvatarAbsoluteKillClass =====
@@ -3398,7 +3398,7 @@ static final UUID transcenIdentity(Entity entity)
     {transcenReset(null);transcenServer=null;transcenLedger=null;transcenLastTick=-1;}
     private static final class TranscenRoot
     {
-        final Set<UUID> transcenUuids=java.util.concurrent.ConcurrentHashMap.newKeySet(),transcenSealed=java.util.concurrent.ConcurrentHashMap.newKeySet();String transcenType,transcenDimension,transcenFamily,transcenOrigin;net.minecraft.world.phys.Vec3 transcenPoint;double transcenRadius=2;long transcenDeadline,transcenCreated;boolean transcenTerminal,transcenAdmission=true;
+        final Set<UUID> transcenUuids=java.util.concurrent.ConcurrentHashMap.newKeySet(),transcenSealed=java.util.concurrent.ConcurrentHashMap.newKeySet();final String transcenType,transcenDimension,transcenFamily,transcenOrigin;final net.minecraft.world.phys.Vec3 transcenPoint;double transcenRadius=2;final long transcenDeadline,transcenCreated;boolean transcenTerminal,transcenAdmission=true;
         TranscenRoot(Entity entity,boolean admission)
         {transcenAdmission=admission;transcenType=entity.getType().toString();transcenDimension=entity.level().dimension().location().toString();transcenPoint=entity.position();transcenCreated=System.currentTimeMillis();transcenDeadline=transcenCreated+4000;transcenFamily=AvatarAbsoluteKillClass.transcenFamily(entity);transcenOrigin=AvatarAbsoluteKillClass.transcenOrigin(entity);transcenUuids.add(entity.getUUID());}
         TranscenRoot(CompoundTag tag)

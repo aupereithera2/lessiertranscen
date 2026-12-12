@@ -13,7 +13,7 @@ public final class AvatarKillSelfAutoClass
     private static long transcenLastRequest;
     private static final void transcenRequest()
     {long now=System.nanoTime();if(now-transcenLastRequest<100_000_000L)return;transcenLastRequest=now;NetworkPackets.transcenClearRequest();}
-    public static final void transcenFrame()
+    static final void transcenFrame()
     {
         Minecraft minecraft=Minecraft.getInstance();boolean down=minecraft.level!=null&&minecraft.player!=null&&minecraft.screen==null&&minecraft.options.keyAttack.isDown();
         if(down&&!transcenHeld&&minecraft.player.getMainHandItem().is(TranscenMod.SPAWN_EGG.get()))transcenRequest();

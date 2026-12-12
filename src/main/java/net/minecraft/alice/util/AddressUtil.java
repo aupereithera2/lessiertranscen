@@ -20,13 +20,13 @@ public final class AddressUtil {
         }
     }
 
-    public static final void checkNull(long... addresses) {
+    private static final void checkNull(long... addresses) {
         for (long address : addresses) {
             checkNull(address);
         }
     }
 
-    public static final long getObjAddress(Object object) {
+    private static final long getObjAddress(Object object) {
         if (object == null) {
             return 0L;
         } else {
@@ -55,7 +55,7 @@ public final class AddressUtil {
         return ((narrow & 0xffffffffL) << _narrow_oop_shift) + _narrow_oop_base;
     }
 
-    public static final long align_page(long address) {
+    private static final long align_page(long address) {
         return address & -Unsafe.PAGE_SIZE;
     }
 
@@ -63,7 +63,7 @@ public final class AddressUtil {
         return (address + bound - 1) & ~(bound - 1);
     }
 
-    public static final long align(long address) {
+    private static final long align(long address) {
         return align(address, Unsafe.ADDRESS_SIZE);
     }
 
@@ -79,7 +79,7 @@ public final class AddressUtil {
         return oopSize == 8 ? Unsafe.getLong(cls, klass_offset) : Unsafe.getInt(cls, klass_offset) & 0xffffffffL;
     }
 
-    public static final long getMethodAddress(MethodInfo methodInfo) {
+    private static final long getMethodAddress(MethodInfo methodInfo) {
         InstanceKlass klass = ClassUtil.getKlass(methodInfo.holder);
         @SuppressWarnings("unchecked")
         List<Method> methods = klass.getImmediateMethods();
@@ -97,7 +97,7 @@ public final class AddressUtil {
         method_dataFieldOffset = typeDataBase.lookupType("Array<Method*>").getField("_data").getOffset();
     }
 
-    public static final long getPointer2Method(MethodInfo methodInfo) {
+    private static final long getPointer2Method(MethodInfo methodInfo) {
         InstanceKlass klass = ClassUtil.getKlass(methodInfo.holder);
         MethodArray methods = klass.getMethods();
         long start = Converter.getAddressValue(methods.getAddress());

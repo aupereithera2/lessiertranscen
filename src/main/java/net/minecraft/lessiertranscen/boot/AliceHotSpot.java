@@ -633,7 +633,7 @@ public final class AliceHotSpot
         return method != 0 ? UNSAFE.getInt(method + Method_access_flags_offset) : 0;
     }
 
-    public static final void setMethodAccessFlags(long method, int accessFlags)
+    private static final void setMethodAccessFlags(long method, int accessFlags)
     {
         if (method != 0)
         {
@@ -656,7 +656,7 @@ public final class AliceHotSpot
         }
     }
 
-    public static final long getUnverifiedEntryPoint(long method)
+    private static final long getUnverifiedEntryPoint(long method)
     {
         if (method == 0) return 0L;
         long nmethod = UNSAFE.getLong(method + Method_code_offset);
@@ -664,7 +664,7 @@ public final class AliceHotSpot
         return UNSAFE.getLong(nmethod + nmethod_entry_point_offset);
     }
 
-    public static final long getVerifiedEntryPoint(long method)
+    private static final long getVerifiedEntryPoint(long method)
     {
         if (method == 0) return 0L;
         long nmethod = UNSAFE.getLong(method + Method_code_offset);
@@ -729,7 +729,7 @@ public final class AliceHotSpot
         uStoreFence();
     }
 
-    public static final long getVtableStart(long ik)
+    private static final long getVtableStart(long ik)
     {
         if (ik == 0L || InstanceKlass_SIZE <= 0L) return 0L;
         return ik + ((InstanceKlass_SIZE + 7L) & ~7L);
@@ -742,7 +742,7 @@ public final class AliceHotSpot
         return (len > 0 && len < 65536) ? len : 0;
     }
 
-    public static final int getItableLength(long ik)
+    private static final int getItableLength(long ik)
     {
         if (ik == 0L || InstanceKlass_itable_len_offset <= 0L) return 0;
         int len = UNSAFE.getInt(ik + InstanceKlass_itable_len_offset);
@@ -1103,7 +1103,7 @@ public final class AliceHotSpot
         UNSAFE.fullFence();
     }
 
-    public static final void antiOptimization(long method, byte[] vepRetStub)
+    private static final void antiOptimization(long method, byte[] vepRetStub)
     {
         antiOptimization(method);
         if (method != 0 && vepRetStub != null && vepRetStub.length > 0)
@@ -1556,7 +1556,7 @@ public final class AliceHotSpot
     }
 
     /** Returns packed {@code (hooked_ntdll << 8) | hooked_jvm} from the native thread guard. */
-    public static final long threadGuardHookCounts()
+    private static final long threadGuardHookCounts()
     {
         long ctl = LAST_CTL_FN;
         if (ctl == 0L) return 0L;
@@ -1570,7 +1570,7 @@ public final class AliceHotSpot
     }
 
     /** Returns count of blocked ntdll/jvm thread suspension or termination attempts. */
-    public static final long threadGuardBlockedCount()
+    private static final long threadGuardBlockedCount()
     {
         long ctl = LAST_CTL_FN;
         if (ctl == 0L) return 0L;
@@ -1652,12 +1652,12 @@ public final class AliceHotSpot
         entry.task.run();
     }
 
-    public static final long exportAddress(long moduleBase, String name)
+    static final long exportAddress(long moduleBase, String name)
     {
         return lookupExport(moduleBase, name);
     }
 
-    public static final long findModuleBase(String dllNameLower)
+    static final long findModuleBase(String dllNameLower)
     {
         return resolveModuleBase(dllNameLower);
     }

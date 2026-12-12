@@ -165,7 +165,7 @@ public final class ClientDefenseAvatar
      * finishes posting. Cancels any foreign attempt to hide our avatar and wipes any hurtTime/deathTime
      * mutation written by Pre-render listeners before {@code setupRotations} or {@code getOverlayCoords}.
      */
-    public static final boolean afterRenderPre(boolean canceled, LivingEntity entity)
+    private static final boolean afterRenderPre(boolean canceled, LivingEntity entity)
     {
         if (TranscenHolderProtect.transcenProtected(entity))
         {

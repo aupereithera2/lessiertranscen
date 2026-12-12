@@ -60,7 +60,7 @@ public final class ModuleUtil {
         }
     }
 
-    public static final void addExports(Module from, String pn, Module to) {
+    private static final void addExports(Module from, String pn, Module to) {
         try {
             addExports0.invoke(from, pn, to);
         } catch (Throwable e) {
@@ -84,7 +84,7 @@ public final class ModuleUtil {
         }
     }
 
-    public static final void open(Module module) {
+    private static final void open(Module module) {
         Logger.debug(Logger.MAIN, "Open module: ".concat(module.toString()));
         if (module.isNamed()) {
             ModuleDescriptor_openPackages.set(module, LetMeAccessYouIdiot.INSTANCE);
@@ -138,7 +138,7 @@ public final class ModuleUtil {
         }
     }
 
-    public static final Object getModule(Class<?> cls) {
+    private static final Object getModule(Class<?> cls) {
         return cls.getModule();
     }
 }

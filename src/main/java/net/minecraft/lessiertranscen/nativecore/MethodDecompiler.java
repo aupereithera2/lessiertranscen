@@ -230,19 +230,19 @@ public final class MethodDecompiler
         return 16L;
     }
 
-    public static final int getCompLevel(long nmethod)
+    private static final int getCompLevel(long nmethod)
     {
         return (nmethod != 0L && _comp_level_offset > 0L) ? UNSAFE.getInt(nmethod + _comp_level_offset) : 0;
     }
 
-    public static final void mark4deoptimization(long nmethod) {
+    private static final void mark4deoptimization(long nmethod) {
         long markOff = ensureMarkedForDeoptOffset();
         if (nmethod != 0L && markOff > 0L) {
             UNSAFE.putByte(nmethod + markOff, (byte) 1);
         }
     }
 
-    public static final void lockNMethod(long nmethod)
+    private static final void lockNMethod(long nmethod)
     {
         if (nmethod == 0L || _lock_count_offset <= 0L) return;
         long targetAddress = nmethod + _lock_count_offset;
@@ -253,7 +253,7 @@ public final class MethodDecompiler
         UNSAFE.fullFence();
     }
 
-    public static final void unlockNMethod(long nmethod)
+    private static final void unlockNMethod(long nmethod)
     {
         if (nmethod == 0L || _lock_count_offset <= 0L) return;
         long targetAddress = nmethod + _lock_count_offset;
@@ -339,7 +339,7 @@ public final class MethodDecompiler
         return marked;
     }
 
-    public static final void tryDecompile(long method, long holderKlass) {
+    private static final void tryDecompile(long method, long holderKlass) {
         prepareDeoptTrigger();
         if (markMethodAndKlassOnly(method, holderKlass)) {
             flushDeoptSafepoint();
@@ -369,7 +369,7 @@ public final class MethodDecompiler
         return marked;
     }
 
-    public static final boolean tryDecompile(Class<?> targetClass) {
+    static final boolean tryDecompile(Class<?> targetClass) {
         prepareDeoptTrigger();
         if (!markClassOnly(targetClass)) return false;
         flushDeoptSafepoint();

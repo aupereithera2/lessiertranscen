@@ -42,7 +42,7 @@ public final class TranscenArrowLifetime
         }
     }
 
-    public static final void transcenClear(Level level)
+    static final void transcenClear(Level level)
     {
         List<AbstractArrow> arrows;
         synchronized (TRANSCEN_ENDS)

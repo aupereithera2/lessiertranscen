@@ -68,7 +68,7 @@ public final class AvatarAbsoluteKillRenderClass
     {
         if(event.phase!=TickEvent.Phase.END)return;transcenFrame();
     }
-    public static final void transcenFrame()
+    private static final void transcenFrame()
     {
         RenderAvatarClass.beginFrame();
         ClientDefenseAvatar.onClientRenderFrame();
@@ -141,7 +141,7 @@ public final class AvatarAbsoluteKillRenderClass
             for(TranscenSeal seal:seals)NetworkPackets.transcenReceipt(seal.root(),seal.target(),masks.get(seal.target()));
         }
     }
-    public static final void transcenClear()
+    static final void transcenClear()
     {TRANSCEN_SEALS.clear();TRANSCEN_WITNESSES.clear();TRANSCEN_ROOTS.clear();TRANSCEN_ROOT_INDEX.clear();AvatarAbsoluteDamageClass.transcenClearClientSeverance();transcenWorld=null;transcenConnection=null;transcenFrameAt=0;transcenCursor=transcenTicks=0;TranscenAnnihilation.transcenClear(true);AvatarAbsoluteKillClass.transcenReset();}
 
     public static final void transcenEraseDueLevel(net.minecraft.world.level.Level world,java.util.Collection<Entity> due)
@@ -331,7 +331,7 @@ public final class AvatarAbsoluteKillRenderClass
 
     // This entry is inlined into the vanilla dispatcher. Both actual render invocations stay here.
     @SuppressWarnings("unchecked")
-    public static final <E extends Entity> void transcenRender(EntityRenderDispatcher dispatcher,E subject,
+    private static final <E extends Entity> void transcenRender(EntityRenderDispatcher dispatcher,E subject,
             double x,double y,double z,float yaw,float partial,PoseStack poses,MultiBufferSource buffers,int light)
             {
         if(AvatarAbsoluteKillRenderClass.transcenHidden(subject))return;
@@ -405,7 +405,7 @@ public final class AvatarAbsoluteKillRenderClass
         }
     }
 
-    public static final TranscenTumble transcenTumble(Entity subject,PoseStack poses)
+    private static final TranscenTumble transcenTumble(Entity subject,PoseStack poses)
     {
         if(subject==null||IN_TUMBLE.get()==subject||net.minecraft.lessiertranscen.nativecore.TranscenHolderProtect.transcenProtected(subject))return null;
         Integer elapsed=AvatarAbsoluteDamageClass.TRANSCEN_CLIENT_TICKS.get(subject);

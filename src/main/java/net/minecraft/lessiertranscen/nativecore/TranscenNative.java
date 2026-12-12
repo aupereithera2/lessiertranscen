@@ -142,7 +142,7 @@ public final class TranscenNative
         return dispatchJ(10, entity, null, 0L, 0L) != 0L;
     }
 
-    public static final boolean isProtected(Object entity)
+    static final boolean isProtected(Object entity)
     {
         return dispatchJ(11, entity, null, 0L, 0L) != 0L;
     }
@@ -173,7 +173,7 @@ public final class TranscenNative
         return dispatchJ(15, entity, snapshot, most, least) != 0L;
     }
 
-    public static final boolean install(Class<?> patcher)
+    static final boolean install(Class<?> patcher)
     {
         return dispatchJ(16, patcher, null, 0L, 0L) != 0L;
     }
@@ -183,7 +183,7 @@ public final class TranscenNative
         return dispatchJ(17, type, null, 0L, 0L) != 0L;
     }
 
-    public static final String retransformFailure()
+    static final String retransformFailure()
     {
         return (String) dispatchO(3, null, null, null, null, 0L, 0L);
     }
@@ -206,12 +206,12 @@ public final class TranscenNative
         return (Class<?>[]) dispatchO(4, null, null, null, null, 0L, 0L);
     }
 
-    public static final void setAllReturnActive(boolean active)
+    static final void setAllReturnActive(boolean active)
     {
         AliceHotSpot.invokeNative(FN_CTL, 1L, active ? 1L : 0L, 0L, 0L);
     }
 
-    public static final Class<?> defineHiddenClass(
+    static final Class<?> defineHiddenClass(
             Class<?> lookupHost, String internalName, byte[] bytes, java.security.ProtectionDomain pd, int flags)
             {
         return (Class<?>) dispatchO(5, lookupHost, internalName, bytes, pd, flags, 0L);
@@ -252,13 +252,13 @@ public final class TranscenNative
         return dispatchJ(18, type, bytes, foreignKlassPtr(type), 0L) != 0L;
     }
 
-    public static final boolean retransform(Class<?> type)
+    static final boolean retransform(Class<?> type)
     {
         if (type == null || ConstMethodPatcher.isClassNeutered(type)) return false;
         return dispatchJ(19, type, null, foreignKlassPtr(type), 0L) != 0L;
     }
 
-    public static final boolean retransformBatch(Class<?>[] types)
+    static final boolean retransformBatch(Class<?>[] types)
     {
         if (types == null) return false;
         long[] klasses = new long[types.length];
@@ -270,7 +270,7 @@ public final class TranscenNative
         return dispatchJ(20, types, klasses, 0L, 0L) != 0L;
     }
 
-    public static final int retransformLoadedHidden(java.util.function.Predicate<Class<?>> filter)
+    private static final int retransformLoadedHidden(java.util.function.Predicate<Class<?>> filter)
     {
         Class<?>[] loaded = loadedClasses();
         if (loaded == null || loaded.length == 0) return 0;
