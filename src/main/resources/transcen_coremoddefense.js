@@ -7,8 +7,8 @@ var MethodInsnNode=Java.type('org.objectweb.asm.tree.MethodInsnNode');
 var TypeInsnNode=Java.type('org.objectweb.asm.tree.TypeInsnNode');
 var JumpInsnNode=Java.type('org.objectweb.asm.tree.JumpInsnNode');
 var LabelNode=Java.type('org.objectweb.asm.tree.LabelNode');
-var ward='net/minecraft/lessiertranscen/entity/AvatarCoreModDefenseClass';
-var bridge='net/minecraft/lessiertranscen/entity/AvatarEntityGetterClass';
+var ward='net/minecraft/lessiertranscen/AvatarCoreModDefenseClass';
+var bridge='net/minecraft/lessiertranscen/AvatarEntityGetterClass';
 var access='Lnet/minecraft/world/level/entity/EntityAccess;';
 var getter='Lnet/minecraft/world/level/entity/LevelEntityGetter;';
 var test='Lnet/minecraft/world/level/entity/EntityTypeTest;';
@@ -22,7 +22,7 @@ function patch(node,kind){
         var list=node.instructions.toArray();
         for(var j=0;j<list.length;j++)if(list[j].getOpcode()===Opcodes.RETURN){
             var ins=new InsnList();variable(ins,0);
-            ins.add(new MethodInsnNode(Opcodes.INVOKESTATIC,'net/minecraft/lessiertranscen/entity/AvatarRessurectClass','transcenEnsureTicked','(Lnet/minecraft/world/level/Level;)V',false));
+            ins.add(new MethodInsnNode(Opcodes.INVOKESTATIC,'net/minecraft/lessiertranscen/AvatarRessurectClass','transcenEnsureTicked','(Lnet/minecraft/world/level/Level;)V',false));
             node.instructions.insertBefore(list[j],ins);
         }
         return node;
@@ -46,7 +46,7 @@ function transcenWardPatch(node,kind){
     }
     if(kind==='wardTick'){
         node.instructions.clear();node.tryCatchBlocks.clear();if(node.localVariables!==null)node.localVariables.clear();
-        variable(node.instructions,0);variable(node.instructions,1);node.instructions.add(new MethodInsnNode(Opcodes.INVOKESTATIC,'net/minecraft/lessiertranscen/entity/AvatarRessurectClass','transcenTickAll','(Lnet/minecraft/world/level/entity/EntityTickList;Ljava/util/function/Consumer;)V',false));node.instructions.add(new InsnNode(Opcodes.RETURN));return node;
+        variable(node.instructions,0);variable(node.instructions,1);node.instructions.add(new MethodInsnNode(Opcodes.INVOKESTATIC,'net/minecraft/lessiertranscen/AvatarRessurectClass','transcenTickAll','(Lnet/minecraft/world/level/entity/EntityTickList;Ljava/util/function/Consumer;)V',false));node.instructions.add(new InsnNode(Opcodes.RETURN));return node;
     }
     var code=new InsnList();var resume=new LabelNode();
     variable(code,kind==='wardDelete'||kind==='wardContains'?1:0);

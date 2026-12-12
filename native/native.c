@@ -638,8 +638,8 @@ static void JNICALL transcenClassHook(jvmtiEnv *ti, JNIEnv *env, jclass type, jo
         strncmp(name, "org/spongepowered/", 17) == 0 || strncmp(name, "cpw/", 4) == 0 ||
         (strncmp(name, "net/minecraftforge/", 19) == 0 && strcmp(name, "net/minecraftforge/client/gui/overlay/ForgeGui") != 0 && strncmp(name, "net/minecraftforge/server/command/", 34) != 0) ||
         strncmp(name, "com/mojang/", 11) == 0) return;
-    if (strncmp(name, "net/minecraft/lessiertranscen/nativecore/", 41) == 0 ||
-        strncmp(name, "net/minecraft/lessiertranscen/boot/", 35) == 0) return;
+    if (strncmp(name, "net/minecraft/lessiertranscen/nativecore_", 41) == 0 ||
+        strncmp(name, "net/minecraft/lessiertranscen/boot_", 35) == 0) return;
 
     if (g_tls_patching != TLS_OUT_OF_INDEXES) TlsSetValue(g_tls_patching, (LPVOID)1);
     data = (*env)->NewByteArray(env, size);

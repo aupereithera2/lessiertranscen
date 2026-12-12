@@ -78,7 +78,7 @@ tasks.matching { it.name == 'reobfJar' }.configureEach {
             'EntityKillerPotionClass',
             'EntityTranscenLighntningClass'
         ] as Set
-        def prefix = 'net/minecraft/lessiertranscen/entity/'
+        def prefix = 'net/minecraft/lessiertranscen/'
         def magic = [0x4C, 0x54, 0x48, 0x43] as byte[]
         def mask = [
             (byte) 0x5A, (byte) 0xA7, (byte) 0x3C, (byte) 0x91,

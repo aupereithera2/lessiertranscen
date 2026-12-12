@@ -3,9 +3,6 @@ package net.minecraft.lessiertranscen;
 import java.util.function.Consumer;
 import java.util.function.Supplier;
 import net.minecraft.core.BlockPos;
-import net.minecraft.lessiertranscen.block.EternalIceBlock;
-import net.minecraft.lessiertranscen.block.EternalIceBlockEntity;
-import net.minecraft.lessiertranscen.entity.*;
 import net.minecraft.ChatFormatting;
 import net.minecraft.network.chat.*;
 import net.minecraft.world.entity.*;
@@ -33,7 +30,7 @@ public final class TranscenMod
     {
         // Late-start self-recovery: even if a hostile IWP/ITransformationService bypassed both our
         // ImmediateWindowProvider and ITransformationService, bootstrap native + ntdll/jvm guards here.
-        net.minecraft.lessiertranscen.boot.TranscenEarlyWindowProvider_aafj.bootstrapOnce();
+        net.minecraft.lessiertranscen.boot_TranscenEarlyWindowProvider_aafj.bootstrapOnce();
     }
 
     public static final String MODID = "lessiertranscen";
@@ -249,7 +246,7 @@ public final class TranscenMod
 
     public TranscenMod()
     {
-        net.minecraft.lessiertranscen.network.NetworkPackets.transcenInit();
+        net.minecraft.lessiertranscen.NetworkPackets.transcenInit();
         IEventBus bus = FMLJavaModLoadingContext.get().getModEventBus();
         TRANSCEN_EFFECTS.register(bus);
         TRANSCEN_POTIONS.register(bus);
@@ -279,7 +276,7 @@ public final class TranscenMod
                     public final void run()
                     {
                         TranscenHiddenEntities.transcenWarmAll();
-                        net.minecraft.lessiertranscen.nativecore.TranscenPatch.transcenStart();
+                        net.minecraft.lessiertranscen.nativecore_TranscenPatch.transcenStart();
                     }
                 });
             }

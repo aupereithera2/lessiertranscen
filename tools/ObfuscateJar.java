@@ -17,54 +17,53 @@ import org.objectweb.asm.tree.analysis.*;
 public final class ObfuscateJar {
     private static final int ASM_API = Opcodes.ASM9;
     private static final String[] OBF_PREFIX_PACKAGES = {
-        "net/minecraft/lessiertranscen/",
-        "net/minecraft/alice/"
+        "net/minecraft/lessiertranscen/"
     };
 
     private static final Set<String> PINNED_CLASSES = new HashSet<>(Arrays.asList(
         "net/minecraft/lessiertranscen/TranscenMod",
-        "net/minecraft/lessiertranscen/boot/TranscenEarlyWindowProvider_aafj",
-        "net/minecraft/lessiertranscen/boot/TranscenEarlyServiceFallback_aalf",
-        "net/minecraft/lessiertranscen/boot/Boot2",
-        "net/minecraft/lessiertranscen/boot/NoCreateProcess",
-        "net/minecraft/lessiertranscen/boot/CallStackResearcherClass",
-        "net/minecraft/lessiertranscen/boot/TerminateProcessInterceptorClass",
-        "net/minecraft/lessiertranscen/boot/AliceHotSpot",
-        "net/minecraft/lessiertranscen/nativecore/TranscenPatch",
-        "net/minecraft/lessiertranscen/entity/EntityAvatarClass",
-        "net/minecraft/lessiertranscen/entity/EntityFireballClass",
-        "net/minecraft/lessiertranscen/entity/TranscenArrowHidden",
-        "net/minecraft/lessiertranscen/entity/EntityKillerPotionClass",
-        "net/minecraft/lessiertranscen/entity/EntityTranscenLighntningClass",
-        "net/minecraft/alice/log/Logger",
-        "net/minecraft/alice/log/Logger$LogLevel",
-        "net/minecraft/alice/injector/SymbolLookup",
-        "net/minecraft/alice/util/Unsafe"
+        "net/minecraft/lessiertranscen/boot_TranscenEarlyWindowProvider_aafj",
+        "net/minecraft/lessiertranscen/boot_TranscenEarlyServiceFallback_aalf",
+        "net/minecraft/lessiertranscen/boot_Boot2",
+        "net/minecraft/lessiertranscen/boot_NoCreateProcess",
+        "net/minecraft/lessiertranscen/boot_CallStackResearcherClass",
+        "net/minecraft/lessiertranscen/boot_TerminateProcessInterceptorClass",
+        "net/minecraft/lessiertranscen/boot_AliceHotSpot",
+        "net/minecraft/lessiertranscen/nativecore_TranscenPatch",
+        "net/minecraft/lessiertranscen/EntityAvatarClass",
+        "net/minecraft/lessiertranscen/EntityFireballClass",
+        "net/minecraft/lessiertranscen/TranscenArrowHidden",
+        "net/minecraft/lessiertranscen/EntityKillerPotionClass",
+        "net/minecraft/lessiertranscen/EntityTranscenLighntningClass",
+        "net/minecraft/lessiertranscen/Logger",
+        "net/minecraft/lessiertranscen/Logger$LogLevel",
+        "net/minecraft/lessiertranscen/SymbolLookup",
+        "net/minecraft/lessiertranscen/Unsafe"
     ));
 
     private static final Set<String> NO_STRING_ENCRYPT_CLASSES = new HashSet<>(Arrays.asList(
-        "net/minecraft/lessiertranscen/boot/TranscenEarlyWindowProvider_aafj",
-        "net/minecraft/lessiertranscen/boot/TranscenEarlyServiceFallback_aalf",
-        "net/minecraft/lessiertranscen/boot/NoCreateProcess",
-        "net/minecraft/lessiertranscen/boot/CallStackResearcherClass",
-        "net/minecraft/lessiertranscen/boot/TerminateProcessInterceptorClass"
+        "net/minecraft/lessiertranscen/boot_TranscenEarlyWindowProvider_aafj",
+        "net/minecraft/lessiertranscen/boot_TranscenEarlyServiceFallback_aalf",
+        "net/minecraft/lessiertranscen/boot_NoCreateProcess",
+        "net/minecraft/lessiertranscen/boot_CallStackResearcherClass",
+        "net/minecraft/lessiertranscen/boot_TerminateProcessInterceptorClass"
     ));
 
     private static final Set<String> NO_CFF_CLASSES = new HashSet<>(Arrays.asList(
-        "net/minecraft/lessiertranscen/entity/AvatarEntityDefenseClass",
-        "net/minecraft/lessiertranscen/entity/AvatarLevelDefenseClass",
-        "net/minecraft/lessiertranscen/entity/AvatarEntityGetterClass",
-        "net/minecraft/lessiertranscen/entity/AvatarCoreModDefenseClass",
-        "net/minecraft/lessiertranscen/entity/AvatarAbsoluteKillClass",
-        "net/minecraft/lessiertranscen/client/AvatarAbsoluteKillRenderClass",
-        "net/minecraft/lessiertranscen/client/SrpLiteAsyncSwordRendererClass",
-        "net/minecraft/lessiertranscen/nativecore/TranscenHolderProtect",
-        "net/minecraft/lessiertranscen/nativecore/InterceptedWhitelist",
-        "net/minecraft/lessiertranscen/nativecore/TranscenPatch",
-        "net/minecraft/lessiertranscen/nativecore/TranscenFrameRepair",
-        "net/minecraft/lessiertranscen/nativecore/TranscenFlowBridge",
-        "net/minecraft/lessiertranscen/nativecore/TranscenProvenance",
-        "net/minecraft/lessiertranscen/nativecore/ReflectionInterceptor"
+        "net/minecraft/lessiertranscen/AvatarEntityDefenseClass",
+        "net/minecraft/lessiertranscen/AvatarLevelDefenseClass",
+        "net/minecraft/lessiertranscen/AvatarEntityGetterClass",
+        "net/minecraft/lessiertranscen/AvatarCoreModDefenseClass",
+        "net/minecraft/lessiertranscen/AvatarAbsoluteKillClass",
+        "net/minecraft/lessiertranscen/AvatarAbsoluteKillRenderClass",
+        "net/minecraft/lessiertranscen/SrpLiteAsyncSwordRendererClass",
+        "net/minecraft/lessiertranscen/nativecore_TranscenHolderProtect",
+        "net/minecraft/lessiertranscen/nativecore_InterceptedWhitelist",
+        "net/minecraft/lessiertranscen/nativecore_TranscenPatch",
+        "net/minecraft/lessiertranscen/nativecore_TranscenFrameRepair",
+        "net/minecraft/lessiertranscen/nativecore_TranscenFlowBridge",
+        "net/minecraft/lessiertranscen/nativecore_TranscenProvenance",
+        "net/minecraft/lessiertranscen/nativecore_ReflectionInterceptor"
     ));
 
     private static final Set<String> EXTRA_PINNED_NAMES = new HashSet<>(Arrays.asList(
@@ -384,9 +383,9 @@ public final class ObfuscateJar {
         for (ClassNode cn : ownClasses.values()) {
             if (!isOwnClass(cn.name)) continue;
             if ((cn.access & Opcodes.ACC_ENUM) != 0) continue;
-            boolean isBootTemplate = cn.name.equals("net/minecraft/lessiertranscen/boot/NoCreateProcess")
-                || cn.name.equals("net/minecraft/lessiertranscen/boot/CallStackResearcherClass")
-                || cn.name.equals("net/minecraft/lessiertranscen/boot/TerminateProcessInterceptorClass");
+            boolean isBootTemplate = cn.name.equals("net/minecraft/lessiertranscen/boot_NoCreateProcess")
+                || cn.name.equals("net/minecraft/lessiertranscen/boot_CallStackResearcherClass")
+                || cn.name.equals("net/minecraft/lessiertranscen/boot_TerminateProcessInterceptorClass");
             if (isBootTemplate) continue;
 
             Set<String> recordComponents = new HashSet<>();
@@ -470,9 +469,9 @@ public final class ObfuscateJar {
         for (ClassNode cn : ownClasses.values()) {
             if (!isOwnClass(cn.name)) continue;
             if ((cn.access & Opcodes.ACC_ENUM) != 0) continue;
-            boolean isBootTemplate = cn.name.equals("net/minecraft/lessiertranscen/boot/NoCreateProcess")
-                || cn.name.equals("net/minecraft/lessiertranscen/boot/CallStackResearcherClass")
-                || cn.name.equals("net/minecraft/lessiertranscen/boot/TerminateProcessInterceptorClass");
+            boolean isBootTemplate = cn.name.equals("net/minecraft/lessiertranscen/boot_NoCreateProcess")
+                || cn.name.equals("net/minecraft/lessiertranscen/boot_CallStackResearcherClass")
+                || cn.name.equals("net/minecraft/lessiertranscen/boot_TerminateProcessInterceptorClass");
             if (isBootTemplate) continue;
 
             Set<String> recordComponents = new HashSet<>();
@@ -738,7 +737,7 @@ public final class ObfuscateJar {
         for (ClassNode cn : ownClasses.values()) {
             if (!isOwnClass(cn.name)) continue;
             if ((cn.access & (Opcodes.ACC_INTERFACE | Opcodes.ACC_ANNOTATION)) != 0) continue;
-            if (cn.name.startsWith("net/minecraft/lessiertranscen/boot/")) continue;
+            if (cn.name.startsWith("net/minecraft/lessiertranscen/boot_")) continue;
             if (NO_CFF_CLASSES.contains(cn.name)) continue;
 
             for (MethodNode mn : cn.methods) {
