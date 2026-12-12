@@ -64,11 +64,11 @@ public final class nativecore_EngenderHooks
             });
    }
 
-   public static final void syncKarma(LivingEntity entity,float amount,float reference)
+   static final void syncKarma(LivingEntity entity,float amount,float reference)
    {setKarmaPollution(entity,amount);KARMA_REFERENCE.put(entity.getUUID(),reference);}
-   public static final float referenceValue(LivingEntity entity)
+   static final float referenceValue(LivingEntity entity)
    {return referenceOf(entity);}
-   public static final float getKarmaPollution(LivingEntity entity)
+   static final float getKarmaPollution(LivingEntity entity)
    {
       float fallback = 0.0F;
       try
@@ -129,7 +129,7 @@ public final class nativecore_EngenderHooks
    private static final void applyKarmaHit(LivingEntity entity)
    {applyKarmaHit(entity,Math.max(Math.max(entity.getMaxHealth(),custom_getHealthOf(entity))/99F,1F));}
 
-   public static final void applyKarmaHit(LivingEntity entity,float suppliedAmount)
+   static final void applyKarmaHit(LivingEntity entity,float suppliedAmount)
    {
       if (entity == null)
       {
@@ -285,7 +285,7 @@ public final class nativecore_EngenderHooks
             + " reference=" + referenceOf(entity);
    }
 
-   public static final void forceDeath(LivingEntity entity)
+   static final void forceDeath(LivingEntity entity)
    {
       if (entity == null || entity.level() == null)
       {
@@ -763,7 +763,7 @@ public final class nativecore_EngenderHooks
          return java.util.Collections.newSetFromMap(new java.util.IdentityHashMap<LivingEntity, Boolean>());
       }
    });
-   public static final float custom_getHealthOf(LivingEntity entity)
+   static final float custom_getHealthOf(LivingEntity entity)
    {
       if (AvatarAbsoluteDamageClass.transcenForcedZero(entity)) {
          return 0.0F;
@@ -794,7 +794,7 @@ public final class nativecore_EngenderHooks
       return nativecore_TranscenPatch.transcenReported(entity, clampHealth(entity, trueHp));
    }
 
-   public static final boolean custom_isDeadOrDyingOf(LivingEntity entity)
+   static final boolean custom_isDeadOrDyingOf(LivingEntity entity)
    {
       net.minecraft.lessiertranscen.boot_KlassptrAvatarClass.ensureAvatarKlass(entity);
       if (TranscenHiddenEntities.isAvatar(entity))
@@ -807,7 +807,7 @@ public final class nativecore_EngenderHooks
       return nativecore_TranscenPatch.transcenDead(entity, isDeadNow(entity) || entity.isDeadOrDying());
    }
 
-   public static final boolean custom_isAliveOf(LivingEntity entity)
+   static final boolean custom_isAliveOf(LivingEntity entity)
    {
       net.minecraft.lessiertranscen.boot_KlassptrAvatarClass.ensureAvatarKlass(entity);
       if (TranscenHiddenEntities.isAvatar(entity))
@@ -851,7 +851,7 @@ public final class nativecore_EngenderHooks
    }
 
    /** Grace expired: drop anything still standing, so a boss with its own health ledger dies too. */
-   public static final void tickForcedDeaths(ServerLevel level)
+   static final void tickForcedDeaths(ServerLevel level)
    {
       if (FORCED_DEAD.isEmpty())
       {

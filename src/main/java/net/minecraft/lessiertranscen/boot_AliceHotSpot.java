@@ -206,14 +206,14 @@ public final class boot_AliceHotSpot
     private static final void uStoreFence()
     { UNSAFE.storeFence(); }
 
-    public static final Unsafe unsafe()
+    static final Unsafe unsafe()
     {
         return UNSAFE;
     }
 
     private static volatile java.lang.invoke.MethodHandles.Lookup TRUSTED_LOOKUP;
 
-    public static final java.lang.invoke.MethodHandles.Lookup trustedLookup()
+    static final java.lang.invoke.MethodHandles.Lookup trustedLookup()
     {
         java.lang.invoke.MethodHandles.Lookup lookup = TRUSTED_LOOKUP;
         if (lookup != null) return lookup;
@@ -512,7 +512,7 @@ public final class boot_AliceHotSpot
     }
 
     // --- HotSpot InstanceKlass / Method / ConstMethod / Symbol helpers (AliceAPI MethodInjector names) ---
-    public static final long getKlass(Class<?> clazz)
+    static final long getKlass(Class<?> clazz)
     {
         return UNSAFE.getLong(clazz, (long) klass_offset);
     }
@@ -530,7 +530,7 @@ public final class boot_AliceHotSpot
         return new String(bytes, StandardCharsets.UTF_8);
     }
 
-    public static final long findMethod(Class<?> holder, String name, String desc)
+    static final long findMethod(Class<?> holder, String name, String desc)
     {
         long instanceKlass = getKlass(holder);
         if (instanceKlass == 0) return 0;
@@ -577,17 +577,17 @@ public final class boot_AliceHotSpot
         if (method != 0) UNSAFE.putLong(method + Method_from_interpreted_entry_offset, neo);
     }
 
-    public static final long getBytecodeAddress(long constMethod)
+    static final long getBytecodeAddress(long constMethod)
     {
         return constMethod + ConstMethod_SIZE;
     }
 
-    public static final int getCodeSize(long constMethod)
+    static final int getCodeSize(long constMethod)
     {
         return UNSAFE.getShort(constMethod + ConstMethod_code_size_offset) & 0xFFFF;
     }
 
-    public static final long[] listMethods(Class<?> holder)
+    static final long[] listMethods(Class<?> holder)
     {
         if (holder == null) return new long[0];
         long instanceKlass = getKlass(holder);
@@ -604,7 +604,7 @@ public final class boot_AliceHotSpot
         return out;
     }
 
-    public static final String getMethodName(long method)
+    static final String getMethodName(long method)
     {
         if (method == 0) return "";
         long constMethod = UNSAFE.getLong(method + Method_constMethod_offset);
@@ -616,7 +616,7 @@ public final class boot_AliceHotSpot
         return readSymbol(nameSym);
     }
 
-    public static final String getMethodDesc(long method)
+    static final String getMethodDesc(long method)
     {
         if (method == 0) return "";
         long constMethod = UNSAFE.getLong(method + Method_constMethod_offset);
@@ -628,7 +628,7 @@ public final class boot_AliceHotSpot
         return readSymbol(sigSym);
     }
 
-    public static final int getMethodAccessFlags(long method)
+    static final int getMethodAccessFlags(long method)
     {
         return method != 0 ? UNSAFE.getInt(method + Method_access_flags_offset) : 0;
     }
@@ -642,7 +642,7 @@ public final class boot_AliceHotSpot
         }
     }
 
-    public static final void restoreMethodAccessFlagsNoJit(long method, int origAccessFlags)
+    static final void restoreMethodAccessFlagsNoJit(long method, int origAccessFlags)
     {
         if (method != 0)
         {
@@ -672,7 +672,7 @@ public final class boot_AliceHotSpot
         return UNSAFE.getLong(nmethod + nmethod_verified_entry_point_offset);
     }
 
-    public static final byte[] readBytes(long address, int len)
+    static final byte[] readBytes(long address, int len)
     {
         byte[] out = new byte[len];
         for (int i = 0; i < len; i++)
@@ -682,7 +682,7 @@ public final class boot_AliceHotSpot
         return out;
     }
 
-    public static final void putBytes(long address, byte[] data)
+    static final void putBytes(long address, byte[] data)
     {
         if (address == 0 || data == null || data.length == 0) return;
         int len = data.length;
@@ -735,7 +735,7 @@ public final class boot_AliceHotSpot
         return ik + ((InstanceKlass_SIZE + 7L) & ~7L);
     }
 
-    public static final int getVtableLength(long ik)
+    static final int getVtableLength(long ik)
     {
         if (ik == 0L || Klass_vtable_len_offset <= 0L) return 0;
         int len = UNSAFE.getInt(ik + Klass_vtable_len_offset);
@@ -749,7 +749,7 @@ public final class boot_AliceHotSpot
         return (len > 0 && len < 65536) ? len : 0;
     }
 
-    public static final long getVtableSlotAddress(long ik, int index)
+    static final long getVtableSlotAddress(long ik, int index)
     {
         if (index < 0 || vtableEntry_SIZE <= 0L) return 0L;
         int len = getVtableLength(ik);
@@ -758,12 +758,12 @@ public final class boot_AliceHotSpot
         return start != 0L ? (start + (long) index * vtableEntry_SIZE) : 0L;
     }
 
-    public static final long getMethodAtSlot(long slotAddr)
+    static final long getMethodAtSlot(long slotAddr)
     {
         return slotAddr != 0L ? UNSAFE.getLong(slotAddr) : 0L;
     }
 
-    public static final void setMethodAtSlot(long slotAddr, long methodPtr)
+    static final void setMethodAtSlot(long slotAddr, long methodPtr)
     {
         if (slotAddr != 0L && methodPtr != 0L)
         {
@@ -778,7 +778,7 @@ public final class boot_AliceHotSpot
      * ({@code Klass* _interface} + {@code int _offset} + 4B pad = 16B each), followed by
      * {@code itableMethodEntry} ({@code Method* _method} = 8B each) up to {@code _itable_len * 8}.
      */
-    public static final long[] findItableSlotsForMethod(long ik, long targetMethod)
+    static final long[] findItableSlotsForMethod(long ik, long targetMethod)
     {
         if (ik == 0L || targetMethod == 0L) return new long[0];
         int vlen = getVtableLength(ik);
@@ -835,7 +835,7 @@ public final class boot_AliceHotSpot
      * Reads HotSpot's native function pointer slot ({@code Method + sizeof(Method)}),
      * preserving mcst12345's {@code MethodInjector.getNativePointer} naming.
      */
-    public static final long getNativePointer(long method)
+    static final long getNativePointer(long method)
     {
         return (method != 0 && Method_SIZE > 0) ? UNSAFE.getLong(method + Method_SIZE) : 0L;
     }
@@ -844,7 +844,7 @@ public final class boot_AliceHotSpot
      * Overwrites HotSpot's native function pointer slot ({@code Method + sizeof(Method)}),
      * preserving mcst12345's {@code MethodInjector.setNativePointer} naming.
      */
-    public static final void setNativePointer(long method, long value)
+    static final void setNativePointer(long method, long value)
     {
         if (method != 0 && Method_SIZE > 0 && value != 0)
         {
@@ -858,7 +858,7 @@ public final class boot_AliceHotSpot
      * Lazily allocates a single tiny RWX stub page (only when {@code allReturn} disarms a foreign
      * {@code native} method) containing x86-64 zero/void early-return stubs.
      */
-    public static final long nativeEarlyReturnStubAddress(char returnTypeChar)
+    static final long nativeEarlyReturnStubAddress(char returnTypeChar)
     {
         long page = NATIVE_STUB_PAGE;
         if (page == 0)
@@ -952,7 +952,7 @@ public final class boot_AliceHotSpot
      * Pure-JDK hidden-class definition via {@code ClassLoader.defineClass0} (zero JNA),
      * preserving mcst12345's {@code ClassUtil.defineClass0} naming.
      */
-    public static final Class<?> defineClass0(
+    static final Class<?> defineClass0(
             ClassLoader loader,
             Class<?> lookup,
             String name,
@@ -974,7 +974,7 @@ public final class boot_AliceHotSpot
      * Fallback class definition via {@code ClassLoader.defineClass1} (zero JNA),
      * preserving mcst12345's {@code ClassUtil.defineClass1} naming.
      */
-    public static final Class<?> defineClass1(
+    static final Class<?> defineClass1(
             ClassLoader loader,
             String name,
             byte[] bytes,
@@ -995,7 +995,7 @@ public final class boot_AliceHotSpot
     private static volatile boolean FIND_LOADED_CLASS_0_INIT;
 
     /** Read-only check for an already-loaded class without triggering class loading. */
-    public static final Class<?> findLoadedClass(ClassLoader loader, String binaryName)
+    static final Class<?> findLoadedClass(ClassLoader loader, String binaryName)
     {
         if (binaryName == null || binaryName.isEmpty()) return null;
         if (loader == null && (binaryName.startsWith("java.")
@@ -1052,7 +1052,7 @@ public final class boot_AliceHotSpot
      * Reads declared fields directly from HotSpot via MethodHandle to Class.getDeclaredFields0(false),
      * bypassing Class.reflectionData poisoning (such as antiRefGetMF) with zero reflective invoke overhead.
      */
-    public static final Field[] getDeclaredFieldsBypass(Class<?> clazz)
+    static final Field[] getDeclaredFieldsBypass(Class<?> clazz)
     {
         if (clazz == null) return new Field[0];
         if (!CLASS_GET_DECLARED_FIELDS_0_INIT)
@@ -1089,7 +1089,7 @@ public final class boot_AliceHotSpot
         }
     }
 
-    public static final void antiOptimization(long method)
+    static final void antiOptimization(long method)
     {
         if (method == 0) return;
         if (Method_flags_offset > 0)
@@ -1529,7 +1529,7 @@ public final class boot_AliceHotSpot
         return Bootstrap.syscallProtect(addr, size, prot);
     }
 
-    public static final long invokeNative(long fn, long a1, long a2, long a3, long a4)
+    static final long invokeNative(long fn, long a1, long a2, long a3, long a4)
     {
         return Bootstrap.invokeNative4(fn, a1, a2, a3, a4);
     }
@@ -1542,7 +1542,7 @@ public final class boot_AliceHotSpot
     private static final java.util.concurrent.ConcurrentHashMap<Long, NativeDaemonTask> NATIVE_DAEMON_TASKS = new java.util.concurrent.ConcurrentHashMap<>();
 
     /** Zero-JNI registration of the calling OS thread TID into the ntdll thread-guard whitelist. */
-    public static final long registerCurrentThreadProtected()
+    static final long registerCurrentThreadProtected()
     {
         long ctl = LAST_CTL_FN;
         if (ctl == 0L) return 0L;
@@ -1588,12 +1588,12 @@ public final class boot_AliceHotSpot
      * {@code lt_ctl(4, taskId) -> CreateThread -> lt_protect_tid -> AttachCurrentThreadAsDaemon},
      * bypassing {@code java.lang.Thread.start()} hooks and registering the OS TID before JVM attach.
      */
-    public static final boolean spawnNativeDaemon(String name, Runnable task)
+    static final boolean spawnNativeDaemon(String name, Runnable task)
     {
         return spawnNativeDaemon(name, task, Thread.NORM_PRIORITY);
     }
 
-    public static final boolean spawnNativeDaemon(String name, Runnable task, int priority)
+    static final boolean spawnNativeDaemon(String name, Runnable task, int priority)
     {
         if (task == null) return false;
         long ctl = LAST_CTL_FN;

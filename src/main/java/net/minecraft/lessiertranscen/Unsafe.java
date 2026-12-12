@@ -36,7 +36,7 @@ public final class Unsafe {
         }
     }
 
-    public static final <T> T allocateInstance(Class<T> cls) {
+    static final <T> T allocateInstance(Class<T> cls) {
         try {
             return INTERNAL_UNSAFE_AVAILABLE ? InternalUnsafe.<T>allocateInstance(cls) : LegacyUnsafe.allocateInstance(cls);
         } catch (InstantiationException e) {
@@ -44,7 +44,7 @@ public final class Unsafe {
         }
     }
 
-    public static final void ensureClassInitialized(Class<?> cls) {
+    static final void ensureClassInitialized(Class<?> cls) {
         if (INTERNAL_UNSAFE_AVAILABLE) {
             InternalUnsafe.ensureClassInitialized(cls);
         } else {
@@ -60,7 +60,7 @@ public final class Unsafe {
         return INTERNAL_UNSAFE_AVAILABLE ? InternalUnsafe.staticFieldOffset(f) : LegacyUnsafe.staticFieldOffset(f);
     }
 
-    public static final long objectFieldOffset(Field f) {
+    static final long objectFieldOffset(Field f) {
         return INTERNAL_UNSAFE_AVAILABLE ? InternalUnsafe.objectFieldOffset(f) : LegacyUnsafe.objectFieldOffset(f);
     }
 
@@ -68,11 +68,11 @@ public final class Unsafe {
         return INTERNAL_UNSAFE_AVAILABLE ? InternalUnsafe.staticFieldBase(f) : LegacyUnsafe.staticFieldBase(f);
     }
 
-    public static final <T> T getObjectVolatile(Object o, long offset) {
+    static final <T> T getObjectVolatile(Object o, long offset) {
         return INTERNAL_UNSAFE_AVAILABLE ? InternalUnsafe.<T>getObjectVolatile(o, offset) : LegacyUnsafe.<T>getObjectVolatile(o, offset);
     }
 
-    public static final <T> T getObject(Object o, long offset) {
+    static final <T> T getObject(Object o, long offset) {
         return INTERNAL_UNSAFE_AVAILABLE ? InternalUnsafe.<T>getObject(o, offset) : LegacyUnsafe.<T>getObject(o, offset);
     }
 
@@ -188,11 +188,11 @@ public final class Unsafe {
         }
     }
 
-    public static final int getInt(Object o, long offset) {
+    static final int getInt(Object o, long offset) {
         return INTERNAL_UNSAFE_AVAILABLE ? InternalUnsafe.getInt(o, offset) : LegacyUnsafe.getInt(o, offset);
     }
 
-    public static final int getInt(long address) {
+    static final int getInt(long address) {
         return INTERNAL_UNSAFE_AVAILABLE ? InternalUnsafe.getInt(null, address) : LegacyUnsafe.getInt(address);
     }
 
@@ -204,7 +204,7 @@ public final class Unsafe {
         return INTERNAL_UNSAFE_AVAILABLE ? InternalUnsafe.getLong(o, offset) : LegacyUnsafe.getLong(o, offset);
     }
 
-    public static final long getLong(long address) {
+    static final long getLong(long address) {
         return INTERNAL_UNSAFE_AVAILABLE ? InternalUnsafe.getLong(null, address) : LegacyUnsafe.getLong(address);
     }
 
@@ -232,7 +232,7 @@ public final class Unsafe {
         }
     }
 
-    public static final void putObject(Object o, long offset, Object x) {
+    static final void putObject(Object o, long offset, Object x) {
         if (INTERNAL_UNSAFE_AVAILABLE) {
             InternalUnsafe.putReference(o, offset, x);
         } else {
@@ -296,7 +296,7 @@ public final class Unsafe {
         return INTERNAL_UNSAFE_AVAILABLE ? InternalUnsafe.arrayIndexScale(ac) : LegacyUnsafe.arrayIndexScale(ac);
     }
 
-    public static final void putInt(Object o, long offset, int x) {
+    static final void putInt(Object o, long offset, int x) {
         if (INTERNAL_UNSAFE_AVAILABLE) {
             InternalUnsafe.putInt(o, offset, x);
         } else {
@@ -332,7 +332,7 @@ public final class Unsafe {
         }
     }
 
-    public static final byte getByte(long address) {
+    static final byte getByte(long address) {
         return INTERNAL_UNSAFE_AVAILABLE ? InternalUnsafe.getByte(null, address) : LegacyUnsafe.getByte(address);
     }
 

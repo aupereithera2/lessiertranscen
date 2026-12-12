@@ -293,7 +293,7 @@ public final class boot_Boot2
         }
     }
 
-    public static final boolean exportBootGatePackageToAll()
+    static final boolean exportBootGatePackageToAll()
     {
         try
         {

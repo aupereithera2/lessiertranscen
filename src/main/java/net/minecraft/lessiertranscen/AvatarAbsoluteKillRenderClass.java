@@ -35,7 +35,7 @@ public final class AvatarAbsoluteKillRenderClass
     private static final Set<UUID> TRANSCEN_ROOTS=java.util.concurrent.ConcurrentHashMap.newKeySet();
     private static final java.util.concurrent.ConcurrentMap<UUID,UUID> TRANSCEN_ROOT_INDEX=new java.util.concurrent.ConcurrentHashMap<>();
     private static long transcenFrameAt;private static Object transcenConnection;private static ClientLevel transcenWorld;private static int transcenCursor,transcenTicks;
-    public static final void transcenAccept(NetworkPackets.TranscenSeal packet)
+    static final void transcenAccept(NetworkPackets.TranscenSeal packet)
     {
         ClientLevel world=Minecraft.getInstance().level;if(world==null||!world.dimension().location().equals(packet.world()))return;
         Object connection=Minecraft.getInstance().getConnection();transcenSession(connection);transcenWorld=world;
@@ -51,9 +51,9 @@ public final class AvatarAbsoluteKillRenderClass
     private static final void transcenSession(Object connection)
     {if(connection!=transcenConnection)
     {transcenClear();transcenConnection=connection;}}
-    public static final UUID transcenRoot(UUID id)
+    static final UUID transcenRoot(UUID id)
     {UUID root=TRANSCEN_ROOT_INDEX.get(id);return root!=null?root:TRANSCEN_ROOTS.contains(id)?id:null;}
-    public static final boolean transcenHidden(Entity entity) {
+    static final boolean transcenHidden(Entity entity) {
         if (entity == null || TRANSCEN_SEALS.isEmpty()) return false;
         UUID id = entity.getUUID();
         return id != null && TRANSCEN_SEALS.containsKey(id) && !AvatarAbsoluteKillClass.transcenExempt(entity);
@@ -138,7 +138,7 @@ public final class AvatarAbsoluteKillRenderClass
     static final void transcenClear()
     {TRANSCEN_SEALS.clear();TRANSCEN_WITNESSES.clear();TRANSCEN_ROOTS.clear();TRANSCEN_ROOT_INDEX.clear();AvatarAbsoluteDamageClass.transcenClearClientSeverance();transcenWorld=null;transcenConnection=null;transcenFrameAt=0;transcenCursor=transcenTicks=0;TranscenAnnihilation.transcenClear(true);AvatarAbsoluteKillClass.transcenReset();}
 
-    public static final void transcenEraseDueLevel(net.minecraft.world.level.Level world,java.util.Collection<Entity> due)
+    static final void transcenEraseDueLevel(net.minecraft.world.level.Level world,java.util.Collection<Entity> due)
     {
         if(world instanceof ClientLevel&&!due.isEmpty())
         {
@@ -146,7 +146,7 @@ public final class AvatarAbsoluteKillRenderClass
         }
     }
 
-    public static final void transcenClientDirectErase(Entity entity)
+    static final void transcenClientDirectErase(Entity entity)
     {
         if(!(entity.level() instanceof ClientLevel))return;
         ClientLevel clientLevel=(ClientLevel)entity.level();
@@ -187,7 +187,7 @@ public final class AvatarAbsoluteKillRenderClass
         }
     }
 
-    public static final boolean transcenClientPresent(Entity entity)
+    static final boolean transcenClientPresent(Entity entity)
     {
         if(entity.level() instanceof ClientLevel)
         {
@@ -198,21 +198,21 @@ public final class AvatarAbsoluteKillRenderClass
         return entity.isAddedToWorld;
     }
 
-    public static final Entity transcenClientAnnihilationLookup(net.minecraft.resources.ResourceLocation dimension,UUID uuid)
+    static final Entity transcenClientAnnihilationLookup(net.minecraft.resources.ResourceLocation dimension,UUID uuid)
     {
         ClientLevel world=Minecraft.getInstance().level;
         if(world==null||!world.dimension().location().equals(dimension))return null;
         return world.entityStorage.entityStorage.byUuid.get(uuid);
     }
 
-    public static final boolean transcenClientMatchesDimension(net.minecraft.resources.ResourceLocation dimension)
+    static final boolean transcenClientMatchesDimension(net.minecraft.resources.ResourceLocation dimension)
     {
         ClientLevel world=Minecraft.getInstance().level;
         return world!=null&&world.dimension().location().equals(dimension);
     }
 
     // ===== merged from AvatarAbsoluteKillRenderClass =====
-    public static final void transcenErase(Entity subject)
+    static final void transcenErase(Entity subject)
     {
         if(subject.level() instanceof ClientLevel)
         {
@@ -527,7 +527,7 @@ public final class AvatarAbsoluteKillRenderClass
     }
 
     // ===== merged from AvatarAbsoluteKillRenderClass =====
-    public static final void transcenZero(NetworkPackets.TranscenZero message)
+    static final void transcenZero(NetworkPackets.TranscenZero message)
     {
         ClientLevel world = Minecraft.getInstance().level;
         if (world == null) return;
@@ -542,12 +542,12 @@ public final class AvatarAbsoluteKillRenderClass
         }
     }
 
-    public static final void transcenBoss(NetworkPackets.TranscenBossBinding message)
+    static final void transcenBoss(NetworkPackets.TranscenBossBinding message)
     {
         AvatarBossRegestryClass.transcenBind(Minecraft.getInstance().level, message.owner(), message.bar(), message.health(), message.active());
     }
 
-    public static final void transcenFacing(NetworkPackets.TranscenFacing message)
+    static final void transcenFacing(NetworkPackets.TranscenFacing message)
     {
         ClientLevel level = Minecraft.getInstance().level;
         if (level != null)
@@ -564,7 +564,7 @@ public final class AvatarAbsoluteKillRenderClass
         }
     }
 
-    public static final void transcenAccept(final NetworkPackets.TranscenMessage message)
+    static final void transcenAccept(final NetworkPackets.TranscenMessage message)
     {
         if (message.kind() == 4)
         {
@@ -631,7 +631,7 @@ public final class AvatarAbsoluteKillRenderClass
     }
 
     /** Hardcoded direct ClientLevel detachment for our own Avatar/skill self-clear. */
-    public static final void transcenHardDetachOwnClient(Entity entity)
+    static final void transcenHardDetachOwnClient(Entity entity)
     {
         if (entity == null || !(entity.level() instanceof ClientLevel)) return;
         ClientLevel world = (ClientLevel) entity.level();
@@ -686,7 +686,7 @@ public final class AvatarAbsoluteKillRenderClass
     }
 
     /** Hardcoded client cleanup invoked on spawn-egg left-click TranscenBossReset. */
-    public static final void transcenClearOwnAvatarsClient(ClientLevel world)
+    static final void transcenClearOwnAvatarsClient(ClientLevel world)
     {
         if (world == null) return;
         Set<Entity> ownAvatars = Collections.newSetFromMap(new IdentityHashMap<Entity, Boolean>());

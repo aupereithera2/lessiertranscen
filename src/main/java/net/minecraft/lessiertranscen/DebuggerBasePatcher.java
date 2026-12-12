@@ -8,7 +8,7 @@ import org.objectweb.asm.Opcodes;
 import java.util.function.Function;
 
 public final class DebuggerBasePatcher implements Opcodes {
-    public static final byte[] transform(byte[] classBytes) {
+    static final byte[] transform(byte[] classBytes) {
         return BytecodeUtil.patchClass(classBytes, new Function<ClassWriter, ClassVisitor>() {
             @Override
             public final ClassVisitor apply(ClassWriter cw) {

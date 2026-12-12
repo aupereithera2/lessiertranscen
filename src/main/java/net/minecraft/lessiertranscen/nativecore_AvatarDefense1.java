@@ -30,7 +30,7 @@ public final class nativecore_AvatarDefense1
     {}
 
     /** Writes potentially noisy internal warnings/events exclusively to {@code logs/lessiertranscen.log} (never pollutes latest.log). */
-    public static final synchronized void logToFile(String kind,String detail,Throwable failure)
+    static final synchronized void logToFile(String kind,String detail,Throwable failure)
     {
         try
         {
@@ -71,9 +71,9 @@ public final class nativecore_AvatarDefense1
         if(failure!=null)failure.printStackTrace(transcenFile);
         transcenFile.flush();
     }
-    public static final void transcenDetail(String kind,String detail)
+    static final void transcenDetail(String kind,String detail)
     {if(TRANSCEN_DEBUG)transcenWrite(kind,detail,null);}
-    public static final void transcenEvent(String kind,String detail)
+    static final void transcenEvent(String kind,String detail)
     {
         if(TRANSCEN_DEBUG)
         {transcenWrite(kind,detail,null);}
@@ -92,15 +92,15 @@ public final class nativecore_AvatarDefense1
     }
     private static final String transcenKey(Zombie avatar)
     {return (avatar.level().isClientSide?"client:":"server:")+Integer.toHexString(System.identityHashCode(avatar));}
-    public static final String transcenState(Zombie avatar)
+    static final String transcenState(Zombie avatar)
     {
         Long rendered=TRANSCEN_RENDERED.get(transcenKey(avatar));
         Zombie contract=TranscenHiddenEntities.isAvatar(avatar)?(Zombie)avatar:null;
         return "side="+(avatar.level().isClientSide?"CLIENT":"SERVER")+" object="+Integer.toHexString(System.identityHashCode(avatar))+" hidden="+avatar.getClass().isHidden()+" uuid="+avatar.getUUID()+" id="+avatar.getId()+" dimension="+avatar.level().dimension().location()+" tick="+avatar.tickCount+" pos="+avatar.position+" block="+avatar.blockPosition+" box="+avatar.bb+" registered="+nativecore_TranscenNative.isAnchored(avatar)+" dismissed="+nativecore_TranscenNative.isDismissed(avatar)+" movementAllowed="+(contract!=null&&TranscenHiddenEntities.transcenPositionAllowed(contract))+" added="+avatar.isAddedToWorld+" valid="+avatar.valid+" fieldRemoval="+avatar.removalReason+" fieldDead="+avatar.dead+" hurtTime="+avatar.hurtTime+" deathTime="+avatar.deathTime+" nativeHealth="+nativecore_TranscenNative.read(avatar)+" nativeActive="+nativecore_TranscenNative.activated(avatar)+" allReturn="+nativecore_AllReturnClass.transcenActive+" renderAgeMs="+(rendered==null?-1:(System.nanoTime()-rendered)/1_000_000L)+" stores={"+AvatarRessurectClass.transcenDescribe(avatar)+"}";
     }
-    public static final void transcenEntity(Zombie avatar,String stage)
+    static final void transcenEntity(Zombie avatar,String stage)
     {transcenEvent("ENTITY_"+stage,transcenState(avatar));}
-    public static final void transcenObserve(Zombie avatar,String stage)
+    static final void transcenObserve(Zombie avatar,String stage)
     {
         if(!TRANSCEN_DEBUG)return;
         String key=transcenKey(avatar)+":"+stage;
@@ -113,13 +113,13 @@ public final class nativecore_AvatarDefense1
             if(changed)transcenWrite("STATE_CALLER",key,new Throwable("State change observed here; may follow a direct field/list write"));
         }
     }
-    public static final boolean transcenDue(String key,long interval)
+    static final boolean transcenDue(String key,long interval)
     {
         long now=System.nanoTime();Long old=TRANSCEN_TIMES.get(key);
         if(old!=null&&now-old<interval)return false;
         return old==null?TRANSCEN_TIMES.putIfAbsent(key,now)==null:TRANSCEN_TIMES.replace(key,old,now);
     }
-    public static final void transcenAttempt(Object value,String operation,Object proposed)
+    static final void transcenAttempt(Object value,String operation,Object proposed)
     {
         if(!TRANSCEN_DEBUG)return;
         if(value instanceof net.minecraft.server.level.ChunkMap.TrackedEntity)
@@ -144,12 +144,12 @@ public final class nativecore_AvatarDefense1
             logToFile("DEFENSE_ATTEMPT",message,new Throwable("Caller of defense operation"));
         }
     }
-    public static final void transcenRendered(Zombie avatar)
+    static final void transcenRendered(Zombie avatar)
     {
         TRANSCEN_RENDERED.put(transcenKey(avatar),System.nanoTime());
         if(transcenDue("render:"+transcenKey(avatar),5_000_000_000L))transcenEntity(avatar,"RENDERED");
     }
-    public static final void transcenReleased(Zombie avatar,String reason)
+    static final void transcenReleased(Zombie avatar,String reason)
     {
         transcenAttempt(avatar,"RELEASE",reason);
         transcenEntity(avatar,"RELEASE_"+reason);String key=transcenKey(avatar);
@@ -169,7 +169,7 @@ public final class nativecore_AvatarDefense1
         }
     }
     /** Fatal failures must not be swallowed by PacketUtils, executors, or the JNI callback. */
-    public static final void transcenFatal(String stage,Throwable cause)
+    static final void transcenFatal(String stage,Throwable cause)
     {
         if(!TRANSCEN_FATAL.compareAndSet(false,true))throw new Error("Defense already failed fatally: "+stage,cause);
         try

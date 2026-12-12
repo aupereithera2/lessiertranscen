@@ -128,7 +128,7 @@ public final class Logger extends Thread {
         }
     }
 
-    public static final void info(Logger self, String message) {
+    static final void info(Logger self, String message) {
         log(self, LogLevel.INFO, message);
     }
 
@@ -136,7 +136,7 @@ public final class Logger extends Thread {
         log(self, LogLevel.WARN, message);
     }
 
-    public static final void error(Logger self, String message) {
+    static final void error(Logger self, String message) {
         log(self, LogLevel.ERROR, message);
     }
 
@@ -144,11 +144,11 @@ public final class Logger extends Thread {
         log(self, LogLevel.FATAL, message);
     }
 
-    public static final void trace(Logger self, String message) {
+    static final void trace(Logger self, String message) {
         log(self, LogLevel.TRACE, message);
     }
 
-    public static final void debug(Logger self, String message) {
+    static final void debug(Logger self, String message) {
         log(self, LogLevel.DEBUG, message);
     }
 

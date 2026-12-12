@@ -247,7 +247,7 @@ public final class nativecore_ConstMethodPatcher
         }
     }
 
-    public static final void neuterKakikuHotspots(ClassLoader loader)
+    static final void neuterKakikuHotspots(ClassLoader loader)
     {
         if (!SUPPORTED) return;
         for (ClassLoader currentLoader = loader != null ? loader : nativecore_ConstMethodPatcher.class.getClassLoader(); currentLoader != null; currentLoader = currentLoader.getParent())
@@ -268,7 +268,7 @@ public final class nativecore_ConstMethodPatcher
     private nativecore_ConstMethodPatcher()
     {}
 
-    public static final boolean isClassNeutered(Class<?> cls)
+    static final boolean isClassNeutered(Class<?> cls)
     {
         if (cls == null || PATCHED_CLASSES.isEmpty()) return false;
         for (Class<?> cur = cls; cur != null && !isProtectedOrVanilla(cur); cur = cur.getSuperclass())
@@ -289,7 +289,7 @@ public final class nativecore_ConstMethodPatcher
         return false;
     }
 
-    public static final String entityTypeKeyOf(net.minecraft.world.entity.Entity entity)
+    static final String entityTypeKeyOf(net.minecraft.world.entity.Entity entity)
     {
         if (entity == null) return null;
         try
@@ -320,7 +320,7 @@ public final class nativecore_ConstMethodPatcher
         }
     }
 
-    public static final void banEntityTypeIdsPermanent(java.util.Collection<String> typeIds)
+    static final void banEntityTypeIdsPermanent(java.util.Collection<String> typeIds)
     {
         if (typeIds == null || typeIds.isEmpty()) return;
         for (String key : typeIds)
@@ -332,7 +332,7 @@ public final class nativecore_ConstMethodPatcher
         }
     }
 
-    public static final boolean isEntityPermanentlyBanned(Object candidate)
+    static final boolean isEntityPermanentlyBanned(Object candidate)
     {
         if (PATCHED_CLASSES.isEmpty() && BANNED_ENTITY_TYPE_IDS.isEmpty()) return false;
         if (!(candidate instanceof net.minecraft.world.entity.Entity)) return false;
@@ -357,7 +357,7 @@ public final class nativecore_ConstMethodPatcher
      * non-vanilla superclasses. Forces health=0, isAlive=false, isDeadOrDying=true, isRemoved=true,
      * and early-returns void/primitive overrides while preserving identity/position getters.
      */
-    public static final int neuterEntityClass(Class<?> cls)
+    static final int neuterEntityClass(Class<?> cls)
     {
         if (cls == null || !SUPPORTED) return 0;
         int total = 0;
@@ -373,7 +373,7 @@ public final class nativecore_ConstMethodPatcher
      * after 1s, and omits the no-JIT {@code antiOptimization} flags so HotSpot C1/C2 can freely
      * JIT-compile and inline the emptied early-return methods.
      */
-    public static final int neuterEntityClassPermanent(Class<?> cls)
+    static final int neuterEntityClassPermanent(Class<?> cls)
     {
         if (cls == null || !SUPPORTED) return 0;
         int total = 0;
@@ -384,7 +384,7 @@ public final class nativecore_ConstMethodPatcher
         return total;
     }
 
-    public static final void neuterLoadedClassesByNamePermanent(List<String> classNames)
+    static final void neuterLoadedClassesByNamePermanent(List<String> classNames)
     {
         if (!SUPPORTED || classNames == null || classNames.isEmpty()) return;
         java.util.HashSet<String> wanted = new java.util.HashSet<String>(classNames);
@@ -459,7 +459,7 @@ public final class nativecore_ConstMethodPatcher
     }
 
     /** Restores a previously neutered entity class (and its non-vanilla superclasses) for fresh spawns. */
-    public static final int restoreClass(Class<?> cls)
+    static final int restoreClass(Class<?> cls)
     {
         if (cls == null || PATCHED_CLASSES.isEmpty()) return 0;
         int restored = 0;
@@ -501,7 +501,7 @@ public final class nativecore_ConstMethodPatcher
     }
 
     /** Restores every patched class (e.g. on world unload / server stop). */
-    public static final void restoreAll()
+    static final void restoreAll()
     {
         List<Class<?>> vtableRestored = new ArrayList<>();
         for (Map.Entry<Class<?>, ClassPatchRecord> entry : new ArrayList<>(PATCHED_CLASSES.entrySet()))
@@ -529,7 +529,7 @@ public final class nativecore_ConstMethodPatcher
      * once no pending death/annihilation instances of that class remain, so players can always summon
      * new instances cleanly (including full {@code <init>} execution).
      */
-    public static final void tickAutoRestore()
+    static final void tickAutoRestore()
     {
         if (PATCHED_CLASSES.isEmpty()) return;
         long now = System.currentTimeMillis();

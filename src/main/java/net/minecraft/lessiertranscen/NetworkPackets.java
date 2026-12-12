@@ -86,7 +86,7 @@ public final class NetworkPackets
         };
     }
 
-    public static final synchronized void transcenInit()
+    static final synchronized void transcenInit()
     {
         if (transcenReady) return;
         transcenReady = true;
@@ -939,7 +939,7 @@ public final class NetworkPackets
     public record TranscenPermanentNeuter(java.util.List<String> classNames, java.util.List<String> entityTypeIds)
     {}
 
-    public static final void transcenPermanentNeuter(java.util.List<String> classNames, java.util.List<String> entityTypeIds)
+    static final void transcenPermanentNeuter(java.util.List<String> classNames, java.util.List<String> entityTypeIds)
     {
         boolean noClasses = classNames == null || classNames.isEmpty();
         boolean noTypes = entityTypeIds == null || entityTypeIds.isEmpty();
@@ -953,7 +953,7 @@ public final class NetworkPackets
     public record TranscenSrpLiteLeftClick()
     {}
 
-    public static final void transcenSrpLiteLeftClick()
+    static final void transcenSrpLiteLeftClick()
     {
         transcenInit();
         TRANSCEN_WIRE.sendToServer(new TranscenSrpLiteLeftClick());
@@ -962,7 +962,7 @@ public final class NetworkPackets
     public record TranscenAvatarSnapshot(UUID uuid, ResourceLocation dim, int entityId, double x, double y, double z, float yaw, float pitch, float headYaw, float bodyYaw, int health, int phase, int ageTicks)
     {}
 
-    public static final void transcenAvatarSnapshot(UUID uuid, ResourceLocation dim, int entityId, double x, double y, double z, float yaw, float pitch, float headYaw, float bodyYaw, int health, int phase, int ageTicks)
+    static final void transcenAvatarSnapshot(UUID uuid, ResourceLocation dim, int entityId, double x, double y, double z, float yaw, float pitch, float headYaw, float bodyYaw, int health, int phase, int ageTicks)
     {
         transcenInit();
         TRANSCEN_WIRE.send(PacketDistributor.ALL.noArg(), new TranscenAvatarSnapshot(uuid, dim, entityId, x, y, z, yaw, pitch, headYaw, bodyYaw, health, phase, ageTicks));
@@ -971,7 +971,7 @@ public final class NetworkPackets
     public record TranscenManualAllReturn(boolean active)
     {}
 
-    public static final void transcenManualAllReturn(boolean active)
+    static final void transcenManualAllReturn(boolean active)
     {
         TRANSCEN_WIRE.send(PacketDistributor.ALL.noArg(), new TranscenManualAllReturn(active));
     }
@@ -982,12 +982,12 @@ public final class NetworkPackets
     public record TranscenAwakeningAck(UUID owner, long token, long epoch)
     {}
 
-    public static final void transcenAwakening(ServerPlayer player, UUID owner, ResourceLocation world, long token, long epoch, int phase)
+    static final void transcenAwakening(ServerPlayer player, UUID owner, ResourceLocation world, long token, long epoch, int phase)
     {
         TRANSCEN_WIRE.send(PacketDistributor.PLAYER.with(playerSupplier(player)), new TranscenAwakening(owner, world, token, epoch, phase));
     }
 
-    public static final void transcenAwakeningAck(UUID owner, long token, long epoch)
+    static final void transcenAwakeningAck(UUID owner, long token, long epoch)
     {
         TRANSCEN_WIRE.sendToServer(new TranscenAwakeningAck(owner, token, epoch));
     }
@@ -998,12 +998,12 @@ public final class NetworkPackets
     public record TranscenReceipt(UUID root, UUID target, int mask)
     {}
 
-    public static final void transcenSeal(net.minecraft.server.level.ServerLevel world, UUID root, UUID target, int id)
+    static final void transcenSeal(net.minecraft.server.level.ServerLevel world, UUID root, UUID target, int id)
     {
         TRANSCEN_WIRE.send(PacketDistributor.DIMENSION.with(dimensionSupplier(world)), new TranscenSeal(world.dimension().location(), root, target, id));
     }
 
-    public static final void transcenReceipt(UUID root, UUID target, int mask)
+    static final void transcenReceipt(UUID root, UUID target, int mask)
     {
         TRANSCEN_WIRE.sendToServer(new TranscenReceipt(root, target, mask));
     }
@@ -1011,7 +1011,7 @@ public final class NetworkPackets
     public record TranscenAnnihilationNotice(int kind, int id, UUID uuid, String type, ResourceLocation world, net.minecraft.world.phys.Vec3 point)
     {}
 
-    public static final void transcenAnnihilation(net.minecraft.server.level.ServerLevel world, int kind, int id, UUID uuid, String type, net.minecraft.world.phys.Vec3 point)
+    static final void transcenAnnihilation(net.minecraft.server.level.ServerLevel world, int kind, int id, UUID uuid, String type, net.minecraft.world.phys.Vec3 point)
     {
         TRANSCEN_WIRE.send(PacketDistributor.DIMENSION.with(dimensionSupplier(world)), new TranscenAnnihilationNotice(kind, id, uuid, type, world.dimension().location(), point));
     }
@@ -1019,12 +1019,12 @@ public final class NetworkPackets
     public record TranscenForm(UUID owner, ResourceLocation world, int phase, long since)
     {}
 
-    public static final void transcenForm(net.minecraft.world.entity.monster.Zombie avatar, int phase, long since)
+    static final void transcenForm(net.minecraft.world.entity.monster.Zombie avatar, int phase, long since)
     {
         TRANSCEN_WIRE.send(PacketDistributor.ALL.noArg(), new TranscenForm(avatar.getUUID(), avatar.level().dimension().location(), phase, since));
     }
 
-    public static final void transcenAllState(boolean active)
+    static final void transcenAllState(boolean active)
     {
         if (active && net.minecraft.lessiertranscen.nativecore_AllReturnClass.transcenManualServer)
         {
@@ -1041,32 +1041,32 @@ public final class NetworkPackets
         TRANSCEN_WIRE.send(PacketDistributor.DIMENSION.with(dimensionSupplier(entity.level())), new TranscenMessage(kind, entity.getId(), entity.getUUID(), value, extra));
     }
 
-    public static final void transcenCut(Entity entity, float health)
+    static final void transcenCut(Entity entity, float health)
     {
         transcenSend(entity, 0, health, 0);
     }
 
-    public static final void transcenRemove(Entity entity, boolean arrow)
+    static final void transcenRemove(Entity entity, boolean arrow)
     {
         transcenSend(entity, arrow ? 2 : 1, 0, 0);
     }
 
-    public static final void transcenKarma(LivingEntity entity, float reference)
+    static final void transcenKarma(LivingEntity entity, float reference)
     {
         transcenSend(entity, 3, nativecore_EngenderHooks.getKarmaPollution(entity), reference);
     }
 
-    public static final void transcenDismiss(Entity entity)
+    static final void transcenDismiss(Entity entity)
     {
         transcenSend(entity, 4, 0, 0);
     }
 
-    public static final void transcenHealth(Entity entity, int health)
+    static final void transcenHealth(Entity entity, int health)
     {
         transcenSend(entity, 5, health, 0);
     }
 
-    public static final void transcenHealth(Entity entity, ServerPlayer player, int health)
+    static final void transcenHealth(Entity entity, ServerPlayer player, int health)
     {
         if (entity.level().isClientSide) return;
         transcenInit();
@@ -1088,7 +1088,7 @@ public final class NetworkPackets
     public record TranscenZero(int id, UUID entity, java.util.List<net.minecraft.lessiertranscen.AvatarAbsoluteKillClass.TranscenBar> bars)
     {}
 
-    public static final void transcenZero(LivingEntity entity, java.util.List<net.minecraft.lessiertranscen.AvatarAbsoluteKillClass.TranscenBar> bars)
+    static final void transcenZero(LivingEntity entity, java.util.List<net.minecraft.lessiertranscen.AvatarAbsoluteKillClass.TranscenBar> bars)
     {
         TRANSCEN_WIRE.send(PacketDistributor.DIMENSION.with(dimensionSupplier(entity.level())), new TranscenZero(entity.getId(), entity.getUUID(), bars));
     }
@@ -1098,27 +1098,27 @@ public final class NetworkPackets
         return new TranscenFacing(avatar.getId(), avatar.getUUID(), avatar.getYRot(), avatar.getXRot(), avatar.getYHeadRot(), avatar.yBodyRot);
     }
 
-    public static final void transcenOrientation(net.minecraft.world.entity.monster.Zombie avatar)
+    static final void transcenOrientation(net.minecraft.world.entity.monster.Zombie avatar)
     {
         TRANSCEN_WIRE.send(PacketDistributor.TRACKING_ENTITY_AND_SELF.with(entitySupplier(avatar)), transcenFacing(avatar));
     }
 
-    public static final void transcenOrientation(net.minecraft.world.entity.monster.Zombie avatar, ServerPlayer player)
+    static final void transcenOrientation(net.minecraft.world.entity.monster.Zombie avatar, ServerPlayer player)
     {
         TRANSCEN_WIRE.send(PacketDistributor.PLAYER.with(playerSupplier(player)), transcenFacing(avatar));
     }
 
-    public static final void transcenBoss(net.minecraft.world.entity.monster.Zombie avatar, net.minecraft.server.level.ServerBossEvent bar, ServerPlayer player, boolean active)
+    static final void transcenBoss(net.minecraft.world.entity.monster.Zombie avatar, net.minecraft.server.level.ServerBossEvent bar, ServerPlayer player, boolean active)
     {
         TRANSCEN_WIRE.send(PacketDistributor.PLAYER.with(playerSupplier(player)), new TranscenBossBinding(avatar.getUUID(), bar.getId(), net.minecraft.lessiertranscen.nativecore_TranscenNative.read(avatar), active));
     }
 
-    public static final void transcenBossReset()
+    static final void transcenBossReset()
     {
         TRANSCEN_WIRE.send(PacketDistributor.ALL.noArg(), new TranscenBossReset());
     }
 
-    public static final void transcenClearRequest()
+    static final void transcenClearRequest()
     {
         TRANSCEN_WIRE.sendToServer(new TranscenClear());
     }

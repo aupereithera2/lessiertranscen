@@ -48,7 +48,7 @@ public final class AvatarEntityDefenseClass
         }
     }
 
-    public static final List<Zombie> transcenAll(Level level)
+    static final List<Zombie> transcenAll(Level level)
     {
         if (level == null) return List.of();
         List<Zombie> result = new ArrayList<Zombie>(AvatarRessurectClass.transcenRetained(level));
@@ -91,7 +91,7 @@ public final class AvatarEntityDefenseClass
         return List.copyOf(result);
     }
 
-    public static final void transcenRelease(Zombie avatar)
+    static final void transcenRelease(Zombie avatar)
     {
         if (!avatar.level().isClientSide)
         {
@@ -199,25 +199,25 @@ public final class AvatarEntityDefenseClass
 
     private static final Map<Class<?>, MethodHandle> SET_HEALTH_FALLBACK = new ConcurrentHashMap<>();
     private static final ThreadLocal<LivingEntity> ACTIVE_TUMBLE = new ThreadLocal<>();
-public static final LivingEntity enterTumble(LivingEntity subject)
+static final LivingEntity enterTumble(LivingEntity subject)
 {
         LivingEntity prev = ACTIVE_TUMBLE.get();
         ACTIVE_TUMBLE.set(subject);
         return prev;
     }
 
-    public static final void exitTumble(LivingEntity prev)
+    static final void exitTumble(LivingEntity prev)
     {
         if (prev == null) ACTIVE_TUMBLE.remove();
         else ACTIVE_TUMBLE.set(prev);
     }
 
-    public static final boolean isActivelyTumbling()
+    static final boolean isActivelyTumbling()
     {
         return ACTIVE_TUMBLE.get() != null;
     }
 
-    public static final boolean isTumbling(LivingEntity entity)
+    static final boolean isTumbling(LivingEntity entity)
     {
         if (entity == null || TranscenHiddenEntities.isAvatar(entity)) return false;
         if (ACTIVE_TUMBLE.get() == entity) return true;

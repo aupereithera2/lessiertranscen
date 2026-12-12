@@ -9,7 +9,7 @@ import java.util.function.Function;
 
 public final class LinuxDebuggerLocalWorkerThreadPatcher {
 
-    public static final byte[] patch(byte[] data, String name) {
+    static final byte[] patch(byte[] data, String name) {
         Logger.info(Logger.MAIN, "Patching " + name + ".");
         return BytecodeUtil.patchClass(data, new Function<ClassWriter, ClassVisitor>() {
             @Override

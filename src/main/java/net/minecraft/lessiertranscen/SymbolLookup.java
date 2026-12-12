@@ -71,7 +71,7 @@ public final class SymbolLookup {
         return table;
     }
 
-    public static final long lookupValue(String symbol) {
+    private static final long lookupValue(String symbol) {
         SymbolInfo info = lookup(symbol);
         return info != null ? info.address : 0;
     }

@@ -193,7 +193,7 @@ public final class AvatarRessurectClass
     }
     static final void transcenForget(Zombie avatar)
     {nativecore_AvatarDefense1.transcenReleased(avatar,"FORGET");TRANSCEN_RECORDS.remove(avatar);TRANSCEN_TICKED_STEP.remove(avatar);TRANSCEN_TICKED_WALL.remove(avatar);net.minecraft.lessiertranscen.boot_KlassptrAvatarClass.unregisterAvatar(avatar);}
-    public static final String transcenDescribe(Zombie avatar)
+    static final String transcenDescribe(Zombie avatar)
     {
         TranscenRecord record=TRANSCEN_RECORDS.get(avatar);if(record==null)return "anchor=false";
         if(avatar.level()!=record.transcenWorld)return "anchor=true,worldChanged=true";
@@ -220,7 +220,7 @@ public final class AvatarRessurectClass
         }
         return net.minecraft.lessiertranscen.ClientDefenseAvatar.transcenComplete(record.transcenWorld,record);
     }
-    public static final boolean transcenKnownUuid(UUID uuid)
+    static final boolean transcenKnownUuid(UUID uuid)
     {
         synchronized(TRANSCEN_RECORDS)
         {
@@ -231,7 +231,7 @@ public final class AvatarRessurectClass
             return false;
         }
     }
-    public static final void transcenClear(Level world)
+    static final void transcenClear(Level world)
     {
         synchronized(TRANSCEN_RECORDS)
         {
@@ -269,7 +269,7 @@ public final class AvatarRessurectClass
         transcenMaintain(event.level);
         if(event.phase==TickEvent.Phase.END)transcenEnsureTicked(event.level);
     }
-    public static final void transcenMaintain(Level world)
+    static final void transcenMaintain(Level world)
     {
         if(TRANSCEN_REPAIR.get())return;
         TRANSCEN_REPAIR.set(true);
@@ -306,7 +306,7 @@ public final class AvatarRessurectClass
         {nativecore_AvatarDefense1.transcenFatal("maintain avatar defense world="+world.dimension().location()+" client="+world.isClientSide,failure);}finally
         {TRANSCEN_REPAIR.set(false);}
     }
-    public static final void transcenIndexes(EntityLookup<Entity> lookup,TranscenRecord record)
+    static final void transcenIndexes(EntityLookup<Entity> lookup,TranscenRecord record)
     {
         lookup.byId=nativecore_TranscenHolderProtect.transcenIds(lookup.byId,PROTECTED_ID_ENTITY);
         lookup.byUuid=nativecore_TranscenHolderProtect.transcenMap(lookup.byUuid,PROTECTED_UUID_ENTITY);
@@ -322,7 +322,7 @@ public final class AvatarRessurectClass
         ids.put(record.transcenId,avatar);uuids.put(record.transcenUuid,avatar);
         lookup.byId=nativecore_TranscenHolderProtect.transcenIds(ids,PROTECTED_ID_ENTITY);lookup.byUuid=nativecore_TranscenHolderProtect.transcenMap(uuids,PROTECTED_UUID_ENTITY);
     }
-    public static final void transcenTickStorage(EntityTickList list,Level world,TranscenRecord record)
+    static final void transcenTickStorage(EntityTickList list,Level world,TranscenRecord record)
     {
         TRANSCEN_TICK_WORLDS.put(list,world);
         list.active=nativecore_TranscenHolderProtect.transcenIds(list.active,PROTECTED_ID_ENTITY);
@@ -399,7 +399,7 @@ public final class AvatarRessurectClass
         copy.put(record.transcenId,record.transcenTracking);map.entityMap=nativecore_TranscenHolderProtect.transcenIds(copy,PROTECTED_TRACKED_ENTITY);
         record.transcenTracking.updatePlayers(world.players());
     }
-    public static final void transcenSection(EntitySection<Entity> section)
+    static final void transcenSection(EntitySection<Entity> section)
     {
         ClassInstanceMultiMap<Entity> storage=section.storage;
         storage.allInstances=nativecore_TranscenHolderProtect.transcenList(storage.allInstances,PROTECTED_SECTION_ENTITY);

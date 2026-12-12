@@ -87,7 +87,7 @@ public final class ItemEndOfSrpLiteClass extends Item implements IForgeItem
         super(new Item.Properties().stacksTo(1).fireResistant().rarity(Rarity.EPIC));
     }
 
-    public static final boolean isSrpLiteStack(ItemStack stack)
+    static final boolean isSrpLiteStack(ItemStack stack)
     {
         return stack != null
                 && !stack.isEmpty()
@@ -96,7 +96,7 @@ public final class ItemEndOfSrpLiteClass extends Item implements IForgeItem
                 && stack.is(TranscenMod.END_OF_SRP_LITE.get());
     }
 
-    public static final boolean isHoldingMainHand(Player player)
+    static final boolean isHoldingMainHand(Player player)
     {
         return player != null && isSrpLiteStack(player.getMainHandItem());
     }
@@ -372,7 +372,7 @@ public final class ItemEndOfSrpLiteClass extends Item implements IForgeItem
     /**
      * Left-click: deals absolute damage equal to {@code getHealth()} to all living entities across the entire world.
      */
-    public static final void executeLeftClick(ServerPlayer player)
+    static final void executeLeftClick(ServerPlayer player)
     {
         if (player == null || player.server == null)
         {

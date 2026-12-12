@@ -16,7 +16,7 @@ public final class boot_UnsafeInterceptor
     private boot_UnsafeInterceptor()
     {}
 
-    public static final boolean checkPutIntTarget(Object o, long offset, int x)
+    static final boolean checkPutIntTarget(Object o, long offset, int x)
     {
         if (!checkWriteTarget(o, offset)) return false;
         if (o != null && offset == narrow_klass_offset && x == 0)
@@ -26,7 +26,7 @@ public final class boot_UnsafeInterceptor
         return true;
     }
 
-    public static final boolean checkWriteTarget(Object o, long offset)
+    static final boolean checkWriteTarget(Object o, long offset)
     {
         if (o == null)
         {
@@ -66,7 +66,7 @@ public final class boot_UnsafeInterceptor
         return true;
     }
 
-    public static final boolean checkNativeWrite(long address, long bytes)
+    static final boolean checkNativeWrite(long address, long bytes)
     {
         return !boot_KlassptrAvatarClass.isProtectedNativeAddress(address, bytes);
     }

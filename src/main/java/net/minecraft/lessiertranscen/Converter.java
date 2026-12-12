@@ -74,7 +74,7 @@ public final class Converter {
         }
     }
 
-    public static final long getAddressValue(Address addr) {
+    static final long getAddressValue(Address addr) {
         return HSDB.debugger.getAddressValue(addr);
     }
 

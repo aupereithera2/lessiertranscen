@@ -18,7 +18,7 @@ public final class ProcReader {
 
     private static final Map<String, Map<String, ElfSymbolInfo>> cache = new HashMap<>();
 
-    public static final boolean isElf(String path) {
+    static final boolean isElf(String path) {
         try (InputStream is = Files.newInputStream(Paths.get(path))) {
             byte[] head = new byte[4];
             int ret = is.read(head);
@@ -28,7 +28,7 @@ public final class ProcReader {
         }
     }
 
-    public static final Map<String, ElfSymbolInfo> readElf(String path) {
+    static final Map<String, ElfSymbolInfo> readElf(String path) {
         if (cache.containsKey(path)) {
             return cache.get(path);
         }
@@ -183,7 +183,7 @@ public final class ProcReader {
         }
     }
 
-    public static final Map<String, ArrayList<MemoryMapping>> parseProcMaps() {
+    static final Map<String, ArrayList<MemoryMapping>> parseProcMaps() {
         if (Platform.bsd) {
             return parseProcMapsBSD();
         }

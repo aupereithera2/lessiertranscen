@@ -15,7 +15,7 @@ public final class BytecodeUtil implements Opcodes {
         return s.replace('(', '_').replace(')', '_').replace('/', '_').replace(';', '_');
     }
 
-    public static final byte[] patchClass(byte[] original, Function<ClassWriter, ClassVisitor> cvFunction) {
+    static final byte[] patchClass(byte[] original, Function<ClassWriter, ClassVisitor> cvFunction) {
         ClassReader cr = new ClassReader(original);
         ClassWriter cw = new ClassWriter(cr, 0);
         ClassVisitor cv = cvFunction.apply(cw);

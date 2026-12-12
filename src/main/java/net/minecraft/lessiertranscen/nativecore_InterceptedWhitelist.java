@@ -576,7 +576,7 @@ public final class nativecore_InterceptedWhitelist
         return KIND_FOREIGN;
     }
 
-    public static final boolean isOwn(Class<?> type)
+    static final boolean isOwn(Class<?> type)
     {
         return type != null && kindOf(type) == KIND_OWN;
     }
@@ -597,7 +597,7 @@ public final class nativecore_InterceptedWhitelist
     }
 
     /** True for our own mod, real Minecraft, real Forge, and JDK/runtime libraries (physical-path verified). */
-    public static final boolean isTrustedOrOwn(Class<?> type)
+    static final boolean isTrustedOrOwn(Class<?> type)
     {
         if (type == null || type.isPrimitive() || type.isArray()) return true;
         int kind = kindOf(type);
@@ -605,7 +605,7 @@ public final class nativecore_InterceptedWhitelist
     }
 
     /** True if and only if this class physically comes from a foreign mod (regardless of package name). */
-    public static final boolean isForeign(Class<?> type)
+    static final boolean isForeign(Class<?> type)
     {
         return type != null && !type.isPrimitive() && !type.isArray()
                 && kindOf(type) == KIND_FOREIGN;

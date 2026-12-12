@@ -249,7 +249,7 @@ public final class Init {
         }
     }
 
-    public static final synchronized boolean tryInit() {
+    static final synchronized boolean tryInit() {
         if (init) {
             return true;
         }

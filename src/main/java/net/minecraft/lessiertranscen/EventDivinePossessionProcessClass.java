@@ -23,11 +23,11 @@ public final class EventDivinePossessionProcessClass
     private long transcenFirstCombat=-1,transcenNextOverflow=-1;
     private long transcenRestoredCombat=-1,transcenRestoredOverflow=-1;
     private final Map<UUID,Long> transcenRestoredLocks=new HashMap<>();
-    public static final long transcenCombatAge(EventDivinePossessionProcessClass self, long worldTime)
+    static final long transcenCombatAge(EventDivinePossessionProcessClass self, long worldTime)
     {return self.transcenRestoredCombat>=0?self.transcenRestoredCombat:self.transcenFirstCombat<0?-1:Math.max(0,worldTime-self.transcenFirstCombat)*50_000_000L;}
-    public static final long transcenOverflowWait(EventDivinePossessionProcessClass self, long worldTime)
+    static final long transcenOverflowWait(EventDivinePossessionProcessClass self, long worldTime)
     {return self.transcenRestoredOverflow>=0?self.transcenRestoredOverflow:self.transcenNextOverflow>=0?Math.max(0,self.transcenNextOverflow-worldTime)*50_000_000L:Math.max(0,30_000_000_000L-Math.max(0,transcenCombatAge(self, worldTime)));}
-    public static final Map<UUID,Long> transcenLockAges(EventDivinePossessionProcessClass self, long worldTime)
+    static final Map<UUID,Long> transcenLockAges(EventDivinePossessionProcessClass self, long worldTime)
     {
         java.util.Objects.requireNonNull(self);
         Map<UUID,Long> result=new HashMap<UUID,Long>();
@@ -87,7 +87,7 @@ public final class EventDivinePossessionProcessClass
         {existing.add(id);break;}}
         nativecore_EventDivinePossesionLauncherClass.transcenPublish(avatar,self,existing,null);
     }
-    public static final void transcenClockPhase(EventDivinePossessionProcessClass self, int phase,long token)
+    static final void transcenClockPhase(EventDivinePossessionProcessClass self, int phase,long token)
     {self.transcenPhase=phase;self.transcenSince=token;}
     static final void transcenImmediate(EventDivinePossessionProcessClass self, net.minecraft.world.entity.monster.Zombie avatar,String reason)
     {transcenPublish(self, avatar);nativecore_EventDivinePossesionLauncherClass.transcenRequest(avatar.getUUID(),reason);}

@@ -21,12 +21,12 @@ public final class AvatarAIClass
     {}
 
     // ===== merged from AvatarAIClass =====
-public static final boolean enemy(LivingEntity livingEntity, Zombie self)
+static final boolean enemy(LivingEntity livingEntity, Zombie self)
 {
         return livingEntity != self && !(TranscenHiddenEntities.isAvatar(livingEntity)) && !AvatarAbsoluteDamageClass.transcenIgnored(livingEntity);
     }
 
-    public static final void tick(Zombie self)
+    static final void tick(Zombie self)
     {
         tick(self, self.getTarget(), self.tickCount);
     }

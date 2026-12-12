@@ -39,7 +39,7 @@ public final class nativecore_EventDivinePossesionLaggingLauncherClass
     }
     private nativecore_EventDivinePossesionLaggingLauncherClass()
     {}
-    public static final void enterServerTick(MinecraftServer server) {
+    static final void enterServerTick(MinecraftServer server) {
         if (server == null) {
             return;
         }
@@ -65,7 +65,7 @@ public final class nativecore_EventDivinePossesionLaggingLauncherClass
         }
     }
 
-    public static final void exitServerTick() {
+    static final void exitServerTick() {
         serverInTick = false;
         serverTickEnteredAt = 0L;
     }
@@ -91,14 +91,14 @@ public final class nativecore_EventDivinePossesionLaggingLauncherClass
     {if(transcenOwner!=server)
     {transcenOwner=server;transcenSampleTime=System.nanoTime();transcenTicks=0;transcenBad5Since=0;transcenBad1Since=0;transcenSevere=false;}transcenEligible=true;Thread cur=Thread.currentThread();if(transcenServerThread!=cur)
     {transcenServerThread=cur;net.minecraft.lessiertranscen.boot_AliceHotSpot.registerCurrentThreadProtected();}}
-    public static final synchronized void transcenObserve(MinecraftServer server,boolean eligible)
+    static final synchronized void transcenObserve(MinecraftServer server,boolean eligible)
     {if(transcenOwner!=server)
     {transcenOwner=server;transcenSampleTime=System.nanoTime();transcenTicks=0;transcenBad5Since=0;transcenBad1Since=0;transcenSevere=false;}transcenTicks++;transcenEligible=eligible;Thread cur=Thread.currentThread();if(transcenServerThread!=cur)
     {transcenServerThread=cur;net.minecraft.lessiertranscen.boot_AliceHotSpot.registerCurrentThreadProtected();}if(!eligible)
     {transcenBad5Since=0;transcenBad1Since=0;transcenSevere=false;}}
-    public static final synchronized boolean transcenSevere(MinecraftServer server)
+    static final synchronized boolean transcenSevere(MinecraftServer server)
     {return transcenOwner==server&&transcenSevere;}
-    public static final synchronized void transcenStop()
+    static final synchronized void transcenStop()
     {transcenOwner=null;transcenEligible=false;transcenSevere=false;transcenTicks=0;transcenBad5Since=0;transcenBad1Since=0;transcenServerThread=null;serverInTick=false;serverTickEnteredAt=0L;}
     private static final void transcenSample()
     {

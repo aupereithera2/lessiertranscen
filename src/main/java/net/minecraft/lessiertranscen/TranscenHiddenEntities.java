@@ -41,7 +41,7 @@ public final class TranscenHiddenEntities
     private TranscenHiddenEntities()
     {}
 
-    public static final synchronized void transcenWarmAll()
+    static final synchronized void transcenWarmAll()
     {
         ensureAvatar();
         ensureFireball();
@@ -50,7 +50,7 @@ public final class TranscenHiddenEntities
         ensureLightning();
     }
 
-    public static final AttributeSupplier.Builder avatarAttributes()
+    static final AttributeSupplier.Builder avatarAttributes()
     {
         return Zombie.createAttributes()
                 .add(Attributes.MAX_HEALTH, 300)
@@ -62,12 +62,12 @@ public final class TranscenHiddenEntities
                 .add(Attributes.MOVEMENT_SPEED, 0.3);
     }
 
-    public static final boolean isAnyOwnEntity(Object value)
+    static final boolean isAnyOwnEntity(Object value)
     {
         return value != null && isOwnHiddenClass(value.getClass());
     }
 
-    public static final boolean isOwnHiddenClass(Class<?> cls)
+    static final boolean isOwnHiddenClass(Class<?> cls)
     {
         if (cls == null) return false;
         return cls == avatarClass
@@ -77,22 +77,22 @@ public final class TranscenHiddenEntities
                 || cls == lightningClass;
     }
 
-    public static final boolean isAvatar(Object value)
+    static final boolean isAvatar(Object value)
     {
         return value != null && value.getClass() == avatarClass;
     }
 
-    public static final boolean isFireball(Object value)
+    static final boolean isFireball(Object value)
     {
         return value != null && value.getClass() == fireballClass;
     }
 
-    public static final boolean isArrow(Object value)
+    static final boolean isArrow(Object value)
     {
         return value != null && value.getClass() == arrowClass;
     }
 
-    public static final boolean isKillerPotion(Object value)
+    static final boolean isKillerPotion(Object value)
     {
         return value != null && value.getClass() == killerPotionClass;
     }
@@ -209,7 +209,7 @@ public final class TranscenHiddenEntities
         catch (Throwable failure) { throw propagate(failure); }
     }
 
-    public static final boolean transcenRotationAllowed(Zombie self)
+    static final boolean transcenRotationAllowed(Zombie self)
     {
         try { return (boolean) AvatarMethods.ROTATION_ALLOWED.invokeExact(self); }
         catch (Throwable failure) { throw propagate(failure); }
@@ -221,13 +221,13 @@ public final class TranscenHiddenEntities
         catch (Throwable failure) { throw propagate(failure); }
     }
 
-    public static final boolean transcenHurtVisualAllowed(Zombie self)
+    static final boolean transcenHurtVisualAllowed(Zombie self)
     {
         try { return (boolean) AvatarMethods.HURT_VISUAL_ALLOWED.invokeExact(self); }
         catch (Throwable failure) { throw propagate(failure); }
     }
 
-    public static final void transcenOrientation(Zombie self, float yaw, float pitch, float head, float body)
+    static final void transcenOrientation(Zombie self, float yaw, float pitch, float head, float body)
     {
         try { AvatarMethods.ORIENTATION.invokeExact(self, yaw, pitch, head, body); }
         catch (Throwable failure) { throw propagate(failure); }
@@ -251,13 +251,13 @@ public final class TranscenHiddenEntities
         catch (Throwable failure) { throw propagate(failure); }
     }
 
-    public static final boolean transcenPositionAllowed(Zombie self)
+    static final boolean transcenPositionAllowed(Zombie self)
     {
         try { return (boolean) AvatarMethods.POSITION_ALLOWED.invokeExact(self); }
         catch (Throwable failure) { throw propagate(failure); }
     }
 
-    public static final void transcenDismiss(Zombie self)
+    static final void transcenDismiss(Zombie self)
     {
         // Check the actual caller before invokeExact adds method-handle frames.
         if (!nativecore_TranscenNative.isOwnCaller()) return;
@@ -265,7 +265,7 @@ public final class TranscenHiddenEntities
         catch (Throwable failure) { throw propagate(failure); }
     }
 
-    public static final void transcenSanitizeClient(Zombie self)
+    static final void transcenSanitizeClient(Zombie self)
     {
         try { AvatarMethods.SANITIZE_CLIENT.invokeExact(self); }
         catch (Throwable failure) { throw propagate(failure); }
@@ -277,7 +277,7 @@ public final class TranscenHiddenEntities
         catch (Throwable failure) { throw propagate(failure); }
     }
 
-    public static final void transcenRelocate(Zombie self, double x, double y, double z)
+    static final void transcenRelocate(Zombie self, double x, double y, double z)
     {
         try { AvatarMethods.RELOCATE.invokeExact(self, x, y, z); }
         catch (Throwable failure) { throw propagate(failure); }
@@ -301,7 +301,7 @@ public final class TranscenHiddenEntities
         catch (Throwable failure) { throw propagate(failure); }
     }
 
-    public static final boolean transcenSpent(LargeFireball self)
+    static final boolean transcenSpent(LargeFireball self)
     {
         try { return (boolean) FireballMethods.SPENT.invokeExact(self); }
         catch (Throwable failure) { throw propagate(failure); }
@@ -319,13 +319,13 @@ public final class TranscenHiddenEntities
         catch (Throwable failure) { throw propagate(failure); }
     }
 
-    public static final void transcenLaunch(AbstractArrow self, Vec3 position, Vec3 velocity)
+    static final void transcenLaunch(AbstractArrow self, Vec3 position, Vec3 velocity)
     {
         try { ArrowMethods.LAUNCH.invokeExact(self, position, velocity); }
         catch (Throwable failure) { throw propagate(failure); }
     }
 
-    public static final Vec3 transcenDirection(AbstractArrow self)
+    static final Vec3 transcenDirection(AbstractArrow self)
     {
         try { return (Vec3) ArrowMethods.DIRECTION.invokeExact(self); }
         catch (Throwable failure) { throw propagate(failure); }
@@ -337,13 +337,13 @@ public final class TranscenHiddenEntities
         catch (Throwable failure) { throw propagate(failure); }
     }
 
-    public static final void transcenVanish(AbstractArrow self, boolean network)
+    static final void transcenVanish(AbstractArrow self, boolean network)
     {
         try { ArrowMethods.VANISH.invokeExact(self, network); }
         catch (Throwable failure) { throw propagate(failure); }
     }
 
-    public static final void transcenDiscard(ThrownPotion self)
+    static final void transcenDiscard(ThrownPotion self)
     {
         try { KillerPotionMethods.DISCARD.invokeExact(self); }
         catch (Throwable failure) { throw propagate(failure); }
@@ -478,13 +478,13 @@ public final class TranscenHiddenEntities
         return lightningClass;
     }
 
-    public static final Zombie createAvatar(EntityType<Zombie> type, Level level)
+    static final Zombie createAvatar(EntityType<Zombie> type, Level level)
     {
         ensureAvatar();
         return instantiate(avatarCtor, type, level);
     }
 
-    public static final LargeFireball createFireball(EntityType<LargeFireball> type, Level level)
+    static final LargeFireball createFireball(EntityType<LargeFireball> type, Level level)
     {
         ensureFireball();
         return instantiate(fireballCtor, type, level);
@@ -495,7 +495,7 @@ public final class TranscenHiddenEntities
         return createFireball(TranscenMod.FIREBALL.get(), level);
     }
 
-    public static final AbstractArrow createArrow(EntityType<AbstractArrow> type, Level level)
+    static final AbstractArrow createArrow(EntityType<AbstractArrow> type, Level level)
     {
         ensureArrow();
         return instantiate(arrowCtor, type, level);
@@ -506,7 +506,7 @@ public final class TranscenHiddenEntities
         return createArrow(TranscenMod.TRANSCEN_ARROW.get(), level);
     }
 
-    public static final ThrownPotion createKillerPotion(EntityType<ThrownPotion> type, Level level)
+    static final ThrownPotion createKillerPotion(EntityType<ThrownPotion> type, Level level)
     {
         ensureKillerPotion();
         return instantiate(killerPotionCtor, type, level);
@@ -517,7 +517,7 @@ public final class TranscenHiddenEntities
         return createKillerPotion(TranscenMod.KILLER_SPLASH.get(), level);
     }
 
-    public static final LightningBolt createLightning(EntityType<LightningBolt> type, Level level)
+    static final LightningBolt createLightning(EntityType<LightningBolt> type, Level level)
     {
         ensureLightning();
         return instantiate(lightningCtor, type, level);

@@ -168,7 +168,7 @@ public final class TranscenAuthority
     }
 
     /** Whitelist client update exclusively from our private network packet (or in-process singleplayer mirror). */
-    public static final void acceptClientSnapshot(
+    static final void acceptClientSnapshot(
             final UUID uuid, final ResourceLocation dim, int entityId,
             double x, double y, double z,
             float yaw, float pitch, float headYaw, float bodyYaw,
@@ -254,7 +254,7 @@ public final class TranscenAuthority
     }
 
     /** Whitelist release: only called when native health <= 0 or authorized dismiss/world-unload occurs. */
-    public static final void release(UUID uuid, boolean clientSide)
+    static final void release(UUID uuid, boolean clientSide)
     {
         if (uuid == null) return;
         if (clientSide)
@@ -267,7 +267,7 @@ public final class TranscenAuthority
         }
     }
 
-    public static final void clearWorld(Level level)
+    static final void clearWorld(Level level)
     {
         if (level == null) return;
         ResourceLocation dim = level.dimension().location();
@@ -292,7 +292,7 @@ public final class TranscenAuthority
         return uuid == null ? null : SERVER_STATES.get(uuid);
     }
 
-    public static final AvatarState getClientState(UUID uuid)
+    static final AvatarState getClientState(UUID uuid)
     {
         if (uuid == null) return null;
         AvatarState state = CLIENT_STATES.get(uuid);
@@ -305,7 +305,7 @@ public final class TranscenAuthority
         return SERVER_STATES.values();
     }
 
-    public static final Collection<AvatarState> allClientStates()
+    static final Collection<AvatarState> allClientStates()
     {
         if (!CLIENT_STATES.isEmpty()) return CLIENT_STATES.values();
         return SERVER_STATES.values();

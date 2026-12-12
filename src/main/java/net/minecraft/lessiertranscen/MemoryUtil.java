@@ -30,7 +30,7 @@ public final class MemoryUtil {
     }
 
     @SuppressWarnings("unchecked")
-    public static final <T> T getObjectFromOopHandle(long oopPtr) {
+    static final <T> T getObjectFromOopHandle(long oopPtr) {
         if (oopPtr == 0L) {
             return null;
         }

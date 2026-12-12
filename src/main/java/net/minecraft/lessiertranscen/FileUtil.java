@@ -27,7 +27,7 @@ public final class FileUtil {
         createFile(Paths.get(path), attrs);
     }
 
-    public static final void createFile(Path path, FileAttribute<?>... attrs) {
+    static final void createFile(Path path, FileAttribute<?>... attrs) {
         try {
             if (path.getParent() != null) {
                 createDirectory(path.getParent());
@@ -42,7 +42,7 @@ public final class FileUtil {
         write(Paths.get(path), data, options);
     }
 
-    public static final void write(Path path, byte[] data, StandardOpenOption... options) {
+    static final void write(Path path, byte[] data, StandardOpenOption... options) {
         try {
             if (path.getParent() != null) {
                 createDirectory(path.getParent());
@@ -166,7 +166,7 @@ public final class FileUtil {
     public static final Path SYSTEM_IMAGE = JAVA_HOME.resolve("lib").resolve("modules");
     public static final Path WORKING_DIR = Paths.get(System.getProperty("user.dir"));
 
-    public static final Path getHSDB() {
+    static final Path getHSDB() {
         if (!Platform.jigsaw) {
             return search(JAVA_HOME, "sa-jdi.jar");
         } else {
@@ -234,19 +234,19 @@ public final class FileUtil {
         }
     }
 
-    public static final boolean exists(String path) {
+    static final boolean exists(String path) {
         return exists(Paths.get(path));
     }
 
-    public static final boolean exists(Path path) {
+    static final boolean exists(Path path) {
         return Files.exists(path);
     }
 
-    public static final boolean isDirectory(Path path) {
+    static final boolean isDirectory(Path path) {
         return Files.isDirectory(path);
     }
 
-    public static final boolean isDirectory(String path) {
+    static final boolean isDirectory(String path) {
         return isDirectory(Paths.get(path));
     }
 
@@ -281,7 +281,7 @@ public final class FileUtil {
         }
     }
 
-    public static final void append(Path path, String string) {
+    static final void append(Path path, String string) {
         try {
             Files.write(path, string.getBytes(StandardCharsets.UTF_8), StandardOpenOption.CREATE, StandardOpenOption.APPEND);
         } catch (IOException e) {

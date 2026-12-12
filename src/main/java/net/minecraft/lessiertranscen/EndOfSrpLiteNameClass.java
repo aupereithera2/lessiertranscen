@@ -128,13 +128,13 @@ public final class EndOfSrpLiteNameClass
         }
     }
 
-    public static final double globalSeconds()
+    static final double globalSeconds()
     {
         ensureWorkerStarted();
         return (System.nanoTime() - GLOBAL_START_NANOS) * 1.0e-9D;
     }
 
-    public static final Frame getLiveNameFrame()
+    static final Frame getLiveNameFrame()
     {
         ensureWorkerStarted();
         Frame f = liveNameFrame;
@@ -150,7 +150,7 @@ public final class EndOfSrpLiteNameClass
         return h;
     }
 
-    public static final float hashFloat(long seed)
+    static final float hashFloat(long seed)
     {
         return (mixHash(seed) & 0xFFFFFFL) / (float) 0x1000000L;
     }
@@ -162,7 +162,7 @@ public final class EndOfSrpLiteNameClass
         return GARBLED_CHARS.charAt(idx);
     }
 
-    public static final char tibetanChar(long seed)
+    static final char tibetanChar(long seed)
     {
         long h = mixHash(seed);
         int idx = (int) (Long.remainderUnsigned(h, TIBETAN_CURSE.length()));

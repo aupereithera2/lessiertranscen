@@ -24,7 +24,7 @@ public final class ItemAvatarSpawnEggClass extends ForgeSpawnEggItem
         }
         return super.use(level,player,hand);
     }
-    public static final void transcenClear(Player player)
+    static final void transcenClear(Player player)
     {
         if(player.level().isClientSide)return;
         net.minecraft.server.MinecraftServer server=player.getServer();if(server==null)return;

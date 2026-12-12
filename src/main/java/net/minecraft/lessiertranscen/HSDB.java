@@ -111,7 +111,7 @@ public final class HSDB {
         return DIRECT_CLDG_READY;
     }
 
-    public static final Class<?>[] getLoadedClasses() {
+    static final Class<?>[] getLoadedClasses() {
         int cap = Math.max(4096, lastLoadedCount + 1024);
         final java.util.List<Class<?>> result = new java.util.ArrayList<Class<?>>(cap);
         if (DIRECT_CLDG_READY) {

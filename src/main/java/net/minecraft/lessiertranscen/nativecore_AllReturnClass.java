@@ -253,13 +253,13 @@ public final class nativecore_AllReturnClass
             }
         }
     }
-    public static final void transcenManual(boolean client,boolean value)
+    static final void transcenManual(boolean client,boolean value)
     {if(value){nativecore_TranscenPatch.transcenAwait();nativecore_VanillaClassRestorer.restoreBeforeAllReturn();}boolean changed;synchronized(TRANSCEN_SWITCH)
     {changed=(client?transcenManualClient:transcenManualServer)!=value;if(client)transcenManualClient=value;else transcenManualServer=value;transcenRefreshSwitch();}if(changed)nativecore_AvatarDefense1.transcenEvent("ALLRETURN_MANUAL","client="+client+" enabled="+value);}
     static final void transcenClockSwitch(boolean value)
     {if(value)nativecore_VanillaClassRestorer.restoreBeforeAllReturn();synchronized(TRANSCEN_SWITCH)
     {transcenAutomaticServer=value;transcenRefreshSwitch();}}
-    public static final void transcenSet(boolean client,boolean value)
+    static final void transcenSet(boolean client,boolean value)
     {
         if(!client&&value)
         {nativecore_EventDivinePossesionLauncherClass.transcenRequestAll(net.minecraftforge.server.ServerLifecycleHooks.getCurrentServer(),"activation_request");return;}
@@ -275,7 +275,7 @@ public final class nativecore_AllReturnClass
         Class<?>[] loaded=nativecore_TranscenNative.loadedClasses();if(loaded==null)throw new IllegalStateException("Cannot enumerate classes during mandatory ownership indexing");
         for(Class<?> type:loaded)if(transcenStartupApi(type))TRANSCEN_STARTUP_TYPES.add(type.getName().replace('.','/'));
     }
-    public static final boolean transcenForeign(String name)
+    static final boolean transcenForeign(String name)
     {
         if(transcenVisualLibrary(name))return false;
         return nativecore_InterceptedWhitelist.isForeignByIndex(name);

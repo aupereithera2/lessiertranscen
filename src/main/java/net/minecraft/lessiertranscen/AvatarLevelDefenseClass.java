@@ -1013,7 +1013,7 @@ public final class AvatarLevelDefenseClass
     }
 
     /** Queries live entities directly from our independent JVM weak-reference index (zero ServerLevel traversal). */
-    public static final List<LivingEntity> queryLiving(
+    static final List<LivingEntity> queryLiving(
             Level level, double x, double y, double z, double maxDistSq, Predicate<LivingEntity> filter)
             {
         if (level == null) return List.of();

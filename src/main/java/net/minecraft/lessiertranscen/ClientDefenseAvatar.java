@@ -17,7 +17,7 @@ public final class ClientDefenseAvatar
     {}
 
     // ===== merged from ClientDefenseAvatar =====
-    public static final String transcenDescribe(Level level, AvatarRessurectClass.TranscenRecord record)
+    static final String transcenDescribe(Level level, AvatarRessurectClass.TranscenRecord record)
     {
         ClientLevel world = (ClientLevel) level;
         Zombie avatar = record.transcenEntity;
@@ -29,7 +29,7 @@ public final class ClientDefenseAvatar
                 + ",section=" + (section != null && section.storage.contains(avatar) && world.entityStorage.sectionStorage.sectionIds.contains(key));
     }
 
-    public static final String transcenCamera(Zombie avatar)
+    static final String transcenCamera(Zombie avatar)
     {
         Minecraft minecraft = Minecraft.getInstance();
         net.minecraft.client.Camera camera = minecraft.gameRenderer.getMainCamera();
@@ -38,7 +38,7 @@ public final class ClientDefenseAvatar
                 + " currentWorld=" + (minecraft.level == avatar.level()) + " hideGui=" + minecraft.options.hideGui;
     }
 
-    public static final boolean transcenComplete(Level level, AvatarRessurectClass.TranscenRecord record)
+    static final boolean transcenComplete(Level level, AvatarRessurectClass.TranscenRecord record)
     {
         ClientLevel world = (ClientLevel) level;
         Zombie avatar = record.transcenEntity;
@@ -51,7 +51,7 @@ public final class ClientDefenseAvatar
                 && world.entityStorage.sectionStorage.sectionIds.contains(key);
     }
 
-    public static final void transcenRepair(Level level, AvatarRessurectClass.TranscenRecord record)
+    static final void transcenRepair(Level level, AvatarRessurectClass.TranscenRecord record)
     {
         ClientLevel world = (ClientLevel) level;
         Zombie avatar = record.transcenEntity;
@@ -96,7 +96,7 @@ public final class ClientDefenseAvatar
         AvatarRessurectClass.transcenMaintain(world);
     }
 
-    public static final net.minecraft.world.level.entity.EntityLookup<net.minecraft.world.entity.Entity> transcenClientLookup(Level level)
+    static final net.minecraft.world.level.entity.EntityLookup<net.minecraft.world.entity.Entity> transcenClientLookup(Level level)
     {
         if (level instanceof ClientLevel)
         {
@@ -105,7 +105,7 @@ public final class ClientDefenseAvatar
         return null;
     }
 
-    public static final net.minecraft.world.level.entity.EntitySectionStorage<net.minecraft.world.entity.Entity> transcenClientSections(Level level)
+    static final net.minecraft.world.level.entity.EntitySectionStorage<net.minecraft.world.entity.Entity> transcenClientSections(Level level)
     {
         if (level instanceof ClientLevel)
         {
@@ -114,7 +114,7 @@ public final class ClientDefenseAvatar
         return null;
     }
 
-    public static final Iterable<net.minecraft.world.entity.Entity> transcenClientEntitiesForRendering(Level level)
+    static final Iterable<net.minecraft.world.entity.Entity> transcenClientEntitiesForRendering(Level level)
     {
         if (level instanceof ClientLevel)
         {
@@ -123,7 +123,7 @@ public final class ClientDefenseAvatar
         return java.util.List.of();
     }
 
-    public static final net.minecraft.world.level.entity.LevelEntityGetter<net.minecraft.world.entity.Entity> transcenClientEntityGetter(Level level)
+    static final net.minecraft.world.level.entity.LevelEntityGetter<net.minecraft.world.entity.Entity> transcenClientEntityGetter(Level level)
     {
         if (level instanceof ClientLevel)
         {
@@ -136,7 +136,7 @@ public final class ClientDefenseAvatar
         return null;
     }
 
-    public static final void transcenClientTickEntities(Level level)
+    static final void transcenClientTickEntities(Level level)
     {
         if (level instanceof ClientLevel)
         {
@@ -244,25 +244,25 @@ public final class ClientDefenseAvatar
         }
     }
 
-    public static final boolean isOnClientRenderThread()
+    static final boolean isOnClientRenderThread()
     {
         Minecraft minecraft = Minecraft.getInstance();
         return minecraft != null && minecraft.isSameThread();
     }
 
-    public static final boolean isIntegratedServerPaused()
+    static final boolean isIntegratedServerPaused()
     {
         Minecraft minecraft = Minecraft.getInstance();
         return minecraft != null && minecraft.isPaused();
     }
 
-    public static final boolean hasLocalSingleplayerClient()
+    static final boolean hasLocalSingleplayerClient()
     {
         Minecraft minecraft = Minecraft.getInstance();
         return minecraft != null && minecraft.level != null && minecraft.hasSingleplayerServer();
     }
 
-    public static final boolean isClientManifested(java.util.UUID uuid)
+    static final boolean isClientManifested(java.util.UUID uuid)
     {
         return EventDivinePossessionEffectsClass.transcenForm(uuid);
     }

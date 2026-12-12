@@ -187,7 +187,7 @@ private static final boolean transcenSkill(Entity entity)
         entity.canUpdate=false;
         entity.levelCallback=EntityInLevelCallback.NULL;
     }
-    public static final void transcenClear(Level world)
+    static final void transcenClear(Level world)
     {
         Set<Entity> entities=Collections.newSetFromMap(new IdentityHashMap<Entity,Boolean>());
         synchronized(TRANSCEN_SKILLS)
@@ -202,7 +202,7 @@ private static final boolean transcenSkill(Entity entity)
         for(Entity entity:entities)transcenRetireSkill(entity);
         TranscenArrowLifetime.transcenClear(world);
     }
-    public static final void transcenClearClient()
+    static final void transcenClearClient()
     {
         Set<Level> worlds=Collections.newSetFromMap(new IdentityHashMap<Level,Boolean>());
         synchronized(TRANSCEN_SKILLS)
@@ -217,7 +217,7 @@ public static final SynchedEntityData.DataItem<?> transcenItem(Object data,Entit
 {
         Int2ObjectMap<SynchedEntityData.DataItem<?>> archive=TRANSCEN_ARCHIVE.get(data);return archive==null?null:archive.get(accessor.getId());
     }
-    public static final void transcenRetire(final Entity entity)
+    static final void transcenRetire(final Entity entity)
     {
         if(AvatarAbsoluteKillClass.transcenExempt(entity)||!TRANSCEN_STARTED.add(entity))return;
         UUID root=AvatarAbsoluteKillClass.transcenMark(entity);

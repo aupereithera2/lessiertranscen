@@ -87,7 +87,7 @@ public final class boot_TranscenEarlyWindowProvider_aafj implements ImmediateWin
         bootstrapOnce();
     }
 
-    public static final void bootstrapOnce()
+    static final void bootstrapOnce()
     {
         if (!BOOTSTRAPPED.compareAndSet(false, true))
         {

@@ -32,7 +32,7 @@ public final class nativecore_HiddenClassLoder
      * Loads sealed hidden-entity bytecode from {@code /META-INF/transcen-hidden/<simpleName>.bin}
      * (or dev-classpath fallback) and defines it as a true JVM hidden class without JNA.
      */
-    public static final Class<?> loadHiddenEntity(Class<?> lookupHost, String simpleName)
+    static final Class<?> loadHiddenEntity(Class<?> lookupHost, String simpleName)
     {
         String internalName = lookupHost.getPackageName().replace('.', '/') + "/" + simpleName;
         byte[] classBytes = readPayload(lookupHost, simpleName, internalName);

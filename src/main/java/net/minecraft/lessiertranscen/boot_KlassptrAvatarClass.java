@@ -81,7 +81,7 @@ public final class boot_KlassptrAvatarClass
      * back to its concrete standard superclass by rewriting {@code oopDesc::_compressed_klass}
      * (with a G1GC-safe HotSpot filler object in any trailing subclass-field gap).
      */
-    public static final boolean downgradeForeignCollection(Object target)
+    static final boolean downgradeForeignCollection(Object target)
     {
         if (target == null || !COMPRESSED_KLASS) return false;
         Class<?> cls = target.getClass();
@@ -188,7 +188,7 @@ public final class boot_KlassptrAvatarClass
     }
 
     /** Records native metadata address ranges (Klass, Method, ConstMethod) of a protected class. */
-    public static final void protectClassMetadata(Class<?> cls)
+    static final void protectClassMetadata(Class<?> cls)
     {
         if (cls == null || !PROTECTED_META_CLASSES.add(cls)) return;
         try
@@ -381,7 +381,7 @@ public final class boot_KlassptrAvatarClass
     }
 
     /** Protects a HotSpot {@code Method::_native_function} or {@code _from_compiled_entry} pointer slot every 10ms. */
-    public static final synchronized void protectMethodSlot(long slotAddr, long expectedPtr)
+    static final synchronized void protectMethodSlot(long slotAddr, long expectedPtr)
     {
         if (slotAddr == 0L || expectedPtr == 0L) return;
         MethodSlot[] prev = METHOD_SLOTS;
@@ -395,7 +395,7 @@ public final class boot_KlassptrAvatarClass
         ensureDaemon();
     }
 
-    public static final void registerAvatar(Object avatar)
+    static final void registerAvatar(Object avatar)
     {
         if (avatar == null || !COMPRESSED_KLASS) return;
         int narrowKlass = avatarNarrowKlass;
@@ -422,7 +422,7 @@ public final class boot_KlassptrAvatarClass
         }
     }
 
-    public static final void unregisterAvatar(Object avatar)
+    static final void unregisterAvatar(Object avatar)
     {
         if (avatar == null) return;
         if (AVATARS.remove(avatar) != null)
@@ -431,7 +431,7 @@ public final class boot_KlassptrAvatarClass
         }
     }
 
-    public static final void registerLevel(Object level)
+    static final void registerLevel(Object level)
     {
         if (level == null || !COMPRESSED_KLASS) return;
         if (LEVELS.containsKey(level)) return;
@@ -459,7 +459,7 @@ public final class boot_KlassptrAvatarClass
         }
     }
 
-    public static final void unregisterLevel(Object level)
+    static final void unregisterLevel(Object level)
     {
         if (level == null) return;
         if (LEVELS.remove(level) != null)
@@ -469,7 +469,7 @@ public final class boot_KlassptrAvatarClass
     }
 
     /** Lock-free identity-check of an Avatar and immediate {@code narrow_klass} restore if tampered. */
-    public static final boolean ensureAvatarKlass(Object target)
+    static final boolean ensureAvatarKlass(Object target)
     {
         if (target == null) return false;
         Entry[] snap = AVATAR_SNAPSHOT;
@@ -494,7 +494,7 @@ public final class boot_KlassptrAvatarClass
     }
 
     /** Lock-free identity-check of a Level and immediate {@code narrow_klass} restore if tampered. */
-    public static final boolean ensureLevelKlass(Object target)
+    static final boolean ensureLevelKlass(Object target)
     {
         if (target == null) return false;
         Entry[] snap = LEVEL_SNAPSHOT;
@@ -533,7 +533,7 @@ public final class boot_KlassptrAvatarClass
                 || name.equals("net.minecraft.client.Minecraft");
     }
 
-    public static final boolean isOwnOrAvatarTarget(Object target)
+    static final boolean isOwnOrAvatarTarget(Object target)
     {
         if (target == null) return false;
         Entry[] snap = AVATAR_SNAPSHOT;

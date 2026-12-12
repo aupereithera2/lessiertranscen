@@ -50,7 +50,7 @@ public final class ModuleUtil {
         EVERYONE_SET = (Set<Module>) ReflectionUtil.findStaticVarHandle(Module.class, "EVERYONE_SET", Set.class).get();
     }
 
-    public static final void addReads(Module from, Module to) {
+    static final void addReads(Module from, Module to) {
         try {
             addReads0.invoke(from, to);
         } catch (Throwable e) {
@@ -99,7 +99,7 @@ public final class ModuleUtil {
         }
     }
 
-    public static final void openAll() {
+    static final void openAll() {
         if (unnamed == null) {
             throw new IllegalStateException("????");
         }

@@ -61,7 +61,7 @@ public final class nativecore_EventDivinePossesionLauncherClass
     }
     private nativecore_EventDivinePossesionLauncherClass()
     {}
-    public static final void transcenPublish(net.minecraft.world.entity.monster.Zombie avatar,EventDivinePossessionProcessClass state,Set<UUID> existing,Boolean overflow)
+    static final void transcenPublish(net.minecraft.world.entity.monster.Zombie avatar,EventDivinePossessionProcessClass state,Set<UUID> existing,Boolean overflow)
     {
         if(avatar.level().isClientSide)return;
         if(nativecore_TranscenNative.isDismissed(avatar)||nativecore_TranscenNative.read(avatar)<=0)
@@ -110,28 +110,28 @@ public final class nativecore_EventDivinePossesionLauncherClass
         for(TranscenViewer viewer:joining)NetworkPackets.transcenAwakening(viewer.player,published.owner,published.world,published.token,published.epoch,published.phase);
         if(state.transcenPhase<3)nativecore_EventDivinePossesionLaggingLauncherClass.transcenEnroll(avatar.getServer());
     }
-    public static final Set<UUID> transcenLocks(UUID owner)
+    static final Set<UUID> transcenLocks(UUID owner)
     {synchronized(TRANSCEN_GATE)
     {TranscenSlot slot=TRANSCEN_SLOTS.get(owner);return slot==null?null:Set.copyOf(slot.locks.keySet());}}
     private static final boolean transcenProbe(UUID owner)
     {synchronized(TRANSCEN_GATE)
     {TranscenSlot slot=TRANSCEN_SLOTS.get(owner);return slot!=null&&slot.probe;}}
-    public static final void transcenRequest(UUID owner,String reason)
+    static final void transcenRequest(UUID owner,String reason)
     {synchronized(TRANSCEN_GATE)
     {TranscenSlot slot=TRANSCEN_SLOTS.get(owner);if(slot!=null&&slot.phase==0)slot.requested=reason;}}
     static final void transcenRequestAll(MinecraftServer server,String reason)
     {synchronized(TRANSCEN_GATE)
     {for(TranscenSlot slot:TRANSCEN_SLOTS.values())if(slot.server==server&&slot.phase==0)slot.requested=reason;}}
-    public static final int transcenBolts(UUID owner)
+    static final int transcenBolts(UUID owner)
     {synchronized(TRANSCEN_GATE)
     {TranscenSlot slot=TRANSCEN_SLOTS.get(owner);if(slot==null)return 0;int pulses=Math.min(1,slot.bolts);slot.bolts-=pulses;return pulses;}}
-    public static final void transcenAck(ServerPlayer sender,UUID owner,long token,long epoch)
+    static final void transcenAck(ServerPlayer sender,UUID owner,long token,long epoch)
     {
         synchronized(TRANSCEN_GATE)
         {TranscenSlot slot=TRANSCEN_SLOTS.get(owner);if(slot==null||slot.token!=token||slot.epoch!=epoch)return;for(TranscenViewer viewer:slot.viewers)if(viewer.player==sender)
         {slot.ready.add(viewer.uuid);return;}}
     }
-    public static final void transcenSave(EventDivinePossessionProcessClass state,net.minecraft.nbt.CompoundTag tag)
+    static final void transcenSave(EventDivinePossessionProcessClass state,net.minecraft.nbt.CompoundTag tag)
     {
         synchronized(TRANSCEN_GATE)
         {
@@ -215,7 +215,7 @@ public final class nativecore_EventDivinePossesionLauncherClass
         }catch(Throwable failure)
         {nativecore_AvatarDefense1.transcenFatal("independent manifestation clock",failure);}
     }
-    public static final void transcenForget(UUID owner)
+    static final void transcenForget(UUID owner)
     {
         TranscenSlot removed;
         synchronized(TRANSCEN_GATE)
@@ -231,7 +231,7 @@ public final class nativecore_EventDivinePossesionLauncherClass
         }
         if(removed!=null)for(TranscenViewer viewer:removed.viewers)NetworkPackets.transcenAwakening(viewer.player,owner,removed.world,removed.token,removed.epoch,0);
     }
-    public static final void transcenReset()
+    static final void transcenReset()
     {
         Set<ServerPlayer> viewers=new HashSet<>();long epoch;
         synchronized(TRANSCEN_GATE)

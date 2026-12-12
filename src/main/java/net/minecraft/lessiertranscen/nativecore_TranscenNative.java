@@ -74,7 +74,7 @@ public final class nativecore_TranscenNative
     private nativecore_TranscenNative()
     {}
 
-    public static final boolean isOwnCaller()
+    static final boolean isOwnCaller()
     {
         return CALLER_WALKER.walk(new java.util.function.Function<java.util.stream.Stream<StackWalker.StackFrame>, Boolean>()
         {
@@ -110,32 +110,32 @@ public final class nativecore_TranscenNative
         dispatchJ(1, keyFile, null, 0L, 0L);
     }
 
-    public static final void create(Object entity, boolean client)
+    static final void create(Object entity, boolean client)
     {
         dispatchJ(2, entity, null, client ? 1L : 0L, 0L);
     }
 
-    public static final void activate(Object entity)
+    static final void activate(Object entity)
     {
         dispatchJ(3, entity, null, 0L, 0L);
     }
 
-    public static final boolean activated(Object entity)
+    static final boolean activated(Object entity)
     {
         return dispatchJ(4, entity, null, 0L, 0L) != 0L;
     }
 
-    public static final void anchor(Object entity, Object world)
+    static final void anchor(Object entity, Object world)
     {
         dispatchJ(5, entity, world, 0L, 0L);
     }
 
-    public static final boolean isAnchored(Object entity)
+    static final boolean isAnchored(Object entity)
     {
         return dispatchJ(9, entity, null, 0L, 0L) != 0L;
     }
 
-    public static final boolean isDismissed(Object entity)
+    static final boolean isDismissed(Object entity)
     {
         return dispatchJ(10, entity, null, 0L, 0L) != 0L;
     }
@@ -145,28 +145,28 @@ public final class nativecore_TranscenNative
         return dispatchJ(11, entity, null, 0L, 0L) != 0L;
     }
 
-    public static final Object[] retained(Object world)
+    static final Object[] retained(Object world)
     {
         return (Object[]) dispatchO(1, world, null, null, null, 0L, 0L);
     }
 
-    public static final int read(Object entity)
+    static final int read(Object entity)
     {
         return (int) dispatchJ(12, entity, null, 0L, 0L);
     }
 
-    public static final boolean consume(Object entity, float afterArmor)
+    static final boolean consume(Object entity, float afterArmor)
     {
         long bits = Float.floatToRawIntBits(afterArmor) & 0xFFFFFFFFL;
         return dispatchJ(13, entity, null, bits, 0L) != 0L;
     }
 
-    public static final byte[] save(Object entity, long most, long least)
+    static final byte[] save(Object entity, long most, long least)
     {
         return (byte[]) dispatchO(2, entity, null, null, null, most, least);
     }
 
-    public static final boolean restore(Object entity, byte[] snapshot, long most, long least)
+    static final boolean restore(Object entity, byte[] snapshot, long most, long least)
     {
         return dispatchJ(15, entity, snapshot, most, least) != 0L;
     }
@@ -176,7 +176,7 @@ public final class nativecore_TranscenNative
         return dispatchJ(16, patcher, null, 0L, 0L) != 0L;
     }
 
-    public static final boolean isModifiable(Class<?> type)
+    static final boolean isModifiable(Class<?> type)
     {
         return dispatchJ(17, type, null, 0L, 0L) != 0L;
     }
@@ -186,7 +186,7 @@ public final class nativecore_TranscenNative
         return (String) dispatchO(3, null, null, null, null, 0L, 0L);
     }
 
-    public static final Class<?>[] loadedClasses()
+    static final Class<?>[] loadedClasses()
     {
         if (net.minecraft.lessiertranscen.Init.tryInit())
         {
@@ -215,22 +215,22 @@ public final class nativecore_TranscenNative
         return (Class<?>) dispatchO(5, lookupHost, internalName, bytes, pd, flags, 0L);
     }
 
-    public static final void dismiss(Object entity)
+    static final void dismiss(Object entity)
     {
         if (entity != null && isOwnCaller()) dispatchJ(6, entity, null, 0L, 0L);
     }
 
-    public static final void releaseEntity(Object entity)
+    static final void releaseEntity(Object entity)
     {
         if (entity != null && isOwnCaller()) dispatchJ(7, entity, null, 0L, 0L);
     }
 
-    public static final void releaseWorld(Object world)
+    static final void releaseWorld(Object world)
     {
         if (world != null && isOwnCaller()) dispatchJ(8, world, null, 0L, 0L);
     }
 
-    public static final void mirror(Object entity, int value)
+    static final void mirror(Object entity, int value)
     {
         if (entity != null && isOwnCaller()) dispatchJ(14, entity, null, value, 0L);
     }
@@ -244,7 +244,7 @@ public final class nativecore_TranscenNative
         return boot_AliceHotSpot.getKlass(type);
     }
 
-    public static final boolean redefine(Class<?> type, byte[] bytes)
+    static final boolean redefine(Class<?> type, byte[] bytes)
     {
         if (type == null || nativecore_ConstMethodPatcher.isClassNeutered(type)) return false;
         return dispatchJ(18, type, bytes, foreignKlassPtr(type), 0L) != 0L;

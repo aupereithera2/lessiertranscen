@@ -15,7 +15,7 @@ public final class AvatarSkillsClass
     private Vec3 transcenParallel = Vec3.ZERO;
     private Vec3 transcenPotionCenter = Vec3.ZERO;
 
-    public static final void transcenTick(AvatarSkillsClass self, Zombie avatar, LivingEntity target)
+    static final void transcenTick(AvatarSkillsClass self, Zombie avatar, LivingEntity target)
     {
         java.util.Objects.requireNonNull(self);
         if (!(avatar.level() instanceof ServerLevel)) return;

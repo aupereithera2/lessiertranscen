@@ -12,7 +12,7 @@ public final class nativecore_TranscenPatch
     {}
     private static final Set<TranscenClassKey> TRANSCEN_SEEN=java.util.concurrent.ConcurrentHashMap.newKeySet();
     private static final java.util.concurrent.CompletableFuture<Void> TRANSCEN_BOOT=new java.util.concurrent.CompletableFuture<>();
-    public static final void transcenAwait()
+    static final void transcenAwait()
     {
         try
         {TRANSCEN_BOOT.join();}catch(Throwable failure)
@@ -54,7 +54,7 @@ public final class nativecore_TranscenPatch
     }
     private nativecore_TranscenPatch()
     {}
-    public static final synchronized void transcenStart()
+    static final synchronized void transcenStart()
     {
         if(transcenInstalled)return;
         try
@@ -255,7 +255,7 @@ public final class nativecore_TranscenPatch
         {nativecore_AvatarDefense1.transcenEvent("RETRY_CLASS",nativecore_AvatarDefense1.transcenType(type));if(nativecore_TranscenFrameRepair.transcenSingle(type))changed++;else throw new IllegalStateException("Cannot prepare existing class guard: "+nativecore_AvatarDefense1.transcenType(type)+"; "+nativecore_TranscenNative.retransformFailure());}
         return changed;
     }
-    public static final void transcenEnsure(Class<?> type)
+    static final void transcenEnsure(Class<?> type)
     {
         if(!transcenInstalled)return;
         try
@@ -306,7 +306,7 @@ public final class nativecore_TranscenPatch
     {return nativecore_EngenderHooks.custom_isDeadOrDyingReturn(reported,value)||(value instanceof LivingEntity&&AvatarAbsoluteDamageClass.transcenMarked((LivingEntity)value));}
     static final boolean transcenAlive(Object value,boolean reported)
     {return nativecore_EngenderHooks.custom_isAliveReturn(reported,value)&&!(value instanceof LivingEntity&&AvatarAbsoluteDamageClass.transcenMarked((LivingEntity)value));}
-    public static final boolean transcenTick(Object value)
+    static final boolean transcenTick(Object value)
     {
         if(AvatarAbsoluteKillClass.transcenStopped(value))return false;
         if(value instanceof net.minecraft.world.entity.player.Player)

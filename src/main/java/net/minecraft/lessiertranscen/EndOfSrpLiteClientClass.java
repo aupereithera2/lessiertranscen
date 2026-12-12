@@ -104,7 +104,7 @@ public final class EndOfSrpLiteClientClass
         }
     }
 
-    public static final void acceptExtensions(Consumer<IClientItemExtensions> consumer)
+    static final void acceptExtensions(Consumer<IClientItemExtensions> consumer)
     {
         consumer.accept(new ItemExtensions());
     }

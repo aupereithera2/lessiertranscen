@@ -24,7 +24,7 @@ public final class TranscenAnnihilation
     private static boolean transcenQuiet;
     private TranscenAnnihilation()
     {}
-    public static final boolean transcenRefuse(Object value)
+    static final boolean transcenRefuse(Object value)
     {
         if(!(value instanceof Entity))return false;
         Entity entity=(Entity)value;
@@ -35,9 +35,9 @@ public final class TranscenAnnihilation
         UUID identity=AvatarAbsoluteKillClass.transcenIdentity(entity);if(identity!=null&&boundaries.containsKey(identity))return true;
         for(TranscenBoundary boundary:boundaries.values())if(TranscenBoundary.transcenMatches(boundary, entity))return true;return false;
     }
-    public static final boolean transcenDoomed(Entity entity)
+    static final boolean transcenDoomed(Entity entity)
     {return entity.level().isClientSide?TRANSCEN_MARKS.contains(entity.getUUID()):TRANSCEN_PENDING.containsKey(entity.getUUID());}
-    public static final boolean hasPendingOfClass(Class<?> cls)
+    static final boolean hasPendingOfClass(Class<?> cls)
     {
         if(cls==null||TRANSCEN_PENDING.isEmpty())return false;
         for(TranscenDoom doom:TRANSCEN_PENDING.values())if(doom!=null&&cls.isInstance(doom.subject))return true;
@@ -76,7 +76,7 @@ public final class TranscenAnnihilation
         }
         for(Map.Entry<ServerLevel,List<Entity>> entry:completed.entrySet())AvatarAbsoluteKillClass.transcenEraseBatch(entry.getKey(),entry.getValue());
     }
-    public static final void transcenClient(int kind,int id,UUID uuid,String type,net.minecraft.resources.ResourceLocation dimension,Vec3 point)
+    static final void transcenClient(int kind,int id,UUID uuid,String type,net.minecraft.resources.ResourceLocation dimension,Vec3 point)
     {
         if(!net.minecraft.lessiertranscen.AvatarAbsoluteKillRenderClass.transcenClientMatchesDimension(dimension))return;
         Entity entity=net.minecraft.lessiertranscen.AvatarAbsoluteKillRenderClass.transcenClientAnnihilationLookup(dimension,uuid);
@@ -86,12 +86,12 @@ public final class TranscenAnnihilation
         {LivingEntity living=(LivingEntity)entity;AvatarAbsoluteDamageClass.transcenAccept(living,0);net.minecraft.lessiertranscen.AvatarAbsoluteDamageClass.set(living,0);living.hurtTime=10;living.deathTime=10;}return;}
         if(entity!=null){AvatarAbsoluteKillClass.transcenRemember(entity);net.minecraft.lessiertranscen.AvatarAbsoluteKillRenderClass.transcenErase(entity);}TRANSCEN_MARKS.remove(uuid);
     }
-    public static final void transcenTint(LivingEntity living)
+    static final void transcenTint(LivingEntity living)
     {if(transcenDoomed(living))
     {living.hurtTime=10;living.deathTime=10;}}
     static final void transcenQuiet()
     {transcenQuiet=true;}
-    public static final void transcenClear(boolean client)
+    static final void transcenClear(boolean client)
     {if(client)
     {TRANSCEN_CLIENT_BANS.clear();TRANSCEN_MARKS.clear();}else
     {TRANSCEN_SERVER_BANS.clear();TRANSCEN_PENDING.clear();transcenQuiet=false;AvatarAbsoluteKillClass.clearTargets();}}

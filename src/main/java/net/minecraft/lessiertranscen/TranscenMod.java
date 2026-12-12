@@ -315,13 +315,13 @@ public final class TranscenMod
         event.put(AVATAR.get(), TranscenHiddenEntities.avatarAttributes().build());
     }
 
-    public static final MutableComponent manifestationName()
+    static final MutableComponent manifestationName()
     {
         return Component.literal("TRANSCENDENCE ZOMBIE").withStyle(ChatFormatting.RED, ChatFormatting.BOLD, ChatFormatting.ITALIC)
                 .append(Component.literal(" Manifestation").setStyle(Style.EMPTY.withColor(ChatFormatting.RED).withBold(false).withItalic(false)));
     }
 
-    public static final MutableComponent avatarName()
+    static final MutableComponent avatarName()
     {
         return Component.literal("TRANSCENDENCE ZOMBIE").withStyle(ChatFormatting.RED, ChatFormatting.BOLD, ChatFormatting.ITALIC)
                 .append(Component.literal(" Avatar").setStyle(Style.EMPTY.withColor(ChatFormatting.RED).withBold(false).withItalic(false)));

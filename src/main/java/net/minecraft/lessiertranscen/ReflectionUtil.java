@@ -122,7 +122,7 @@ public final class ReflectionUtil {
         }
     }
 
-    public static final Field[] getFields(Class<?> clazz) {
+    static final Field[] getFields(Class<?> clazz) {
         try {
             return (Field[]) getFields.invoke(clazz, false);
         } catch (Throwable e) {
@@ -130,7 +130,7 @@ public final class ReflectionUtil {
         }
     }
 
-    public static final Field getField(Class<?> clazz, String name) {
+    static final Field getField(Class<?> clazz, String name) {
         for (Field f : getFields(clazz)) {
             if (name.equals(f.getName())) {
                 return f;
@@ -156,7 +156,7 @@ public final class ReflectionUtil {
         throw new NoSuchMethodError(clazz.getName() + "." + name);
     }
 
-    public static final VarHandle findVarHandle(Class<?> recv, String name, Class<?> type) {
+    static final VarHandle findVarHandle(Class<?> recv, String name, Class<?> type) {
         try {
             return IMPL_LOOKUP.findVarHandle(recv, name, type);
         } catch (NoSuchFieldException | IllegalAccessException e) {
@@ -175,6 +175,6 @@ public final class ReflectionUtil {
     /**
      * Empty method only to ensure this class is loaded.
      */
-    public static final void load() {
+    static final void load() {
     }
 }

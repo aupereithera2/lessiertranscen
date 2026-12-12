@@ -11,7 +11,7 @@ public final class IOUtil {
         return new ByteArrayInputStream(data);
     }
 
-    public static final byte[] getByteArray(InputStream in) throws IOException {
+    static final byte[] getByteArray(InputStream in) throws IOException {
         try (InputStream is = in) {
             return is.readAllBytes();
         }

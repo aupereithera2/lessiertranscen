@@ -31,7 +31,7 @@ public final class ClassUtil {
         append(Paths.get(path), classLoader);
     }
 
-    public static final void append(Path path, ClassLoader classLoader) {
+    static final void append(Path path, ClassLoader classLoader) {
         Object ucp = ClassLoaderUtil.getUCP(classLoader);
         try {
             URL url = path.toUri().toURL();
@@ -120,7 +120,7 @@ public final class ClassUtil {
         }
     }
 
-    public static final Class<?> defineClass1(ClassLoader loader, String name, byte[] b, int off, int len, ProtectionDomain pd, String source) {
+    static final Class<?> defineClass1(ClassLoader loader, String name, byte[] b, int off, int len, ProtectionDomain pd, String source) {
         if (!Platform.jigsaw) {
             throw new IllegalStateException();
         }

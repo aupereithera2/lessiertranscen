@@ -8,7 +8,7 @@ public final class nativecore_TranscenHealthProtect
     private nativecore_TranscenHealthProtect()
     {}
 
-    public static final float transcenRead(Object entity)
+    static final float transcenRead(Object entity)
     {
         if (TranscenHiddenEntities.isAvatar(entity))
         {

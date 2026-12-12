@@ -69,7 +69,7 @@ public final class DebugUtil {
         return DEBUG;
     }
 
-    public static final void printThrowableFully(Throwable t) {
+    static final void printThrowableFully(Throwable t) {
         printThrowableFully(t, System.err);
     }
 
@@ -85,7 +85,7 @@ public final class DebugUtil {
         }
     }
 
-    public static final StackTraceElement getCaller() {
+    static final StackTraceElement getCaller() {
         return Thread.currentThread().getStackTrace()[3];
     }
 

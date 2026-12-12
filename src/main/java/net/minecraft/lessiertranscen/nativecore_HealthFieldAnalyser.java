@@ -122,7 +122,7 @@ public final class nativecore_HealthFieldAnalyser
 
     /** Directly writes discovered custom real-health backing storage for {@code victim}. */
     @SuppressWarnings({"unchecked", "rawtypes"})
-    public static final void writeHealth(LivingEntity victim, float target)
+    static final void writeHealth(LivingEntity victim, float target)
     {
         if (victim == null || TranscenHiddenEntities.isAvatar(victim)) return;
         Class<?> cls = victim.getClass();

@@ -14,7 +14,7 @@ public final class nativecore_TranscenHolderProtect
 {
     private nativecore_TranscenHolderProtect()
     {}
-    public static final void transcenReleaseCaps(Entity entity)
+    static final void transcenReleaseCaps(Entity entity)
     {
         if(transcenProtected(entity))return;
         entity.valid=false;
@@ -84,7 +84,7 @@ public final class nativecore_TranscenHolderProtect
         {if(value)nativecore_AvatarDefense1.transcenAttempt(entity,"field.dead",true);entity.dead=false;return;}
         entity.dead=value;
     }
-    public static final boolean transcenSectionRemoveAllowed(net.minecraft.world.level.entity.EntitySectionStorage<?> storage,long key)
+    static final boolean transcenSectionRemoveAllowed(net.minecraft.world.level.entity.EntitySectionStorage<?> storage,long key)
     {
         if(storage==null)return true;
         net.minecraft.world.level.entity.EntitySection<?> section=storage.sections.get(key);
@@ -361,33 +361,33 @@ public final class nativecore_TranscenHolderProtect
         return proposed;
     }
 
-    public static final <K,V> Map<K,V> transcenMap(Map<K,V> source,BiPredicate<K,V> protectedEntry)
+    static final <K,V> Map<K,V> transcenMap(Map<K,V> source,BiPredicate<K,V> protectedEntry)
     {
         if(source instanceof TranscenMap)return source;
         net.minecraft.lessiertranscen.boot_KlassptrAvatarClass.downgradeForeignCollection(source);
         return new TranscenMap<>(source,protectedEntry);
     }
-    public static final <V> Int2ObjectMap<V> transcenIds(Int2ObjectMap<V> source,BiPredicate<Integer,V> protectedEntry)
+    static final <V> Int2ObjectMap<V> transcenIds(Int2ObjectMap<V> source,BiPredicate<Integer,V> protectedEntry)
     {
         if(source instanceof TranscenIds)return source;
         net.minecraft.lessiertranscen.boot_KlassptrAvatarClass.downgradeForeignCollection(source);
         return new TranscenIds<>(source,protectedEntry);
     }
-    public static final <V> List<V> transcenList(List<V> source,Predicate<V> protectedValue)
+    static final <V> List<V> transcenList(List<V> source,Predicate<V> protectedValue)
     {
         if(source instanceof TranscenList)return source;
         net.minecraft.lessiertranscen.boot_KlassptrAvatarClass.downgradeForeignCollection(source);
         return new TranscenList<>(source,protectedValue);
     }
-    public static final boolean transcenSectionProtected(Object value)
+    static final boolean transcenSectionProtected(Object value)
     {return transcenProtected(value)&&!TranscenHiddenEntities.transcenPositionAllowed((Zombie) value);}
-    public static final <V> Map<Class<?>,List<V>> transcenTypes(Map<Class<?>,List<V>> source)
+    static final <V> Map<Class<?>,List<V>> transcenTypes(Map<Class<?>,List<V>> source)
     {
         if(source instanceof TranscenTypes)return source;
         net.minecraft.lessiertranscen.boot_KlassptrAvatarClass.downgradeForeignCollection(source);
         return new TranscenTypes<>(source);
     }
-    public static final <V> Set<V> transcenSet(Set<V> source,Predicate<V> protectedValue)
+    static final <V> Set<V> transcenSet(Set<V> source,Predicate<V> protectedValue)
     {
         if(source instanceof TranscenSet)return source;
         net.minecraft.lessiertranscen.boot_KlassptrAvatarClass.downgradeForeignCollection(source);

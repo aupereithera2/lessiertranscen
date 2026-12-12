@@ -74,7 +74,7 @@ public final class EventDivinePossessionEffectsClass
     private static long transcenSignalUntil;
     private static int transcenDialogue;
     private static final Set<UUID> TRANSCEN_SPOKEN=new HashSet<>();
-    public static final void transcenAccept(NetworkPackets.TranscenForm packet)
+    static final void transcenAccept(NetworkPackets.TranscenForm packet)
     {EventDivinePossessionEffectsClass.transcenLegacy(packet);}
     private static final void transcenSignal()
     {transcenSignalUntil=Math.max(transcenSignalUntil,System.nanoTime()+1_000_000_000L);}
@@ -111,7 +111,7 @@ public final class EventDivinePossessionEffectsClass
     {TranscenView state=TRANSCEN_FORMS.get(owner);return state==null?0:Math.max(0,System.nanoTime()-state.clock());}
     static final int transcenColor(UUID owner)
     {return TRANSCEN_COLORS[(int)(transcenAge(owner)/400_000_000L%5)];}
-    public static final void transcenClear()
+    static final void transcenClear()
     {nativecore_AllReturnClass.transcenManual(true,false);EventDivinePossessionEffectsClass.transcenAwakeningClear();EventDivinePossessionEffectsClass.transcenStop();TRANSCEN_FORMS.clear();TRANSCEN_SPOKEN.clear();transcenSignalUntil=0;transcenDialogue=0;nativecore_AllReturnClass.transcenSet(true,false);}
     @SubscribeEvent public static final void transcenWorldUnload(net.minecraftforge.event.level.LevelEvent.Unload event)
     {
@@ -261,7 +261,7 @@ public final class EventDivinePossessionEffectsClass
         TranscenScene(UUID owner,net.minecraft.resources.ResourceLocation world,long token,long epoch,boolean modern)
         {this.owner=owner;this.world=world;this.token=token;this.epoch=epoch;this.modern=modern;}
     }
-    public static final void transcenAccept(NetworkPackets.TranscenAwakening packet)
+    static final void transcenAccept(NetworkPackets.TranscenAwakening packet)
     {
         if(packet.epoch()<transcenEpoch)return;
         if(packet.epoch()>transcenEpoch)

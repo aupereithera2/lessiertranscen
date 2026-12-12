@@ -60,21 +60,21 @@ public final class EternalIceBlock extends BaseEntityBlock
         }))freeze(living,level);
         level.scheduleTick(pos,this,1);
     }
-    public static final boolean blockLevelSet(Level level,BlockPos pos,BlockState next)
+    static final boolean blockLevelSet(Level level,BlockPos pos,BlockState next)
     {
         Block ice=INSTANCE;
         if(ice==null||level==null||level.isClientSide||Thread.currentThread()==EXPIRING_THREAD)return false;
         if(next!=null&&next.getBlock()==ice)return false;
         return level.getBlockState(pos).getBlock()==ice;
     }
-    public static final boolean blockChunkSet(net.minecraft.world.level.chunk.LevelChunk chunk,BlockPos pos,BlockState next)
+    static final boolean blockChunkSet(net.minecraft.world.level.chunk.LevelChunk chunk,BlockPos pos,BlockState next)
     {
         Block ice=INSTANCE;
         if(ice==null||chunk==null||chunk.getLevel().isClientSide||Thread.currentThread()==EXPIRING_THREAD)return false;
         if(next!=null&&next.getBlock()==ice)return false;
         return chunk.getBlockState(pos).getBlock()==ice;
     }
-    public static final boolean blockSectionSet(net.minecraft.world.level.chunk.LevelChunkSection section,int x,int y,int z,BlockState next)
+    static final boolean blockSectionSet(net.minecraft.world.level.chunk.LevelChunkSection section,int x,int y,int z,BlockState next)
     {
         Block ice=INSTANCE;
         if(ice==null||section==null||Thread.currentThread()!=SERVER_THREAD||Thread.currentThread()==EXPIRING_THREAD)return false;
@@ -123,7 +123,7 @@ public final class EternalIceBlock extends BaseEntityBlock
         {AttributeInstance speed=living.getAttribute(Attributes.MOVEMENT_SPEED);if(speed!=null)speed.removeModifier(LOCK);}catch(Throwable ignored)
         {}}
     }
-    public static final boolean isFrozen(Entity entity)
+    static final boolean isFrozen(Entity entity)
     {
         if(entity==null||CONTACT.isEmpty())return false;
         Long time=CONTACT.get(entity);
@@ -136,7 +136,7 @@ public final class EternalIceBlock extends BaseEntityBlock
         if(event.phase!=TickEvent.Phase.END)return;
         transcenLevelTick(event.level);
     }
-    public static final void transcenLevelTick(Level world)
+    static final void transcenLevelTick(Level world)
     {
         if(world==null||CONTACT.isEmpty())return;
         long now=world.getGameTime();

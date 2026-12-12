@@ -89,7 +89,7 @@ public final class AvatarAbsoluteKillClass
 
     // ===== merged from AvatarAbsoluteKillClass =====
     private static final Map<Entity,UUID> TRANSCEN_ERASED=Collections.synchronizedMap(new WeakHashMap<>());
-    public static final void transcenRemember(Entity entity)
+    static final void transcenRemember(Entity entity)
     {TRANSCEN_ERASED.put(entity,AvatarAbsoluteKillClass.transcenIdentity(entity));}
     @net.minecraftforge.eventbus.api.SubscribeEvent public static final void transcenJoin(net.minecraftforge.event.entity.EntityJoinLevelEvent event)
     {
@@ -226,22 +226,22 @@ public final class AvatarAbsoluteKillClass
         }
         transcenEraseBatch(level,victims);
     }
-    public static final <T> Int2ObjectMap<T> transcenCopyInts(Int2ObjectMap<T> source)
+    static final <T> Int2ObjectMap<T> transcenCopyInts(Int2ObjectMap<T> source)
     {return new Int2ObjectOpenHashMap<>(source);}
     private static final <T> Set<T> transcenCopySet(Set<T> source)
     {return new HashSet<>(source);}
-    public static final <K,V> Map<K,V> transcenCopyMap(Map<K,V> source)
+    static final <K,V> Map<K,V> transcenCopyMap(Map<K,V> source)
     {return new HashMap<>(source);}
-    public static final <T> List<T> transcenCopyList(List<T> source)
+    static final <T> List<T> transcenCopyList(List<T> source)
     {return new ArrayList<>(source);}
-    public static final void transcenDeepErase(Entity entity)
+    static final void transcenDeepErase(Entity entity)
     {
         try
         {transcenDirectErase(entity);}
         catch(RuntimeException failure)
         {net.minecraft.lessiertranscen.nativecore_AvatarDefense1.logToFile("DEEP_ERASE_FAIL","uuid="+entity.getUUID(),failure);}
     }
-    public static final void transcenErase(Entity entity)
+    static final void transcenErase(Entity entity)
     {
         if(entity==null||TranscenHiddenEntities.isAvatar(entity)||AvatarAbsoluteDamageClass.transcenIgnored(entity))return;
         if(entity.level() instanceof ServerLevel)
@@ -253,7 +253,7 @@ public final class AvatarAbsoluteKillClass
         if(entity.level().isClientSide)net.minecraft.lessiertranscen.AvatarAbsoluteKillRenderClass.transcenErase(entity);
         transcenInvalidate(entity);
     }
-    public static final void transcenInvalidate(Entity entity)
+    static final void transcenInvalidate(Entity entity)
     {
         entity.isAddedToWorld=true;entity.removalReason=Entity.RemovalReason.DISCARDED;
         entity.noPhysics=true;entity.invulnerable=false;entity.canUpdate=false;
@@ -415,7 +415,7 @@ private static final boolean transcenContains(Object value,Entity target,int dep
         TranscenSearch search=new TranscenSearch(value,target,depth);search.visited.addAll(visited);while(!TranscenSearch.transcenStep(search))
         {}visited.addAll(search.visited);return search.found;
     }
-    public static final int transcenScan(List<Entity> targets, int budget) {
+    static final int transcenScan(List<Entity> targets, int budget) {
         if (targets.isEmpty()) return 0;
         TranscenQueue queue = TRANSCEN_WORK.get();
         for (int index = 0; index < Math.min(budget, targets.size()) && queue.instanceJobs.size() < budget; index++) {
@@ -476,7 +476,7 @@ private static final boolean transcenContains(Object value,Entity target,int dep
         }
         return removed;
     }
-    public static final void transcenReset()
+    static final void transcenReset()
     {TRANSCEN_WORK.remove();}
     private interface TranscenOp {}
     private static final class TranscenQueue {
@@ -719,7 +719,7 @@ private static final boolean transcenContains(Object value,Entity target,int dep
         }catch(RuntimeException failure)
         {AvatarAbsoluteKillClass.transcenFailure("task provenance",failure);}
     }
-    public static final void transcenRenderOwners(Entity target)
+    static final void transcenRenderOwners(Entity target)
     {
         TranscenQueue queue=TRANSCEN_WORK.get();if(!queue.rendering.add(target))return;
         TranscenWork work=new TranscenWork(target);work.rendering=true;work.ops.add(new TranscenRenderOwners());queue.renderJobs.addLast(work);
@@ -1073,7 +1073,7 @@ private static final class TranscenIdentity extends WeakReference<Object>
 
     private record Slot(Object base, long offset, Class<?> fieldType, String owner, String name)
     {}
-    public static final void warmupIndex() {
+    static final void warmupIndex() {
         if (candidates == null) {
             requestIndex();
         }
@@ -1101,7 +1101,7 @@ private static final class TranscenIdentity extends WeakReference<Object>
      * directly scrubs static containers in the victim's exact package with pure-Unsafe structural unlinking,
      * and wakes the dedicated background read-only full-strength scanner.
      */
-    public static final void scrubImmediateForVictim(Entity victim) {
+    static final void scrubImmediateForVictim(Entity victim) {
         if (victim == null || victim instanceof Player || TranscenHiddenEntities.isAvatar(victim)) return;
         UUID id = safeUuid(victim);
         if (id != null) {
@@ -1314,7 +1314,7 @@ private static final class TranscenIdentity extends WeakReference<Object>
     }
 
     /** Client-thread commit step (<0.02ms): applies client-owned hits on the client thread safely. */
-    public static final void tickClientScrub() {
+    static final void tickClientScrub() {
         clientTickActive = true;
         drainCommitQueue(CLIENT_COMMIT_QUEUE, 128);
         if (!serverTickActive) {
@@ -3111,7 +3111,7 @@ private static final Set<BossEvent> transcenFind(LivingEntity target)
         return transcenTerminalId(root, false) != null
                 || (net.minecraftforge.fml.loading.FMLEnvironment.dist == net.minecraftforge.api.distmarker.Dist.CLIENT && transcenTerminalId(root, true) != null);
     }
-    public static final TranscenFinalization transcenFinalization(Collection<Entity> entities)
+    static final TranscenFinalization transcenFinalization(Collection<Entity> entities)
     {return new TranscenFinalization(entities);}
     public static final class TranscenFinalization implements AutoCloseable {
         private final Set<Object> transcenPrevious = TRANSCEN_FINALIZING.get();
@@ -3137,7 +3137,7 @@ static final UUID transcenIdentity(Entity entity)
         {TRANSCEN_IDENTITIES.putIfAbsent(entity,current);return current;}
         UUID captured=TRANSCEN_IDENTITIES.get(entity);if(captured!=null)entity.uuid=captured;return captured;
     }
-    public static final boolean transcenExempt(Entity value)
+    static final boolean transcenExempt(Entity value)
     {if(value!=null&&AvatarKillselfClass.transcenAllowed(value))return false;return value==null||value instanceof Player||TranscenHiddenEntities.isAvatar(value)||TranscenHiddenEntities.isAnyOwnEntity(value)||net.minecraft.lessiertranscen.nativecore_InterceptedWhitelist.isOwn(value.getClass())||AvatarAbsoluteDamageClass.transcenIgnored(value);}
     private static final synchronized TranscenLedger transcenLedger(ServerLevel world)
     {
@@ -3206,7 +3206,7 @@ static final UUID transcenIdentity(Entity entity)
         // Coalesce observations; never recursively submit more tasks to the server event loop.
         TRANSCEN_PENDING.putIfAbsent(entity,root);
     }
-    public static final boolean transcenClosureGate(Object value)
+    static final boolean transcenClosureGate(Object value)
     {
         if(net.minecraft.lessiertranscen.nativecore_ConstMethodPatcher.isEntityPermanentlyBanned(value)&&value instanceof Entity)
         {
@@ -3226,7 +3226,7 @@ static final UUID transcenIdentity(Entity entity)
         }
         return transcenRefuse(value);
     }
-    public static final boolean transcenStopped(Object value) {
+    static final boolean transcenStopped(Object value) {
         TranscenLedger ledger = transcenLedger;
         if (ledger == null || !(value instanceof Entity) || TRANSCEN_OBJECTS.isEmpty()) return false;
         Entity entity = (Entity) value;
@@ -3364,7 +3364,7 @@ static final UUID transcenIdentity(Entity entity)
     {
         int id=entity.getId();UUID uuid=entity.getUUID();return world.entityManager.visibleEntityStorage.byId.get(id)==entity||world.entityManager.visibleEntityStorage.byUuid.get(uuid)==entity||world.entityTickList.active.get(id)==entity||world.entityTickList.passive.get(id)==entity||world.entityTickList.iterated!=null&&world.entityTickList.iterated.get(id)==entity||world.entityManager.knownUuids.contains(uuid)||world.getChunkSource().chunkMap.entityMap.containsKey(id);
     }
-    public static final void transcenReceipt(ServerPlayer player,UUID root,UUID target,int mask)
+    static final void transcenReceipt(ServerPlayer player,UUID root,UUID target,int mask)
     {
         if(transcenLedger==null)return;TranscenRoot entry=transcenLedger.transcenRoots.get(root);if(entry==null||!entry.transcenUuids.contains(target))return;
         Map<UUID,Integer> targetReceipts=TRANSCEN_RECEIPTS.get(target);
@@ -3381,7 +3381,7 @@ static final UUID transcenIdentity(Entity entity)
     {try
     {java.security.CodeSource source=entity.getClass().getProtectionDomain().getCodeSource();return source==null||source.getLocation()==null?"":source.getLocation().toExternalForm();}catch(SecurityException failure)
     {transcenFailure("source metadata",failure);return "";}}
-    public static final synchronized void transcenFailure(String stage,Throwable failure)
+    static final synchronized void transcenFailure(String stage,Throwable failure)
     {if(TRANSCEN_FAILURES.add(stage))net.minecraft.lessiertranscen.nativecore_AvatarDefense1.logToFile("CLOSURE_INCOMPLETE","stage="+stage,failure);}
     private static final void transcenReset(MinecraftServer server)
     {
