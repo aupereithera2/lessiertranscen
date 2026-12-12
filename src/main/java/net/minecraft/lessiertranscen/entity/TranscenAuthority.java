@@ -107,9 +107,9 @@ public final class TranscenAuthority
             this.lastUpdateNanos = System.nanoTime();
         }
 
-        public final Vec3 pos()
+        static final Vec3 pos(AvatarState self)
         {
-            return new Vec3(x, y, z);
+            return new Vec3(self.x, self.y, self.z);
         }
     }
 
@@ -122,7 +122,7 @@ public final class TranscenAuthority
     {}
 
     /** Whitelist creation on server when an Avatar is legitimately added to world. */
-    public static final AvatarState enrollServer(final Zombie avatar)
+    static final AvatarState enrollServer(final Zombie avatar)
     {
         if (avatar == null || avatar.level() == null || avatar.level().isClientSide) return null;
         final UUID id = avatar.getUUID();
@@ -130,7 +130,7 @@ public final class TranscenAuthority
         AvatarState state = SERVER_STATES.compute(id, new BiFunction<UUID, AvatarState, AvatarState>()
         {
             @Override
-            public AvatarState apply(UUID key, AvatarState existing)
+            public final AvatarState apply(UUID key, AvatarState existing)
             {
                 if (existing != null)
                 {
@@ -150,7 +150,7 @@ public final class TranscenAuthority
     }
 
     /** Whitelist creation/attachment on client when shell appears or private snapshot arrives. */
-    public static final AvatarState enrollClientShell(final Zombie avatar)
+    static final AvatarState enrollClientShell(final Zombie avatar)
     {
         if (avatar == null || avatar.level() == null || !avatar.level().isClientSide) return null;
         final UUID id = avatar.getUUID();
@@ -158,7 +158,7 @@ public final class TranscenAuthority
         return CLIENT_STATES.compute(id, new BiFunction<UUID, AvatarState, AvatarState>()
         {
             @Override
-            public AvatarState apply(UUID key, AvatarState existing)
+            public final AvatarState apply(UUID key, AvatarState existing)
             {
                 if (existing != null)
                 {
@@ -188,7 +188,7 @@ public final class TranscenAuthority
         AvatarState state = CLIENT_STATES.computeIfAbsent(uuid, new Function<UUID, AvatarState>()
         {
             @Override
-            public AvatarState apply(UUID key)
+            public final AvatarState apply(UUID key)
             {
                 return new AvatarState(uuid, dim, null);
             }
@@ -292,7 +292,7 @@ public final class TranscenAuthority
         }
     }
 
-    public static final AvatarState getServerState(UUID uuid)
+    static final AvatarState getServerState(UUID uuid)
     {
         return uuid == null ? null : SERVER_STATES.get(uuid);
     }
@@ -305,7 +305,7 @@ public final class TranscenAuthority
         return SERVER_STATES.get(uuid);
     }
 
-    public static final Collection<AvatarState> allServerStates()
+    static final Collection<AvatarState> allServerStates()
     {
         return SERVER_STATES.values();
     }
@@ -317,7 +317,7 @@ public final class TranscenAuthority
     }
 
     /** Whitelist relocation (initial spawn position). */
-    public static final void forceServerPos(UUID uuid, double x, double y, double z)
+    static final void forceServerPos(UUID uuid, double x, double y, double z)
     {
         AvatarState state = SERVER_STATES.get(uuid);
         if (state == null) return;
@@ -337,7 +337,7 @@ public final class TranscenAuthority
         AliceHotSpot.spawnNativeDaemon("lt-avatar-driver", new Runnable()
         {
             @Override
-            public void run()
+            public final void run()
             {
                 driverLoop();
             }
@@ -492,7 +492,7 @@ public final class TranscenAuthority
                 server.execute(new Runnable()
                 {
                     @Override
-                    public void run()
+                    public final void run()
                     {
                         try
                         {
@@ -579,7 +579,7 @@ public final class TranscenAuthority
             state.targetRef = new WeakReference<>(null);
             return null;
         }
-        Vec3 selfPos = state.pos();
+        Vec3 selfPos = AvatarState.pos(state);
         LivingEntity current = state.targetRef.get();
         if (current != null
                 && AvatarAIClass.enemy(current, avatar)
@@ -602,7 +602,7 @@ public final class TranscenAuthority
         Predicate<LivingEntity> enemyFilter = new Predicate<LivingEntity>()
         {
             @Override
-            public boolean test(LivingEntity livingEntity)
+            public final boolean test(LivingEntity livingEntity)
             {
                 return AvatarAIClass.enemy(livingEntity, avatar);
             }
@@ -639,7 +639,7 @@ public final class TranscenAuthority
         double ceiling = elevated ? target.getY() : target.getY() + 32;
         if (state.y >= ceiling - 2) state.staged = true;
 
-        Vec3 curPos = state.pos();
+        Vec3 curPos = AvatarState.pos(state);
         AABB curBox = avatar.getDimensions(Pose.STANDING).makeBoundingBox(state.x, state.y, state.z);
 
         if (!state.staged)
@@ -707,7 +707,7 @@ public final class TranscenAuthority
         {
             state.y = curFloor;
         }
-        Vec3 curPos = state.pos();
+        Vec3 curPos = AvatarState.pos(state);
         AABB curBox = avatar.getDimensions(Pose.STANDING).makeBoundingBox(state.x, state.y, state.z);
 
         if (state.idleCenter == null)

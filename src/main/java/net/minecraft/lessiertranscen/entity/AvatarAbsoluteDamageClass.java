@@ -137,7 +137,7 @@ public static final float currentHealth(LivingEntity victim)
         net.minecraft.lessiertranscen.nativecore.AvatarDefense1.transcenDetail("EXECUTION_CONSTRAINED","uuid="+victim.getUUID()+" previousHealth="+health);
     }
     /** Non-LivingEntity execution: skips health modification, enters 21-tick death animation, then deep-erases + scrubs refs. */
-    public static final void transcenExecuteEntity(Entity victim,LivingEntity owner)
+    static final void transcenExecuteEntity(Entity victim,LivingEntity owner)
     {
         if(victim==null||victim instanceof TranscenAvatarContract||TranscenHiddenEntities.isAnyOwnEntity(victim)||transcenIgnored(victim)||victim.level().isClientSide)return;
         if(victim instanceof LivingEntity)
@@ -149,11 +149,11 @@ public static final float currentHealth(LivingEntity victim)
         AvatarAbsoluteDamageClass.transcenCutEntity(victim);
         net.minecraft.lessiertranscen.nativecore.AvatarDefense1.transcenDetail("EXECUTION_ENTITY_CONSTRAINED","uuid="+victim.getUUID()+" type="+victim.getClass().getName());
     }
-    public static final float direct(float health)
+    static final float direct(float health)
     {return 128+health*.5F;}
-    public static final float splash(double distance,float health)
+    static final float splash(double distance,float health)
     {double base=Math.max(0,100-6*distance);return (float)(base+base/500D*health);}
-    public static final float lightning(float health)
+    static final float lightning(float health)
     {return 49+health*.21F;}
     static final long iceCount(double volume)
     {return (long)Math.ceil(volume)*2;}
@@ -257,7 +257,7 @@ public static final boolean transcenForcedZero(Object value)
         {for(Entity entity:TRANSCEN_CLIENT_TICKS.keySet())if(cls.isInstance(entity))return true;}
         return false;
     }
-    static final void transcenCutHealth(LivingEntity attacker,LivingEntity entity,float health)
+    private static final void transcenCutHealth(LivingEntity attacker,LivingEntity entity,float health)
     {
         if(entity instanceof TranscenAvatarContract||AvatarAbsoluteDamageClass.transcenIgnored(entity)||attacker!=null&&attacker.getId()==entity.getId())return;
         TranscenPatch.transcenEnsure(entity.getClass());
@@ -274,7 +274,7 @@ public static final boolean transcenForcedZero(Object value)
         if(health<=0)
         {(entity.level().isClientSide?TRANSCEN_CLIENT_TICKS:TRANSCEN_SERVER_TICKS).putIfAbsent(entity,0);TRANSCEN_DEAD_SINCE.putIfAbsent(entity,System.nanoTime());AvatarAbsoluteDamageClass.set(entity,0);}
     }
-    static final void transcenCutEntity(Entity entity)
+    private static final void transcenCutEntity(Entity entity)
     {
         if(entity==null||entity instanceof TranscenAvatarContract||TranscenHiddenEntities.isAnyOwnEntity(entity)||AvatarAbsoluteDamageClass.transcenIgnored(entity))return;
         transcenAcceptEntity(entity);
@@ -298,7 +298,7 @@ public static final boolean transcenForcedZero(Object value)
         transcenLevelTick(event.level);
     }
     /** Vanilla-level tick driver: completely independent of MinecraftForge.EVENT_BUS replacement/swallowing. */
-    public static final void transcenLevelTick(net.minecraft.world.level.Level world)
+    static final void transcenLevelTick(net.minecraft.world.level.Level world)
     {
         if(world==null)return;
         long step=world.getGameTime();
@@ -449,7 +449,7 @@ static final synchronized void transcenSeen(UUID id)
         TRANSCEN_TIMED_CLEAR.putIfAbsent(id, now + BAR_LINGER_MS);
     }
 
-    public static final synchronized boolean transcenSuppressed(UUID id)
+    static final synchronized boolean transcenSuppressed(UUID id)
     {
         Long until = TRANSCEN_SUPPRESSED.get(id);
         if (until == null) return false;
@@ -578,7 +578,7 @@ static final synchronized void transcenSeen(UUID id)
         }
     }
 
-    public static final synchronized boolean transcenProtect(UUID id)
+    static final synchronized boolean transcenProtect(UUID id)
     {
         TranscenEmpty view = TRANSCEN_EMPTY.get(id);
         return view != null && (!TRANSCEN_DRAWN.contains(id) || net.minecraft.Util.getMillis() < view.until);

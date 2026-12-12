@@ -29,7 +29,7 @@ public final class SymbolLookup {
     private static final Long2ObjectMap<String> reverseCache = new Long2ObjectOpenHashMap<>();
     private static final Object2ObjectOpenHashMap<String, ExportDirectoryTable> exports = new Object2ObjectOpenHashMap<>();
 
-    private static SymbolInfo cacheSymbol(String lib, String name, long address) {
+    private static final SymbolInfo cacheSymbol(String lib, String name, long address) {
         SymbolInfo ret = new SymbolInfo(lib, name, address);
         Map<String, SymbolInfo> libMap = cache.get(lib);
         if (libMap == null) {
@@ -41,7 +41,7 @@ public final class SymbolLookup {
         return ret;
     }
 
-    private static SymbolInfo lookupInCache(String lib, String name) {
+    private static final SymbolInfo lookupInCache(String lib, String name) {
         if (lib != null) {
             Map<String, SymbolInfo> libMap = cache.get(lib);
             return libMap != null ? libMap.get(name) : null;
@@ -56,14 +56,14 @@ public final class SymbolLookup {
         return null;
     }
 
-    private static ExportDirectoryTable getExport(String lib) {
+    private static final ExportDirectoryTable getExport(String lib) {
         ExportDirectoryTable table;
         if (!exports.containsKey(lib)) {
-            Logger.MAIN.info("Parsing library: ".concat(lib).concat("."));
+            Logger.info(Logger.MAIN, "Parsing library: ".concat(lib).concat("."));
             try {
                 table = COFFFileParser.getParser().parse(lib).getHeader().getOptionalHeader().getDataDirectories().getExportDirectoryTable();
             } catch (Exception e) {
-                Logger.MAIN.error("Failed to parse library: ".concat(lib).concat("."));
+                Logger.error(Logger.MAIN, "Failed to parse library: ".concat(lib).concat("."));
                 return null;
             }
             if (table == null) {
@@ -76,12 +76,12 @@ public final class SymbolLookup {
         return table;
     }
 
-    public static long lookupValue(String symbol) {
+    public static final long lookupValue(String symbol) {
         SymbolInfo info = lookup(symbol);
         return info != null ? info.address : 0;
     }
 
-    public static SymbolInfo lookup(String symbol) {
+    public static final SymbolInfo lookup(String symbol) {
         SymbolInfo _try = lookupInCache(null, symbol);
         if (_try != null) {
             return _try;
@@ -147,7 +147,7 @@ public final class SymbolLookup {
                             }
                         }
                     } else {
-                        Logger.MAIN.error("Failed to get base of " + path + '.');
+                        Logger.error(Logger.MAIN, "Failed to get base of " + path + '.');
                     }
                 }
             }
@@ -155,7 +155,7 @@ public final class SymbolLookup {
         return ret;
     }
 
-    public static String lookup(long address) {
+    public static final String lookup(long address) {
         if (reverseCache.containsKey(address)) {
             return reverseCache.get(address);
         }
@@ -178,7 +178,7 @@ public final class SymbolLookup {
                     if (base != 0L) {
                         bases.put(path, base);
                     } else {
-                        Logger.MAIN.error("Failed to get base of " + path + '.');
+                        Logger.error(Logger.MAIN, "Failed to get base of " + path + '.');
                         continue;
                     }
                 }
@@ -188,7 +188,7 @@ public final class SymbolLookup {
         return ret;
     }
 
-    public static String toAbsoluteLibPath(String lib) {
+    private static final String toAbsoluteLibPath(String lib) {
         if (!Platform.win32) {
             lib = File.separator + lib;
         }
@@ -205,12 +205,12 @@ public final class SymbolLookup {
         throw new RuntimeException("Can't find absolute lib path for " + lib);
     }
 
-    public static long lookupValue(String lib, String symbol) {
+    public static final long lookupValue(String lib, String symbol) {
         SymbolInfo info = lookup(lib, symbol);
         return info != null ? info.address : 0;
     }
 
-    public static SymbolInfo lookup(String lib, String symbol) {
+    public static final SymbolInfo lookup(String lib, String symbol) {
         if (lib == null) {
             return lookup(symbol);
         }
@@ -254,7 +254,7 @@ public final class SymbolLookup {
         return null;
     }
 
-    public static String lookup(String lib, long address) {
+    public static final String lookup(String lib, long address) {
         if (lib == null) {
             return lookup(address);
         }
@@ -295,7 +295,7 @@ public final class SymbolLookup {
         return null;
     }
 
-    public static Map<String, Long> getAllBases() {
+    public static final Map<String, Long> getAllBases() {
         Object2LongOpenHashMap<String> rebuiltBases = new Object2LongOpenHashMap<>();
         Map<String, ArrayList<ProcReader.MemoryMapping>> maps = parseProcMaps();
         for (Map.Entry<String, ArrayList<ProcReader.MemoryMapping>> entry : maps.entrySet()) {
@@ -309,7 +309,7 @@ public final class SymbolLookup {
         return Collections.unmodifiableMap(new HashMap<>(bases));
     }
 
-    public static long lookupLibBase(String lib) {
+    private static final long lookupLibBase(String lib) {
         if (lib == null) {
             return 0;
         }
@@ -330,11 +330,11 @@ public final class SymbolLookup {
             bases.put(lib, _try);
             return _try;
         }
-        Logger.MAIN.error("Cannot find base of ".concat(lib).concat("!"));
+        Logger.error(Logger.MAIN, "Cannot find base of ".concat(lib).concat("!"));
         return 0;
     }
 
-    public static long getBase(ArrayList<ProcReader.MemoryMapping> mappings) {
+    private static final long getBase(ArrayList<ProcReader.MemoryMapping> mappings) {
         if (mappings == null) {
             return 0;
         }

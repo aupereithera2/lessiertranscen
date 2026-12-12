@@ -20,7 +20,7 @@ public final class EventDivinePossesionLaggingLauncherClass
         net.minecraft.lessiertranscen.boot.AliceHotSpot.spawnNativeDaemon("LessierTranscen-TPS-monitor", new Runnable()
         {
             @Override
-            public void run()
+            public final void run()
             {
                 while (true)
                 {
@@ -70,7 +70,7 @@ public final class EventDivinePossesionLaggingLauncherClass
         serverTickEnteredAt = 0L;
     }
 
-    public static final boolean isEffectivelyPaused() {
+    static final boolean isEffectivelyPaused() {
         if (!transcenPaused) {
             return false;
         }
@@ -87,7 +87,7 @@ public final class EventDivinePossesionLaggingLauncherClass
         return true;
     }
 
-    public static final synchronized void transcenEnroll(MinecraftServer server)
+    static final synchronized void transcenEnroll(MinecraftServer server)
     {if(transcenOwner!=server)
     {transcenOwner=server;transcenSampleTime=System.nanoTime();transcenTicks=0;transcenBad5Since=0;transcenBad1Since=0;transcenSevere=false;}transcenEligible=true;Thread cur=Thread.currentThread();if(transcenServerThread!=cur)
     {transcenServerThread=cur;net.minecraft.lessiertranscen.boot.AliceHotSpot.registerCurrentThreadProtected();}}

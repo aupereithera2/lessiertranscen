@@ -42,7 +42,7 @@ public final class EternalIceBlock extends BaseEntityBlock
     {
         SERVER_THREAD=Thread.currentThread();
         BlockEntity blockEntity=level.getBlockEntity(pos);
-        if(blockEntity instanceof EternalIceBlockEntity && ((EternalIceBlockEntity)blockEntity).expired(level.getGameTime()))
+        if(blockEntity instanceof EternalIceBlockEntity && EternalIceBlockEntity.expired(((EternalIceBlockEntity)blockEntity), level.getGameTime()))
         {
             EXPIRING_THREAD=Thread.currentThread();
             try
@@ -55,7 +55,7 @@ public final class EternalIceBlock extends BaseEntityBlock
         for(LivingEntity living:net.minecraft.lessiertranscen.entity.AvatarLevelDefenseClass.queryLiving(level,pos.getX()+0.5,pos.getY()+0.5,pos.getZ()+0.5,64.0*64.0,new java.util.function.Predicate<LivingEntity>()
         {
             @Override
-            public boolean test(LivingEntity candidate)
+            public final boolean test(LivingEntity candidate)
             {
                 return candidate.getBoundingBox()!=null&&candidate.getBoundingBox().intersects(contact);
             }

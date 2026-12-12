@@ -14,19 +14,19 @@ import static net.minecraft.alice.HSDB.typeDataBase;
 
 public final class AddressUtil {
 
-    public static void checkNull(long address) {
+    private static final void checkNull(long address) {
         if (address == 0) {
             throw new NullPointerException();
         }
     }
 
-    public static void checkNull(long... addresses) {
+    public static final void checkNull(long... addresses) {
         for (long address : addresses) {
             checkNull(address);
         }
     }
 
-    public static long getObjAddress(Object object) {
+    public static final long getObjAddress(Object object) {
         if (object == null) {
             return 0L;
         } else {
@@ -51,19 +51,19 @@ public final class AddressUtil {
     public static final long _narrow_oop_base = CompressedOops.getBase();
     public static final int _narrow_oop_shift = CompressedOops.getShift();
 
-    private static long decodeNarrowOop(int narrow) {
+    private static final long decodeNarrowOop(int narrow) {
         return ((narrow & 0xffffffffL) << _narrow_oop_shift) + _narrow_oop_base;
     }
 
-    public static long align_page(long address) {
+    public static final long align_page(long address) {
         return address & -Unsafe.PAGE_SIZE;
     }
 
-    public static long align(long address, long bound) {
+    private static final long align(long address, long bound) {
         return (address + bound - 1) & ~(bound - 1);
     }
 
-    public static long align(long address) {
+    public static final long align(long address) {
         return align(address, Unsafe.ADDRESS_SIZE);
     }
 
@@ -75,11 +75,11 @@ public final class AddressUtil {
         klass_offset = typeDataBase.lookupType("java_lang_Class").getCIntegerField("_klass_offset").getValue();
     }
 
-    public static long getKlassAddress(Class<?> cls) {
+    static final long getKlassAddress(Class<?> cls) {
         return oopSize == 8 ? Unsafe.getLong(cls, klass_offset) : Unsafe.getInt(cls, klass_offset) & 0xffffffffL;
     }
 
-    public static long getMethodAddress(MethodInfo methodInfo) {
+    public static final long getMethodAddress(MethodInfo methodInfo) {
         InstanceKlass klass = ClassUtil.getKlass(methodInfo.holder);
         @SuppressWarnings("unchecked")
         List<Method> methods = klass.getImmediateMethods();
@@ -97,7 +97,7 @@ public final class AddressUtil {
         method_dataFieldOffset = typeDataBase.lookupType("Array<Method*>").getField("_data").getOffset();
     }
 
-    public static long getPointer2Method(MethodInfo methodInfo) {
+    public static final long getPointer2Method(MethodInfo methodInfo) {
         InstanceKlass klass = ClassUtil.getKlass(methodInfo.holder);
         MethodArray methods = klass.getMethods();
         long start = Converter.getAddressValue(methods.getAddress());

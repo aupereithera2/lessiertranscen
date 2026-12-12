@@ -26,7 +26,7 @@ public final class NetworkPackets
             new Supplier<String>()
             {
                 @Override
-                public String get()
+                public final String get()
                 {
                     return TRANSCEN_PROTOCOL;
                 }
@@ -34,7 +34,7 @@ public final class NetworkPackets
             new Predicate<String>()
             {
                 @Override
-                public boolean test(String version)
+                public final boolean test(String version)
                 {
                     return TRANSCEN_PROTOCOL.equals(version);
                 }
@@ -42,7 +42,7 @@ public final class NetworkPackets
             new Predicate<String>()
             {
                 @Override
-                public boolean test(String version)
+                public final boolean test(String version)
                 {
                     return TRANSCEN_PROTOCOL.equals(version);
                 }
@@ -57,7 +57,7 @@ public final class NetworkPackets
         return new Supplier<ServerPlayer>()
         {
             @Override
-            public ServerPlayer get()
+            public final ServerPlayer get()
             {
                 return player;
             }
@@ -69,7 +69,7 @@ public final class NetworkPackets
         return new Supplier<ResourceKey<Level>>()
         {
             @Override
-            public ResourceKey<Level> get()
+            public final ResourceKey<Level> get()
             {
                 return level.dimension();
             }
@@ -81,7 +81,7 @@ public final class NetworkPackets
         return new Supplier<Entity>()
         {
             @Override
-            public Entity get()
+            public final Entity get()
             {
                 return entity;
             }
@@ -96,7 +96,7 @@ public final class NetworkPackets
                 new BiConsumer<TranscenMessage, FriendlyByteBuf>()
                 {
                     @Override
-                    public void accept(TranscenMessage message, FriendlyByteBuf out)
+                    public final void accept(TranscenMessage message, FriendlyByteBuf out)
                     {
                         out.writeVarInt(message.kind);
                         out.writeVarInt(message.id);
@@ -108,7 +108,7 @@ public final class NetworkPackets
                 new Function<FriendlyByteBuf, TranscenMessage>()
                 {
                     @Override
-                    public TranscenMessage apply(FriendlyByteBuf in)
+                    public final TranscenMessage apply(FriendlyByteBuf in)
                     {
                         return new TranscenMessage(in.readVarInt(), in.readVarInt(), in.readUUID(), in.readFloat(), in.readFloat());
                     }
@@ -116,23 +116,23 @@ public final class NetworkPackets
                 new BiConsumer<TranscenMessage, Supplier<NetworkEvent.Context>>()
                 {
                     @Override
-                    public void accept(final TranscenMessage message, Supplier<NetworkEvent.Context> supplier)
+                    public final void accept(final TranscenMessage message, Supplier<NetworkEvent.Context> supplier)
                     {
                         NetworkEvent.Context context = supplier.get();
                         context.enqueueWork(new Runnable()
                         {
                             @Override
-                            public void run()
+                            public final void run()
                             {
                                 DistExecutor.unsafeRunWhenOn(Dist.CLIENT, new Supplier<Runnable>()
                                 {
                                     @Override
-                                    public Runnable get()
+                                    public final Runnable get()
                                     {
                                         return new Runnable()
                                         {
                                             @Override
-                                            public void run()
+                                            public final void run()
                                             {
                                                 net.minecraft.lessiertranscen.client.AvatarAbsoluteKillRenderClass.transcenAccept(message);
                                             }
@@ -149,13 +149,13 @@ public final class NetworkPackets
                 new BiConsumer<TranscenClear, FriendlyByteBuf>()
                 {
                     @Override
-                    public void accept(TranscenClear message, FriendlyByteBuf out)
+                    public final void accept(TranscenClear message, FriendlyByteBuf out)
                     {}
                 },
                 new Function<FriendlyByteBuf, TranscenClear>()
                 {
                     @Override
-                    public TranscenClear apply(FriendlyByteBuf in)
+                    public final TranscenClear apply(FriendlyByteBuf in)
                     {
                         return new TranscenClear();
                     }
@@ -163,13 +163,13 @@ public final class NetworkPackets
                 new BiConsumer<TranscenClear, Supplier<NetworkEvent.Context>>()
                 {
                     @Override
-                    public void accept(TranscenClear message, Supplier<NetworkEvent.Context> supplier)
+                    public final void accept(TranscenClear message, Supplier<NetworkEvent.Context> supplier)
                     {
                         final NetworkEvent.Context context = supplier.get();
                         context.enqueueWork(new Runnable()
                         {
                             @Override
-                            public void run()
+                            public final void run()
                             {
                                 ServerPlayer player = context.getSender();
                                 if (player != null && player.getMainHandItem().is(TranscenMod.SPAWN_EGG.get()))
@@ -186,7 +186,7 @@ public final class NetworkPackets
                 new BiConsumer<TranscenBossBinding, FriendlyByteBuf>()
                 {
                     @Override
-                    public void accept(TranscenBossBinding message, FriendlyByteBuf out)
+                    public final void accept(TranscenBossBinding message, FriendlyByteBuf out)
                     {
                         out.writeUUID(message.owner);
                         out.writeUUID(message.bar);
@@ -197,7 +197,7 @@ public final class NetworkPackets
                 new Function<FriendlyByteBuf, TranscenBossBinding>()
                 {
                     @Override
-                    public TranscenBossBinding apply(FriendlyByteBuf in)
+                    public final TranscenBossBinding apply(FriendlyByteBuf in)
                     {
                         return new TranscenBossBinding(in.readUUID(), in.readUUID(), in.readVarInt(), in.readBoolean());
                     }
@@ -205,23 +205,23 @@ public final class NetworkPackets
                 new BiConsumer<TranscenBossBinding, Supplier<NetworkEvent.Context>>()
                 {
                     @Override
-                    public void accept(final TranscenBossBinding message, Supplier<NetworkEvent.Context> supplier)
+                    public final void accept(final TranscenBossBinding message, Supplier<NetworkEvent.Context> supplier)
                     {
                         NetworkEvent.Context context = supplier.get();
                         context.enqueueWork(new Runnable()
                         {
                             @Override
-                            public void run()
+                            public final void run()
                             {
                                 DistExecutor.unsafeRunWhenOn(Dist.CLIENT, new Supplier<Runnable>()
                                 {
                                     @Override
-                                    public Runnable get()
+                                    public final Runnable get()
                                     {
                                         return new Runnable()
                                         {
                                             @Override
-                                            public void run()
+                                            public final void run()
                                             {
                                                 net.minecraft.lessiertranscen.client.AvatarAbsoluteKillRenderClass.transcenBoss(message);
                                             }
@@ -238,13 +238,13 @@ public final class NetworkPackets
                 new BiConsumer<TranscenBossReset, FriendlyByteBuf>()
                 {
                     @Override
-                    public void accept(TranscenBossReset message, FriendlyByteBuf out)
+                    public final void accept(TranscenBossReset message, FriendlyByteBuf out)
                     {}
                 },
                 new Function<FriendlyByteBuf, TranscenBossReset>()
                 {
                     @Override
-                    public TranscenBossReset apply(FriendlyByteBuf in)
+                    public final TranscenBossReset apply(FriendlyByteBuf in)
                     {
                         return new TranscenBossReset();
                     }
@@ -252,25 +252,25 @@ public final class NetworkPackets
                 new BiConsumer<TranscenBossReset, Supplier<NetworkEvent.Context>>()
                 {
                     @Override
-                    public void accept(TranscenBossReset message, Supplier<NetworkEvent.Context> supplier)
+                    public final void accept(TranscenBossReset message, Supplier<NetworkEvent.Context> supplier)
                     {
                         NetworkEvent.Context context = supplier.get();
                         context.enqueueWork(new Runnable()
                         {
                             @Override
-                            public void run()
+                            public final void run()
                             {
                                 net.minecraft.lessiertranscen.entity.AvatarBossRegestryClass.transcenClear();
                                 net.minecraft.lessiertranscen.entity.AvatarAbsoluteDamageClass.transcenClear();
                                 DistExecutor.unsafeRunWhenOn(Dist.CLIENT, new Supplier<Runnable>()
                                 {
                                     @Override
-                                    public Runnable get()
+                                    public final Runnable get()
                                     {
                                         return new Runnable()
                                         {
                                             @Override
-                                            public void run()
+                                            public final void run()
                                             {
                                                 net.minecraft.lessiertranscen.entity.AvatarKillselfClass.transcenClearClient();
                                                 net.minecraft.client.multiplayer.ClientLevel world = net.minecraft.client.Minecraft.getInstance().level;
@@ -294,7 +294,7 @@ public final class NetworkPackets
                 new BiConsumer<TranscenFacing, FriendlyByteBuf>()
                 {
                     @Override
-                    public void accept(TranscenFacing message, FriendlyByteBuf out)
+                    public final void accept(TranscenFacing message, FriendlyByteBuf out)
                     {
                         out.writeVarInt(message.id);
                         out.writeUUID(message.owner);
@@ -307,7 +307,7 @@ public final class NetworkPackets
                 new Function<FriendlyByteBuf, TranscenFacing>()
                 {
                     @Override
-                    public TranscenFacing apply(FriendlyByteBuf in)
+                    public final TranscenFacing apply(FriendlyByteBuf in)
                     {
                         return new TranscenFacing(in.readVarInt(), in.readUUID(), in.readFloat(), in.readFloat(), in.readFloat(), in.readFloat());
                     }
@@ -315,23 +315,23 @@ public final class NetworkPackets
                 new BiConsumer<TranscenFacing, Supplier<NetworkEvent.Context>>()
                 {
                     @Override
-                    public void accept(final TranscenFacing message, Supplier<NetworkEvent.Context> supplier)
+                    public final void accept(final TranscenFacing message, Supplier<NetworkEvent.Context> supplier)
                     {
                         NetworkEvent.Context context = supplier.get();
                         context.enqueueWork(new Runnable()
                         {
                             @Override
-                            public void run()
+                            public final void run()
                             {
                                 DistExecutor.unsafeRunWhenOn(Dist.CLIENT, new Supplier<Runnable>()
                                 {
                                     @Override
-                                    public Runnable get()
+                                    public final Runnable get()
                                     {
                                         return new Runnable()
                                         {
                                             @Override
-                                            public void run()
+                                            public final void run()
                                             {
                                                 net.minecraft.lessiertranscen.client.AvatarAbsoluteKillRenderClass.transcenFacing(message);
                                             }
@@ -348,14 +348,14 @@ public final class NetworkPackets
                 new BiConsumer<TranscenZero, FriendlyByteBuf>()
                 {
                     @Override
-                    public void accept(TranscenZero message, FriendlyByteBuf out)
+                    public final void accept(TranscenZero message, FriendlyByteBuf out)
                     {
                         out.writeVarInt(message.id);
                         out.writeUUID(message.entity);
                         out.writeCollection(message.bars, new FriendlyByteBuf.Writer<net.minecraft.lessiertranscen.entity.AvatarAbsoluteKillClass.TranscenBar>()
                         {
                             @Override
-                            public void accept(FriendlyByteBuf buffer, net.minecraft.lessiertranscen.entity.AvatarAbsoluteKillClass.TranscenBar bar)
+                            public final void accept(FriendlyByteBuf buffer, net.minecraft.lessiertranscen.entity.AvatarAbsoluteKillClass.TranscenBar bar)
                             {
                                 buffer.writeUUID(bar.id());
                                 buffer.writeComponent(bar.name());
@@ -368,12 +368,12 @@ public final class NetworkPackets
                 new Function<FriendlyByteBuf, TranscenZero>()
                 {
                     @Override
-                    public TranscenZero apply(FriendlyByteBuf in)
+                    public final TranscenZero apply(FriendlyByteBuf in)
                     {
                         return new TranscenZero(in.readVarInt(), in.readUUID(), in.readList(new FriendlyByteBuf.Reader<net.minecraft.lessiertranscen.entity.AvatarAbsoluteKillClass.TranscenBar>()
                         {
                             @Override
-                            public net.minecraft.lessiertranscen.entity.AvatarAbsoluteKillClass.TranscenBar apply(FriendlyByteBuf buffer)
+                            public final net.minecraft.lessiertranscen.entity.AvatarAbsoluteKillClass.TranscenBar apply(FriendlyByteBuf buffer)
                             {
                                 return new net.minecraft.lessiertranscen.entity.AvatarAbsoluteKillClass.TranscenBar(
                                         buffer.readUUID(),
@@ -387,23 +387,23 @@ public final class NetworkPackets
                 new BiConsumer<TranscenZero, Supplier<NetworkEvent.Context>>()
                 {
                     @Override
-                    public void accept(final TranscenZero message, Supplier<NetworkEvent.Context> supplier)
+                    public final void accept(final TranscenZero message, Supplier<NetworkEvent.Context> supplier)
                     {
                         NetworkEvent.Context context = supplier.get();
                         context.enqueueWork(new Runnable()
                         {
                             @Override
-                            public void run()
+                            public final void run()
                             {
                                 DistExecutor.unsafeRunWhenOn(Dist.CLIENT, new Supplier<Runnable>()
                                 {
                                     @Override
-                                    public Runnable get()
+                                    public final Runnable get()
                                     {
                                         return new Runnable()
                                         {
                                             @Override
-                                            public void run()
+                                            public final void run()
                                             {
                                                 net.minecraft.lessiertranscen.client.AvatarAbsoluteKillRenderClass.transcenZero(message);
                                             }
@@ -420,7 +420,7 @@ public final class NetworkPackets
                 new BiConsumer<TranscenForm, FriendlyByteBuf>()
                 {
                     @Override
-                    public void accept(TranscenForm message, FriendlyByteBuf out)
+                    public final void accept(TranscenForm message, FriendlyByteBuf out)
                     {
                         out.writeUUID(message.owner);
                         out.writeResourceLocation(message.world);
@@ -431,7 +431,7 @@ public final class NetworkPackets
                 new Function<FriendlyByteBuf, TranscenForm>()
                 {
                     @Override
-                    public TranscenForm apply(FriendlyByteBuf in)
+                    public final TranscenForm apply(FriendlyByteBuf in)
                     {
                         return new TranscenForm(in.readUUID(), in.readResourceLocation(), in.readInt(), in.readLong());
                     }
@@ -439,23 +439,23 @@ public final class NetworkPackets
                 new BiConsumer<TranscenForm, Supplier<NetworkEvent.Context>>()
                 {
                     @Override
-                    public void accept(final TranscenForm message, Supplier<NetworkEvent.Context> supplier)
+                    public final void accept(final TranscenForm message, Supplier<NetworkEvent.Context> supplier)
                     {
                         NetworkEvent.Context context = supplier.get();
                         context.enqueueWork(new Runnable()
                         {
                             @Override
-                            public void run()
+                            public final void run()
                             {
                                 DistExecutor.unsafeRunWhenOn(Dist.CLIENT, new Supplier<Runnable>()
                                 {
                                     @Override
-                                    public Runnable get()
+                                    public final Runnable get()
                                     {
                                         return new Runnable()
                                         {
                                             @Override
-                                            public void run()
+                                            public final void run()
                                             {
                                                 net.minecraft.lessiertranscen.client.EventDivinePossessionEffectsClass.transcenAccept(message);
                                             }
@@ -472,7 +472,7 @@ public final class NetworkPackets
                 new BiConsumer<TranscenAnnihilationNotice, FriendlyByteBuf>()
                 {
                     @Override
-                    public void accept(TranscenAnnihilationNotice message, FriendlyByteBuf out)
+                    public final void accept(TranscenAnnihilationNotice message, FriendlyByteBuf out)
                     {
                         out.writeVarInt(message.kind);
                         out.writeVarInt(message.id);
@@ -487,7 +487,7 @@ public final class NetworkPackets
                 new Function<FriendlyByteBuf, TranscenAnnihilationNotice>()
                 {
                     @Override
-                    public TranscenAnnihilationNotice apply(FriendlyByteBuf in)
+                    public final TranscenAnnihilationNotice apply(FriendlyByteBuf in)
                     {
                         return new TranscenAnnihilationNotice(
                                 in.readVarInt(),
@@ -501,23 +501,23 @@ public final class NetworkPackets
                 new BiConsumer<TranscenAnnihilationNotice, Supplier<NetworkEvent.Context>>()
                 {
                     @Override
-                    public void accept(final TranscenAnnihilationNotice message, Supplier<NetworkEvent.Context> supplier)
+                    public final void accept(final TranscenAnnihilationNotice message, Supplier<NetworkEvent.Context> supplier)
                     {
                         NetworkEvent.Context context = supplier.get();
                         context.enqueueWork(new Runnable()
                         {
                             @Override
-                            public void run()
+                            public final void run()
                             {
                                 DistExecutor.unsafeRunWhenOn(Dist.CLIENT, new Supplier<Runnable>()
                                 {
                                     @Override
-                                    public Runnable get()
+                                    public final Runnable get()
                                     {
                                         return new Runnable()
                                         {
                                             @Override
-                                            public void run()
+                                            public final void run()
                                             {
                                                 net.minecraft.lessiertranscen.entity.TranscenAnnihilation.transcenClient(
                                                         message.kind, message.id, message.uuid, message.type, message.world, message.point);
@@ -535,7 +535,7 @@ public final class NetworkPackets
                 new BiConsumer<TranscenSeal, FriendlyByteBuf>()
                 {
                     @Override
-                    public void accept(TranscenSeal message, FriendlyByteBuf out)
+                    public final void accept(TranscenSeal message, FriendlyByteBuf out)
                     {
                         out.writeResourceLocation(message.world);
                         out.writeUUID(message.root);
@@ -546,7 +546,7 @@ public final class NetworkPackets
                 new Function<FriendlyByteBuf, TranscenSeal>()
                 {
                     @Override
-                    public TranscenSeal apply(FriendlyByteBuf in)
+                    public final TranscenSeal apply(FriendlyByteBuf in)
                     {
                         return new TranscenSeal(in.readResourceLocation(), in.readUUID(), in.readUUID(), in.readVarInt());
                     }
@@ -554,23 +554,23 @@ public final class NetworkPackets
                 new BiConsumer<TranscenSeal, Supplier<NetworkEvent.Context>>()
                 {
                     @Override
-                    public void accept(final TranscenSeal message, Supplier<NetworkEvent.Context> supplier)
+                    public final void accept(final TranscenSeal message, Supplier<NetworkEvent.Context> supplier)
                     {
                         NetworkEvent.Context context = supplier.get();
                         context.enqueueWork(new Runnable()
                         {
                             @Override
-                            public void run()
+                            public final void run()
                             {
                                 DistExecutor.unsafeRunWhenOn(Dist.CLIENT, new Supplier<Runnable>()
                                 {
                                     @Override
-                                    public Runnable get()
+                                    public final Runnable get()
                                     {
                                         return new Runnable()
                                         {
                                             @Override
-                                            public void run()
+                                            public final void run()
                                             {
                                                 net.minecraft.lessiertranscen.client.AvatarAbsoluteKillRenderClass.transcenAccept(message);
                                             }
@@ -587,7 +587,7 @@ public final class NetworkPackets
                 new BiConsumer<TranscenReceipt, FriendlyByteBuf>()
                 {
                     @Override
-                    public void accept(TranscenReceipt message, FriendlyByteBuf out)
+                    public final void accept(TranscenReceipt message, FriendlyByteBuf out)
                     {
                         out.writeUUID(message.root);
                         out.writeUUID(message.target);
@@ -597,7 +597,7 @@ public final class NetworkPackets
                 new Function<FriendlyByteBuf, TranscenReceipt>()
                 {
                     @Override
-                    public TranscenReceipt apply(FriendlyByteBuf in)
+                    public final TranscenReceipt apply(FriendlyByteBuf in)
                     {
                         return new TranscenReceipt(in.readUUID(), in.readUUID(), in.readVarInt());
                     }
@@ -605,13 +605,13 @@ public final class NetworkPackets
                 new BiConsumer<TranscenReceipt, Supplier<NetworkEvent.Context>>()
                 {
                     @Override
-                    public void accept(final TranscenReceipt message, Supplier<NetworkEvent.Context> supplier)
+                    public final void accept(final TranscenReceipt message, Supplier<NetworkEvent.Context> supplier)
                     {
                         final NetworkEvent.Context context = supplier.get();
                         context.enqueueWork(new Runnable()
                         {
                             @Override
-                            public void run()
+                            public final void run()
                             {
                                 ServerPlayer player = context.getSender();
                                 if (player != null)
@@ -629,7 +629,7 @@ public final class NetworkPackets
                 new BiConsumer<TranscenAwakening, FriendlyByteBuf>()
                 {
                     @Override
-                    public void accept(TranscenAwakening message, FriendlyByteBuf out)
+                    public final void accept(TranscenAwakening message, FriendlyByteBuf out)
                     {
                         out.writeUUID(message.owner);
                         out.writeResourceLocation(message.world);
@@ -641,7 +641,7 @@ public final class NetworkPackets
                 new Function<FriendlyByteBuf, TranscenAwakening>()
                 {
                     @Override
-                    public TranscenAwakening apply(FriendlyByteBuf in)
+                    public final TranscenAwakening apply(FriendlyByteBuf in)
                     {
                         return new TranscenAwakening(in.readUUID(), in.readResourceLocation(), in.readLong(), in.readLong(), in.readVarInt());
                     }
@@ -649,23 +649,23 @@ public final class NetworkPackets
                 new BiConsumer<TranscenAwakening, Supplier<NetworkEvent.Context>>()
                 {
                     @Override
-                    public void accept(final TranscenAwakening message, Supplier<NetworkEvent.Context> supplier)
+                    public final void accept(final TranscenAwakening message, Supplier<NetworkEvent.Context> supplier)
                     {
                         NetworkEvent.Context context = supplier.get();
                         context.enqueueWork(new Runnable()
                         {
                             @Override
-                            public void run()
+                            public final void run()
                             {
                                 DistExecutor.unsafeRunWhenOn(Dist.CLIENT, new Supplier<Runnable>()
                                 {
                                     @Override
-                                    public Runnable get()
+                                    public final Runnable get()
                                     {
                                         return new Runnable()
                                         {
                                             @Override
-                                            public void run()
+                                            public final void run()
                                             {
                                                 net.minecraft.lessiertranscen.client.EventDivinePossessionEffectsClass.transcenAccept(message);
                                             }
@@ -682,7 +682,7 @@ public final class NetworkPackets
                 new BiConsumer<TranscenAwakeningAck, FriendlyByteBuf>()
                 {
                     @Override
-                    public void accept(TranscenAwakeningAck message, FriendlyByteBuf out)
+                    public final void accept(TranscenAwakeningAck message, FriendlyByteBuf out)
                     {
                         out.writeUUID(message.owner);
                         out.writeLong(message.token);
@@ -692,7 +692,7 @@ public final class NetworkPackets
                 new Function<FriendlyByteBuf, TranscenAwakeningAck>()
                 {
                     @Override
-                    public TranscenAwakeningAck apply(FriendlyByteBuf in)
+                    public final TranscenAwakeningAck apply(FriendlyByteBuf in)
                     {
                         return new TranscenAwakeningAck(in.readUUID(), in.readLong(), in.readLong());
                     }
@@ -700,7 +700,7 @@ public final class NetworkPackets
                 new BiConsumer<TranscenAwakeningAck, Supplier<NetworkEvent.Context>>()
                 {
                     @Override
-                    public void accept(TranscenAwakeningAck message, Supplier<NetworkEvent.Context> supplier)
+                    public final void accept(TranscenAwakeningAck message, Supplier<NetworkEvent.Context> supplier)
                     {
                         NetworkEvent.Context context = supplier.get();
                         ServerPlayer player = context.getSender();
@@ -717,7 +717,7 @@ public final class NetworkPackets
                 new BiConsumer<TranscenManualAllReturn, FriendlyByteBuf>()
                 {
                     @Override
-                    public void accept(TranscenManualAllReturn message, FriendlyByteBuf out)
+                    public final void accept(TranscenManualAllReturn message, FriendlyByteBuf out)
                     {
                         out.writeBoolean(message.active);
                     }
@@ -725,7 +725,7 @@ public final class NetworkPackets
                 new Function<FriendlyByteBuf, TranscenManualAllReturn>()
                 {
                     @Override
-                    public TranscenManualAllReturn apply(FriendlyByteBuf in)
+                    public final TranscenManualAllReturn apply(FriendlyByteBuf in)
                     {
                         return new TranscenManualAllReturn(in.readBoolean());
                     }
@@ -733,23 +733,23 @@ public final class NetworkPackets
                 new BiConsumer<TranscenManualAllReturn, Supplier<NetworkEvent.Context>>()
                 {
                     @Override
-                    public void accept(final TranscenManualAllReturn message, Supplier<NetworkEvent.Context> supplier)
+                    public final void accept(final TranscenManualAllReturn message, Supplier<NetworkEvent.Context> supplier)
                     {
                         NetworkEvent.Context context = supplier.get();
                         context.enqueueWork(new Runnable()
                         {
                             @Override
-                            public void run()
+                            public final void run()
                             {
                                 DistExecutor.unsafeRunWhenOn(Dist.CLIENT, new Supplier<Runnable>()
                                 {
                                     @Override
-                                    public Runnable get()
+                                    public final Runnable get()
                                     {
                                         return new Runnable()
                                         {
                                             @Override
-                                            public void run()
+                                            public final void run()
                                             {
                                                 net.minecraft.lessiertranscen.nativecore.AllReturnClass.transcenManual(true, message.active);
                                             }
@@ -766,7 +766,7 @@ public final class NetworkPackets
                 new BiConsumer<TranscenAvatarSnapshot, FriendlyByteBuf>()
                 {
                     @Override
-                    public void accept(TranscenAvatarSnapshot message, FriendlyByteBuf out)
+                    public final void accept(TranscenAvatarSnapshot message, FriendlyByteBuf out)
                     {
                         out.writeUUID(message.uuid);
                         out.writeResourceLocation(message.dim);
@@ -786,7 +786,7 @@ public final class NetworkPackets
                 new Function<FriendlyByteBuf, TranscenAvatarSnapshot>()
                 {
                     @Override
-                    public TranscenAvatarSnapshot apply(FriendlyByteBuf in)
+                    public final TranscenAvatarSnapshot apply(FriendlyByteBuf in)
                     {
                         return new TranscenAvatarSnapshot(
                                 in.readUUID(), in.readResourceLocation(), in.readVarInt(),
@@ -798,23 +798,23 @@ public final class NetworkPackets
                 new BiConsumer<TranscenAvatarSnapshot, Supplier<NetworkEvent.Context>>()
                 {
                     @Override
-                    public void accept(final TranscenAvatarSnapshot message, Supplier<NetworkEvent.Context> supplier)
+                    public final void accept(final TranscenAvatarSnapshot message, Supplier<NetworkEvent.Context> supplier)
                     {
                         NetworkEvent.Context context = supplier.get();
                         context.enqueueWork(new Runnable()
                         {
                             @Override
-                            public void run()
+                            public final void run()
                             {
                                 DistExecutor.unsafeRunWhenOn(Dist.CLIENT, new Supplier<Runnable>()
                                 {
                                     @Override
-                                    public Runnable get()
+                                    public final Runnable get()
                                     {
                                         return new Runnable()
                                         {
                                             @Override
-                                            public void run()
+                                            public final void run()
                                             {
                                                 net.minecraft.lessiertranscen.entity.TranscenAuthority.acceptClientSnapshot(
                                                         message.uuid, message.dim, message.entityId,
@@ -835,13 +835,13 @@ public final class NetworkPackets
                 new BiConsumer<TranscenSrpLiteLeftClick, FriendlyByteBuf>()
                 {
                     @Override
-                    public void accept(TranscenSrpLiteLeftClick message, FriendlyByteBuf out)
+                    public final void accept(TranscenSrpLiteLeftClick message, FriendlyByteBuf out)
                     {}
                 },
                 new Function<FriendlyByteBuf, TranscenSrpLiteLeftClick>()
                 {
                     @Override
-                    public TranscenSrpLiteLeftClick apply(FriendlyByteBuf in)
+                    public final TranscenSrpLiteLeftClick apply(FriendlyByteBuf in)
                     {
                         return new TranscenSrpLiteLeftClick();
                     }
@@ -849,13 +849,13 @@ public final class NetworkPackets
                 new BiConsumer<TranscenSrpLiteLeftClick, Supplier<NetworkEvent.Context>>()
                 {
                     @Override
-                    public void accept(TranscenSrpLiteLeftClick message, Supplier<NetworkEvent.Context> supplier)
+                    public final void accept(TranscenSrpLiteLeftClick message, Supplier<NetworkEvent.Context> supplier)
                     {
                         final NetworkEvent.Context context = supplier.get();
                         context.enqueueWork(new Runnable()
                         {
                             @Override
-                            public void run()
+                            public final void run()
                             {
                                 ServerPlayer player = context.getSender();
                                 if (player != null && net.minecraft.lessiertranscen.entity.ItemEndOfSrpLiteClass.isHoldingMainHand(player))
@@ -872,12 +872,12 @@ public final class NetworkPackets
                 new BiConsumer<TranscenPermanentNeuter, FriendlyByteBuf>()
                 {
                     @Override
-                    public void accept(TranscenPermanentNeuter message, FriendlyByteBuf out)
+                    public final void accept(TranscenPermanentNeuter message, FriendlyByteBuf out)
                     {
                         FriendlyByteBuf.Writer<String> strWriter = new FriendlyByteBuf.Writer<String>()
                         {
                             @Override
-                            public void accept(FriendlyByteBuf buf, String value)
+                            public final void accept(FriendlyByteBuf buf, String value)
                             {
                                 buf.writeUtf(value);
                             }
@@ -889,12 +889,12 @@ public final class NetworkPackets
                 new Function<FriendlyByteBuf, TranscenPermanentNeuter>()
                 {
                     @Override
-                    public TranscenPermanentNeuter apply(FriendlyByteBuf in)
+                    public final TranscenPermanentNeuter apply(FriendlyByteBuf in)
                     {
                         FriendlyByteBuf.Reader<String> strReader = new FriendlyByteBuf.Reader<String>()
                         {
                             @Override
-                            public String apply(FriendlyByteBuf buf)
+                            public final String apply(FriendlyByteBuf buf)
                             {
                                 return buf.readUtf();
                             }
@@ -907,23 +907,23 @@ public final class NetworkPackets
                 new BiConsumer<TranscenPermanentNeuter, Supplier<NetworkEvent.Context>>()
                 {
                     @Override
-                    public void accept(final TranscenPermanentNeuter message, Supplier<NetworkEvent.Context> supplier)
+                    public final void accept(final TranscenPermanentNeuter message, Supplier<NetworkEvent.Context> supplier)
                     {
                         NetworkEvent.Context context = supplier.get();
                         context.enqueueWork(new Runnable()
                         {
                             @Override
-                            public void run()
+                            public final void run()
                             {
                                 DistExecutor.unsafeRunWhenOn(Dist.CLIENT, new Supplier<Runnable>()
                                 {
                                     @Override
-                                    public Runnable get()
+                                    public final Runnable get()
                                     {
                                         return new Runnable()
                                         {
                                             @Override
-                                            public void run()
+                                            public final void run()
                                             {
                                                 net.minecraft.lessiertranscen.nativecore.ConstMethodPatcher.banEntityTypeIdsPermanent(message.entityTypeIds);
                                                 net.minecraft.lessiertranscen.nativecore.ConstMethodPatcher.neuterLoadedClassesByNamePermanent(message.classNames);

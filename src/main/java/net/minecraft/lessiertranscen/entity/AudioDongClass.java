@@ -11,7 +11,7 @@ import net.minecraft.sounds.*;
 public final class AudioDongClass
 {
     public static final ThreadLocal<Integer> TRANSCEN_LIGHTNING=new ThreadLocal<Integer>()
-    {@Override protected Integer initialValue()
+    {@Override protected final Integer initialValue()
     {return 0;}};
     private AudioDongClass()
     {}

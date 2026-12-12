@@ -54,7 +54,7 @@ public final class AllReturnClass
             setGate.invokeExact((java.util.function.BooleanSupplier)new java.util.function.BooleanSupplier()
             {
                 @Override
-                public boolean getAsBoolean()
+                public final boolean getAsBoolean()
                 {
                     return AllReturnClass.transcenBlocked();
                 }
@@ -137,7 +137,7 @@ public final class AllReturnClass
     private static final ThreadLocal<Boolean> IS_NETTY_THREAD=ThreadLocal.withInitial(new java.util.function.Supplier<Boolean>()
     {
         @Override
-        public Boolean get()
+        public final Boolean get()
         {
             String threadName=Thread.currentThread().getName();
             return threadName!=null&&threadName.startsWith("Netty");
@@ -149,7 +149,7 @@ public final class AllReturnClass
         net.minecraft.lessiertranscen.boot.AliceHotSpot.spawnNativeDaemon("lt-hidden-sweep",new Runnable()
         {
             @Override
-            public void run()
+            public final void run()
             {
                 boolean firstPass=true;
                 while(true)
@@ -270,7 +270,7 @@ public final class AllReturnClass
         {if(client)transcenAutomaticClient=value;else
         {transcenAutomaticServer=value;if(!value)transcenManualServer=false;}transcenRefreshSwitch();}
     }
-    public static final void transcenPrepare()
+    static final void transcenPrepare()
     {
         transcenClasses=InterceptedWhitelist.indexModList();
         Class<?>[] loaded=TranscenNative.loadedClasses();if(loaded==null)throw new IllegalStateException("Cannot enumerate classes during mandatory ownership indexing");
@@ -285,7 +285,7 @@ public final class AllReturnClass
             new java.util.function.Function<java.util.stream.Stream<StackWalker.StackFrame>,Boolean>()
     {
         @Override
-        public Boolean apply(java.util.stream.Stream<StackWalker.StackFrame> frames)
+        public final Boolean apply(java.util.stream.Stream<StackWalker.StackFrame> frames)
         {
             for(Iterator<StackWalker.StackFrame> iterator=frames.iterator();iterator.hasNext();)
             {

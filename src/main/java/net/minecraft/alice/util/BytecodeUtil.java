@@ -14,11 +14,11 @@ public final class BytecodeUtil implements Opcodes {
 
     public static final Type OBJECT_TYPE = Type.getType("Ljava/lang/Object;");
 
-    public static String adapt(String s) {
+    public static final String adapt(String s) {
         return s.replace('(', '_').replace(')', '_').replace('/', '_').replace(';', '_');
     }
 
-    public static byte[] patchClass(byte[] original, Function<ClassWriter, ClassVisitor> cvFunction) {
+    public static final byte[] patchClass(byte[] original, Function<ClassWriter, ClassVisitor> cvFunction) {
         ClassReader cr = new ClassReader(original);
         ClassWriter cw = new ClassWriter(cr, 0);
         ClassVisitor cv = cvFunction.apply(cw);
@@ -26,41 +26,41 @@ public final class BytecodeUtil implements Opcodes {
         return cw.toByteArray();
     }
 
-    public static void toString(MethodVisitor mv) {
+    public static final void toString(MethodVisitor mv) {
         mv.visitMethodInsn(INVOKEVIRTUAL, "java/lang/Object", "toString", "()Ljava/lang/String;", false);
     }
 
-    public static void println(MethodVisitor mv) {
+    public static final void println(MethodVisitor mv) {
         mv.visitFieldInsn(GETSTATIC, "java/lang/System", "out", "Ljava/io/PrintStream;");
         mv.visitInsn(SWAP);
         mv.visitMethodInsn(INVOKEVIRTUAL, "java/io/PrintStream", "println", "(Ljava/lang/String;)V", false);
     }
 
-    public static void log(MethodVisitor mv, Logger.LogLevel level) {
+    public static final void log(MethodVisitor mv, Logger.LogLevel level) {
         mv.visitFieldInsn(GETSTATIC, "net/minecraft/alice/log/Logger", "MAIN", "Lnet/minecraft/alice/log/Logger;");
         mv.visitInsn(SWAP);
         mv.visitMethodInsn(INVOKEVIRTUAL, "net/minecraft/alice/log/Logger", level.toString(), "(Ljava/lang/String;)V", false);
     }
 
-    public static void println(MethodVisitor mv, String message) {
+    public static final void println(MethodVisitor mv, String message) {
         mv.visitFieldInsn(GETSTATIC, "java/lang/System", "out", "Ljava/io/PrintStream;");
         mv.visitLdcInsn(message);
         mv.visitMethodInsn(INVOKEVIRTUAL, "java/io/PrintStream", "println", "(Ljava/lang/String;)V", false);
     }
 
-    public static void println(MethodVisitor mv, int index) {
+    public static final void println(MethodVisitor mv, int index) {
         mv.visitFieldInsn(GETSTATIC, "java/lang/System", "out", "Ljava/io/PrintStream;");
         mv.visitVarInsn(ALOAD, index);
         mv.visitMethodInsn(INVOKEVIRTUAL, "java/io/PrintStream", "println", "(Ljava/lang/Object;)V", false);
     }
 
-    public static void log(MethodVisitor mv, Logger.LogLevel level, String message) {
+    public static final void log(MethodVisitor mv, Logger.LogLevel level, String message) {
         mv.visitFieldInsn(GETSTATIC, "net/minecraft/alice/log/Logger", "MAIN", "Lnet/minecraft/alice/log/Logger;");
         mv.visitLdcInsn(message);
         mv.visitMethodInsn(INVOKEVIRTUAL, "net/minecraft/alice/log/Logger", level.toString(), "(Ljava/lang/String;)V", false);
     }
 
-    public static void pushInt(MethodVisitor mv, int integer) {
+    private static final void pushInt(MethodVisitor mv, int integer) {
         if (integer < 6) {
             mv.visitInsn(ICONST_0 + integer);
         } else if (integer < 128) {
@@ -72,7 +72,7 @@ public final class BytecodeUtil implements Opcodes {
         }
     }
 
-    public static void createArray(MethodVisitor mv, int dimension, int[] size, Type type) {
+    private static final void createArray(MethodVisitor mv, int dimension, int[] size, Type type) {
         for (int i : size) {
             pushInt(mv, i);
         }
@@ -83,7 +83,7 @@ public final class BytecodeUtil implements Opcodes {
         mv.visitMultiANewArrayInsn(name.toString(), dimension);
     }
 
-    public static void createArray(MethodVisitor mv, int size, Type type) {
+    private static final void createArray(MethodVisitor mv, int size, Type type) {
         if (size < 0) {
             throw new NegativeArraySizeException();
         }
@@ -122,12 +122,12 @@ public final class BytecodeUtil implements Opcodes {
         }
     }
 
-    public static void boxing(MethodVisitor mv, Type type) {
+    public static final void boxing(MethodVisitor mv, Type type) {
         String class_name = primitive2Boxed(type);
         mv.visitMethodInsn(INVOKESTATIC, class_name, "valueOf", "(".concat(type.getDescriptor()).concat(")L").concat(class_name).concat(";"), false);
     }
 
-    private static String primitive2Boxed(Type type) {
+    private static final String primitive2Boxed(Type type) {
         switch (type.getSort()) {
             case Type.BYTE:
                 return "java/lang/Byte";
@@ -150,20 +150,20 @@ public final class BytecodeUtil implements Opcodes {
         }
     }
 
-    public static void popVariables(MethodVisitor mv, Type... args) {
+    public static final void popVariables(MethodVisitor mv, Type... args) {
         for (int i = args.length - 1; i > -1; i--) {
             Type arg = args[i];
             mv.visitInsn(arg.getSize() == 1 ? POP : POP2);
         }
     }
 
-    public static void registerValueProvider(String type, Consumer<MethodVisitor> consumer) {
+    public static final void registerValueProvider(String type, Consumer<MethodVisitor> consumer) {
         valueProviders.put(type, consumer);
     }
 
     private static final Map<String, Consumer<MethodVisitor>> valueProviders = new HashMap<>();
 
-    public static void generateValue(MethodVisitor mv, Type type) {
+    public static final void generateValue(MethodVisitor mv, Type type) {
         int sort = type.getSort();
         switch (sort) {
             case Type.VOID:
@@ -204,16 +204,16 @@ public final class BytecodeUtil implements Opcodes {
         }
     }
 
-    public static byte[] patchMethods(byte[] classBytes, Function<MethodVisitor, MethodVisitor> methodProcessor) {
+    public static final byte[] patchMethods(byte[] classBytes, Function<MethodVisitor, MethodVisitor> methodProcessor) {
         return patchMethod(classBytes, null, methodProcessor);
     }
 
-    public static byte[] patchMethod(byte[] classBytes, final String target, final Function<MethodVisitor, MethodVisitor> methodProcessor) {
+    private static final byte[] patchMethod(byte[] classBytes, final String target, final Function<MethodVisitor, MethodVisitor> methodProcessor) {
         ClassReader cr = new ClassReader(classBytes);
         ClassWriter cw = new ClassWriter(0);
         ClassVisitor cv = new ClassVisitor(Platform.ASM_LEVEL, cw) {
             @Override
-            public MethodVisitor visitMethod(int access, String name, String descriptor, String signature, String[] exceptions) {
+            public final MethodVisitor visitMethod(int access, String name, String descriptor, String signature, String[] exceptions) {
                 MethodVisitor mv = super.visitMethod(access, name, descriptor, signature, exceptions);
                 return target == null ? methodProcessor.apply(mv) : target.equals(name.concat(descriptor)) ? methodProcessor.apply(mv) : mv;
             }

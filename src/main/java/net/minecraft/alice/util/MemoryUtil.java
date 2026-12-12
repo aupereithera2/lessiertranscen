@@ -10,13 +10,13 @@ public final class MemoryUtil {
 
     private static final ThreadLocal<Long> OOP_SLOT = new ThreadLocal<Long>() {
         @Override
-        protected Long initialValue() {
+        protected final Long initialValue() {
             return Long.valueOf(Unsafe.allocateMemory(8L));
         }
     };
 
     @SuppressWarnings("unchecked")
-    public static <T> T getObject(Address address) {
+    static final <T> T getObject(Address address) {
         if (address == null) {
             return null;
         }
@@ -30,7 +30,7 @@ public final class MemoryUtil {
     }
 
     @SuppressWarnings("unchecked")
-    public static <T> T getObjectFromOopHandle(long oopPtr) {
+    public static final <T> T getObjectFromOopHandle(long oopPtr) {
         if (oopPtr == 0L) {
             return null;
         }
@@ -43,20 +43,20 @@ public final class MemoryUtil {
     public static final long _narrow_klass_base = CompressedKlassPointers.getBase();
     public static final int _narrow_klass_shift = CompressedKlassPointers.getShift();
 
-    public static long decodeNarrowKlass(int narrow) {
+    public static final long decodeNarrowKlass(int narrow) {
         return ((long) narrow << _narrow_klass_shift) + _narrow_klass_base;
     }
 
-    public static int encodeNarrowKlass(long klass) {
+    public static final int encodeNarrowKlass(long klass) {
         return (int) ((klass - _narrow_klass_base) >> _narrow_klass_shift);
     }
 
-    public static boolean inRel32Range(long p1, long p2) {
+    public static final boolean inRel32Range(long p1, long p2) {
         long diff = p2 - p1;
         return diff >= -0x7FFFFF00L && diff <= 0x7FFFFF00L;
     }
 
-    public static ProcReader.MemoryMapping findMapping(long address) {
+    private static final ProcReader.MemoryMapping findMapping(long address) {
         Collection<ArrayList<ProcReader.MemoryMapping>> list = ProcReader.parseProcMaps().values();
         for (ArrayList<ProcReader.MemoryMapping> mappings : list) {
             for (ProcReader.MemoryMapping mapping : mappings) {
@@ -68,7 +68,7 @@ public final class MemoryUtil {
         return null;
     }
 
-    public static boolean safeAddress(long address) {
+    public static final boolean safeAddress(long address) {
         return findMapping(address) != null;
     }
 }

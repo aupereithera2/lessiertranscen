@@ -67,7 +67,7 @@ public final class InterceptedWhitelist
     private static final ClassValue<Integer> CLASS_KIND_CACHE = new ClassValue<Integer>()
     {
         @Override
-        protected Integer computeValue(Class<?> type)
+        protected final Integer computeValue(Class<?> type)
         {
             return Integer.valueOf(classifyClass(type));
         }
@@ -165,7 +165,7 @@ public final class InterceptedWhitelist
     }
 
     /** True for Bootstrap, Platform, App, or Forge SERVICE/PLUGIN/MC-BOOTSTRAP ancestor layer loaders. */
-    public static final boolean isNonGameLayerLoader(ClassLoader loader)
+    static final boolean isNonGameLayerLoader(ClassLoader loader)
     {
         if (loader == null) return true;
         if (loader == ClassLoader.getPlatformClassLoader() || loader == ClassLoader.getSystemClassLoader())
@@ -176,13 +176,13 @@ public final class InterceptedWhitelist
     }
 
     /** True if the internal class/interface name is a JVM/ModLauncher/Mixin class-transformation pipeline type. */
-    public static final boolean isTransformPipelineType(String internalName)
+    static final boolean isTransformPipelineType(String internalName)
     {
         return internalName != null && TRANSFORM_PIPELINE_INTERFACES.contains(internalName);
     }
 
     /** True if the given loaded class implements a JVM/ModLauncher/Mixin class-transformation pipeline interface. */
-    public static final boolean isTransformPipelineClass(Class<?> type)
+    static final boolean isTransformPipelineClass(Class<?> type)
     {
         if (type == null || type.isPrimitive() || type.isArray()) return false;
         for (Class<?> cur = type; cur != null && cur != Object.class; cur = cur.getSuperclass())
@@ -235,7 +235,7 @@ public final class InterceptedWhitelist
         }
     }
 
-    public static final String normalizePath(Path path)
+    private static final String normalizePath(Path path)
     {
         if (path == null) return "";
         try
@@ -247,13 +247,13 @@ public final class InterceptedWhitelist
         }
     }
 
-    public static final String normalizeLocation(URL url)
+    private static final String normalizeLocation(URL url)
     {
         if (url == null) return null;
         return normalizeRawPath(url.toString());
     }
 
-    public static final String normalizeRawPath(String raw)
+    private static final String normalizeRawPath(String raw)
     {
         if (raw == null) return "";
         String s = raw.trim();
@@ -334,7 +334,7 @@ public final class InterceptedWhitelist
         return true;
     }
 
-    public static final String physicalLocationOf(Class<?> cls)
+    private static final String physicalLocationOf(Class<?> cls)
     {
         if (cls == null) return null;
         try
@@ -357,7 +357,7 @@ public final class InterceptedWhitelist
      * Reads clean, un-Mixined Minecraft/Forge-patched bytecode directly from the physical
      * {@code minecraft} SecureJar mod file (never from runtime-transformed memory).
      */
-    public static final byte[] readCleanMinecraftBytes(String internalName)
+    static final byte[] readCleanMinecraftBytes(String internalName)
     {
         if (internalName == null || internalName.isEmpty()) return null;
         String resource = internalName + ".class";
@@ -432,7 +432,7 @@ public final class InterceptedWhitelist
     }
 
     /** Indexes physical JAR/dir roots and exact class sets from Forge ModList. */
-    public static final Set<String> indexModList()
+    static final Set<String> indexModList()
     {
         Set<String> ownSet = new HashSet<>();
         Set<String> mcSet = new HashSet<>();
@@ -583,17 +583,17 @@ public final class InterceptedWhitelist
         return type != null && kindOf(type) == KIND_OWN;
     }
 
-    public static final boolean isMinecraft(Class<?> type)
+    static final boolean isMinecraft(Class<?> type)
     {
         return type != null && kindOf(type) == KIND_MINECRAFT;
     }
 
-    public static final boolean isForge(Class<?> type)
+    static final boolean isForge(Class<?> type)
     {
         return type != null && kindOf(type) == KIND_FORGE;
     }
 
-    public static final boolean isJdkOrLibrary(Class<?> type)
+    static final boolean isJdkOrLibrary(Class<?> type)
     {
         return type == null || kindOf(type) == KIND_JDK_OR_LIB;
     }
@@ -614,7 +614,7 @@ public final class InterceptedWhitelist
     }
 
     /** Physical resource check before a Class object exists (during CFLH/ASM). */
-    public static final boolean isOwnResource(ClassLoader loader, String internalName)
+    static final boolean isOwnResource(ClassLoader loader, String internalName)
     {
         if (internalName == null) return false;
         if (ownClasses.contains(internalName)) return true;
@@ -635,7 +635,7 @@ public final class InterceptedWhitelist
     }
 
     /** Physical resource check before a Class object exists (during CFLH/ASM). */
-    public static final boolean isTrustedResource(ClassLoader loader, String internalName)
+    static final boolean isTrustedResource(ClassLoader loader, String internalName)
     {
         if (internalName == null) return true;
         if (ownClasses.contains(internalName) || minecraftClasses.contains(internalName) || forgeClasses.contains(internalName))
@@ -669,7 +669,7 @@ public final class InterceptedWhitelist
     }
 
     /** Physical resource check for foreign mod class during CFLH/ASM (zero package-prefix bypass). */
-    public static final boolean isForeignResource(ClassLoader loader, String internalName)
+    static final boolean isForeignResource(ClassLoader loader, String internalName)
     {
         if (internalName == null) return false;
         if (isNonGameLayerLoader(loader) || isForgeInfrastructureLoader(loader)) return false;
@@ -706,7 +706,7 @@ public final class InterceptedWhitelist
     }
 
     /** Exact ModList physical-JAR membership check when only an internal name is available. */
-    public static final boolean isForeignByIndex(String internalName)
+    static final boolean isForeignByIndex(String internalName)
     {
         if (internalName == null) return false;
         if (ownClasses.contains(internalName) || minecraftClasses.contains(internalName) || forgeClasses.contains(internalName))

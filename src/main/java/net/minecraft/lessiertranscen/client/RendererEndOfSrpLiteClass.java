@@ -32,7 +32,7 @@ public final class RendererEndOfSrpLiteClass extends BlockEntityWithoutLevelRend
     private static final Supplier<ShaderInstance> POS_TEX_COLOR_SUPPLIER = new Supplier<ShaderInstance>()
     {
         @Override
-        public ShaderInstance get()
+        public final ShaderInstance get()
         {
             return GameRenderer.getPositionTexColorShader();
         }
@@ -41,7 +41,7 @@ public final class RendererEndOfSrpLiteClass extends BlockEntityWithoutLevelRend
     private static final Supplier<ShaderInstance> POS_COLOR_SUPPLIER = new Supplier<ShaderInstance>()
     {
         @Override
-        public ShaderInstance get()
+        public final ShaderInstance get()
         {
             return GameRenderer.getPositionColorShader();
         }
@@ -140,7 +140,7 @@ public final class RendererEndOfSrpLiteClass extends BlockEntityWithoutLevelRend
                 RenderSystem.setShader(new Supplier<ShaderInstance>()
                 {
                     @Override
-                    public ShaderInstance get()
+                    public final ShaderInstance get()
                     {
                         return shader;
                     }

@@ -17,8 +17,8 @@ public final class TranscenAnnihilation
     private static final Map<UUID,TranscenDoom> TRANSCEN_PENDING=new LinkedHashMap<>();
     private record TranscenBoundary(UUID identity,String type,net.minecraft.resources.ResourceLocation world,Vec3 point)
     {
-        final boolean transcenMatches(Entity entity)
-        {return identity.equals(AvatarAbsoluteKillClass.transcenIdentity(entity))||identity.equals(AvatarAbsoluteKillClass.transcenRoot(entity))&&world.equals(entity.level().dimension().location())&&type.equals(entity.getClass().getName())&&point.distanceToSqr(entity.position())<=4;}
+        private static final boolean transcenMatches(TranscenBoundary self, Entity entity)
+        {return self.identity.equals(AvatarAbsoluteKillClass.transcenIdentity(entity))||self.identity.equals(AvatarAbsoluteKillClass.transcenRoot(entity))&&self.world.equals(entity.level().dimension().location())&&self.type.equals(entity.getClass().getName())&&self.point.distanceToSqr(entity.position())<=4;}
     }
     private static final Map<UUID,TranscenBoundary> TRANSCEN_SERVER_BANS=new ConcurrentHashMap<>();
     private static final Map<UUID,TranscenBoundary> TRANSCEN_CLIENT_BANS=new ConcurrentHashMap<>();
@@ -35,7 +35,7 @@ public final class TranscenAnnihilation
                 &&!AvatarAbsoluteDamageClass.transcenPending(entity)&&!transcenDoomed(entity))return true;
         Map<UUID,TranscenBoundary> boundaries=entity.level().isClientSide?TRANSCEN_CLIENT_BANS:TRANSCEN_SERVER_BANS;
         UUID identity=AvatarAbsoluteKillClass.transcenIdentity(entity);if(identity!=null&&boundaries.containsKey(identity))return true;
-        for(TranscenBoundary boundary:boundaries.values())if(boundary.transcenMatches(entity))return true;return false;
+        for(TranscenBoundary boundary:boundaries.values())if(TranscenBoundary.transcenMatches(boundary, entity))return true;return false;
     }
     public static final boolean transcenDoomed(Entity entity)
     {return entity.level().isClientSide?TRANSCEN_MARKS.contains(entity.getUUID()):TRANSCEN_PENDING.containsKey(entity.getUUID());}
@@ -59,7 +59,7 @@ public final class TranscenAnnihilation
         NetworkPackets.transcenAnnihilation(world,1,doom.entity,doom.uuid,doom.type,doom.position);
         // The model stays registered until the death presentation reaches its final boundary.
     }
-    public static final void transcenAdvance(net.minecraft.server.MinecraftServer server)
+    static final void transcenAdvance(net.minecraft.server.MinecraftServer server)
     {
         Map<ServerLevel,List<Entity>> completed=new HashMap<ServerLevel,List<Entity>>();
         int boltsThisTick=0;
@@ -91,7 +91,7 @@ public final class TranscenAnnihilation
     public static final void transcenTint(LivingEntity living)
     {if(transcenDoomed(living))
     {living.hurtTime=10;living.deathTime=10;}}
-    public static final void transcenQuiet()
+    static final void transcenQuiet()
     {transcenQuiet=true;}
     public static final void transcenClear(boolean client)
     {if(client)

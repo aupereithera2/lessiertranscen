@@ -80,9 +80,9 @@ public final class AvatarDefense1
         if(TRANSCEN_DEBUG)
         {transcenWrite(kind,detail,null);}
     }
-    public static final void transcenPhase(String phase)
+    static final void transcenPhase(String phase)
     {transcenPhase=phase;if(TRANSCEN_DEBUG)transcenEvent("P",phase);}
-    public static final String transcenType(Class<?> type)
+    static final String transcenType(Class<?> type)
     {
         if(type==null)return "<null>";
         String location;

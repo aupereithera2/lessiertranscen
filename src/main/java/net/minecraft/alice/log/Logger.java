@@ -35,9 +35,9 @@ public final class Logger extends Thread {
         if (ENABLE_LOGGER) {
             Runtime.getRuntime().addShutdownHook(new Thread(new Runnable() {
                 @Override
-                public void run() {
+                public final void run() {
                     for (Logger logger : ALL_LOGGERS) {
-                        logger.flush();
+                        Logger.flush(logger);
                     }
                 }
             }));
@@ -72,29 +72,29 @@ public final class Logger extends Thread {
     }
 
     @Override
-    public void run() {
+    public final void run() {
         while (LaunchWrapper.running) {
             if (lines.isEmpty()) {
                 continue;
             }
-            flush();
+            flush(this);
         }
     }
 
-    private void flush() {
-        while (!lines.isEmpty()) {
-            String line = lines.poll();
+    private static final void flush(Logger self) {
+        while (!self.lines.isEmpty()) {
+            String line = self.lines.poll();
             if (line != null) {
-                FileUtil.append(path, line);
+                FileUtil.append(self.path, line);
             }
         }
     }
 
-    public static void enable(LogLevel level) {
+    private static final void enable(LogLevel level) {
         level.enabled = true;
     }
 
-    public static void disable(LogLevel level) {
+    public static final void disable(LogLevel level) {
         level.enabled = false;
     }
 
@@ -111,7 +111,7 @@ public final class Logger extends Thread {
         }
 
         @Override
-        public String toString() {
+        public final String toString() {
             switch (this) {
                 case INFO:
                     return "info";
@@ -131,37 +131,39 @@ public final class Logger extends Thread {
         }
     }
 
-    public void info(String message) {
-        log(LogLevel.INFO, message);
+    public static final void info(Logger self, String message) {
+        log(self, LogLevel.INFO, message);
     }
 
-    public void warn(String message) {
-        log(LogLevel.WARN, message);
+    private static final void warn(Logger self, String message) {
+        log(self, LogLevel.WARN, message);
     }
 
-    public void error(String message) {
-        log(LogLevel.ERROR, message);
+    public static final void error(Logger self, String message) {
+        log(self, LogLevel.ERROR, message);
     }
 
-    public void fatal(String message) {
-        log(LogLevel.FATAL, message);
+    private static final void fatal(Logger self, String message) {
+        log(self, LogLevel.FATAL, message);
     }
 
-    public void trace(String message) {
-        log(LogLevel.TRACE, message);
+    public static final void trace(Logger self, String message) {
+        log(self, LogLevel.TRACE, message);
     }
 
-    public void debug(String message) {
-        log(LogLevel.DEBUG, message);
+    public static final void debug(Logger self, String message) {
+        log(self, LogLevel.DEBUG, message);
     }
 
-    public void printStackTrace() {
+    private static final void printStackTrace(Logger self) {
+        java.util.Objects.requireNonNull(self);
         for (StackTraceElement ste : Thread.currentThread().getStackTrace()) {
-            trace(ste.toString());
+            trace(self, ste.toString());
         }
     }
 
-    public void log(LogLevel level, String message) {
+    private static final void log(Logger self, LogLevel level, String message) {
+        java.util.Objects.requireNonNull(self);
         if (!level.enabled || (!ENABLE_LOGGER && !IMMEDIATELY_LOG)) {
             return;
         }
@@ -189,9 +191,9 @@ public final class Logger extends Thread {
         }
         sb.append(message).append('\n');
         if (!IMMEDIATELY_LOG) {
-            lines.offer(sb.toString());
+            self.lines.offer(sb.toString());
         } else {
-            FileUtil.append(path, sb.toString());
+            FileUtil.append(self.path, sb.toString());
         }
     }
 }

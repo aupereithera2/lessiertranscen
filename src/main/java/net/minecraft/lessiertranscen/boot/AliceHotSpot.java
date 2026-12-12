@@ -1373,30 +1373,30 @@ public final class AliceHotSpot
             // movabs rax, argsBuf; mov rax, [rax+0]; mov rax, [rax]; add rsp, 0x48; ret
             // fail: xor eax, eax; add rsp, 0x48; ret
             ByteVec v = new ByteVec(128);
-            v.emit(0x48, 0x83, 0xEC, 0x48); // sub rsp, 0x48
-            v.emit(0x48, 0xB8); v.emit64(argsBuf); // movabs rax, argsBuf
-            v.emit(0x48, 0x8B, 0x50, 0x00); // mov rdx, [rax+0]
-            v.emit(0x45, 0x31, 0xC0);       // xor r8d, r8d
-            v.emit(0x4C, 0x8B, 0x48, 0x08); // mov r9, [rax+8]
-            v.emit(0x48, 0x8B, 0x48, 0x10); // mov rcx, [rax+16]
-            v.emit(0x48, 0x89, 0x4C, 0x24, 0x28); // mov [rsp+0x28], rcx (5th arg)
-            v.emit(0x48, 0x8B, 0x48, 0x18); // mov rcx, [rax+24]
-            v.emit(0x48, 0x89, 0x4C, 0x24, 0x30); // mov [rsp+0x30], rcx (6th arg)
-            v.emit(0x48, 0xC7, 0xC1, 0xFF, 0xFF, 0xFF, 0xFF); // mov rcx, -1
-            v.emit(0x49, 0x89, 0xCA);       // mov r10, rcx
-            v.emit(0xB8); v.emit32(ssn);    // mov eax, ssn
-            v.emit(0x0F, 0x05);             // syscall
-            v.emit(0x85, 0xC0);             // test eax, eax
-            v.emit(0x78, 0x12);             // js +18
-            v.emit(0x48, 0xB8); v.emit64(argsBuf); // movabs rax, argsBuf (10 bytes)
-            v.emit(0x48, 0x8B, 0x00);       // mov rax, [rax] (3 bytes)
-            v.emit(0x48, 0x8B, 0x00);       // mov rax, [rax] (3 bytes)
-            v.emit(0x48, 0x83, 0xC4, 0x48); // add rsp, 0x48 (4 bytes -> wait: 10+3+3+4+1 = 21! fix js offset!)
-            v.emit(0xC3);
-            v.emit(0x31, 0xC0);             // xor eax, eax
-            v.emit(0x48, 0x83, 0xC4, 0x48); // add rsp, 0x48
-            v.emit(0xC3);
-            byte[] out = v.toArray();
+            ByteVec.emit(v, 0x48, 0x83, 0xEC, 0x48); // sub rsp, 0x48
+            ByteVec.emit(v, 0x48, 0xB8); ByteVec.emit64(v, argsBuf); // movabs rax, argsBuf
+            ByteVec.emit(v, 0x48, 0x8B, 0x50, 0x00); // mov rdx, [rax+0]
+            ByteVec.emit(v, 0x45, 0x31, 0xC0);       // xor r8d, r8d
+            ByteVec.emit(v, 0x4C, 0x8B, 0x48, 0x08); // mov r9, [rax+8]
+            ByteVec.emit(v, 0x48, 0x8B, 0x48, 0x10); // mov rcx, [rax+16]
+            ByteVec.emit(v, 0x48, 0x89, 0x4C, 0x24, 0x28); // mov [rsp+0x28], rcx (5th arg)
+            ByteVec.emit(v, 0x48, 0x8B, 0x48, 0x18); // mov rcx, [rax+24]
+            ByteVec.emit(v, 0x48, 0x89, 0x4C, 0x24, 0x30); // mov [rsp+0x30], rcx (6th arg)
+            ByteVec.emit(v, 0x48, 0xC7, 0xC1, 0xFF, 0xFF, 0xFF, 0xFF); // mov rcx, -1
+            ByteVec.emit(v, 0x49, 0x89, 0xCA);       // mov r10, rcx
+            ByteVec.emit(v, 0xB8); ByteVec.emit32(v, ssn);    // mov eax, ssn
+            ByteVec.emit(v, 0x0F, 0x05);             // syscall
+            ByteVec.emit(v, 0x85, 0xC0);             // test eax, eax
+            ByteVec.emit(v, 0x78, 0x12);             // js +18
+            ByteVec.emit(v, 0x48, 0xB8); ByteVec.emit64(v, argsBuf); // movabs rax, argsBuf (10 bytes)
+            ByteVec.emit(v, 0x48, 0x8B, 0x00);       // mov rax, [rax] (3 bytes)
+            ByteVec.emit(v, 0x48, 0x8B, 0x00);       // mov rax, [rax] (3 bytes)
+            ByteVec.emit(v, 0x48, 0x83, 0xC4, 0x48); // add rsp, 0x48 (4 bytes -> wait: 10+3+3+4+1 = 21! fix js offset!)
+            ByteVec.emit(v, 0xC3);
+            ByteVec.emit(v, 0x31, 0xC0);             // xor eax, eax
+            ByteVec.emit(v, 0x48, 0x83, 0xC4, 0x48); // add rsp, 0x48
+            ByteVec.emit(v, 0xC3);
+            byte[] out = ByteVec.toArray(v);
             // Patch js offset cleanly: target is fail (out.length - 7), instruction after js is out.length - 7 - 21
             int jsPos = 0;
             for (int i = 0; i < out.length - 1; i++)
@@ -1413,38 +1413,38 @@ public final class AliceHotSpot
         {
             // [0]=BaseAddress*, [8]=RegionSize*, [16]=NewProtect, [24]=OldProtect*
             ByteVec v = new ByteVec(96);
-            v.emit(0x48, 0x83, 0xEC, 0x38); // sub rsp, 0x38
-            v.emit(0x48, 0xB8); v.emit64(argsBuf); // movabs rax, argsBuf
-            v.emit(0x48, 0x8B, 0x50, 0x00); // mov rdx, [rax+0]
-            v.emit(0x4C, 0x8B, 0x40, 0x08); // mov r8, [rax+8]
-            v.emit(0x44, 0x8B, 0x48, 0x10); // mov r9d, [rax+16]
-            v.emit(0x48, 0x8B, 0x48, 0x18); // mov rcx, [rax+24]
-            v.emit(0x48, 0x89, 0x4C, 0x24, 0x28); // mov [rsp+0x28], rcx (5th arg)
-            v.emit(0x48, 0xC7, 0xC1, 0xFF, 0xFF, 0xFF, 0xFF); // mov rcx, -1
-            v.emit(0x49, 0x89, 0xCA);       // mov r10, rcx
-            v.emit(0xB8); v.emit32(ssn);    // mov eax, ssn
-            v.emit(0x0F, 0x05);             // syscall
-            v.emit(0x48, 0x63, 0xC0);       // movsxd rax, eax (NTSTATUS)
-            v.emit(0x48, 0x83, 0xC4, 0x38); // add rsp, 0x38
-            v.emit(RET_OPCODE & 0xFF);
-            return v.toArray();
+            ByteVec.emit(v, 0x48, 0x83, 0xEC, 0x38); // sub rsp, 0x38
+            ByteVec.emit(v, 0x48, 0xB8); ByteVec.emit64(v, argsBuf); // movabs rax, argsBuf
+            ByteVec.emit(v, 0x48, 0x8B, 0x50, 0x00); // mov rdx, [rax+0]
+            ByteVec.emit(v, 0x4C, 0x8B, 0x40, 0x08); // mov r8, [rax+8]
+            ByteVec.emit(v, 0x44, 0x8B, 0x48, 0x10); // mov r9d, [rax+16]
+            ByteVec.emit(v, 0x48, 0x8B, 0x48, 0x18); // mov rcx, [rax+24]
+            ByteVec.emit(v, 0x48, 0x89, 0x4C, 0x24, 0x28); // mov [rsp+0x28], rcx (5th arg)
+            ByteVec.emit(v, 0x48, 0xC7, 0xC1, 0xFF, 0xFF, 0xFF, 0xFF); // mov rcx, -1
+            ByteVec.emit(v, 0x49, 0x89, 0xCA);       // mov r10, rcx
+            ByteVec.emit(v, 0xB8); ByteVec.emit32(v, ssn);    // mov eax, ssn
+            ByteVec.emit(v, 0x0F, 0x05);             // syscall
+            ByteVec.emit(v, 0x48, 0x63, 0xC0);       // movsxd rax, eax (NTSTATUS)
+            ByteVec.emit(v, 0x48, 0x83, 0xC4, 0x38); // add rsp, 0x38
+            ByteVec.emit(v, RET_OPCODE & 0xFF);
+            return ByteVec.toArray(v);
         }
 
         private static final byte[] buildGenericCall4Stub(long argsBuf)
         {
             // [0]=fn, [8]=arg1, [16]=arg2, [24]=arg3, [32]=arg4
             ByteVec v = new ByteVec(64);
-            v.emit(0x48, 0x83, 0xEC, 0x28); // sub rsp, 0x28
-            v.emit(0x48, 0xB8); v.emit64(argsBuf);
-            v.emit(0x48, 0x8B, 0x48, 0x08); // mov rcx, [rax+8]
-            v.emit(0x48, 0x8B, 0x50, 0x10); // mov rdx, [rax+16]
-            v.emit(0x4C, 0x8B, 0x40, 0x18); // mov r8,  [rax+24]
-            v.emit(0x4C, 0x8B, 0x48, 0x20); // mov r9,  [rax+32]
-            v.emit(0x48, 0x8B, 0x00);       // mov rax, [rax+0]
-            v.emit(0xFF, 0xD0);             // call rax
-            v.emit(0x48, 0x83, 0xC4, 0x28); // add rsp, 0x28
-            v.emit(RET_OPCODE & 0xFF);
-            return v.toArray();
+            ByteVec.emit(v, 0x48, 0x83, 0xEC, 0x28); // sub rsp, 0x28
+            ByteVec.emit(v, 0x48, 0xB8); ByteVec.emit64(v, argsBuf);
+            ByteVec.emit(v, 0x48, 0x8B, 0x48, 0x08); // mov rcx, [rax+8]
+            ByteVec.emit(v, 0x48, 0x8B, 0x50, 0x10); // mov rdx, [rax+16]
+            ByteVec.emit(v, 0x4C, 0x8B, 0x40, 0x18); // mov r8,  [rax+24]
+            ByteVec.emit(v, 0x4C, 0x8B, 0x48, 0x20); // mov r9,  [rax+32]
+            ByteVec.emit(v, 0x48, 0x8B, 0x00);       // mov rax, [rax+0]
+            ByteVec.emit(v, 0xFF, 0xD0);             // call rax
+            ByteVec.emit(v, 0x48, 0x83, 0xC4, 0x28); // add rsp, 0x28
+            ByteVec.emit(v, RET_OPCODE & 0xFF);
+            return ByteVec.toArray(v);
         }
 
         private static final synchronized long syscallAlloc(long size)
@@ -1499,22 +1499,22 @@ public final class AliceHotSpot
         private int pos;
         ByteVec(int cap)
         { this.buf = new byte[cap]; }
-        private final void emit(int... bytes)
-        { for (int b : bytes) buf[pos++] = (byte) b; }
-        private final void emit32(int v)
+        private static final void emit(ByteVec self, int... bytes)
+        { for (int b : bytes) self.buf[self.pos++] = (byte) b; }
+        private static final void emit32(ByteVec self, int v)
         {
-            buf[pos++] = (byte) v; buf[pos++] = (byte) (v >>> 8);
-            buf[pos++] = (byte) (v >>> 16); buf[pos++] = (byte) (v >>> 24);
+            self.buf[self.pos++] = (byte) v; self.buf[self.pos++] = (byte) (v >>> 8);
+            self.buf[self.pos++] = (byte) (v >>> 16); self.buf[self.pos++] = (byte) (v >>> 24);
         }
-        private final void emit64(long v)
+        private static final void emit64(ByteVec self, long v)
         {
-            emit32((int) v);
-            emit32((int) (v >>> 32));
+            emit32(self, (int) v);
+            emit32(self, (int) (v >>> 32));
         }
-        final byte[] toArray()
+        private static final byte[] toArray(ByteVec self)
         {
-            byte[] out = new byte[pos];
-            System.arraycopy(buf, 0, out, 0, pos);
+            byte[] out = new byte[self.pos];
+            System.arraycopy(self.buf, 0, out, 0, self.pos);
             return out;
         }
     }
@@ -1616,7 +1616,7 @@ public final class AliceHotSpot
         Thread fallback = new Thread(new Runnable()
         {
             @Override
-            public void run()
+            public final void run()
             {
                 registerCurrentThreadProtected();
                 task.run();

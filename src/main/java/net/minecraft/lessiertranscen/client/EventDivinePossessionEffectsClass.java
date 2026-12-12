@@ -36,7 +36,7 @@ public final class EventDivinePossessionEffectsClass
     // ===== merged from EventDivinePossessionEffectsClass =====
     private static TranscenLoop transcenLoop;
     private static long transcenNextCheck,transcenStarted;
-    public static final void transcenTick()
+    private static final void transcenTick()
     {
         Minecraft minecraft=Minecraft.getInstance();long now=System.nanoTime();if(now<transcenNextCheck)return;transcenNextCheck=now+50_000_000L;
         if(!EventDivinePossessionEffectsClass.transcenPresent())
@@ -49,7 +49,7 @@ public final class EventDivinePossessionEffectsClass
             minecraft.getMusicManager().stopPlaying();transcenLoop=new TranscenLoop();transcenStarted=now;minecraft.getSoundManager().play(transcenLoop);
         }
     }
-    public static final void transcenStop()
+    private static final void transcenStop()
     {
         transcenNextCheck=0;
         if(transcenLoop!=null)
@@ -79,11 +79,11 @@ public final class EventDivinePossessionEffectsClass
     private static final Set<UUID> TRANSCEN_SPOKEN=new HashSet<>();
     public static final void transcenAccept(NetworkPackets.TranscenForm packet)
     {EventDivinePossessionEffectsClass.transcenLegacy(packet);}
-    static final void transcenSignal()
+    private static final void transcenSignal()
     {transcenSignalUntil=Math.max(transcenSignalUntil,System.nanoTime()+1_000_000_000L);}
-    static final void transcenSpeak()
+    private static final void transcenSpeak()
     {Minecraft.getInstance().gui.getChat().addMessage(Component.literal("TRANSCENDENCE ZOMBIE").withStyle(ChatFormatting.RED,ChatFormatting.BOLD).append(Component.literal(": You are interesting.").setStyle(net.minecraft.network.chat.Style.EMPTY.withColor(ChatFormatting.WHITE).withBold(false).withItalic(false))));}
-    public static final void transcenApply(NetworkPackets.TranscenForm packet)
+    private static final void transcenApply(NetworkPackets.TranscenForm packet)
     {
         if(packet.phase()==-1)
         {EventDivinePossessionEffectsClass.transcenLegacy(packet);return;}
@@ -97,7 +97,7 @@ public final class EventDivinePossessionEffectsClass
 
 
     }
-    public static final boolean transcenPresent()
+    static final boolean transcenPresent()
     {
         Minecraft minecraft=Minecraft.getInstance();
         if(minecraft.level==null||minecraft.player==null)return false;
@@ -108,7 +108,7 @@ public final class EventDivinePossessionEffectsClass
         }
         return false;
     }
-    public static final boolean transcenForm(UUID owner)
+    static final boolean transcenForm(UUID owner)
     {TranscenView state=TRANSCEN_FORMS.get(owner);return state!=null&&state.phase()==3;}
     private static final long transcenAge(UUID owner)
     {TranscenView state=TRANSCEN_FORMS.get(owner);return state==null?0:Math.max(0,System.nanoTime()-state.clock());}
@@ -137,7 +137,7 @@ public final class EventDivinePossessionEffectsClass
         if(event.phase!=TickEvent.Phase.END)return;
         transcenTickDirect();
     }
-    public static final void transcenTickDirect()
+    static final void transcenTickDirect()
     {
         Minecraft minecraft=Minecraft.getInstance();if(minecraft.level==null||minecraft.player==null)
         {transcenClear();return;}
@@ -152,7 +152,7 @@ public final class EventDivinePossessionEffectsClass
     {
         if(event.getStage()!=RenderLevelStageEvent.Stage.AFTER_SKY)return;transcenSkyDirect();
     }
-    public static final void transcenSkyDirect()
+    static final void transcenSkyDirect()
     {
         Minecraft minecraft=Minecraft.getInstance();if(minecraft.level==null)return;
         ResourceLocation dimension=minecraft.level.dimension().location();
@@ -176,7 +176,7 @@ public final class EventDivinePossessionEffectsClass
             RenderSystem.setShader(new java.util.function.Supplier<net.minecraft.client.renderer.ShaderInstance>()
             {
                 @Override
-                public net.minecraft.client.renderer.ShaderInstance get()
+                public final net.minecraft.client.renderer.ShaderInstance get()
                 {
                     return GameRenderer.getPositionColorShader();
                 }
@@ -193,7 +193,7 @@ public final class EventDivinePossessionEffectsClass
             RenderSystem.setShader(new java.util.function.Supplier<net.minecraft.client.renderer.ShaderInstance>()
             {
                 @Override
-                public net.minecraft.client.renderer.ShaderInstance get()
+                public final net.minecraft.client.renderer.ShaderInstance get()
                 {
                     return previousShader;
                 }
@@ -212,7 +212,7 @@ public final class EventDivinePossessionEffectsClass
         RenderSystem.setShader(new java.util.function.Supplier<net.minecraft.client.renderer.ShaderInstance>()
         {
             @Override
-            public net.minecraft.client.renderer.ShaderInstance get()
+            public final net.minecraft.client.renderer.ShaderInstance get()
             {
                 return GameRenderer.getPositionTexColorShader();
             }
@@ -240,7 +240,7 @@ public final class EventDivinePossessionEffectsClass
             RenderSystem.setShader(new java.util.function.Supplier<net.minecraft.client.renderer.ShaderInstance>()
             {
                 @Override
-                public net.minecraft.client.renderer.ShaderInstance get()
+                public final net.minecraft.client.renderer.ShaderInstance get()
                 {
                     return GameRenderer.getPositionTexShader();
                 }
@@ -278,7 +278,7 @@ public final class EventDivinePossessionEffectsClass
         if(scene.phase<0)return;scene.phase=Math.max(scene.phase,packet.phase());
         if(scene.phase<3||scene.ready)EventDivinePossessionEffectsClass.transcenApply(new NetworkPackets.TranscenForm(scene.owner,scene.world,scene.phase,scene.token));
     }
-    public static final void transcenLegacy(NetworkPackets.TranscenForm packet)
+    private static final void transcenLegacy(NetworkPackets.TranscenForm packet)
     {
         if(packet.phase()==-1)
         {if(transcenEpoch>=0)return;if(packet.since()==0)
@@ -290,7 +290,7 @@ public final class EventDivinePossessionEffectsClass
         {scene=new TranscenScene(packet.owner(),packet.world(),packet.since(),-1,false);TRANSCEN_SCENES.put(packet.owner(),scene);}
         scene.phase=Math.max(scene.phase,packet.phase());if(scene.phase<3||scene.ready)EventDivinePossessionEffectsClass.transcenApply(new NetworkPackets.TranscenForm(scene.owner,scene.world,scene.phase,scene.token));
     }
-    public static final void transcenAwakeningFrame()
+    private static final void transcenAwakeningFrame()
     {
         Minecraft minecraft=Minecraft.getInstance();if(minecraft.level==null||minecraft.player==null)return;long now=System.nanoTime();
         for(TranscenScene scene:TRANSCEN_SCENES.values())if(scene.phase>0&&!scene.ready)
@@ -316,6 +316,6 @@ public final class EventDivinePossessionEffectsClass
         }
         AllReturnClass.transcenSet(true,active);
     }
-    public static final void transcenAwakeningClear()
+    private static final void transcenAwakeningClear()
     {TRANSCEN_SCENES.clear();if(Minecraft.getInstance().getConnection()==null)transcenEpoch=-1;AllReturnClass.transcenSet(true,false);}
 }

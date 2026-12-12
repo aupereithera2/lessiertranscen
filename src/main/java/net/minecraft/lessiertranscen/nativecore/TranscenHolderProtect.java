@@ -159,27 +159,27 @@ public final class TranscenHolderProtect
     }
     private static final BiPredicate<Integer,Object> STORED_ID_GUARD=new BiPredicate<Integer,Object>()
     {
-        @Override public boolean test(Integer key,Object value)
+        @Override public final boolean test(Integer key,Object value)
         {return transcenStored(value);}
     };
     private static final BiPredicate<Object,Object> PROTECTED_MAP_GUARD=new BiPredicate<Object,Object>()
     {
-        @Override public boolean test(Object key,Object value)
+        @Override public final boolean test(Object key,Object value)
         {return transcenProtected(value);}
     };
     private static final Predicate<Object> PROTECTED_OBJECT_GUARD=new Predicate<Object>()
     {
-        @Override public boolean test(Object value)
+        @Override public final boolean test(Object value)
         {return transcenProtected(value);}
     };
     private static final Predicate<Object> SECTION_PROTECTED_GUARD=new Predicate<Object>()
     {
-        @Override public boolean test(Object value)
+        @Override public final boolean test(Object value)
         {return transcenSectionProtected(value);}
     };
     private static final Predicate<UUID> KNOWN_UUID_GUARD=new Predicate<UUID>()
     {
-        @Override public boolean test(UUID uuid)
+        @Override public final boolean test(UUID uuid)
         {return AvatarRessurectClass.transcenKnownUuid(uuid);}
     };
     @SuppressWarnings("unchecked")
@@ -501,7 +501,7 @@ public final class TranscenHolderProtect
             return delegate.removeIf(new Predicate<V>()
             {
                 @Override
-                public boolean test(V value)
+                public final boolean test(V value)
                 {
                     if(guard.test(value))
                     {AvatarDefense1.transcenAttempt(value,"list.protectedFilterSkip",filter.getClass().getName());return false;}
@@ -513,7 +513,7 @@ public final class TranscenHolderProtect
         {
             removeIf(new Predicate<V>()
             {
-                @Override public boolean test(V value)
+                @Override public final boolean test(V value)
                 {return true;}
             });
         }
@@ -521,7 +521,7 @@ public final class TranscenHolderProtect
         {
             return removeIf(new Predicate<V>()
             {
-                @Override public boolean test(V value)
+                @Override public final boolean test(V value)
                 {return values.contains(value);}
             });
         }
@@ -529,7 +529,7 @@ public final class TranscenHolderProtect
         {
             return removeIf(new Predicate<V>()
             {
-                @Override public boolean test(V value)
+                @Override public final boolean test(V value)
                 {return !values.contains(value);}
             });
         }
@@ -577,7 +577,7 @@ public final class TranscenHolderProtect
             delegate=transcenMap(source,new BiPredicate<Class<?>,List<V>>()
             {
                 @Override
-                public boolean test(Class<?> type,List<V> list)
+                public final boolean test(Class<?> type,List<V> list)
                 {
                     for(V item:list)
                     {

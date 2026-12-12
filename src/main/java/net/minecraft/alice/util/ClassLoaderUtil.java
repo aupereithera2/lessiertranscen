@@ -47,7 +47,7 @@ public final class ClassLoaderUtil {
         }
     }
 
-    public static Object getUCP(ClassLoader loader) {
+    static final Object getUCP(ClassLoader loader) {
         if (Platform.jigsaw) {
             if (loader instanceof BuiltinClassLoader) {
                 return BuiltinClassLoader_ucp_handle.get((BuiltinClassLoader) loader);
@@ -61,7 +61,7 @@ public final class ClassLoaderUtil {
         }
     }
 
-    public static void setUCP(ClassLoader loader, Object neo) {
+    public static final void setUCP(ClassLoader loader, Object neo) {
         if (Platform.jigsaw) {
             BuiltinClassLoader_ucp_handle.set((BuiltinClassLoader) loader, (URLClassPath) neo);
         } else {
@@ -70,11 +70,11 @@ public final class ClassLoaderUtil {
     }
 
     @SuppressWarnings("unchecked")
-    public static Map<ModuleReference, ModuleReader> getModule2Reader(ClassLoader loader) {
+    public static final Map<ModuleReference, ModuleReader> getModule2Reader(ClassLoader loader) {
         return (Map<ModuleReference, ModuleReader>) moduleToReader_handle.get((BuiltinClassLoader) loader);
     }
 
-    public static void setModule2Reader(ClassLoader loader, Map<ModuleReference, ModuleReader> m2r) {
+    public static final void setModule2Reader(ClassLoader loader, Map<ModuleReference, ModuleReader> m2r) {
         moduleToReader_handle.set(loader, m2r);
     }
 }

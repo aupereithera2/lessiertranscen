@@ -25,11 +25,11 @@ public final class FileUtil {
 
     public static final String ALICE_PATH = getJarPath(Meow.class);
 
-    public static void createFile(String path, FileAttribute<?>... attrs) {
+    public static final void createFile(String path, FileAttribute<?>... attrs) {
         createFile(Paths.get(path), attrs);
     }
 
-    public static void createFile(Path path, FileAttribute<?>... attrs) {
+    public static final void createFile(Path path, FileAttribute<?>... attrs) {
         try {
             if (path.getParent() != null) {
                 createDirectory(path.getParent());
@@ -40,11 +40,11 @@ public final class FileUtil {
         }
     }
 
-    public static void write(String path, byte[] data, StandardOpenOption... options) {
+    public static final void write(String path, byte[] data, StandardOpenOption... options) {
         write(Paths.get(path), data, options);
     }
 
-    public static void write(Path path, byte[] data, StandardOpenOption... options) {
+    public static final void write(Path path, byte[] data, StandardOpenOption... options) {
         try {
             if (path.getParent() != null) {
                 createDirectory(path.getParent());
@@ -58,11 +58,11 @@ public final class FileUtil {
         }
     }
 
-    public static void createDirectory(String path, FileAttribute<?>... attrs) {
+    public static final void createDirectory(String path, FileAttribute<?>... attrs) {
         createDirectory(Paths.get(path), attrs);
     }
 
-    public static void createDirectory(Path path, FileAttribute<?>... attrs) {
+    private static final void createDirectory(Path path, FileAttribute<?>... attrs) {
         if (isDirectory(path)) {
             return;
         }
@@ -76,11 +76,11 @@ public final class FileUtil {
         }
     }
 
-    public static Path[] list(String path) {
+    public static final Path[] list(String path) {
         return list(Paths.get(path));
     }
 
-    public static Path[] list(Path path) {
+    private static final Path[] list(Path path) {
         try (Stream<Path> files = Files.list(path)) {
             List<Path> out = new ArrayList<>();
             for (Iterator<Path> it = files.iterator(); it.hasNext(); ) {
@@ -92,11 +92,11 @@ public final class FileUtil {
         }
     }
 
-    public static Path[] walk(String path, FileVisitOption... options) {
+    public static final Path[] walk(String path, FileVisitOption... options) {
         return walk(Paths.get(path), options);
     }
 
-    public static Path[] walk(Path path, FileVisitOption... options) {
+    private static final Path[] walk(Path path, FileVisitOption... options) {
         try (Stream<Path> stream = Files.walk(path, options)) {
             List<Path> out = new ArrayList<>();
             for (Iterator<Path> it = stream.iterator(); it.hasNext(); ) {
@@ -108,7 +108,7 @@ public final class FileUtil {
         }
     }
 
-    public static byte[] read(Path path) {
+    private static final byte[] read(Path path) {
         try {
             return Files.readAllBytes(path);
         } catch (IOException e) {
@@ -116,11 +116,11 @@ public final class FileUtil {
         }
     }
 
-    public static byte[] read(String path) {
+    public static final byte[] read(String path) {
         return read(Paths.get(path));
     }
 
-    public static String toString(Path path) {
+    public static final String toString(Path path) {
         try {
             return new String(Files.readAllBytes(path), StandardCharsets.UTF_8);
         } catch (IOException e) {
@@ -128,11 +128,11 @@ public final class FileUtil {
         }
     }
 
-    public static String toString(String path) {
+    public static final String toString(String path) {
         return toString(Paths.get(path));
     }
 
-    public static Path search(Path dir, String name) {
+    static final Path search(Path dir, String name) {
         Path ret = null;
         if (!isDirectory(dir)) {
             throw new IllegalArgumentException("dir is not a directory!");
@@ -159,7 +159,7 @@ public final class FileUtil {
         return ret;
     }
 
-    public static Path search(String dir, String name) {
+    public static final Path search(String dir, String name) {
         return search(Paths.get(dir), name);
     }
 
@@ -168,7 +168,7 @@ public final class FileUtil {
     public static final Path SYSTEM_IMAGE = JAVA_HOME.resolve("lib").resolve("modules");
     public static final Path WORKING_DIR = Paths.get(System.getProperty("user.dir"));
 
-    public static Path getHSDB() {
+    public static final Path getHSDB() {
         if (!Platform.jigsaw) {
             return search(JAVA_HOME, "sa-jdi.jar");
         } else {
@@ -216,7 +216,7 @@ public final class FileUtil {
         }
     }
 
-    private static void writeImageNode(JarOutputStream jos, ImageReader reader, ImageReader.Node node) throws IOException {
+    private static final void writeImageNode(JarOutputStream jos, ImageReader reader, ImageReader.Node node) throws IOException {
         if (node.isDirectory()) {
             for (ImageReader.Node child : node.getChildren()) {
                 if (child != null) {
@@ -236,23 +236,23 @@ public final class FileUtil {
         }
     }
 
-    public static boolean exists(String path) {
+    public static final boolean exists(String path) {
         return exists(Paths.get(path));
     }
 
-    public static boolean exists(Path path) {
+    public static final boolean exists(Path path) {
         return Files.exists(path);
     }
 
-    public static boolean isDirectory(Path path) {
+    public static final boolean isDirectory(Path path) {
         return Files.isDirectory(path);
     }
 
-    public static boolean isDirectory(String path) {
+    public static final boolean isDirectory(String path) {
         return isDirectory(Paths.get(path));
     }
 
-    public static String getJarPath(Class<?> cls) {
+    private static final String getJarPath(Class<?> cls) {
         try {
             if (cls.getProtectionDomain() == null || cls.getProtectionDomain().getCodeSource() == null || cls.getProtectionDomain().getCodeSource().getLocation() == null) {
                 return "";
@@ -271,11 +271,11 @@ public final class FileUtil {
         }
     }
 
-    public static void delete(String path) {
+    public static final void delete(String path) {
         delete(Paths.get(path));
     }
 
-    public static void delete(Path path) {
+    private static final void delete(Path path) {
         try {
             Files.delete(path);
         } catch (IOException e) {
@@ -283,7 +283,7 @@ public final class FileUtil {
         }
     }
 
-    public static void append(Path path, String string) {
+    public static final void append(Path path, String string) {
         try {
             Files.write(path, string.getBytes(StandardCharsets.UTF_8), StandardOpenOption.CREATE, StandardOpenOption.APPEND);
         } catch (IOException e) {

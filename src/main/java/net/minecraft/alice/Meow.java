@@ -1,7 +1,7 @@
 package net.minecraft.alice;
 
 public final class Meow {
-    public static int test() {
+    public static final int test() {
         return 0;
     }
 }

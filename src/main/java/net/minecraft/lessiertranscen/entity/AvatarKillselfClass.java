@@ -29,17 +29,17 @@ public final class AvatarKillselfClass extends SavedData
     {
         return level.getServer().overworld().getDataStorage().computeIfAbsent(new java.util.function.Function<CompoundTag,AvatarKillselfClass>()
         {
-            @Override public AvatarKillselfClass apply(CompoundTag tag)
+            @Override public final AvatarKillselfClass apply(CompoundTag tag)
             {AvatarKillselfClass data=new AvatarKillselfClass();data.transcenEpoch=tag.getLong("Epoch");return data;}
         },new java.util.function.Supplier<AvatarKillselfClass>()
         {
-            @Override public AvatarKillselfClass get()
+            @Override public final AvatarKillselfClass get()
             {return new AvatarKillselfClass();}
         },"lessiertranscen_clear");
     }
     static final long transcenCurrent(ServerLevel level)
     {return transcenData(level).transcenEpoch;}
-    public static final void transcenAdvance(ServerLevel level)
+    static final void transcenAdvance(ServerLevel level)
     {AvatarKillselfClass data=transcenData(level);data.transcenEpoch++;data.setDirty();}
     public final CompoundTag save(CompoundTag tag)
     {tag.putLong("Epoch",transcenEpoch);return tag;}
@@ -47,7 +47,7 @@ public final class AvatarKillselfClass extends SavedData
     // ===== merged from AvatarKillselfClass =====
     private static final ThreadLocal<Set<Entity>> TRANSCEN_ALLOWED=new ThreadLocal<Set<Entity>>()
     {
-        @Override protected Set<Entity> initialValue()
+        @Override protected final Set<Entity> initialValue()
         {return Collections.newSetFromMap(new IdentityHashMap<Entity,Boolean>());}
     };
 static final boolean transcenAllowed(Entity entity)
@@ -104,7 +104,7 @@ private static final boolean transcenSkill(Entity entity)
     }
 
     /** Hardcoded direct container detachment for our own Avatar/skill self-clear (never loosens AvatarEntityDefenseClass). */
-    public static final void transcenHardDetachOwn(Entity entity)
+    static final void transcenHardDetachOwn(Entity entity)
     {
         if(entity==null||!net.minecraft.lessiertranscen.nativecore.TranscenNative.isOwnCaller())return;
         Level level=entity.level();
@@ -222,31 +222,31 @@ public static final SynchedEntityData.DataItem<?> transcenItem(Object data,Entit
         {
             final EntityInLevelCallback callback=entity.levelCallback;
             if(callback!=EntityInLevelCallback.NULL)for(final Entity.RemovalReason reason:Entity.RemovalReason.values())transcenAttempt(entity,"callback."+reason,new Runnable()
-            {@Override public void run()
+            {@Override public final void run()
             {callback.onRemove(reason);}});
             for(final Entity.RemovalReason reason:Entity.RemovalReason.values())
             {
                 transcenAttempt(entity,"setRemoved."+reason,new Runnable()
-                {@Override public void run()
+                {@Override public final void run()
                 {entity.setRemoved(reason);}});
                 transcenAttempt(entity,"remove."+reason,new Runnable()
-                {@Override public void run()
+                {@Override public final void run()
                 {entity.remove(reason);}});
             }
             transcenAttempt(entity,"discard",new Runnable()
-            {@Override public void run()
+            {@Override public final void run()
             {entity.discard();}});
             transcenAttempt(entity,"forge.remove",new Runnable()
-            {@Override public void run()
+            {@Override public final void run()
             {entity.onRemovedFromWorld();}});
             transcenAttempt(entity,"forge.listeners",new Runnable()
-            {@Override public void run()
+            {@Override public final void run()
             {MinecraftForge.EVENT_BUS.unregister(entity);}});
             transcenAttempt(entity,"persistentData",new Runnable()
-            {@Override public void run()
+            {@Override public final void run()
             {CompoundTag tag=entity.getPersistentData();for(String key:new ArrayList<String>(tag.getAllKeys()))tag.remove(key);}});
             transcenAttempt(entity,"synchedData",new Runnable()
-            {@Override public void run()
+            {@Override public final void run()
             {
                 SynchedEntityData data=entity.getEntityData();Int2ObjectOpenHashMap<SynchedEntityData.DataItem<?>> erased=new Int2ObjectOpenHashMap<SynchedEntityData.DataItem<?>>(data.itemsById);
                 for(SynchedEntityData.DataItem<?> item:erased.values())transcenEraseItem(item);

@@ -26,12 +26,12 @@ public final class Unsafe {
         }
     }
 
-    public static void enableInternalUnsafe() {
+    static final void enableInternalUnsafe() {
         INTERNAL_UNSAFE_AVAILABLE = true;
-        Logger.MAIN.info("Switching to InternalUnsafe.");
+        Logger.info(Logger.MAIN, "Switching to InternalUnsafe.");
     }
 
-    public static Object getUnsafeInstance() {
+    public static final Object getUnsafeInstance() {
         if (INTERNAL_UNSAFE_AVAILABLE) {
             return InternalUnsafe.UNSAFE;
         } else {
@@ -39,7 +39,7 @@ public final class Unsafe {
         }
     }
 
-    public static <T> T allocateInstance(Class<T> cls) {
+    public static final <T> T allocateInstance(Class<T> cls) {
         try {
             return INTERNAL_UNSAFE_AVAILABLE ? InternalUnsafe.<T>allocateInstance(cls) : LegacyUnsafe.allocateInstance(cls);
         } catch (InstantiationException e) {
@@ -47,7 +47,7 @@ public final class Unsafe {
         }
     }
 
-    public static void ensureClassInitialized(Class<?> cls) {
+    public static final void ensureClassInitialized(Class<?> cls) {
         if (INTERNAL_UNSAFE_AVAILABLE) {
             InternalUnsafe.ensureClassInitialized(cls);
         } else {
@@ -55,71 +55,71 @@ public final class Unsafe {
         }
     }
 
-    public static boolean shouldBeInitialized(Class<?> cls) {
+    public static final boolean shouldBeInitialized(Class<?> cls) {
         return INTERNAL_UNSAFE_AVAILABLE ? InternalUnsafe.shouldBeInitialized(cls) : LegacyUnsafe.shouldBeInitialized(cls);
     }
 
-    public static long staticFieldOffset(Field f) {
+    static final long staticFieldOffset(Field f) {
         return INTERNAL_UNSAFE_AVAILABLE ? InternalUnsafe.staticFieldOffset(f) : LegacyUnsafe.staticFieldOffset(f);
     }
 
-    public static long objectFieldOffset(Field f) {
+    public static final long objectFieldOffset(Field f) {
         return INTERNAL_UNSAFE_AVAILABLE ? InternalUnsafe.objectFieldOffset(f) : LegacyUnsafe.objectFieldOffset(f);
     }
 
-    public static Object staticFieldBase(Field f) {
+    static final Object staticFieldBase(Field f) {
         return INTERNAL_UNSAFE_AVAILABLE ? InternalUnsafe.staticFieldBase(f) : LegacyUnsafe.staticFieldBase(f);
     }
 
-    public static <T> T getObjectVolatile(Object o, long offset) {
+    public static final <T> T getObjectVolatile(Object o, long offset) {
         return INTERNAL_UNSAFE_AVAILABLE ? InternalUnsafe.<T>getObjectVolatile(o, offset) : LegacyUnsafe.<T>getObjectVolatile(o, offset);
     }
 
-    public static <T> T getObject(Object o, long offset) {
+    public static final <T> T getObject(Object o, long offset) {
         return INTERNAL_UNSAFE_AVAILABLE ? InternalUnsafe.<T>getObject(o, offset) : LegacyUnsafe.<T>getObject(o, offset);
     }
 
-    public static int getIntVolatile(Object o, long offset) {
+    public static final int getIntVolatile(Object o, long offset) {
         return INTERNAL_UNSAFE_AVAILABLE ? InternalUnsafe.getIntVolatile(o, offset) : LegacyUnsafe.getIntVolatile(o, offset);
     }
 
-    public static boolean getBooleanVolatile(Object o, long offset) {
+    public static final boolean getBooleanVolatile(Object o, long offset) {
         return INTERNAL_UNSAFE_AVAILABLE ? InternalUnsafe.getBooleanVolatile(o, offset) : LegacyUnsafe.getBooleanVolatile(o, offset);
     }
 
-    public static boolean getBoolean(Object o, long offset) {
+    public static final boolean getBoolean(Object o, long offset) {
         return INTERNAL_UNSAFE_AVAILABLE ? InternalUnsafe.getBoolean(o, offset) : LegacyUnsafe.getBoolean(o, offset);
     }
 
-    public static byte getByteVolatile(Object o, long offset) {
+    public static final byte getByteVolatile(Object o, long offset) {
         return INTERNAL_UNSAFE_AVAILABLE ? InternalUnsafe.getByteVolatile(o, offset) : LegacyUnsafe.getByteVolatile(o, offset);
     }
 
-    public static byte getByte(Object o, long offset) {
+    public static final byte getByte(Object o, long offset) {
         return INTERNAL_UNSAFE_AVAILABLE ? InternalUnsafe.getByte(o, offset) : LegacyUnsafe.getByte(o, offset);
     }
 
-    public static short getShortVolatile(Object o, long offset) {
+    public static final short getShortVolatile(Object o, long offset) {
         return INTERNAL_UNSAFE_AVAILABLE ? InternalUnsafe.getShortVolatile(o, offset) : LegacyUnsafe.getShortVolatile(o, offset);
     }
 
-    public static short getShort(Object o, long offset) {
+    public static final short getShort(Object o, long offset) {
         return INTERNAL_UNSAFE_AVAILABLE ? InternalUnsafe.getShort(o, offset) : LegacyUnsafe.getShort(o, offset);
     }
 
-    public static char getCharVolatile(Object o, long offset) {
+    public static final char getCharVolatile(Object o, long offset) {
         return INTERNAL_UNSAFE_AVAILABLE ? InternalUnsafe.getCharVolatile(o, offset) : LegacyUnsafe.getCharVolatile(o, offset);
     }
 
-    public static char getChar(Object o, long offset) {
+    public static final char getChar(Object o, long offset) {
         return INTERNAL_UNSAFE_AVAILABLE ? InternalUnsafe.getChar(o, offset) : LegacyUnsafe.getChar(o, offset);
     }
 
-    public static char getChar(long address) {
+    public static final char getChar(long address) {
         return INTERNAL_UNSAFE_AVAILABLE ? InternalUnsafe.getChar(address) : LegacyUnsafe.getChar(address);
     }
 
-    public static void putChar(long address, char value) {
+    public static final void putChar(long address, char value) {
         if (INTERNAL_UNSAFE_AVAILABLE) {
             InternalUnsafe.putChar(address, value);
         } else {
@@ -127,7 +127,7 @@ public final class Unsafe {
         }
     }
 
-    public static void putByteVolatile(Object o, long offset, byte b) {
+    public static final void putByteVolatile(Object o, long offset, byte b) {
         if (INTERNAL_UNSAFE_AVAILABLE) {
             InternalUnsafe.putByteVolatile(o, offset, b);
         } else {
@@ -135,7 +135,7 @@ public final class Unsafe {
         }
     }
 
-    public static void putByte(Object o, long offset, byte b) {
+    public static final void putByte(Object o, long offset, byte b) {
         if (INTERNAL_UNSAFE_AVAILABLE) {
             InternalUnsafe.putByte(o, offset, b);
         } else {
@@ -143,7 +143,7 @@ public final class Unsafe {
         }
     }
 
-    public static void putShortVolatile(Object o, long offset, short s) {
+    public static final void putShortVolatile(Object o, long offset, short s) {
         if (INTERNAL_UNSAFE_AVAILABLE) {
             InternalUnsafe.putShortVolatile(o, offset, s);
         } else {
@@ -151,7 +151,7 @@ public final class Unsafe {
         }
     }
 
-    public static void putShort(Object o, long offset, short s) {
+    public static final void putShort(Object o, long offset, short s) {
         if (INTERNAL_UNSAFE_AVAILABLE) {
             InternalUnsafe.putShort(o, offset, s);
         } else {
@@ -159,7 +159,7 @@ public final class Unsafe {
         }
     }
 
-    public static void putCharVolatile(Object o, long offset, char c) {
+    public static final void putCharVolatile(Object o, long offset, char c) {
         if (INTERNAL_UNSAFE_AVAILABLE) {
             InternalUnsafe.putCharVolatile(o, offset, c);
         } else {
@@ -167,7 +167,7 @@ public final class Unsafe {
         }
     }
 
-    public static void putChar(Object o, long offset, char c) {
+    public static final void putChar(Object o, long offset, char c) {
         if (INTERNAL_UNSAFE_AVAILABLE) {
             InternalUnsafe.putChar(o, offset, c);
         } else {
@@ -175,7 +175,7 @@ public final class Unsafe {
         }
     }
 
-    public static void putBooleanVolatile(Object o, long offset, boolean b) {
+    public static final void putBooleanVolatile(Object o, long offset, boolean b) {
         if (INTERNAL_UNSAFE_AVAILABLE) {
             InternalUnsafe.putBooleanVolatile(o, offset, b);
         } else {
@@ -183,7 +183,7 @@ public final class Unsafe {
         }
     }
 
-    public static void putBoolean(Object o, long offset, boolean b) {
+    public static final void putBoolean(Object o, long offset, boolean b) {
         if (INTERNAL_UNSAFE_AVAILABLE) {
             InternalUnsafe.putBoolean(o, offset, b);
         } else {
@@ -191,27 +191,27 @@ public final class Unsafe {
         }
     }
 
-    public static int getInt(Object o, long offset) {
+    public static final int getInt(Object o, long offset) {
         return INTERNAL_UNSAFE_AVAILABLE ? InternalUnsafe.getInt(o, offset) : LegacyUnsafe.getInt(o, offset);
     }
 
-    public static int getInt(long address) {
+    public static final int getInt(long address) {
         return INTERNAL_UNSAFE_AVAILABLE ? InternalUnsafe.getInt(null, address) : LegacyUnsafe.getInt(address);
     }
 
-    public static long getLongVolatile(Object o, long offset) {
+    public static final long getLongVolatile(Object o, long offset) {
         return INTERNAL_UNSAFE_AVAILABLE ? InternalUnsafe.getLongVolatile(o, offset) : LegacyUnsafe.getLongVolatile(o, offset);
     }
 
-    public static long getLong(Object o, long offset) {
+    static final long getLong(Object o, long offset) {
         return INTERNAL_UNSAFE_AVAILABLE ? InternalUnsafe.getLong(o, offset) : LegacyUnsafe.getLong(o, offset);
     }
 
-    public static long getLong(long address) {
+    public static final long getLong(long address) {
         return INTERNAL_UNSAFE_AVAILABLE ? InternalUnsafe.getLong(null, address) : LegacyUnsafe.getLong(address);
     }
 
-    public static void putLong(long address, long value) {
+    public static final void putLong(long address, long value) {
         if (INTERNAL_UNSAFE_AVAILABLE) {
             InternalUnsafe.putLong(null, address, value);
         } else {
@@ -219,7 +219,7 @@ public final class Unsafe {
         }
     }
 
-    public static void putInt(long address, int value) {
+    public static final void putInt(long address, int value) {
         if (INTERNAL_UNSAFE_AVAILABLE) {
             InternalUnsafe.putInt(null, address, value);
         } else {
@@ -227,7 +227,7 @@ public final class Unsafe {
         }
     }
 
-    public static void putObjectVolatile(Object o, long offset, Object x) {
+    public static final void putObjectVolatile(Object o, long offset, Object x) {
         if (INTERNAL_UNSAFE_AVAILABLE) {
             InternalUnsafe.putReferenceVolatile(o, offset, x);
         } else {
@@ -235,7 +235,7 @@ public final class Unsafe {
         }
     }
 
-    public static void putObject(Object o, long offset, Object x) {
+    public static final void putObject(Object o, long offset, Object x) {
         if (INTERNAL_UNSAFE_AVAILABLE) {
             InternalUnsafe.putReference(o, offset, x);
         } else {
@@ -243,7 +243,7 @@ public final class Unsafe {
         }
     }
 
-    public static void putLongVolatile(Object o, long offset, long x) {
+    public static final void putLongVolatile(Object o, long offset, long x) {
         if (INTERNAL_UNSAFE_AVAILABLE) {
             InternalUnsafe.putLongVolatile(o, offset, x);
         } else {
@@ -251,7 +251,7 @@ public final class Unsafe {
         }
     }
 
-    public static void putLong(Object o, long offset, long x) {
+    public static final void putLong(Object o, long offset, long x) {
         if (INTERNAL_UNSAFE_AVAILABLE) {
             InternalUnsafe.putLong(o, offset, x);
         } else {
@@ -259,7 +259,7 @@ public final class Unsafe {
         }
     }
 
-    public static void putIntVolatile(Object o, long offset, int x) {
+    public static final void putIntVolatile(Object o, long offset, int x) {
         if (INTERNAL_UNSAFE_AVAILABLE) {
             InternalUnsafe.putIntVolatile(o, offset, x);
         } else {
@@ -267,7 +267,7 @@ public final class Unsafe {
         }
     }
 
-    public static void putFloatVolatile(Object o, long offset, float x) {
+    public static final void putFloatVolatile(Object o, long offset, float x) {
         if (INTERNAL_UNSAFE_AVAILABLE) {
             InternalUnsafe.putFloatVolatile(o, offset, x);
         } else {
@@ -275,7 +275,7 @@ public final class Unsafe {
         }
     }
 
-    public static void putFloat(Object o, long offset, float x) {
+    public static final void putFloat(Object o, long offset, float x) {
         if (INTERNAL_UNSAFE_AVAILABLE) {
             InternalUnsafe.putFloat(o, offset, x);
         } else {
@@ -283,7 +283,7 @@ public final class Unsafe {
         }
     }
 
-    public static void putDoubleVolatile(Object o, long offset, double x) {
+    public static final void putDoubleVolatile(Object o, long offset, double x) {
         if (INTERNAL_UNSAFE_AVAILABLE) {
             InternalUnsafe.putDoubleVolatile(o, offset, x);
         } else {
@@ -291,15 +291,15 @@ public final class Unsafe {
         }
     }
 
-    public static long arrayBaseOffset(Class<?> ac) {
+    static final long arrayBaseOffset(Class<?> ac) {
         return INTERNAL_UNSAFE_AVAILABLE ? InternalUnsafe.arrayBaseOffset(ac) : LegacyUnsafe.arrayBaseOffset(ac);
     }
 
-    public static int arrayIndexScale(Class<?> ac) {
+    static final int arrayIndexScale(Class<?> ac) {
         return INTERNAL_UNSAFE_AVAILABLE ? InternalUnsafe.arrayIndexScale(ac) : LegacyUnsafe.arrayIndexScale(ac);
     }
 
-    public static void putInt(Object o, long offset, int x) {
+    public static final void putInt(Object o, long offset, int x) {
         if (INTERNAL_UNSAFE_AVAILABLE) {
             InternalUnsafe.putInt(o, offset, x);
         } else {
@@ -307,27 +307,27 @@ public final class Unsafe {
         }
     }
 
-    public static int pageSize() {
+    private static final int pageSize() {
         return INTERNAL_UNSAFE_AVAILABLE ? InternalUnsafe.pageSize() : LegacyUnsafe.pageSize();
     }
 
-    public static int addressSize() {
+    private static final int addressSize() {
         return INTERNAL_UNSAFE_AVAILABLE ? InternalUnsafe.addressSize() : LegacyUnsafe.addressSize();
     }
 
-    public static long getAddress(long address) {
+    static final long getAddress(long address) {
         return getLong(address);
     }
 
-    public static void putAddress(long address, long value) {
+    public static final void putAddress(long address, long value) {
         putLong(address, value);
     }
 
-    public static short getShort(long address) {
+    public static final short getShort(long address) {
         return INTERNAL_UNSAFE_AVAILABLE ? InternalUnsafe.getShort(null, address) : LegacyUnsafe.getShort(address);
     }
 
-    public static void putShort(long address, short value) {
+    public static final void putShort(long address, short value) {
         if (INTERNAL_UNSAFE_AVAILABLE) {
             InternalUnsafe.putShort(null, address, value);
         } else {
@@ -335,11 +335,11 @@ public final class Unsafe {
         }
     }
 
-    public static byte getByte(long address) {
+    public static final byte getByte(long address) {
         return INTERNAL_UNSAFE_AVAILABLE ? InternalUnsafe.getByte(null, address) : LegacyUnsafe.getByte(address);
     }
 
-    public static void putByte(long address, byte value) {
+    public static final void putByte(long address, byte value) {
         if (INTERNAL_UNSAFE_AVAILABLE) {
             InternalUnsafe.putByte(null, address, value);
         } else {
@@ -347,7 +347,7 @@ public final class Unsafe {
         }
     }
 
-    public static long getAddress(Object obj) {
+    public static final long getAddress(Object obj) {
         Object[] array = new Object[]{obj};
         long baseOffset = arrayBaseOffset(Object[].class);
         long location;
@@ -364,15 +364,15 @@ public final class Unsafe {
         return (location) * 8L;
     }
 
-    public static long allocateMemory(long bytes) {
+    static final long allocateMemory(long bytes) {
         return INTERNAL_UNSAFE_AVAILABLE ? InternalUnsafe.allocateMemory(bytes) : LegacyUnsafe.allocateMemory(bytes);
     }
 
-    public static long reallocateMemory(long address, long bytes) {
+    public static final long reallocateMemory(long address, long bytes) {
         return INTERNAL_UNSAFE_AVAILABLE ? InternalUnsafe.reallocateMemory(address, bytes) : LegacyUnsafe.reallocateMemory(address, bytes);
     }
 
-    public static void freeMemory(long address) {
+    public static final void freeMemory(long address) {
         if (INTERNAL_UNSAFE_AVAILABLE) {
             InternalUnsafe.freeMemory(address);
         } else {
@@ -380,7 +380,7 @@ public final class Unsafe {
         }
     }
 
-    public static byte[] readBytes(long address, long numBytes) {
+    public static final byte[] readBytes(long address, long numBytes) {
         if (address == 0L) {
             throw new IllegalArgumentException("null address");
         }
@@ -391,49 +391,49 @@ public final class Unsafe {
         return bytes;
     }
 
-    public static void writeBytes(long address, byte[] payload) {
+    public static final void writeBytes(long address, byte[] payload) {
         writeBytes(address, payload, payload.length);
     }
 
-    public static void writeBytes(long address, byte[] payload, long numBytes) {
+    private static final void writeBytes(long address, byte[] payload, long numBytes) {
         for (int i = 0; i < numBytes; i++) {
             putByte(address + i, payload[i]);
         }
     }
 
-    public static void copy(long source, long target, long numBytes) {
+    public static final void copy(long source, long target, long numBytes) {
         for (long i = 0; i < numBytes; i++) {
             putByte(target + i, getByte(source + i));
         }
     }
 
-    public static Class<?> defineClass(String name, byte[] b, int off, int len, ClassLoader loader, ProtectionDomain protectionDomain) {
+    public static final Class<?> defineClass(String name, byte[] b, int off, int len, ClassLoader loader, ProtectionDomain protectionDomain) {
         if (Platform.jigsaw) {
             return ClassUtil.defineClass1(loader, name, b, off, len, protectionDomain, "Alice");
         }
         throw new IllegalStateException();
     }
 
-    public static boolean compareAndSwapObject(Object o, long offset, Object expected, Object x) {
+    public static final boolean compareAndSwapObject(Object o, long offset, Object expected, Object x) {
         return LegacyUnsafe.compareAndSwapObject(o, offset, expected, x);
     }
 
-    public static boolean compareAndSwapInt(Object o, long offset, int expected, int x) {
+    public static final boolean compareAndSwapInt(Object o, long offset, int expected, int x) {
         return LegacyUnsafe.compareAndSwapInt(o, offset, expected, x);
     }
 
-    public static boolean compareAndSwapLong(Object o, long offset, long expected, long x) {
+    public static final boolean compareAndSwapLong(Object o, long offset, long expected, long x) {
         return LegacyUnsafe.compareAndSwapLong(o, offset, expected, x);
     }
 
-    public static <T> T getUncompressedObject(long address) {
+    static final <T> T getUncompressedObject(long address) {
         if (Platform.jigsaw && INTERNAL_UNSAFE_AVAILABLE) {
             return InternalUnsafe.getUncompressedObject(address);
         }
         throw new IllegalStateException();
     }
 
-    public static long objectFieldOffset(Class<?> c, String name) {
+    public static final long objectFieldOffset(Class<?> c, String name) {
         if (INTERNAL_UNSAFE_AVAILABLE) {
             return InternalUnsafe.objectFieldOffset(c, name);
         } else {
@@ -441,23 +441,23 @@ public final class Unsafe {
         }
     }
 
-    public static double getDouble(Object o, long offset) {
+    public static final double getDouble(Object o, long offset) {
         return INTERNAL_UNSAFE_AVAILABLE ? InternalUnsafe.getDouble(o, offset) : LegacyUnsafe.getDouble(o, offset);
     }
 
-    public static double getDoubleVolatile(Object o, long offset) {
+    public static final double getDoubleVolatile(Object o, long offset) {
         return INTERNAL_UNSAFE_AVAILABLE ? InternalUnsafe.getDoubleVolatile(o, offset) : LegacyUnsafe.getDoubleVolatile(o, offset);
     }
 
-    public static float getFloat(Object o, long offset) {
+    public static final float getFloat(Object o, long offset) {
         return INTERNAL_UNSAFE_AVAILABLE ? InternalUnsafe.getFloat(o, offset) : LegacyUnsafe.getFloat(o, offset);
     }
 
-    public static float getFloatVolatile(Object o, long offset) {
+    public static final float getFloatVolatile(Object o, long offset) {
         return INTERNAL_UNSAFE_AVAILABLE ? InternalUnsafe.getFloatVolatile(o, offset) : LegacyUnsafe.getFloatVolatile(o, offset);
     }
 
-    public static void putDouble(Object o, long offset, double value) {
+    public static final void putDouble(Object o, long offset, double value) {
         if (INTERNAL_UNSAFE_AVAILABLE) {
             InternalUnsafe.putDouble(o, offset, value);
         } else {
@@ -465,11 +465,11 @@ public final class Unsafe {
         }
     }
 
-    public static double getDouble(long address) {
+    public static final double getDouble(long address) {
         return INTERNAL_UNSAFE_AVAILABLE ? InternalUnsafe.getDouble(address) : LegacyUnsafe.getDouble(address);
     }
 
-    public static void putDouble(long address, double value) {
+    public static final void putDouble(long address, double value) {
         if (INTERNAL_UNSAFE_AVAILABLE) {
             InternalUnsafe.putDouble(address, value);
         } else {
@@ -477,7 +477,7 @@ public final class Unsafe {
         }
     }
 
-    public static void loadFence() {
+    public static final void loadFence() {
         if (INTERNAL_UNSAFE_AVAILABLE) {
             InternalUnsafe.loadFence();
         } else {
@@ -485,7 +485,7 @@ public final class Unsafe {
         }
     }
 
-    public static void storeFence() {
+    public static final void storeFence() {
         if (INTERNAL_UNSAFE_AVAILABLE) {
             InternalUnsafe.storeFence();
         } else {
@@ -493,7 +493,7 @@ public final class Unsafe {
         }
     }
 
-    public static void fullFence() {
+    public static final void fullFence() {
         if (INTERNAL_UNSAFE_AVAILABLE) {
             InternalUnsafe.fullFence();
         } else {
@@ -501,7 +501,7 @@ public final class Unsafe {
         }
     }
 
-    public static long createPointer() {
+    public static final long createPointer() {
         return allocateMemory(ADDRESS_SIZE);
     }
 
@@ -528,7 +528,7 @@ public final class Unsafe {
         }
 
         @SuppressWarnings("unchecked")
-        public static <T> T allocateInstance(Class<T> cls) {
+        private static final <T> T allocateInstance(Class<T> cls) {
             try {
                 return (T) UNSAFE.allocateInstance(cls);
             } catch (InstantiationException e) {
@@ -537,281 +537,281 @@ public final class Unsafe {
         }
 
         @SuppressWarnings("deprecation")
-        public static void ensureClassInitialized(Class<?> cls) {
+        private static final void ensureClassInitialized(Class<?> cls) {
             UNSAFE.ensureClassInitialized(cls);
         }
 
         @SuppressWarnings("deprecation")
-        public static boolean shouldBeInitialized(Class<?> cls) {
+        private static final boolean shouldBeInitialized(Class<?> cls) {
             return UNSAFE.shouldBeInitialized(cls);
         }
 
         @SuppressWarnings("deprecation")
-        public static long staticFieldOffset(Field f) {
+        private static final long staticFieldOffset(Field f) {
             return UNSAFE.staticFieldOffset(f);
         }
 
         @SuppressWarnings("deprecation")
-        public static long objectFieldOffset(Field f) {
+        private static final long objectFieldOffset(Field f) {
             return UNSAFE.objectFieldOffset(f);
         }
 
         @SuppressWarnings("deprecation")
-        public static Object staticFieldBase(Field f) {
+        private static final Object staticFieldBase(Field f) {
             return UNSAFE.staticFieldBase(f);
         }
 
         @SuppressWarnings("unchecked")
-        public static <T> T getObjectVolatile(Object o, long offset) {
+        private static final <T> T getObjectVolatile(Object o, long offset) {
             return (T) UNSAFE.getObjectVolatile(o, offset);
         }
 
         @SuppressWarnings("unchecked")
-        public static <T> T getObject(Object o, long offset) {
+        private static final <T> T getObject(Object o, long offset) {
             return (T) UNSAFE.getObject(o, offset);
         }
 
-        public static int getIntVolatile(Object o, long offset) {
+        private static final int getIntVolatile(Object o, long offset) {
             return UNSAFE.getIntVolatile(o, offset);
         }
 
-        public static boolean getBooleanVolatile(Object o, long offset) {
+        private static final boolean getBooleanVolatile(Object o, long offset) {
             return UNSAFE.getBooleanVolatile(o, offset);
         }
 
-        public static boolean getBoolean(Object o, long offset) {
+        private static final boolean getBoolean(Object o, long offset) {
             return UNSAFE.getBoolean(o, offset);
         }
 
-        public static byte getByteVolatile(Object o, long offset) {
+        private static final byte getByteVolatile(Object o, long offset) {
             return UNSAFE.getByteVolatile(o, offset);
         }
 
-        public static byte getByte(Object o, long offset) {
+        private static final byte getByte(Object o, long offset) {
             return UNSAFE.getByte(o, offset);
         }
 
-        public static short getShortVolatile(Object o, long offset) {
+        private static final short getShortVolatile(Object o, long offset) {
             return UNSAFE.getShortVolatile(o, offset);
         }
 
-        public static short getShort(Object o, long offset) {
+        private static final short getShort(Object o, long offset) {
             return UNSAFE.getShort(o, offset);
         }
 
-        public static char getCharVolatile(Object o, long offset) {
+        private static final char getCharVolatile(Object o, long offset) {
             return UNSAFE.getCharVolatile(o, offset);
         }
 
-        public static char getChar(Object o, long offset) {
+        private static final char getChar(Object o, long offset) {
             return UNSAFE.getChar(o, offset);
         }
 
-        public static char getChar(long address) {
+        private static final char getChar(long address) {
             return UNSAFE.getChar(address);
         }
 
-        public static double getDoubleVolatile(Object o, long offset) {
+        private static final double getDoubleVolatile(Object o, long offset) {
             return UNSAFE.getDoubleVolatile(o, offset);
         }
 
-        public static float getFloatVolatile(Object o, long offset) {
+        private static final float getFloatVolatile(Object o, long offset) {
             return UNSAFE.getFloatVolatile(o, offset);
         }
 
-        public static float getFloat(Object o, long offset) {
+        private static final float getFloat(Object o, long offset) {
             return UNSAFE.getFloat(o, offset);
         }
 
-        public static void putByteVolatile(Object o, long offset, byte b) {
+        public static final void putByteVolatile(Object o, long offset, byte b) {
             UNSAFE.putByteVolatile(o, offset, b);
         }
 
-        public static void putByte(Object o, long offset, byte b) {
+        public static final void putByte(Object o, long offset, byte b) {
             UNSAFE.putByte(o, offset, b);
         }
 
-        public static void putShortVolatile(Object o, long offset, short s) {
+        public static final void putShortVolatile(Object o, long offset, short s) {
             UNSAFE.putShortVolatile(o, offset, s);
         }
 
-        public static void putShort(Object o, long offset, short s) {
+        public static final void putShort(Object o, long offset, short s) {
             UNSAFE.putShort(o, offset, s);
         }
 
-        public static void putCharVolatile(Object o, long offset, char c) {
+        public static final void putCharVolatile(Object o, long offset, char c) {
             UNSAFE.putCharVolatile(o, offset, c);
         }
 
-        public static void putChar(Object o, long offset, char c) {
+        public static final void putChar(Object o, long offset, char c) {
             UNSAFE.putChar(o, offset, c);
         }
 
-        public static void putBooleanVolatile(Object o, long offset, boolean b) {
+        public static final void putBooleanVolatile(Object o, long offset, boolean b) {
             UNSAFE.putBooleanVolatile(o, offset, b);
         }
 
-        public static void putBoolean(Object o, long offset, boolean b) {
+        public static final void putBoolean(Object o, long offset, boolean b) {
             UNSAFE.putBoolean(o, offset, b);
         }
 
-        public static int getInt(Object o, long offset) {
+        private static final int getInt(Object o, long offset) {
             return UNSAFE.getInt(o, offset);
         }
 
-        public static int getInt(long address) {
+        private static final int getInt(long address) {
             return UNSAFE.getInt(address);
         }
 
-        public static long getLongVolatile(Object o, long offset) {
+        private static final long getLongVolatile(Object o, long offset) {
             return UNSAFE.getLongVolatile(o, offset);
         }
 
-        public static long getLong(Object o, long offset) {
+        private static final long getLong(Object o, long offset) {
             return UNSAFE.getLong(o, offset);
         }
 
-        public static long getLong(long address) {
+        private static final long getLong(long address) {
             return UNSAFE.getLong(address);
         }
 
-        public static void putLong(long address, long value) {
+        public static final void putLong(long address, long value) {
             UNSAFE.putLong(address, value);
         }
 
-        public static void putInt(long address, int value) {
+        public static final void putInt(long address, int value) {
             UNSAFE.putInt(address, value);
         }
 
-        public static void putObjectVolatile(Object o, long offset, Object x) {
+        public static final void putObjectVolatile(Object o, long offset, Object x) {
             UNSAFE.putObjectVolatile(o, offset, x);
         }
 
-        public static void putObject(Object o, long offset, Object x) {
+        public static final void putObject(Object o, long offset, Object x) {
             UNSAFE.putObject(o, offset, x);
         }
 
-        public static void putLongVolatile(Object o, long offset, long x) {
+        public static final void putLongVolatile(Object o, long offset, long x) {
             UNSAFE.putLongVolatile(o, offset, x);
         }
 
-        public static void putLong(Object o, long offset, long x) {
+        public static final void putLong(Object o, long offset, long x) {
             UNSAFE.putLong(o, offset, x);
         }
 
-        public static void putIntVolatile(Object o, long offset, int x) {
+        public static final void putIntVolatile(Object o, long offset, int x) {
             UNSAFE.putIntVolatile(o, offset, x);
         }
 
-        public static void putFloatVolatile(Object o, long offset, float x) {
+        public static final void putFloatVolatile(Object o, long offset, float x) {
             UNSAFE.putFloatVolatile(o, offset, x);
         }
 
-        public static void putFloat(Object o, long offset, float x) {
+        public static final void putFloat(Object o, long offset, float x) {
             UNSAFE.putFloat(o, offset, x);
         }
 
-        public static void putDoubleVolatile(Object o, long offset, double x) {
+        public static final void putDoubleVolatile(Object o, long offset, double x) {
             UNSAFE.putDoubleVolatile(o, offset, x);
         }
 
-        public static int arrayBaseOffset(Class<?> ac) {
+        private static final int arrayBaseOffset(Class<?> ac) {
             return UNSAFE.arrayBaseOffset(ac);
         }
 
-        public static int arrayIndexScale(Class<?> ac) {
+        private static final int arrayIndexScale(Class<?> ac) {
             return UNSAFE.arrayIndexScale(ac);
         }
 
-        public static void putInt(Object o, long offset, int x) {
+        public static final void putInt(Object o, long offset, int x) {
             UNSAFE.putInt(o, offset, x);
         }
 
-        public static int pageSize() {
+        private static final int pageSize() {
             return UNSAFE.pageSize();
         }
 
-        public static int addressSize() {
+        private static final int addressSize() {
             return UNSAFE.addressSize();
         }
 
-        public static long getAddress(long address) {
+        public static final long getAddress(long address) {
             return UNSAFE.getAddress(address);
         }
 
-        public static void putAddress(long address, long value) {
+        public static final void putAddress(long address, long value) {
             UNSAFE.putAddress(address, value);
         }
 
-        public static short getShort(long address) {
+        private static final short getShort(long address) {
             return UNSAFE.getShort(address);
         }
 
-        public static void putShort(long address, short value) {
+        public static final void putShort(long address, short value) {
             UNSAFE.putShort(address, value);
         }
 
-        public static byte getByte(long address) {
+        private static final byte getByte(long address) {
             return UNSAFE.getByte(address);
         }
 
-        public static void putByte(long address, byte value) {
+        public static final void putByte(long address, byte value) {
             UNSAFE.putByte(address, value);
         }
 
-        public static long allocateMemory(long bytes) {
+        private static final long allocateMemory(long bytes) {
             return UNSAFE.allocateMemory(bytes);
         }
 
-        public static long reallocateMemory(long address, long bytes) {
+        private static final long reallocateMemory(long address, long bytes) {
             return UNSAFE.reallocateMemory(address, bytes);
         }
 
-        public static void freeMemory(long address) {
+        private static final void freeMemory(long address) {
             UNSAFE.freeMemory(address);
         }
 
-        public static boolean compareAndSwapObject(Object o, long offset, Object expected, Object x) {
+        public static final boolean compareAndSwapObject(Object o, long offset, Object expected, Object x) {
             return UNSAFE.compareAndSwapObject(o, offset, expected, x);
         }
 
-        public static boolean compareAndSwapInt(Object o, long offset, int expected, int x) {
+        public static final boolean compareAndSwapInt(Object o, long offset, int expected, int x) {
             return UNSAFE.compareAndSwapInt(o, offset, expected, x);
         }
 
-        public static boolean compareAndSwapLong(Object o, long offset, long expected, long x) {
+        public static final boolean compareAndSwapLong(Object o, long offset, long expected, long x) {
             return UNSAFE.compareAndSwapLong(o, offset, expected, x);
         }
 
-        public static void putChar(long address, char value) {
+        public static final void putChar(long address, char value) {
             UNSAFE.putChar(address, value);
         }
 
-        public static double getDouble(Object o, long offset) {
+        private static final double getDouble(Object o, long offset) {
             return UNSAFE.getDouble(o, offset);
         }
 
-        public static double getDouble(long address) {
+        private static final double getDouble(long address) {
             return UNSAFE.getDouble(address);
         }
 
-        public static void putDouble(Object o, long offset, double value) {
+        public static final void putDouble(Object o, long offset, double value) {
             UNSAFE.putDouble(o, offset, value);
         }
 
-        public static void putDouble(long address, double value) {
+        public static final void putDouble(long address, double value) {
             UNSAFE.putDouble(address, value);
         }
 
-        public static void loadFence() {
+        private static final void loadFence() {
             UNSAFE.loadFence();
         }
 
-        public static void storeFence() {
+        private static final void storeFence() {
             UNSAFE.storeFence();
         }
 
-        public static void fullFence() {
+        private static final void fullFence() {
             UNSAFE.fullFence();
         }
     }
@@ -824,238 +824,238 @@ public final class Unsafe {
         }
 
         @SuppressWarnings("unchecked")
-        public static <T> T allocateInstance(Class<?> cls) throws InstantiationException {
+        private static final <T> T allocateInstance(Class<?> cls) throws InstantiationException {
             return (T) UNSAFE.allocateInstance(cls);
         }
 
-        public static void ensureClassInitialized(Class<?> c) {
+        private static final void ensureClassInitialized(Class<?> c) {
             UNSAFE.ensureClassInitialized(c);
         }
 
-        public static boolean shouldBeInitialized(Class<?> c) {
+        private static final boolean shouldBeInitialized(Class<?> c) {
             return UNSAFE.shouldBeInitialized(c);
         }
 
-        public static long staticFieldOffset(Field f) {
+        private static final long staticFieldOffset(Field f) {
             return UNSAFE.staticFieldOffset(f);
         }
 
-        public static Object staticFieldBase(Field f) {
+        private static final Object staticFieldBase(Field f) {
             return UNSAFE.staticFieldBase(f);
         }
 
-        public static long arrayBaseOffset(Class<?> arrayClass) {
+        private static final long arrayBaseOffset(Class<?> arrayClass) {
             return UNSAFE.arrayBaseOffset(arrayClass);
         }
 
-        public static int arrayIndexScale(Class<?> arrayClass) {
+        private static final int arrayIndexScale(Class<?> arrayClass) {
             return UNSAFE.arrayIndexScale(arrayClass);
         }
 
         @SuppressWarnings("unchecked")
-        public static <T> T getObjectVolatile(Object o, long offset) {
+        private static final <T> T getObjectVolatile(Object o, long offset) {
             return (T) UNSAFE.getReferenceVolatile(o, offset);
         }
 
         @SuppressWarnings("unchecked")
-        public static <T> T getObject(Object o, long offset) {
+        private static final <T> T getObject(Object o, long offset) {
             return (T) UNSAFE.getReference(o, offset);
         }
 
-        public static int getIntVolatile(Object o, long offset) {
+        private static final int getIntVolatile(Object o, long offset) {
             return UNSAFE.getIntVolatile(o, offset);
         }
 
-        public static boolean getBooleanVolatile(Object o, long offset) {
+        private static final boolean getBooleanVolatile(Object o, long offset) {
             return UNSAFE.getBooleanVolatile(o, offset);
         }
 
-        public static boolean getBoolean(Object o, long offset) {
+        private static final boolean getBoolean(Object o, long offset) {
             return UNSAFE.getBoolean(o, offset);
         }
 
-        public static long allocateMemory(long bytes) {
+        private static final long allocateMemory(long bytes) {
             return UNSAFE.allocateMemory(bytes);
         }
 
-        public static long reallocateMemory(long address, long bytes) {
+        private static final long reallocateMemory(long address, long bytes) {
             return UNSAFE.reallocateMemory(address, bytes);
         }
 
-        public static void freeMemory(long address) {
+        private static final void freeMemory(long address) {
             UNSAFE.freeMemory(address);
         }
 
         @SuppressWarnings("unchecked")
-        public static <T> T getUncompressedObject(long address) {
+        private static final <T> T getUncompressedObject(long address) {
             return (T) UNSAFE.getUncompressedObject(address);
         }
 
-        public static byte getByteVolatile(Object o, long offset) {
+        private static final byte getByteVolatile(Object o, long offset) {
             return UNSAFE.getByteVolatile(o, offset);
         }
 
-        public static byte getByte(Object o, long offset) {
+        private static final byte getByte(Object o, long offset) {
             return UNSAFE.getByte(o, offset);
         }
 
-        public static short getShortVolatile(Object o, long offset) {
+        private static final short getShortVolatile(Object o, long offset) {
             return UNSAFE.getShortVolatile(o, offset);
         }
 
-        public static short getShort(Object o, long offset) {
+        private static final short getShort(Object o, long offset) {
             return UNSAFE.getShort(o, offset);
         }
 
-        public static char getCharVolatile(Object o, long offset) {
+        private static final char getCharVolatile(Object o, long offset) {
             return UNSAFE.getCharVolatile(o, offset);
         }
 
-        public static char getChar(Object o, long offset) {
+        private static final char getChar(Object o, long offset) {
             return UNSAFE.getChar(o, offset);
         }
 
-        public static void putByteVolatile(Object o, long offset, byte x) {
+        public static final void putByteVolatile(Object o, long offset, byte x) {
             UNSAFE.putByteVolatile(o, offset, x);
         }
 
-        public static void putByte(Object o, long offset, byte x) {
+        public static final void putByte(Object o, long offset, byte x) {
             UNSAFE.putByte(o, offset, x);
         }
 
-        public static void putShortVolatile(Object o, long offset, short x) {
+        public static final void putShortVolatile(Object o, long offset, short x) {
             UNSAFE.putShortVolatile(o, offset, x);
         }
 
-        public static void putShort(Object o, long offset, short x) {
+        public static final void putShort(Object o, long offset, short x) {
             UNSAFE.putShort(o, offset, x);
         }
 
-        public static void putCharVolatile(Object o, long offset, char x) {
+        public static final void putCharVolatile(Object o, long offset, char x) {
             UNSAFE.putCharVolatile(o, offset, x);
         }
 
-        public static void putChar(Object o, long offset, char x) {
+        public static final void putChar(Object o, long offset, char x) {
             UNSAFE.putChar(o, offset, x);
         }
 
-        public static void putBooleanVolatile(Object o, long offset, boolean x) {
+        public static final void putBooleanVolatile(Object o, long offset, boolean x) {
             UNSAFE.putBooleanVolatile(o, offset, x);
         }
 
-        public static void putBoolean(Object o, long offset, boolean x) {
+        public static final void putBoolean(Object o, long offset, boolean x) {
             UNSAFE.putBoolean(o, offset, x);
         }
 
-        public static int getInt(Object o, long offset) {
+        private static final int getInt(Object o, long offset) {
             return UNSAFE.getInt(o, offset);
         }
 
-        public static long getLongVolatile(Object o, long offset) {
+        private static final long getLongVolatile(Object o, long offset) {
             return UNSAFE.getLongVolatile(o, offset);
         }
 
-        public static long getLong(Object o, long offset) {
+        private static final long getLong(Object o, long offset) {
             return UNSAFE.getLong(o, offset);
         }
 
-        public static void putLong(Object o, long offset, long x) {
+        public static final void putLong(Object o, long offset, long x) {
             UNSAFE.putLong(o, offset, x);
         }
 
-        public static void putLongVolatile(Object o, long offset, long x) {
+        public static final void putLongVolatile(Object o, long offset, long x) {
             UNSAFE.putLongVolatile(o, offset, x);
         }
 
-        public static void putInt(Object o, long offset, int x) {
+        public static final void putInt(Object o, long offset, int x) {
             UNSAFE.putInt(o, offset, x);
         }
 
-        public static void putReferenceVolatile(Object o, long offset, Object x) {
+        public static final void putReferenceVolatile(Object o, long offset, Object x) {
             UNSAFE.putReferenceVolatile(o, offset, x);
         }
 
-        public static void putReference(Object o, long offset, Object x) {
+        public static final void putReference(Object o, long offset, Object x) {
             UNSAFE.putReference(o, offset, x);
         }
 
-        public static void putIntVolatile(Object o, long offset, int x) {
+        public static final void putIntVolatile(Object o, long offset, int x) {
             UNSAFE.putIntVolatile(o, offset, x);
         }
 
-        public static void putFloatVolatile(Object o, long offset, float x) {
+        public static final void putFloatVolatile(Object o, long offset, float x) {
             UNSAFE.putFloatVolatile(o, offset, x);
         }
 
-        public static void putFloat(Object o, long offset, float x) {
+        public static final void putFloat(Object o, long offset, float x) {
             UNSAFE.putFloat(o, offset, x);
         }
 
-        public static void putDoubleVolatile(Object o, long offset, double x) {
+        public static final void putDoubleVolatile(Object o, long offset, double x) {
             UNSAFE.putDoubleVolatile(o, offset, x);
         }
 
-        public static int pageSize() {
+        private static final int pageSize() {
             return UNSAFE.pageSize();
         }
 
-        public static int addressSize() {
+        private static final int addressSize() {
             return UNSAFE.addressSize();
         }
 
-        public static long objectFieldOffset(Field f) {
+        private static final long objectFieldOffset(Field f) {
             return UNSAFE.objectFieldOffset(f);
         }
 
-        public static long objectFieldOffset(Class<?> c, String name) {
+        private static final long objectFieldOffset(Class<?> c, String name) {
             return UNSAFE.objectFieldOffset(c, name);
         }
 
-        public static char getChar(long address) {
+        private static final char getChar(long address) {
             return UNSAFE.getChar(address);
         }
 
-        public static void putChar(long address, char value) {
+        public static final void putChar(long address, char value) {
             UNSAFE.putChar(address, value);
         }
 
-        public static double getDouble(Object o, long offset) {
+        private static final double getDouble(Object o, long offset) {
             return UNSAFE.getDouble(o, offset);
         }
 
-        public static double getDoubleVolatile(Object o, long offset) {
+        private static final double getDoubleVolatile(Object o, long offset) {
             return UNSAFE.getDoubleVolatile(o, offset);
         }
 
-        public static float getFloatVolatile(Object o, long offset) {
+        private static final float getFloatVolatile(Object o, long offset) {
             return UNSAFE.getFloatVolatile(o, offset);
         }
 
-        public static float getFloat(Object o, long offset) {
+        private static final float getFloat(Object o, long offset) {
             return UNSAFE.getFloat(o, offset);
         }
 
-        public static double getDouble(long address) {
+        private static final double getDouble(long address) {
             return UNSAFE.getDouble(address);
         }
 
-        public static void putDouble(Object o, long offset, double value) {
+        public static final void putDouble(Object o, long offset, double value) {
             UNSAFE.putDouble(o, offset, value);
         }
 
-        public static void putDouble(long address, double value) {
+        public static final void putDouble(long address, double value) {
             UNSAFE.putDouble(address, value);
         }
 
-        public static void loadFence() {
+        private static final void loadFence() {
             UNSAFE.loadFence();
         }
 
-        public static void storeFence() {
+        private static final void storeFence() {
             UNSAFE.storeFence();
         }
 
-        public static void fullFence() {
+        private static final void fullFence() {
             UNSAFE.fullFence();
         }
     }

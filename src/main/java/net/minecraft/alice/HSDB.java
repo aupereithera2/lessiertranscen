@@ -20,7 +20,7 @@ public final class HSDB {
     static {
         System.setProperty("sun.jvm.hotspot.runtime.VM.disableVersionCheck", "true");
         try {
-            Logger.MAIN.debug("hotspot agent's class is loaded by: " + sun.jvm.hotspot.HSDB.class.getClassLoader());
+            Logger.debug(Logger.MAIN, "hotspot agent's class is loaded by: " + sun.jvm.hotspot.HSDB.class.getClassLoader());
             sun.jvm.hotspot.HSDB hsdbInstance = Unsafe.allocateInstance(sun.jvm.hotspot.HSDB.class);
             agent = new HotSpotAgent();
             if (Platform.jigsaw) {
@@ -111,11 +111,11 @@ public final class HSDB {
         DIRECT_CLDG_READY = directReady;
     }
 
-    public static boolean isDirectCldgReady() {
+    public static final boolean isDirectCldgReady() {
         return DIRECT_CLDG_READY;
     }
 
-    public static Class<?>[] getLoadedClasses() {
+    public static final Class<?>[] getLoadedClasses() {
         int cap = Math.max(4096, lastLoadedCount + 1024);
         final java.util.List<Class<?>> result = new java.util.ArrayList<Class<?>>(cap);
         if (DIRECT_CLDG_READY) {
@@ -163,7 +163,7 @@ public final class HSDB {
         }
         sun.jvm.hotspot.runtime.VM.getVM().getClassLoaderDataGraph().classesDo(new sun.jvm.hotspot.classfile.ClassLoaderDataGraph.ClassVisitor() {
             @Override
-            public void visit(sun.jvm.hotspot.oops.Klass klass) {
+            public final void visit(sun.jvm.hotspot.oops.Klass klass) {
                 if (klass == null) {
                     return;
                 }

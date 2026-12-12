@@ -15,7 +15,7 @@ public final class ReflectionUtil {
     /* A trusted lookup. */
     private static final MethodHandles.Lookup IMPL_LOOKUP;
 
-    public static MethodHandles.Lookup lookup() {
+    public static final MethodHandles.Lookup lookup() {
         return IMPL_LOOKUP;
     }
 
@@ -57,11 +57,11 @@ public final class ReflectionUtil {
         }
     }
 
-    public static MethodHandleInfo resolve(MethodHandle mh) {
+    public static final MethodHandleInfo resolve(MethodHandle mh) {
         return IMPL_LOOKUP.revealDirect(mh);
     }
 
-    public static MethodHandle findVirtual(Class<?> owner, String name, MethodType methodType) {
+    static final MethodHandle findVirtual(Class<?> owner, String name, MethodType methodType) {
         try {
             return IMPL_LOOKUP.findVirtual(owner, name, methodType);
         } catch (IllegalAccessException e) {
@@ -71,7 +71,7 @@ public final class ReflectionUtil {
         }
     }
 
-    public static MethodHandle findStatic(Class<?> owner, String name, MethodType methodType) {
+    static final MethodHandle findStatic(Class<?> owner, String name, MethodType methodType) {
         try {
             return IMPL_LOOKUP.findStatic(owner, name, methodType);
         } catch (IllegalAccessException e) {
@@ -81,7 +81,7 @@ public final class ReflectionUtil {
         }
     }
 
-    public static MethodHandle findConstructor(Class<?> owner, MethodType methodType) {
+    public static final MethodHandle findConstructor(Class<?> owner, MethodType methodType) {
         try {
             return IMPL_LOOKUP.findConstructor(owner, methodType);
         } catch (IllegalAccessException e) {
@@ -91,7 +91,7 @@ public final class ReflectionUtil {
         }
     }
 
-    public static MethodHandle findSpecial(Class<?> owner, String name, MethodType methodType, Class<?> special_caller) {
+    public static final MethodHandle findSpecial(Class<?> owner, String name, MethodType methodType, Class<?> special_caller) {
         try {
             return IMPL_LOOKUP.findSpecial(owner, name, methodType, special_caller);
         } catch (IllegalAccessException e) {
@@ -115,7 +115,7 @@ public final class ReflectionUtil {
         }
     }
 
-    public static String getGenericSignature(Method method) {
+    public static final String getGenericSignature(Method method) {
         try {
             return (String) getGenericSignature.invoke(method);
         } catch (Throwable e) {
@@ -123,7 +123,7 @@ public final class ReflectionUtil {
         }
     }
 
-    public static Field[] getFields(Class<?> clazz) {
+    public static final Field[] getFields(Class<?> clazz) {
         try {
             return (Field[]) getFields.invoke(clazz, false);
         } catch (Throwable e) {
@@ -131,7 +131,7 @@ public final class ReflectionUtil {
         }
     }
 
-    public static Field getField(Class<?> clazz, String name) {
+    public static final Field getField(Class<?> clazz, String name) {
         for (Field f : getFields(clazz)) {
             if (name.equals(f.getName())) {
                 return f;
@@ -140,7 +140,7 @@ public final class ReflectionUtil {
         throw new NoSuchFieldError(clazz.getName() + "." + name);
     }
 
-    public static Method[] getMethods(Class<?> clazz) {
+    private static final Method[] getMethods(Class<?> clazz) {
         try {
             return (Method[]) getMethods.invoke(clazz, false);
         } catch (Throwable e) {
@@ -148,7 +148,7 @@ public final class ReflectionUtil {
         }
     }
 
-    public static Method getMethod(Class<?> clazz, String name, Class<?>... parameterTypes) {
+    public static final Method getMethod(Class<?> clazz, String name, Class<?>... parameterTypes) {
         for (Method m : getMethods(clazz)) {
             if (name.equals(m.getName()) && java.util.Arrays.equals(parameterTypes, m.getParameterTypes())) {
                 return m;
@@ -157,7 +157,7 @@ public final class ReflectionUtil {
         throw new NoSuchMethodError(clazz.getName() + "." + name);
     }
 
-    public static VarHandle findVarHandle(Class<?> recv, String name, Class<?> type) {
+    public static final VarHandle findVarHandle(Class<?> recv, String name, Class<?> type) {
         try {
             return IMPL_LOOKUP.findVarHandle(recv, name, type);
         } catch (NoSuchFieldException | IllegalAccessException e) {
@@ -165,7 +165,7 @@ public final class ReflectionUtil {
         }
     }
 
-    public static VarHandle findStaticVarHandle(Class<?> decl, String name, Class<?> type) {
+    static final VarHandle findStaticVarHandle(Class<?> decl, String name, Class<?> type) {
         try {
             return IMPL_LOOKUP.findStaticVarHandle(decl, name, type);
         } catch (NoSuchFieldException | IllegalAccessException e) {
@@ -176,6 +176,6 @@ public final class ReflectionUtil {
     /**
      * Empty method only to ensure this class is loaded.
      */
-    public static void load() {
+    public static final void load() {
     }
 }

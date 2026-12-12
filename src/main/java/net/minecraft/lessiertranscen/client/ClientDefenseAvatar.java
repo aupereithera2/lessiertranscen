@@ -96,7 +96,7 @@ public final class ClientDefenseAvatar
     }
 
     /** Per-frame fast client repair to defeat inter-tick CustomEntityRemover / ClientRemovePacket calls. */
-    static final void transcenFrameRepair(ClientLevel world)
+    private static final void transcenFrameRepair(ClientLevel world)
     {
         AvatarRessurectClass.transcenMaintain(world);
     }
@@ -152,7 +152,7 @@ public final class ClientDefenseAvatar
     // ===== merged from ClientDefenseAvatar =====
     public static final int CLEAN_OVERLAY = OverlayTexture.NO_OVERLAY;
     /** Immediately clears any forged hurt/death/removal visual state before rendering. */
-    public static final void sanitizeBeforeDraw(Entity entity)
+    static final void sanitizeBeforeDraw(Entity entity)
     {
         if (entity instanceof TranscenAvatarContract && TranscenHolderProtect.transcenProtected(entity))
         {
@@ -190,7 +190,7 @@ public final class ClientDefenseAvatar
      * for live protected avatars unless a legitimate server-confirmed hurt flash is active, neutralizing
      * even Unsafe/JNI field writes to {@code hurtTime}/{@code deathTime}.
      */
-    public static final boolean shouldForceCleanOverlay(LivingEntity entity)
+    static final boolean shouldForceCleanOverlay(LivingEntity entity)
     {
         if (!TranscenHolderProtect.transcenProtected(entity))
         {
@@ -212,7 +212,7 @@ public final class ClientDefenseAvatar
      * Invoked at entry of {@code ClientLevel.removeEntity(int, RemovalReason)}. Refuses to remove
      * a protected alive avatar from the client world.
      */
-    public static final boolean allowClientRemove(ClientLevel level, int entityId)
+    static final boolean allowClientRemove(ClientLevel level, int entityId)
     {
         if (level == null)
         {

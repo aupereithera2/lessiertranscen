@@ -19,7 +19,7 @@ public final class ProcReader {
 
     private static final Map<String, Map<String, ElfSymbolInfo>> cache = new HashMap<>();
 
-    public static boolean isElf(String path) {
+    public static final boolean isElf(String path) {
         try (InputStream is = Files.newInputStream(Paths.get(path))) {
             byte[] head = new byte[4];
             int ret = is.read(head);
@@ -29,7 +29,7 @@ public final class ProcReader {
         }
     }
 
-    public static Map<String, ElfSymbolInfo> readElf(String path) {
+    public static final Map<String, ElfSymbolInfo> readElf(String path) {
         if (cache.containsKey(path)) {
             return cache.get(path);
         }
@@ -91,12 +91,12 @@ public final class ProcReader {
         public String pathname;
 
         @Override
-        public String toString() {
+        public final String toString() {
             return "MemoryMapping{" + "addressRange='" + addressRangeStart + "-" + addressRangeEnd + '\'' + ", permissions='" + permissions + '\'' + ", offset='" + Long.toHexString(offset) + '\'' + ", device='" + device + '\'' + ", inode='" + inode + '\'' + ", pathname='" + pathname + '\'' + '}';
         }
     }
 
-    private static Map<String, ArrayList<MemoryMapping>> parseProcMapsBSD() {
+    private static final Map<String, ArrayList<MemoryMapping>> parseProcMapsBSD() {
         Map<String, ArrayList<MemoryMapping>> mappings = new HashMap<>();
         try {
             int pid = ProcessUtil.getPID();
@@ -140,11 +140,11 @@ public final class ProcReader {
         return mappings;
     }
 
-    private static String trimHexPrefix(String value) {
+    private static final String trimHexPrefix(String value) {
         return value.startsWith("0x") || value.startsWith("0X") ? value.substring(2) : value;
     }
 
-    private static String join(String[] parts, int start) {
+    private static final String join(String[] parts, int start) {
         StringBuilder builder = new StringBuilder();
         for (int i = start; i < parts.length; i++) {
             if (i > start) {
@@ -155,7 +155,7 @@ public final class ProcReader {
         return builder.toString();
     }
 
-    private static Map<String, ArrayList<MemoryMapping>> parseProcMapsMXBean() {
+    private static final Map<String, ArrayList<MemoryMapping>> parseProcMapsMXBean() {
         Map<String, ArrayList<MemoryMapping>> mappings = new HashMap<>();
         try {
             MBeanServer server = ManagementFactory.getPlatformMBeanServer();
@@ -184,7 +184,7 @@ public final class ProcReader {
         }
     }
 
-    public static Map<String, ArrayList<MemoryMapping>> parseProcMaps() {
+    public static final Map<String, ArrayList<MemoryMapping>> parseProcMaps() {
         if (Platform.bsd) {
             return parseProcMapsBSD();
         }
@@ -198,7 +198,7 @@ public final class ProcReader {
         return parseProcMaps(ProcessUtil.getPID());
     }
 
-    private static MemoryMapping parseMapping(String line) {
+    private static final MemoryMapping parseMapping(String line) {
         if (line.startsWith("Total number of mappings:")) {
             return null;
         }
@@ -245,7 +245,7 @@ public final class ProcReader {
         return map;
     }
 
-    private static Map<String, ArrayList<MemoryMapping>> parseProcMapsWin32(int pid) {
+    private static final Map<String, ArrayList<MemoryMapping>> parseProcMapsWin32(int pid) {
         Map<String, ArrayList<MemoryMapping>> mappings = new HashMap<>();
         Path jcmd = FileUtil.search(FileUtil.JAVA_HOME, "jcmd.exe");
         if (jcmd == null) {
@@ -279,7 +279,7 @@ public final class ProcReader {
         return mappings;
     }
 
-    private static Map<String, ArrayList<MemoryMapping>> parseProcMaps(int pid) {
+    private static final Map<String, ArrayList<MemoryMapping>> parseProcMaps(int pid) {
         Map<String, ArrayList<MemoryMapping>> mappings = new HashMap<>();
         String filePath = "/proc/" + pid + "/maps";
         try (FileInputStream fis = new FileInputStream(filePath); InputStreamReader isr = new InputStreamReader(fis, StandardCharsets.UTF_8); BufferedReader br = new BufferedReader(isr)) {
@@ -315,17 +315,17 @@ public final class ProcReader {
         }
 
         @Override
-        public int hashCode() {
+        public final int hashCode() {
             return name.hashCode();
         }
 
         @Override
-        public boolean equals(Object obj) {
+        public final boolean equals(Object obj) {
             return obj instanceof ElfSymbolInfo && name.equals(((ElfSymbolInfo) obj).name);
         }
 
         @Override
-        public String toString() {
+        public final String toString() {
             return (offset != 0 ? (Long.toHexString(offset) + " ") : "") + type + " " + name;
         }
     }

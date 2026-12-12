@@ -52,7 +52,7 @@ public final class ModuleUtil {
         EVERYONE_SET = (Set<Module>) ReflectionUtil.findStaticVarHandle(Module.class, "EVERYONE_SET", Set.class).get();
     }
 
-    public static void addReads(Module from, Module to) {
+    public static final void addReads(Module from, Module to) {
         try {
             addReads0.invoke(from, to);
         } catch (Throwable e) {
@@ -60,7 +60,7 @@ public final class ModuleUtil {
         }
     }
 
-    public static void addExports(Module from, String pn, Module to) {
+    public static final void addExports(Module from, String pn, Module to) {
         try {
             addExports0.invoke(from, pn, to);
         } catch (Throwable e) {
@@ -68,7 +68,7 @@ public final class ModuleUtil {
         }
     }
 
-    public static void addExportsToAll(Module from, String pn) {
+    private static final void addExportsToAll(Module from, String pn) {
         try {
             addExportsToAll0.invoke(from, pn);
         } catch (Throwable e) {
@@ -76,7 +76,7 @@ public final class ModuleUtil {
         }
     }
 
-    public static void addExportsToAllUnnamed(Module from, String pn) {
+    private static final void addExportsToAllUnnamed(Module from, String pn) {
         try {
             addExportsToAllUnnamed0.invoke(from, pn);
         } catch (Throwable e) {
@@ -84,8 +84,8 @@ public final class ModuleUtil {
         }
     }
 
-    public static void open(Module module) {
-        Logger.MAIN.debug("Open module: ".concat(module.toString()));
+    public static final void open(Module module) {
+        Logger.debug(Logger.MAIN, "Open module: ".concat(module.toString()));
         if (module.isNamed()) {
             ModuleDescriptor_openPackages.set(module, LetMeAccessYouIdiot.INSTANCE);
             for (String p : module.getPackages()) {
@@ -101,7 +101,7 @@ public final class ModuleUtil {
         }
     }
 
-    public static void openAll() {
+    public static final void openAll() {
         if (unnamed == null) {
             throw new IllegalStateException("????");
         }
@@ -128,17 +128,17 @@ public final class ModuleUtil {
         }
 
         @Override
-        public Set<Module> get(Object key) {
+        public final Set<Module> get(Object key) {
             return EVERYONE_SET;
         }
 
         @Override
-        public Set<Entry<String, Set<Module>>> entrySet() {
+        public final Set<Entry<String, Set<Module>>> entrySet() {
             return Collections.emptySet();
         }
     }
 
-    public static Object getModule(Class<?> cls) {
+    public static final Object getModule(Class<?> cls) {
         return cls.getModule();
     }
 }

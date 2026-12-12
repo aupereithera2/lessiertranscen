@@ -73,12 +73,12 @@ public final class EndOfSrpLiteClientClass
     private EndOfSrpLiteClientClass()
     {}
 
-    public static final ShaderInstance getShader()
+    static final ShaderInstance getShader()
     {
         return swordShader;
     }
 
-    public static final void registerShaders(RegisterShadersEvent event)
+    static final void registerShaders(RegisterShadersEvent event)
     {
         try
         {
@@ -89,7 +89,7 @@ public final class EndOfSrpLiteClientClass
             event.registerShader(sword, new Consumer<ShaderInstance>()
             {
                 @Override
-                public void accept(ShaderInstance loaded)
+                public final void accept(ShaderInstance loaded)
                 {
                     swordShader = loaded;
                 }
@@ -119,7 +119,7 @@ public final class EndOfSrpLiteClientClass
      * Fixes the EndOfSrp hotbar invisibility bug where {@code toolHighlightTimer} counted down to 0
      * right at 2.0s (immediately after 1 morph!) while still holding the sword.
      */
-    public static final boolean onVanillaRenderSelectedItemName(Gui vanillaGui, GuiGraphics gui, int yShift)
+    static final boolean onVanillaRenderSelectedItemName(Gui vanillaGui, GuiGraphics gui, int yShift)
     {
         if (gui == null)
         {
@@ -190,7 +190,7 @@ public final class EndOfSrpLiteClientClass
      * Keeps the standard vanilla tooltip box (no fullscreen CRT overlay!), upgrading ONLY
      * the title line to our live Glitch + Tibetan-cursed morphing component.
      */
-    public static final List<ClientTooltipComponent> onVanillaPrepareTooltip(
+    static final List<ClientTooltipComponent> onVanillaPrepareTooltip(
             GuiGraphics gui, List<ClientTooltipComponent> components)
     {
         if (gui == null || components == null || components.isEmpty())
@@ -225,7 +225,7 @@ public final class EndOfSrpLiteClientClass
     /**
      * Hooked at HEAD of {@code GuiGraphics.drawString(Font, Component, int, int, int, boolean)} ({@code m_280614_}).
      */
-    public static final int onVanillaDrawComponent(
+    static final int onVanillaDrawComponent(
             GuiGraphics gui, Font font, Component component, int x, int y, int color, boolean dropShadow)
     {
         if (drawingGlitch || gui == null || font == null || component == null)
@@ -254,7 +254,7 @@ public final class EndOfSrpLiteClientClass
     /**
      * Hooked at HEAD of {@code GuiGraphics.drawString(Font, FormattedCharSequence, int, int, int, boolean)} ({@code m_280649_}).
      */
-    public static final int onVanillaDrawSequence(
+    static final int onVanillaDrawSequence(
             GuiGraphics gui, Font font, FormattedCharSequence seq, int x, int y, int color, boolean dropShadow)
     {
         if (drawingGlitch || gui == null || font == null || seq == null || !containsGlitchMarker(seq))
@@ -299,7 +299,7 @@ public final class EndOfSrpLiteClientClass
         return (outA << 24) | (argb & 0x00FFFFFF);
     }
 
-    static final int drawGlitchFrame(
+    private static final int drawGlitchFrame(
             GuiGraphics gui,
             Font font,
             EndOfSrpLiteNameClass.Frame frame,
@@ -460,7 +460,7 @@ public final class EndOfSrpLiteClientClass
         boolean matched;
 
         @Override
-        public boolean accept(int positionInCurrentSequence, Style style, int codePoint)
+        public final boolean accept(int positionInCurrentSequence, Style style, int codePoint)
         {
             if (codePoint == 0x200B)
             {
@@ -482,13 +482,13 @@ public final class EndOfSrpLiteClientClass
         static final GlitchNameTooltipComponent INSTANCE = new GlitchNameTooltipComponent();
 
         @Override
-        public int getHeight()
+        public final int getHeight()
         {
             return 16;
         }
 
         @Override
-        public int getWidth(Font font)
+        public final int getWidth(Font font)
         {
             if (font == null)
             {
@@ -502,13 +502,13 @@ public final class EndOfSrpLiteClientClass
         }
 
         @Override
-        public void renderText(Font font, int mouseX, int mouseY, Matrix4f matrix, MultiBufferSource.BufferSource bufferSource)
+        public final void renderText(Font font, int mouseX, int mouseY, Matrix4f matrix, MultiBufferSource.BufferSource bufferSource)
         {
             // Rendered in renderImage where GuiGraphics is directly available at Z = 400.
         }
 
         @Override
-        public void renderImage(Font font, int x, int y, GuiGraphics gui)
+        public final void renderImage(Font font, int x, int y, GuiGraphics gui)
         {
             double t = EndOfSrpLiteNameClass.globalSeconds();
             EndOfSrpLiteNameClass.Frame frame = EndOfSrpLiteNameClass.getLiveNameFrame();
@@ -601,7 +601,7 @@ public final class EndOfSrpLiteClientClass
         private RendererEndOfSrpLiteClass renderer;
 
         @Override
-        public BlockEntityWithoutLevelRenderer getCustomRenderer()
+        public final BlockEntityWithoutLevelRenderer getCustomRenderer()
         {
             if (this.renderer == null)
             {
@@ -611,7 +611,7 @@ public final class EndOfSrpLiteClientClass
         }
 
         @Override
-        public HumanoidModel.ArmPose getArmPose(LivingEntity entity, InteractionHand hand, ItemStack stack)
+        public final HumanoidModel.ArmPose getArmPose(LivingEntity entity, InteractionHand hand, ItemStack stack)
         {
             if (!entity.isUsingItem() || entity.getUsedItemHand() != hand)
             {
@@ -621,7 +621,7 @@ public final class EndOfSrpLiteClientClass
         }
 
         @Override
-        public boolean applyForgeHandTransform(
+        public final boolean applyForgeHandTransform(
                 PoseStack poseStack,
                 LocalPlayer player,
                 HumanoidArm arm,
@@ -639,7 +639,7 @@ public final class EndOfSrpLiteClientClass
             boolean usingThis = player.isUsingItem() && player.getUseItem() == itemInHand;
             boolean blocking = usingThis && player.getTicksUsingItem() >= 0;
             GuardMotion motion = arm == HumanoidArm.RIGHT ? this.rightMotion : this.leftMotion;
-            float guard = motion.update((double) player.tickCount + (double) partialTick, blocking);
+            float guard = GuardMotion.update(motion, (double) player.tickCount + (double) partialTick, blocking);
             if (!blocking && guard <= 0.001F)
             {
                 return false;
@@ -682,22 +682,22 @@ public final class EndOfSrpLiteClientClass
         private double lastTime = Double.NaN;
         private double amount;
 
-        final float update(double time, boolean blocking)
+        private static final float update(GuardMotion self, double time, boolean blocking)
         {
-            if (Double.isNaN(this.lastTime) || time < this.lastTime || time - this.lastTime > 10.0D)
+            if (Double.isNaN(self.lastTime) || time < self.lastTime || time - self.lastTime > 10.0D)
             {
-                this.amount = 0.0D;
-                this.lastTime = time;
+                self.amount = 0.0D;
+                self.lastTime = time;
             }
-            double dt = time - this.lastTime;
-            this.lastTime = time;
+            double dt = time - self.lastTime;
+            self.lastTime = time;
             double target = blocking ? 1.0D : 0.0D;
-            this.amount = target + (this.amount - target) * Math.exp(-dt / (blocking ? 1.4D : 1.8D));
-            if (!blocking && this.amount < 0.001D)
+            self.amount = target + (self.amount - target) * Math.exp(-dt / (blocking ? 1.4D : 1.8D));
+            if (!blocking && self.amount < 0.001D)
             {
-                this.amount = 0.0D;
+                self.amount = 0.0D;
             }
-            return (float) this.amount;
+            return (float) self.amount;
         }
     }
 }

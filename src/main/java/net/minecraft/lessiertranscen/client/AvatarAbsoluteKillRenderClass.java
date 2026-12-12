@@ -46,7 +46,7 @@ public final class AvatarAbsoluteKillRenderClass
         // Visibility is constrained immediately; batch structural retirement on the next frame.
         TRANSCEN_SEALS.put(packet.target(),new TranscenSeal(packet.root(),packet.id(),packet.target()));TRANSCEN_ROOTS.add(packet.root());TRANSCEN_ROOT_INDEX.put(packet.target(),packet.root());
     }
-    static final void transcenSealLocal(Entity entity)
+    private static final void transcenSealLocal(Entity entity)
     {
         if(AvatarAbsoluteKillClass.transcenExempt(entity))return;Object connection=Minecraft.getInstance().getConnection();
         transcenSession(connection);
@@ -224,7 +224,7 @@ public final class AvatarAbsoluteKillRenderClass
             transcenEraseBatch(world,java.util.List.of(subject));
         }
     }
-    public static final void transcenEraseBatch(ClientLevel world,java.util.Collection<Entity> subjects)
+    private static final void transcenEraseBatch(ClientLevel world,java.util.Collection<Entity> subjects)
     {
         java.util.Set<Entity> erased=java.util.Collections.newSetFromMap(new java.util.IdentityHashMap<>());
         for(Entity subject:subjects)if(subject.level()==world&&!net.minecraft.lessiertranscen.entity.AvatarAbsoluteKillClass.transcenExempt(subject))
@@ -502,7 +502,7 @@ public final class AvatarAbsoluteKillRenderClass
         }
     }
 
-    public static final void transcenExtras(EntityRenderDispatcher dispatcher,Entity subject,EntityRenderer<?> renderer,
+    private static final void transcenExtras(EntityRenderDispatcher dispatcher,Entity subject,EntityRenderer<?> renderer,
             Vec3 offset,float partial,PoseStack poses,MultiBufferSource buffers)
             {
         if(subject.displayFireAnimation())dispatcher.renderFlame(poses,buffers,subject);
@@ -518,7 +518,7 @@ public final class AvatarAbsoluteKillRenderClass
             EntityRenderDispatcher.renderHitbox(poses,buffers.getBuffer(RenderType.lines()),subject,partial);
     }
 
-    public static final ReportedException transcenFailure(EntityRenderDispatcher dispatcher,Entity subject,EntityRenderer<?> renderer,
+    private static final ReportedException transcenFailure(EntityRenderDispatcher dispatcher,Entity subject,EntityRenderer<?> renderer,
             double x,double y,double z,float yaw,float partial,Throwable failure)
             {
         CrashReport report=CrashReport.forThrowable(failure,"Rendering entity in world");
@@ -583,7 +583,7 @@ public final class AvatarAbsoluteKillRenderClass
             AvatarAbsoluteDamageClass.TRANSCEN_CLIENT_PROXIES.removeIf(new java.util.function.Predicate<AvatarAbsoluteDamageClass.TranscenProxy>()
             {
                 @Override
-                public boolean test(AvatarAbsoluteDamageClass.TranscenProxy proxy)
+                public final boolean test(AvatarAbsoluteDamageClass.TranscenProxy proxy)
                 {
                     return message.uuid().equals(proxy.uuid());
                 }

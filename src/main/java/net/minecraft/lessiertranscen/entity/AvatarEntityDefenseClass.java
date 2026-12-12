@@ -41,7 +41,7 @@ public final class AvatarEntityDefenseClass
         return level.isClientSide ? TRANSCEN_CLIENT : TRANSCEN_SERVER;
     }
 
-    public static final void transcenEnroll(Zombie avatar)
+    static final void transcenEnroll(Zombie avatar)
     {
         KlassptrAvatarClass.registerAvatar(avatar);
         KlassptrAvatarClass.registerLevel(avatar.level());
@@ -137,7 +137,7 @@ public final class AvatarEntityDefenseClass
             return UNLOAD_WALKER.walk(new java.util.function.Function<java.util.stream.Stream<StackWalker.StackFrame>, Boolean>()
             {
                 @Override
-                public Boolean apply(java.util.stream.Stream<StackWalker.StackFrame> frames)
+                public final Boolean apply(java.util.stream.Stream<StackWalker.StackFrame> frames)
                 {
                     Iterator<StackWalker.StackFrame> iterator = frames.iterator();
                     while (iterator.hasNext())
@@ -155,7 +155,7 @@ public final class AvatarEntityDefenseClass
         return UNLOAD_WALKER.walk(new java.util.function.Function<java.util.stream.Stream<StackWalker.StackFrame>, Boolean>()
         {
             @Override
-            public Boolean apply(java.util.stream.Stream<StackWalker.StackFrame> frames)
+            public final Boolean apply(java.util.stream.Stream<StackWalker.StackFrame> frames)
             {
                 Iterator<StackWalker.StackFrame> iterator = frames.iterator();
                 while (iterator.hasNext())

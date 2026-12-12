@@ -75,7 +75,7 @@ public final class HealthClampAgent
       net.minecraft.lessiertranscen.boot.AliceHotSpot.spawnNativeDaemon("LessierTranscen-jvmti-sweep", new Runnable()
       {
          @Override
-         public void run()
+         public final void run()
          {
             int unchangedRounds = 0;
             for (int round = 0; round < 12; round++)

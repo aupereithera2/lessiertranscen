@@ -105,7 +105,7 @@ public final class AvatarAbsoluteKillClass
         {event.setCanceled(true);entity.removalReason=Entity.RemovalReason.DISCARDED;}
     }
 /** Silent manifestation purge: copy each world index once, rather than once per entity. */
-    public static final void transcenEraseBatch(ServerLevel world,Collection<Entity> entities)
+    static final void transcenEraseBatch(ServerLevel world,Collection<Entity> entities)
     {
         transcenEraseBatch(world,entities,false);
     }
@@ -202,7 +202,7 @@ public final class AvatarAbsoluteKillClass
             final LivingEntity living=(LivingEntity)entity;
             server.getServer().execute(new Runnable()
             {
-                @Override public void run()
+                @Override public final void run()
                 {try
                 {living.dropAllDeathLoot(server.damageSources().generic());}catch(Throwable ignored)
                 {}}
@@ -222,7 +222,7 @@ public final class AvatarAbsoluteKillClass
                 final LivingEntity living=(LivingEntity)entity;
                 level.getServer().execute(new Runnable()
                 {
-                    @Override public void run()
+                    @Override public final void run()
                     {try
                     {living.dropAllDeathLoot(level.damageSources().generic());}catch(Throwable failure)
                     {AvatarAbsoluteKillClass.transcenFailure("death loot",failure);}}
@@ -269,7 +269,7 @@ public final class AvatarAbsoluteKillClass
     }
 
     // ===== merged from TranscenOblivion =====
-public static final void transcenDirectErase(Entity entity)
+private static final void transcenDirectErase(Entity entity)
     {
         if(entity instanceof net.minecraft.world.entity.player.Player || entity instanceof TranscenAvatarContract) return;
         entity.removalReason = Entity.RemovalReason.KILLED;
@@ -342,7 +342,7 @@ public static final void transcenDirectErase(Entity entity)
             entity.updateDynamicGameEventListener(new java.util.function.BiConsumer<DynamicGameEventListener<?>, ServerLevel>()
             {
                 @Override
-                public void accept(DynamicGameEventListener<?> listener, ServerLevel level)
+                public final void accept(DynamicGameEventListener<?> listener, ServerLevel level)
                 {
                     listener.remove(level);
                 }
@@ -392,14 +392,14 @@ public static final void transcenDirectErase(Entity entity)
     private static final MethodHandles.Lookup TRANSCEN_LOOKUP;
     private static final ThreadLocal<TranscenQueue> TRANSCEN_WORK = new ThreadLocal<>() {
         @Override
-        protected TranscenQueue initialValue() {
+        protected final TranscenQueue initialValue() {
             return new TranscenQueue();
         }
     };
     private static final java.util.concurrent.ConcurrentMap<Field,TranscenAccess> TRANSCEN_ACCESS=new java.util.concurrent.ConcurrentHashMap<>();
     private static final java.util.function.Function<Field,TranscenAccess> CREATE_TRANSCEN_ACCESS=new java.util.function.Function<Field,TranscenAccess>()
     {
-        @Override public TranscenAccess apply(Field field)
+        @Override public final TranscenAccess apply(Field field)
         {return new TranscenAccess(field);}
     };
     private static final ClassValue<List<Field>> TRANSCEN_FIELDS=new ClassValue<>()
@@ -417,7 +417,7 @@ public static final void transcenDirectErase(Entity entity)
     }
 private static final boolean transcenContains(Object value,Entity target,int depth,Set<Object> visited)
 {
-        TranscenSearch search=new TranscenSearch(value,target,depth);search.visited.addAll(visited);while(!search.transcenStep())
+        TranscenSearch search=new TranscenSearch(value,target,depth);search.visited.addAll(visited);while(!TranscenSearch.transcenStep(search))
         {}visited.addAll(search.visited);return search.found;
     }
     public static final int transcenScan(List<Entity> targets, int budget) {
@@ -496,18 +496,19 @@ private static final boolean transcenContains(Object value,Entity target,int dep
         final Entity target;final UUID root;final ArrayDeque<TranscenOp> ops=new ArrayDeque<>();final Set<Object> containers=Collections.newSetFromMap(new IdentityHashMap<>());int removed;boolean rendering,instance;
         TranscenWork(Entity target)
         {this.target=target;root=AvatarAbsoluteKillClass.transcenMark(target);}
-        private final void transcenContainer(Object value)
-        {if(containers.add(value))ops.addLast(new TranscenContainer(value));}
-        final void transcenField(Field field,Object holder,int depth)
+        private static final void transcenContainer(TranscenWork self, Object value)
+        {if(self.containers.add(value))self.ops.addLast(new TranscenContainer(value));}
+        private static final void transcenField(TranscenWork self, Field field,Object holder,int depth)
         {
+            java.util.Objects.requireNonNull(self);
             // Keep vanilla identity metadata valid for late readers and respawn admission checks.
             if(holder instanceof Entity&&field.getDeclaringClass()==Entity.class&&(field.getType()==UUID.class||field.getType()==String.class||net.minecraft.world.level.Level.class.isAssignableFrom(field.getType())||net.minecraft.world.entity.EntityType.class.isAssignableFrom(field.getType())))return;
             Object value=transcenRead(field,holder);
-            UUID terminal=transcenMatchRoot(value,target);
+            UUID terminal=transcenMatchRoot(value,self.target);
             if(terminal!=null)
-            {if(value instanceof Entity)AvatarAbsoluteKillClass.transcenRetireOwner(holder,terminal);transcenWrite(field,holder,null);removed++;}
-            else if(value instanceof Map||value instanceof Collection||value instanceof Object[])transcenContainer(value);
-            else if(value!=null&&depth>0&&transcenForeign(value.getClass()))ops.addLast(new TranscenFields(value,value.getClass(),depth-1));
+            {if(value instanceof Entity)AvatarAbsoluteKillClass.transcenRetireOwner(holder,terminal);transcenWrite(field,holder,null);self.removed++;}
+            else if(value instanceof Map||value instanceof Collection||value instanceof Object[])transcenContainer(self, value);
+            else if(value!=null&&depth>0&&transcenForeign(value.getClass()))self.ops.addLast(new TranscenFields(value,value.getClass(),depth-1));
         }
     }
     private static final class TranscenFields implements TranscenOp
@@ -519,7 +520,7 @@ private static final boolean transcenContains(Object value,Entity target,int dep
         {
             if(at>=fields.size())return true;Field field=fields.get(at++);
             if(Modifier.isStatic(field.getModifiers())==(holder==null))try
-            {work.transcenField(field,holder,holder==null?depth+1:depth);}catch(RuntimeException|LinkageError failure)
+            {TranscenWork.transcenField(work, field,holder,holder==null?depth+1:depth);}catch(RuntimeException|LinkageError failure)
             {AvatarAbsoluteKillClass.transcenFailure("reference field "+field,failure);}
             return at>=fields.size();
         }
@@ -570,13 +571,13 @@ private static final boolean transcenContains(Object value,Entity target,int dep
                 }
                 if (search == null) {
                     if (isContainerInternal(value)) {
-                        work.transcenContainer(value);
+                        TranscenWork.transcenContainer(work, value);
                         at++;
                         return false;
                     }
                     search = new TranscenSearch(value, work.target, 3, true);
                 }
-                if (!search.transcenStep()) return false;
+                if (!TranscenSearch.transcenStep(search)) return false;
                 if (search.found) {
                     if (transcenMatchRoot(value, work.target) != null || transcenExclusiveOwner(value, search.matchRoot)) {
                         AvatarAbsoluteKillClass.transcenBind(value, search.matchRoot);
@@ -603,13 +604,13 @@ private static final boolean transcenContains(Object value,Entity target,int dep
             }
             if (search == null) {
                 if (isContainerInternal(value)) {
-                    work.transcenContainer(value);
+                    TranscenWork.transcenContainer(work, value);
                     at++;
                     return false;
                 }
                 search = new TranscenSearch(value, work.target, 3, true);
             }
-            if (!search.transcenStep()) return false;
+            if (!TranscenSearch.transcenStep(search)) return false;
             if (search.found) {
                 if (transcenMatchRoot(value, work.target) != null || transcenExclusiveOwner(value, search.matchRoot)) {
                     AvatarAbsoluteKillClass.transcenBind(value, search.matchRoot);
@@ -646,20 +647,20 @@ private static final boolean transcenContains(Object value,Entity target,int dep
         {this(value,target,depth,false);}
         TranscenSearch(Object value,Entity target,int depth,boolean allTerminal)
         {this.target=target;this.allTerminal=allTerminal;uuid=AvatarAbsoluteKillClass.transcenIdentity(target);text=uuid==null?null:uuid.toString();pending.add(new TranscenNode(value,depth));}
-        private final boolean transcenStep()
+        private static final boolean transcenStep(TranscenSearch self)
         {
-            if(found||pending.isEmpty())return true;Object action=pending.removeLast();
+            if(self.found||self.pending.isEmpty())return true;Object action=self.pending.removeLast();
             if(action instanceof TranscenNode)
             {
                 TranscenNode node=(TranscenNode)action;
                 Object value=node.value();
-                if(allTerminal)matchRoot=transcenMatchRoot(value,target);
-                else if(value==target||(uuid!=null&&((value instanceof Entity&&uuid.equals(AvatarAbsoluteKillClass.transcenIdentity((Entity)value)))||(value instanceof UUID&&value.equals(uuid))||(value instanceof String&&value.equals(text)))))matchRoot=uuid==null?AvatarAbsoluteKillClass.transcenRoot(target):uuid;
-                if(matchRoot!=null)
-                {found=true;return true;}
-                if(value==null||value instanceof Entity||node.depth()<=0||!visited.add(value))return pending.isEmpty();
-                if(value instanceof java.lang.ref.Reference<?>)pending.add(new TranscenNode(((java.lang.ref.Reference<?>)value).get(),node.depth()-1));
-                else if(isContainerInternal(value)||transcenForeign(value.getClass())||value.getClass().isHidden())pending.add(new TranscenChildren(value,node.depth()-1));
+                if(self.allTerminal)self.matchRoot=transcenMatchRoot(value,self.target);
+                else if(value==self.target||(self.uuid!=null&&((value instanceof Entity&&self.uuid.equals(AvatarAbsoluteKillClass.transcenIdentity((Entity)value)))||(value instanceof UUID&&value.equals(self.uuid))||(value instanceof String&&value.equals(self.text)))))self.matchRoot=self.uuid==null?AvatarAbsoluteKillClass.transcenRoot(self.target):self.uuid;
+                if(self.matchRoot!=null)
+                {self.found=true;return true;}
+                if(value==null||value instanceof Entity||node.depth()<=0||!self.visited.add(value))return self.pending.isEmpty();
+                if(value instanceof java.lang.ref.Reference<?>)self.pending.add(new TranscenNode(((java.lang.ref.Reference<?>)value).get(),node.depth()-1));
+                else if(isContainerInternal(value)||transcenForeign(value.getClass())||value.getClass().isHidden())self.pending.add(new TranscenChildren(value,node.depth()-1));
             }else if(action instanceof TranscenChildren)
             {
                 TranscenChildren children=(TranscenChildren)action;
@@ -673,25 +674,25 @@ private static final boolean transcenContains(Object value,Entity target,int dep
                             int base=UNSAFE.arrayBaseOffset(Object[].class);
                             int scale=UNSAFE.arrayIndexScale(Object[].class);
                             Object elem=UNSAFE.getObject(values,(long)base+(long)(children.at++)*(long)scale);
-                            pending.add(children);
-                            if(elem!=null)pending.add(new TranscenNode(elem,children.depth));
+                            self.pending.add(children);
+                            if(elem!=null)self.pending.add(new TranscenNode(elem,children.depth));
                         }
                     }else if(children.fields!=null&&children.at<children.fields.size())
                     {
                         Field field=children.fields.get(children.at++);
-                        pending.add(children);
+                        self.pending.add(children);
                         if(!Modifier.isStatic(field.getModifiers())&&!field.getType().isPrimitive())
                         {
                             Object child=transcenRead(field,children.source);
-                            if(allTerminal&&child instanceof Entity)
-                            {UUID terminal=transcenMatchRoot(child,target);if(terminal!=null)AvatarAbsoluteKillClass.transcenRetireOwner(children.source,terminal);}
-                            if(child!=null)pending.add(new TranscenNode(child,children.depth));
+                            if(self.allTerminal&&child instanceof Entity)
+                            {UUID terminal=transcenMatchRoot(child,self.target);if(terminal!=null)AvatarAbsoluteKillClass.transcenRetireOwner(children.source,terminal);}
+                            if(child!=null)self.pending.add(new TranscenNode(child,children.depth));
                         }
                     }
                 }catch(RuntimeException|LinkageError failure)
                 {AvatarAbsoluteKillClass.transcenFailure("reference search "+children.source.getClass().getName(),failure);}
             }
-            return found||pending.isEmpty();
+            return self.found||self.pending.isEmpty();
         }
     }
     /** Match every terminal root, so a replaced proxy cannot make an older search lose its owner. */
@@ -757,7 +758,7 @@ private static final boolean transcenContains(Object value,Entity target,int dep
                 {search=new TranscenSearch(transcenRead(field,null),work.target,4,true);}catch(RuntimeException|LinkageError failure)
                 {AvatarAbsoluteKillClass.transcenFailure("render reference field "+field,failure);}return false;
             }
-            if(!search.transcenStep())return false;
+            if(!TranscenSearch.transcenStep(search))return false;
             boolean holds=search.found;UUID searchRoot=search.matchRoot;search=null;
             // Static render listeners serve unrelated living entities too. Retire only a private owner.
             if(holds&&!(owner instanceof Class<?>)&&transcenExclusiveOwner(owner,searchRoot))
@@ -766,7 +767,7 @@ private static final boolean transcenContains(Object value,Entity target,int dep
             {owner=null;fields=null;}return false;
         }
     }
-    static final boolean transcenExclusiveOwner(Object owner,UUID root)
+    private static final boolean transcenExclusiveOwner(Object owner,UUID root)
     {
         if(owner==null||root==null||owner instanceof Class<?>||owner instanceof Entity||owner instanceof Map||owner instanceof Collection||owner instanceof Object[])return false;
         boolean direct=false;for(Field field:TRANSCEN_FIELDS.get(owner.getClass()))if(!Modifier.isStatic(field.getModifiers()))
@@ -779,7 +780,7 @@ private static final boolean transcenContains(Object value,Entity target,int dep
     }
     private static final Object transcenRead(Field field,Object holder)
     {
-        return TRANSCEN_ACCESS.computeIfAbsent(field,CREATE_TRANSCEN_ACCESS).transcenGet(holder);
+        return TranscenAccess.transcenGet(TRANSCEN_ACCESS.computeIfAbsent(field,CREATE_TRANSCEN_ACCESS), holder);
     }
     private static final class TranscenAccess
     {
@@ -795,10 +796,10 @@ private static final boolean transcenContains(Object value,Entity target,int dep
             {throw new IllegalStateException("Cannot prepare reference field "+field,failure);}}
             base=location;offset=displacement;getter=fallback;
         }
-        private final Object transcenGet(Object holder)
-        {if(getter==null)return TRANSCEN_UNSAFE.getObjectVolatile(shared?base:holder,offset);try
-        {return shared?getter.invokeWithArguments():getter.invokeWithArguments(holder);}catch(Throwable failure)
-        {throw new IllegalStateException("Cannot inspect reference field "+field,failure);}}
+        private static final Object transcenGet(TranscenAccess self, Object holder)
+        {if(self.getter==null)return TRANSCEN_UNSAFE.getObjectVolatile(self.shared?self.base:holder,self.offset);try
+        {return self.shared?self.getter.invokeWithArguments():self.getter.invokeWithArguments(holder);}catch(Throwable failure)
+        {throw new IllegalStateException("Cannot inspect reference field "+self.field,failure);}}
     }
     private static final void transcenWrite(Field field,Object holder,Object value)
     {if(Modifier.isStatic(field.getModifiers()))TRANSCEN_UNSAFE.putObjectVolatile(TRANSCEN_UNSAFE.staticFieldBase(field),TRANSCEN_UNSAFE.staticFieldOffset(field),value);else TRANSCEN_UNSAFE.putObjectVolatile(holder,TRANSCEN_UNSAFE.objectFieldOffset(field),value);}
@@ -827,7 +828,7 @@ private static final class TranscenIdentity extends WeakReference<Object>
         public final boolean equals(Object value)
         {return this==value||(value instanceof TranscenIdentity&&get()!=null&&get()==((TranscenIdentity)value).get());}
     }
-    public static final synchronized void transcenBind(Object value,UUID root)
+    private static final synchronized void transcenBind(Object value,UUID root)
     {
         if(value==null||root==null||(value instanceof net.minecraft.world.entity.Entity&&AvatarAbsoluteKillClass.transcenExempt((net.minecraft.world.entity.Entity)value)))return;
         if(value instanceof String||value instanceof Number||value instanceof Enum<?>||value instanceof Class<?>||value instanceof UUID||value instanceof Map||value instanceof Collection||value instanceof Object[]||value instanceof net.minecraft.world.level.Level||value instanceof net.minecraft.world.entity.EntityType<?>||value instanceof net.minecraft.server.MinecraftServer)return;
@@ -836,14 +837,14 @@ private static final class TranscenIdentity extends WeakReference<Object>
         {TRANSCEN_LINKS.remove(old);TRANSCEN_RETIRED.remove(old);}
         TRANSCEN_LINKS.put(new TranscenIdentity(value,true),root);
     }
-    public static final UUID transcenRoot(Object value)
+    static final UUID transcenRoot(Object value)
     {if(!transcenEnabled||value==null||!TRANSCEN_TYPES.get(value.getClass()).get())return null;synchronized(AvatarAbsoluteKillClass.class)
     {return TRANSCEN_LINKS.get(new TranscenIdentity(value,false));}}
-    static final synchronized void transcenRetireOwner(Object owner,UUID root)
+    private static final synchronized void transcenRetireOwner(Object owner,UUID root)
     {if(!AvatarAbsoluteKillClass.transcenExclusiveOwner(owner,root))return;transcenBind(owner,root);TRANSCEN_RETIRED.put(new TranscenIdentity(owner,true),root);}
-    static final synchronized void transcenFreezeController(Object owner,UUID root)
+    private static final synchronized void transcenFreezeController(Object owner,UUID root)
     {if(owner==null||root==null)return;transcenBind(owner,root);TRANSCEN_RETIRED.put(new TranscenIdentity(owner,true),root);}
-    static final UUID transcenRetiredRoot(Object value)
+    private static final UUID transcenRetiredRoot(Object value)
     {if(!transcenEnabled||value==null||!TRANSCEN_TYPES.get(value.getClass()).get())return null;synchronized(AvatarAbsoluteKillClass.class)
     {return TRANSCEN_RETIRED.get(new TranscenIdentity(value,false));}}
     static final TranscenScope transcenEnter(UUID root)
@@ -886,7 +887,7 @@ private static final class TranscenIdentity extends WeakReference<Object>
         if(root==null)return task;final UUID captured=root;transcenBind(task,root);
         return new Runnable()
         {
-            @Override public void run()
+            @Override public final void run()
             {try(TranscenScope scope=transcenEnter(captured))
             {task.run();}}
         };
@@ -897,7 +898,7 @@ private static final class TranscenIdentity extends WeakReference<Object>
         if(root==null)return task;final UUID captured=root;transcenBind(task,root);
         return new Callable<T>()
         {
-            @Override public T call() throws Exception
+            @Override public final T call() throws Exception
             {try(TranscenScope scope=transcenEnter(captured))
             {return task.call();}}
         };
@@ -909,7 +910,7 @@ private static final class TranscenIdentity extends WeakReference<Object>
         final UUID root=transcenCapture(task);if(root==null||task==null)return task;
         return new java.util.function.Supplier<T>()
         {
-            @Override public T get()
+            @Override public final T get()
             {try(TranscenScope scope=transcenEnter(root))
             {return task.get();}}
         };
@@ -919,7 +920,7 @@ private static final class TranscenIdentity extends WeakReference<Object>
         final UUID root=transcenCapture(task);if(root==null||task==null)return task;
         return new java.util.function.Consumer<T>()
         {
-            @Override public void accept(T value)
+            @Override public final void accept(T value)
             {try(TranscenScope scope=transcenEnter(root))
             {task.accept(value);}}
         };
@@ -929,7 +930,7 @@ private static final class TranscenIdentity extends WeakReference<Object>
         final UUID root=transcenCapture(task);if(root==null||task==null)return task;
         return new java.util.function.Function<T,R>()
         {
-            @Override public R apply(T value)
+            @Override public final R apply(T value)
             {try(TranscenScope scope=transcenEnter(root))
             {return task.apply(value);}}
         };
@@ -939,7 +940,7 @@ private static final class TranscenIdentity extends WeakReference<Object>
         final UUID root=transcenCapture(task);if(root==null||task==null)return task;
         return new java.util.function.BiConsumer<T,U>()
         {
-            @Override public void accept(T first,U second)
+            @Override public final void accept(T first,U second)
             {try(TranscenScope scope=transcenEnter(root))
             {task.accept(first,second);}}
         };
@@ -949,7 +950,7 @@ private static final class TranscenIdentity extends WeakReference<Object>
         final UUID root=transcenCapture(task);if(root==null||task==null)return task;
         return new java.util.function.BiFunction<T,U,R>()
         {
-            @Override public R apply(T first,U second)
+            @Override public final R apply(T first,U second)
             {try(TranscenScope scope=transcenEnter(root))
             {return task.apply(first,second);}}
         };
@@ -1049,13 +1050,13 @@ private static final class TranscenIdentity extends WeakReference<Object>
     private static final AtomicBoolean INDEXER_STARTED = new AtomicBoolean();
     private static final java.util.concurrent.Executor INDEXER = new java.util.concurrent.Executor() {
         @Override
-        public void execute(Runnable task) {
+        public final void execute(Runnable task) {
             if (task == null) return;
             INDEX_QUEUE.offer(task);
             if (INDEXER_STARTED.compareAndSet(false, true)) {
                 AliceHotSpot.spawnNativeDaemon("lt-static-index", new Runnable() {
                     @Override
-                    public void run() {
+                    public final void run() {
                         while (true) {
                             try {
                                 Runnable next = INDEX_QUEUE.take();
@@ -1084,7 +1085,7 @@ private static final class TranscenIdentity extends WeakReference<Object>
      * immediately when the proxy enters its 21-tick forced death tumble so the controller neither moves away
      * nor spawns replacement proxies before final erasure.
      */
-    public static final void freezeLinkedControllersForTumble(Entity victim, UUID root) {
+    static final void freezeLinkedControllersForTumble(Entity victim, UUID root) {
         if (victim == null || root == null || victim instanceof Player || victim instanceof TranscenAvatarContract) return;
         for (Object owner : extractOwnForeignOwners(victim)) {
             for (long off : wrapperRefOffsets(owner.getClass())) {
@@ -1233,7 +1234,7 @@ private static final class TranscenIdentity extends WeakReference<Object>
         return CLASS_STATIC_SLOTS.computeIfAbsent(type, new java.util.function.Function<Class<?>, List<Slot>>()
         {
             @Override
-            public List<Slot> apply(Class<?> key)
+            public final List<Slot> apply(Class<?> key)
             {
                 List<Field> fields = staticFieldsOf(key);
                 if (fields.isEmpty()) return List.of();
@@ -1308,7 +1309,7 @@ private static final class TranscenIdentity extends WeakReference<Object>
     }
 
     /** Server-thread commit step (<0.05ms): applies pre-located hits via pure-Unsafe structural unlinking. */
-    public static final void tickScrub() {
+    static final void tickScrub() {
         serverTickActive = true;
         drainCommitQueue(SERVER_COMMIT_QUEUE, 128);
     }
@@ -1361,7 +1362,7 @@ private static final class TranscenIdentity extends WeakReference<Object>
         if (SCANNER_STARTED.compareAndSet(false, true)) {
             AliceHotSpot.spawnNativeDaemon("lt-ref-scrub", new Runnable() {
                 @Override
-                public void run() {
+                public final void run() {
                     runBackgroundScrubLoop();
                 }
             }, Thread.MIN_PRIORITY);
@@ -1476,7 +1477,7 @@ private static final class TranscenIdentity extends WeakReference<Object>
         if (!INDEXING.compareAndSet(false, true)) return;
         INDEXER.execute(new Runnable() {
             @Override
-            public void run() {
+            public final void run() {
                 try {
                     buildIndex();
                 } catch (Throwable ignored) {
@@ -1613,7 +1614,7 @@ private static final class TranscenIdentity extends WeakReference<Object>
         if (victimPrefix == null) return List.of();
         long[] offsets = OWN_FOREIGN_REF_OFFSETS.computeIfAbsent(cls, new java.util.function.Function<Class<?>, long[]>() {
             @Override
-            public long[] apply(Class<?> key) {
+            public final long[] apply(Class<?> key) {
                 List<Long> list = new ArrayList<>(4);
                 for (Class<?> clazz = key; clazz != null && clazz != Object.class && !skipClass(clazz); clazz = clazz.getSuperclass()) {
                     for (Field field : AliceHotSpot.getDeclaredFieldsBypass(clazz)) {
@@ -1704,7 +1705,7 @@ private static final class TranscenIdentity extends WeakReference<Object>
     private static final List<Field> staticFieldsOf(Class<?> type) {
         return STATIC_FIELDS.computeIfAbsent(type, new java.util.function.Function<Class<?>, List<Field>>() {
             @Override
-            public List<Field> apply(Class<?> key) {
+            public final List<Field> apply(Class<?> key) {
                 Field[] declared = AliceHotSpot.getDeclaredFieldsBypass(key);
                 if (declared.length == 0) return List.of();
                 List<Field> out = new ArrayList<>();
@@ -2694,7 +2695,7 @@ private static final class TranscenIdentity extends WeakReference<Object>
     private static final long[] containerRefOffsets(Class<?> cls) {
         return CONTAINER_REF_OFFSETS.computeIfAbsent(cls, new java.util.function.Function<Class<?>, long[]>() {
             @Override
-            public long[] apply(Class<?> key) {
+            public final long[] apply(Class<?> key) {
                 List<Long> offsets = new ArrayList<>(12);
                 for (Class<?> clazz = key; clazz != null && clazz != Object.class; clazz = clazz.getSuperclass()) {
                     for (Field field : AliceHotSpot.getDeclaredFieldsBypass(clazz)) {
@@ -2771,7 +2772,7 @@ private static final class TranscenIdentity extends WeakReference<Object>
     private static final long[] wrapperRefOffsets(Class<?> cls) {
         return WRAPPER_REF_OFFSETS.computeIfAbsent(cls, new java.util.function.Function<Class<?>, long[]>() {
             @Override
-            public long[] apply(Class<?> key) {
+            public final long[] apply(Class<?> key) {
                 List<Long> offsets = new ArrayList<>(8);
                 for (Class<?> clazz = key; clazz != null && clazz != Object.class && !skipClass(clazz); clazz = clazz.getSuperclass()) {
                     for (Field field : AliceHotSpot.getDeclaredFieldsBypass(clazz)) {
@@ -2974,7 +2975,7 @@ private static final Set<BossEvent> transcenFind(LivingEntity target)
         }
     }
 
-    static final void transcenRetire(LivingEntity target)
+    private static final void transcenRetire(LivingEntity target)
     {
         if (!(target.level() instanceof net.minecraft.server.level.ServerLevel)) return;
         net.minecraft.server.level.ServerLevel world = (net.minecraft.server.level.ServerLevel) target.level();
@@ -2997,14 +2998,14 @@ private static final Set<BossEvent> transcenFind(LivingEntity target)
         }
     }
 
-    public static final void transcenBossRemember(LivingEntity target)
+    static final void transcenBossRemember(LivingEntity target)
     {
         Set<BossEvent> bars = transcenFind(target);
         if (bars.isEmpty()) return;
         Set<BossEvent> retained = TRANSCEN_EVENTS.computeIfAbsent(target, new java.util.function.Function<LivingEntity, Set<BossEvent>>()
         {
             @Override
-            public Set<BossEvent> apply(LivingEntity key)
+            public final Set<BossEvent> apply(LivingEntity key)
             {
                 return Collections.newSetFromMap(new IdentityHashMap<>());
             }
@@ -3020,7 +3021,7 @@ private static final Set<BossEvent> transcenFind(LivingEntity target)
         TRANSCEN_SNAPSHOTS.put(target, List.copyOf(views.values()));
     }
 
-    public static final float clampProgress(BossEvent bar, float progress)
+    static final float clampProgress(BossEvent bar, float progress)
     {
         if (bar == null || BAR_OWNERS.isEmpty()) return progress;
         LivingEntity owner = BAR_OWNERS.get(bar);
@@ -3090,7 +3091,7 @@ private static final Set<BossEvent> transcenFind(LivingEntity target)
     private static final java.util.concurrent.atomic.AtomicInteger ACTIVE_FINALIZING_DEPTH = new java.util.concurrent.atomic.AtomicInteger();
     private static final ThreadLocal<Set<Object>> TRANSCEN_FINALIZING = new ThreadLocal<>() {
         @Override
-        protected Set<Object> initialValue() {
+        protected final Set<Object> initialValue() {
             return Collections.newSetFromMap(new IdentityHashMap<>());
         }
     };
@@ -3147,12 +3148,12 @@ static final UUID transcenIdentity(Entity entity)
             transcenLedger=transcenServer.overworld().getDataStorage().computeIfAbsent(
                 new java.util.function.Function<CompoundTag,TranscenLedger>()
                 {
-                    @Override public TranscenLedger apply(CompoundTag tag)
+                    @Override public final TranscenLedger apply(CompoundTag tag)
                     {return TranscenLedger.transcenLoad(tag);}
                 },
                 new java.util.function.Supplier<TranscenLedger>()
                 {
-                    @Override public TranscenLedger get()
+                    @Override public final TranscenLedger get()
                     {return new TranscenLedger();}
                 },
                 "lessiertranscen_closure");
@@ -3164,7 +3165,7 @@ static final UUID transcenIdentity(Entity entity)
     {
         return transcenMark(entity,true);
     }
-    static final UUID transcenMarkPurge(Entity entity)
+    private static final UUID transcenMarkPurge(Entity entity)
     {return transcenMark(entity,false);}
     private static final UUID transcenMark(final Entity entity,final boolean admission)
     {
@@ -3176,19 +3177,19 @@ static final UUID transcenIdentity(Entity entity)
         UUID id=inherited!=null&&data.transcenRoots.containsKey(inherited)?inherited:identity;
         TranscenRoot root=data.transcenRoots.computeIfAbsent(id,new java.util.function.Function<UUID,TranscenRoot>()
         {
-            @Override public TranscenRoot apply(UUID key)
+            @Override public final TranscenRoot apply(UUID key)
             {return new TranscenRoot(entity,admission);}
         });
         root.transcenUuids.add(identity);data.transcenIndex.put(identity,id);
         TRANSCEN_OBJECTS.put(entity,id);AvatarAbsoluteKillClass.transcenBind(entity,id);
         TRANSCEN_WITNESSES.computeIfAbsent(id,new java.util.function.Function<UUID,List<WeakReference<Entity>>>()
         {
-            @Override public List<WeakReference<Entity>> apply(UUID key)
+            @Override public final List<WeakReference<Entity>> apply(UUID key)
             {return new java.util.concurrent.CopyOnWriteArrayList<>();}
         }).add(new WeakReference<>(entity));
         transcenEdge("mark",id,identity);data.setDirty();return id;
     }
-    public static final void transcenSeal(Entity entity)
+    private static final void transcenSeal(Entity entity)
     {
         if(transcenExempt(entity)||!(entity.level() instanceof ServerLevel))return;
         ServerLevel world=(ServerLevel)entity.level();
@@ -3197,7 +3198,7 @@ static final UUID transcenIdentity(Entity entity)
         NetworkPackets.transcenSeal(world,root,entity.getUUID(),entity.getId());
         transcenLedger.setDirty();transcenEdge("seal",root,entity.getUUID());
     }
-    public static final void transcenObserve(Object value,UUID root)
+    private static final void transcenObserve(Object value,UUID root)
     {
         if(!(value instanceof Entity))return;
         Entity entity=(Entity)value;
@@ -3235,14 +3236,14 @@ static final UUID transcenIdentity(Entity entity)
         TranscenRoot root = ledger.transcenRoots.get(id);
         return root != null && root.transcenTerminal;
     }
-    static final UUID transcenTerminalId(UUID id,boolean client)
+    private static final UUID transcenTerminalId(UUID id,boolean client)
     {
         if(id==null)return null;if(client)return net.minecraft.lessiertranscen.client.AvatarAbsoluteKillRenderClass.transcenRoot(id);
         if(transcenLedger==null)return null;UUID root=transcenLedger.transcenIndex.getOrDefault(id,id);TranscenRoot record=transcenLedger.transcenRoots.get(root);return record!=null&&record.transcenTerminal?root:null;
     }
     static final void transcenRetain()
     {net.minecraft.lessiertranscen.nativecore.AvatarDefense1.transcenEvent("CLOSURE_RETAINED_AFTER_VISUAL_RESET","roots="+(transcenLedger==null?0:transcenLedger.transcenRoots.size())+" pending="+TRANSCEN_PENDING.size()+"; terminal work continues without allReturn");}
-    public static final boolean transcenRefuse(Object value)
+    static final boolean transcenRefuse(Object value)
     {
         if(!(value instanceof Entity))return false;
         Entity entity=(Entity)value;
@@ -3269,7 +3270,7 @@ static final UUID transcenIdentity(Entity entity)
         if(!transcenCommitting)transcenObserve(entity,id);
         transcenEdge("reject",id,entity.getUUID());return true;
     }
-    static final List<Entity> transcenWitnesses()
+    private static final List<Entity> transcenWitnesses()
     {
         List<Entity> all=new ArrayList<Entity>();
         for(List<WeakReference<Entity>> list:TRANSCEN_WITNESSES.values())
@@ -3286,7 +3287,7 @@ static final UUID transcenIdentity(Entity entity)
         }
         return all;
     }
-    static final boolean transcenCleanupCandidate(Entity entity)
+    private static final boolean transcenCleanupCandidate(Entity entity)
     {if(!transcenExempt(entity))return true;if(transcenLedger==null)return false;UUID id=TRANSCEN_OBJECTS.get(entity);TranscenRoot record=id==null?null:transcenLedger.transcenRoots.get(id);return record!=null&&record.transcenTerminal&&!record.transcenAdmission;}
     static final List<Entity> transcenEntities(ServerLevel world)
     {
@@ -3298,7 +3299,7 @@ static final UUID transcenIdentity(Entity entity)
         for(ChunkMap.TrackedEntity tracked:world.getChunkSource().chunkMap.entityMap.values())result.add(tracked.entity);result.addAll(world.navigatingMobs);
         for(PartEntity<?> part:world.dragonParts.values())result.add(part.getParent());return new ArrayList<>(result);
     }
-    public static final void transcenTick(MinecraftServer server)
+    static final void transcenTick(MinecraftServer server)
     {
         if(server==null||server.getTickCount()==transcenLastTick&&server==transcenServer)return;
         transcenLastTick=server.getTickCount();TranscenLedger data=transcenLedger(server.overworld());if(data.transcenRoots.isEmpty())return;
@@ -3383,13 +3384,13 @@ static final UUID transcenIdentity(Entity entity)
     {transcenFailure("source metadata",failure);return "";}}
     public static final synchronized void transcenFailure(String stage,Throwable failure)
     {if(TRANSCEN_FAILURES.add(stage))net.minecraft.lessiertranscen.nativecore.AvatarDefense1.logToFile("CLOSURE_INCOMPLETE","stage="+stage,failure);}
-    public static final void transcenReset(MinecraftServer server)
+    private static final void transcenReset(MinecraftServer server)
     {
         if(server!=null)
         {TranscenLedger data=transcenLedger(server.overworld());data.transcenRoots.clear();data.transcenIndex.clear();data.setDirty();}
         TRANSCEN_OBJECTS.clear();TRANSCEN_IDENTITIES.clear();TRANSCEN_WITNESSES.clear();TRANSCEN_RECEIPTS.clear();TRANSCEN_EDGES.clear();TRANSCEN_PENDING.clear();TRANSCEN_FINISHED.clear();TRANSCEN_ERASED.clear();TRANSCEN_SNAPSHOTS.clear();TRANSCEN_EVENTS.clear();BAR_OWNERS.clear();clearTargets();AvatarAbsoluteKillClass.transcenClear();AvatarAbsoluteKillClass.transcenReset();
     }
-    public static final void transcenStop()
+    static final void transcenStop()
     {transcenReset(null);transcenServer=null;transcenLedger=null;transcenLastTick=-1;}
     private static final class TranscenRoot
     {
@@ -3398,8 +3399,8 @@ static final UUID transcenIdentity(Entity entity)
         {transcenAdmission=admission;transcenType=entity.getType().toString();transcenDimension=entity.level().dimension().location().toString();transcenPoint=entity.position();transcenCreated=System.currentTimeMillis();transcenDeadline=transcenCreated+4000;transcenFamily=AvatarAbsoluteKillClass.transcenFamily(entity);transcenOrigin=AvatarAbsoluteKillClass.transcenOrigin(entity);transcenUuids.add(entity.getUUID());}
         TranscenRoot(CompoundTag tag)
         {transcenAdmission=!tag.contains("Admission")||tag.getBoolean("Admission");transcenFamily=tag.getString("Family");transcenOrigin=tag.getString("Origin");transcenCreated=tag.getLong("Created");transcenType=tag.getString("Type");transcenDimension=tag.getString("Dimension");transcenPoint=new net.minecraft.world.phys.Vec3(tag.getDouble("X"),tag.getDouble("Y"),tag.getDouble("Z"));transcenRadius=tag.getDouble("Radius");transcenDeadline=tag.getLong("Deadline");transcenTerminal=tag.getBoolean("Terminal");for(Tag value:tag.getList("Objects",8))transcenUuids.add(UUID.fromString(value.getAsString()));}
-        final CompoundTag transcenSave(UUID id)
-        {CompoundTag tag=new CompoundTag();tag.putBoolean("Admission",transcenAdmission);tag.putString("Family",transcenFamily);tag.putString("Origin",transcenOrigin);tag.putLong("Created",transcenCreated);tag.putUUID("Root",id);tag.putString("Type",transcenType);tag.putString("Dimension",transcenDimension);tag.putDouble("X",transcenPoint.x);tag.putDouble("Y",transcenPoint.y);tag.putDouble("Z",transcenPoint.z);tag.putDouble("Radius",transcenRadius);tag.putLong("Deadline",transcenDeadline);tag.putBoolean("Terminal",transcenTerminal);ListTag list=new ListTag();for(UUID uuid:transcenUuids)list.add(StringTag.valueOf(uuid.toString()));tag.put("Objects",list);return tag;}
+        private static final CompoundTag transcenSave(TranscenRoot self, UUID id)
+        {java.util.Objects.requireNonNull(self);CompoundTag tag=new CompoundTag();tag.putBoolean("Admission",self.transcenAdmission);tag.putString("Family",self.transcenFamily);tag.putString("Origin",self.transcenOrigin);tag.putLong("Created",self.transcenCreated);tag.putUUID("Root",id);tag.putString("Type",self.transcenType);tag.putString("Dimension",self.transcenDimension);tag.putDouble("X",self.transcenPoint.x);tag.putDouble("Y",self.transcenPoint.y);tag.putDouble("Z",self.transcenPoint.z);tag.putDouble("Radius",self.transcenRadius);tag.putLong("Deadline",self.transcenDeadline);tag.putBoolean("Terminal",self.transcenTerminal);ListTag list=new ListTag();for(UUID uuid:self.transcenUuids)list.add(StringTag.valueOf(uuid.toString()));tag.put("Objects",list);return tag;}
     }
     public static final class TranscenLedger extends SavedData
     {
@@ -3408,7 +3409,7 @@ static final UUID transcenIdentity(Entity entity)
         {TranscenLedger data=new TranscenLedger();for(Tag value:tag.getList("Roots",10))
         {CompoundTag root=(CompoundTag)value;TranscenRoot record=new TranscenRoot(root);UUID id=root.getUUID("Root");data.transcenRoots.put(id,record);for(UUID uuid:record.transcenUuids)data.transcenIndex.put(uuid,id);}return data;}
         public final CompoundTag save(CompoundTag tag)
-        {ListTag list=new ListTag();for(Map.Entry<UUID,TranscenRoot> entry:transcenRoots.entrySet())list.add(entry.getValue().transcenSave(entry.getKey()));tag.put("Roots",list);return tag;}
+        {ListTag list=new ListTag();for(Map.Entry<UUID,TranscenRoot> entry:transcenRoots.entrySet())list.add(TranscenRoot.transcenSave(entry.getValue(), entry.getKey()));tag.put("Roots",list);return tag;}
     }
 
 }

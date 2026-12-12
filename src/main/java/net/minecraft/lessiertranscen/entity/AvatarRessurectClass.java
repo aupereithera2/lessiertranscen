@@ -33,42 +33,42 @@ public final class AvatarRessurectClass
     private static final Map<Zombie,Long> TRANSCEN_TICKED_WALL=Collections.synchronizedMap(new IdentityHashMap<>());
     private static final ThreadLocal<Boolean> TRANSCEN_REPAIR=new ThreadLocal<Boolean>()
     {
-        @Override protected Boolean initialValue()
+        @Override protected final Boolean initialValue()
         {return Boolean.FALSE;}
     };
     private static final ThreadLocal<Boolean> TRANSCEN_FORCE_TICK=new ThreadLocal<Boolean>()
     {
-        @Override protected Boolean initialValue()
+        @Override protected final Boolean initialValue()
         {return Boolean.FALSE;}
     };
     private static final BiPredicate<Integer,Entity> PROTECTED_ID_ENTITY=new BiPredicate<Integer,Entity>()
     {
-        @Override public boolean test(Integer key,Entity value)
+        @Override public final boolean test(Integer key,Entity value)
         {return TranscenHolderProtect.transcenProtected(value);}
     };
     private static final BiPredicate<UUID,Entity> PROTECTED_UUID_ENTITY=new BiPredicate<UUID,Entity>()
     {
-        @Override public boolean test(UUID key,Entity value)
+        @Override public final boolean test(UUID key,Entity value)
         {return TranscenHolderProtect.transcenProtected(value);}
     };
     private static final BiPredicate<Integer,ChunkMap.TrackedEntity> PROTECTED_TRACKED_ENTITY=new BiPredicate<Integer,ChunkMap.TrackedEntity>()
     {
-        @Override public boolean test(Integer key,ChunkMap.TrackedEntity value)
+        @Override public final boolean test(Integer key,ChunkMap.TrackedEntity value)
         {return TranscenHolderProtect.transcenProtected(value.entity);}
     };
     private static final Predicate<Mob> PROTECTED_NAVIGATING_MOB=new Predicate<Mob>()
     {
-        @Override public boolean test(Mob mob)
+        @Override public final boolean test(Mob mob)
         {return TranscenHolderProtect.transcenProtected(mob);}
     };
     private static final Predicate<Entity> PROTECTED_SECTION_ENTITY=new Predicate<Entity>()
     {
-        @Override public boolean test(Entity entity)
+        @Override public final boolean test(Entity entity)
         {return TranscenHolderProtect.transcenSectionProtected(entity);}
     };
     private static final Function<Zombie,TranscenRecord> CREATE_RECORD=new Function<Zombie,TranscenRecord>()
     {
-        @Override public TranscenRecord apply(Zombie avatar)
+        @Override public final TranscenRecord apply(Zombie avatar)
         {return new TranscenRecord(avatar);}
     };
     private AvatarRessurectClass()
@@ -164,7 +164,7 @@ public final class AvatarRessurectClass
         };
         return true;
     }
-    public static final int transcenKey(Zombie avatar)
+    static final int transcenKey(Zombie avatar)
     {TranscenRecord record=TRANSCEN_RECORDS.get(avatar);return record==null?avatar.getId():record.transcenId;}
     static final UUID transcenSign(Zombie avatar)
     {TranscenRecord record=TRANSCEN_RECORDS.get(avatar);return record==null?avatar.getUUID():record.transcenUuid;}
@@ -175,7 +175,7 @@ public final class AvatarRessurectClass
         net.minecraft.lessiertranscen.boot.KlassptrAvatarClass.registerLevel(avatar.level());
         TRANSCEN_RECORDS.computeIfAbsent(avatar,CREATE_RECORD);
     }
-    public static final void transcenCapture(Zombie avatar)
+    static final void transcenCapture(Zombie avatar)
     {
         transcenEnsureCaptured(avatar);transcenMaintain(avatar.level());
     }
@@ -194,7 +194,7 @@ public final class AvatarRessurectClass
             return List.copyOf(retained);
         }
     }
-    public static final void transcenForget(Zombie avatar)
+    static final void transcenForget(Zombie avatar)
     {AvatarDefense1.transcenReleased(avatar,"FORGET");TRANSCEN_RECORDS.remove(avatar);TRANSCEN_TICKED_STEP.remove(avatar);TRANSCEN_TICKED_WALL.remove(avatar);net.minecraft.lessiertranscen.boot.KlassptrAvatarClass.unregisterAvatar(avatar);}
     public static final String transcenDescribe(Zombie avatar)
     {
@@ -210,7 +210,7 @@ public final class AvatarRessurectClass
         }
         return net.minecraft.lessiertranscen.client.ClientDefenseAvatar.transcenDescribe(record.transcenWorld,record);
     }
-    public static final boolean transcenComplete(Zombie avatar)
+    private static final boolean transcenComplete(Zombie avatar)
     {
         TranscenRecord record=TRANSCEN_RECORDS.get(avatar);if(record==null||record.transcenWorld!=avatar.level())return false;
         if(record.transcenWorld instanceof ServerLevel)
@@ -357,7 +357,7 @@ public final class AvatarRessurectClass
         world.navigatingMobs=TranscenHolderProtect.transcenSet(world.navigatingMobs,PROTECTED_NAVIGATING_MOB);
         manager.knownUuids=TranscenHolderProtect.transcenSet(manager.knownUuids,new Predicate<UUID>()
         {
-            @Override public boolean test(UUID id)
+            @Override public final boolean test(UUID id)
             {
                 for(Zombie retainedAvatar:transcenRetained(world))
                 {

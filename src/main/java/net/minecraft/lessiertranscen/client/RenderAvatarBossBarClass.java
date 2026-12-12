@@ -22,7 +22,7 @@ public final class RenderAvatarBossBarClass
     private static final ResourceLocation TRANSCEN_TEXTURE=new ResourceLocation("minecraft","textures/gui/bars.png");
     private RenderAvatarBossBarClass()
     {}
-    public static final int transcenOffset(int original)
+    static final int transcenOffset(int original)
     {Minecraft minecraft=Minecraft.getInstance();return minecraft.level==null?original:original+19*(AvatarBossRegestryClass.transcenBars(minecraft.level).size()+AvatarAbsoluteDamageClass.transcenBars(minecraft.level).size());}
     public static final void transcenFrame()
     {
@@ -105,7 +105,7 @@ public final class RenderAvatarBossBarClass
         RenderSystem.setShader(new java.util.function.Supplier<net.minecraft.client.renderer.ShaderInstance>()
         {
             @Override
-            public net.minecraft.client.renderer.ShaderInstance get()
+            public final net.minecraft.client.renderer.ShaderInstance get()
             {
                 return GameRenderer.getPositionTexShader();
             }

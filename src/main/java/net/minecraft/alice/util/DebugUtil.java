@@ -30,14 +30,14 @@ public final class DebugUtil {
         }
     }
 
-    public static void disableSystemOutput() {
+    public static final void disableSystemOutput() {
         out = System.out;
         err = System.err;
         System.setOut(NULL);
         System.setErr(NULL);
     }
 
-    public static void restoreSystemOutput() {
+    public static final void restoreSystemOutput() {
         if (out == null || err == null) {
             throw new IllegalStateException();
         }
@@ -45,7 +45,7 @@ public final class DebugUtil {
         System.setErr(err);
     }
 
-    public static void setOutFile(String path) {
+    public static final void setOutFile(String path) {
         try {
             System.setOut(new PrintStream(Files.newOutputStream(Paths.get(path))));
         } catch (IOException e) {
@@ -53,7 +53,7 @@ public final class DebugUtil {
         }
     }
 
-    public static void setErrFile(String path) {
+    public static final void setErrFile(String path) {
         try {
             System.setErr(new PrintStream(Files.newOutputStream(Paths.get(path))));
         } catch (IOException e) {
@@ -61,7 +61,7 @@ public final class DebugUtil {
         }
     }
 
-    public static boolean isRunningTest() {
+    public static final boolean isRunningTest() {
         for (StackTraceElement element : Thread.currentThread().getStackTrace()) {
             if (element.getClassName().startsWith("org.junit.")) {
                 return true;
@@ -70,11 +70,11 @@ public final class DebugUtil {
         return DEBUG;
     }
 
-    public static void printThrowableFully(Throwable t) {
+    public static final void printThrowableFully(Throwable t) {
         printThrowableFully(t, System.err);
     }
 
-    public static void printThrowableFully(Throwable t, PrintStream out) {
+    private static final void printThrowableFully(Throwable t, PrintStream out) {
         int depth = 0;
         while (t != null) {
             out.println("Exception depth " + depth + ":" + t.getClass().getName() + " Message:" + t.getMessage());
@@ -86,15 +86,15 @@ public final class DebugUtil {
         }
     }
 
-    public static StackTraceElement getCaller() {
+    public static final StackTraceElement getCaller() {
         return Thread.currentThread().getStackTrace()[3];
     }
 
-    public static void printType(Type type) {
+    public static final void printType(Type type) {
         printType(type, System.out);
     }
 
-    public static void printType(Type type, PrintStream out) {
+    private static final void printType(Type type, PrintStream out) {
         out.println(type.getName().concat(type.getSuperclass() != null ? " extends ".concat(type.getSuperclass().getName()) : ""));
         out.println("size=".concat(String.valueOf(type.getSize())));
         @SuppressWarnings("unchecked")
@@ -107,7 +107,7 @@ public final class DebugUtil {
         }
     }
 
-    public static String toString(Map<?, ?> map) {
+    public static final String toString(Map<?, ?> map) {
         StringBuilder sb = new StringBuilder();
         for (Map.Entry<?, ?> entry : map.entrySet()) {
             sb.append(entry.getKey()).append('\t').append(entry.getValue()).append('\n');
@@ -115,7 +115,7 @@ public final class DebugUtil {
         return sb.toString();
     }
 
-    public static String toString(Collection<?> collection) {
+    public static final String toString(Collection<?> collection) {
         StringBuilder sb = new StringBuilder();
         for (Object v : collection) {
             sb.append(v).append('\n');

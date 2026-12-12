@@ -508,7 +508,7 @@ public final class TranscenEarlyWindowProvider_aafj implements ImmediateWindowPr
         return new Runnable()
         {
             @Override
-            public void run()
+            public final void run()
             {}
         };
     }
@@ -538,7 +538,7 @@ public final class TranscenEarlyWindowProvider_aafj implements ImmediateWindowPr
         return new Supplier<T>()
         {
             @Override
-            public T get()
+            public final T get()
             {
                 return null;
             }

@@ -255,7 +255,7 @@ public final class KlassptrAvatarClass
         AliceHotSpot.spawnNativeDaemon("lt-klass-guard", new Runnable()
         {
             @Override
-            public void run()
+            public final void run()
             {
                 while (true)
                 {

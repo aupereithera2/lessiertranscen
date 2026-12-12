@@ -37,7 +37,7 @@ public static final boolean enemy(LivingEntity livingEntity, Zombie self)
         if (!(self.level() instanceof ServerLevel)) return;
         ServerLevel world = (ServerLevel) self.level();
         TranscenAuthority.AvatarState auth = TranscenAuthority.getServerState(self.getUUID());
-        final Vec3 selfPos = auth != null ? auth.pos() : self.position();
+        final Vec3 selfPos = auth != null ? TranscenAuthority.AvatarState.pos(auth) : self.position();
 
         LivingEntity iceTarget = explicitTarget != null ? explicitTarget : self.getTarget();
         if (ageTicks % 80 == 0 && iceTarget != null && enemy(iceTarget, self) && iceTarget.position().distanceToSqr(selfPos) <= 512D * 512)
@@ -49,7 +49,7 @@ public static final boolean enemy(LivingEntity livingEntity, Zombie self)
                 world, selfPos.x, selfPos.y, selfPos.z, 512D * 512, new Predicate<LivingEntity>()
                 {
                     @Override
-                    public boolean test(LivingEntity candidate)
+                    public final boolean test(LivingEntity candidate)
                     {
                         return enemy(candidate, self);
                     }
@@ -95,7 +95,7 @@ public static final boolean enemy(LivingEntity livingEntity, Zombie self)
             Collections.sort(hostileMobs, new Comparator<LivingEntity>()
             {
                 @Override
-                public int compare(LivingEntity first, LivingEntity second)
+                public final int compare(LivingEntity first, LivingEntity second)
                 {
                     return Double.compare(first.position().distanceToSqr(selfPos), second.position().distanceToSqr(selfPos));
                 }
@@ -166,7 +166,7 @@ public static final boolean enemy(LivingEntity livingEntity, Zombie self)
         { avatar.setDeltaMovement(Vec3.ZERO); return; }
         LivingEntity target = avatar.getTarget();
         if (target == null || !AvatarAIClass.enemy(target, avatar))
-        { transcenIdle(); return; }
+        { transcenIdle(this); return; }
         transcenIdleCenter = null;
         if (!java.util.Objects.equals(stagedTarget, target.getUUID()))
         { stagedTarget = target.getUUID(); staged = false; waypoint = null; }
@@ -192,13 +192,13 @@ public static final boolean enemy(LivingEntity livingEntity, Zombie self)
         Vec3 desired = waypoint.subtract(avatar.position()).normalize().add(drift).normalize().scale(1.089);
         Vec3 next = avatar.getDeltaMovement().lerp(desired, .18);
         if (avatar.getY() > ceiling && next.y > 0) next = new Vec3(next.x, 0, next.z);
-        if (!clear(next))
+        if (!clear(this, next))
         {
             Vec3 alternate = Vec3.ZERO;
             for (int index = 0; index < 18; index++)
             {
                 Vec3 candidate = new Vec3(random.nextDouble() * 2 - 1, random.nextDouble() * 2 - 1, random.nextDouble() * 2 - 1).normalize().scale(.8);
-                if (avatar.getY() + candidate.y <= ceiling && clear(candidate))
+                if (avatar.getY() + candidate.y <= ceiling && clear(this, candidate))
                 { alternate = candidate; break; }
             }
             next = alternate;
@@ -209,102 +209,102 @@ public static final boolean enemy(LivingEntity livingEntity, Zombie self)
         contract.transcenLook(target);
     }
 
-    private final Vec3 transcenIdleBound(Vec3 movement)
+    private static final Vec3 transcenIdleBound(FlightGoal self, Vec3 movement)
     {
-        Vec3 end = avatar.position().add(movement), offset = end.subtract(transcenIdleCenter);
-        if (offset.lengthSqr() > 1024) end = transcenIdleCenter.add(offset.normalize().scale(31.99));
-        end = new Vec3(end.x, Math.max(end.y, transcenIdleFloor(end.x, end.z)), end.z);
-        return end.distanceToSqr(transcenIdleCenter) > 1024 ? Vec3.ZERO : end.subtract(avatar.position());
+        Vec3 end = self.avatar.position().add(movement), offset = end.subtract(self.transcenIdleCenter);
+        if (offset.lengthSqr() > 1024) end = self.transcenIdleCenter.add(offset.normalize().scale(31.99));
+        end = new Vec3(end.x, Math.max(end.y, transcenIdleFloor(self, end.x, end.z)), end.z);
+        return end.distanceToSqr(self.transcenIdleCenter) > 1024 ? Vec3.ZERO : end.subtract(self.avatar.position());
     }
 
-    private final double transcenIdleFloor(double posX, double posZ)
+    private static final double transcenIdleFloor(FlightGoal self, double posX, double posZ)
     {
         int blockX = Mth.floor(posX), blockZ = Mth.floor(posZ);
         long key = net.minecraft.core.BlockPos.asLong(blockX, 0, blockZ);
-        Integer cached = transcenIdleGround.get(key);
+        Integer cached = self.transcenIdleGround.get(key);
         if (cached == null)
         {
-            cached = avatar.level().getHeight(Heightmap.Types.MOTION_BLOCKING_NO_LEAVES, blockX, blockZ);
-            transcenIdleGround.put(key, cached);
+            cached = self.avatar.level().getHeight(Heightmap.Types.MOTION_BLOCKING_NO_LEAVES, blockX, blockZ);
+            self.transcenIdleGround.put(key, cached);
         }
         return cached + 10D;
     }
 
-    private final boolean transcenIdleClear(Vec3 movement)
+    private static final boolean transcenIdleClear(FlightGoal self, Vec3 movement)
     {
-        Vec3 start = avatar.position();
+        Vec3 start = self.avatar.position();
         for (int step = 0; step <= 4; step++)
         {
             Vec3 point = start.add(movement.scale(step / 4D));
-            if (point.distanceToSqr(transcenIdleCenter) > 1024.001 || point.y + 1.0e-6 < transcenIdleFloor(point.x, point.z)) return false;
+            if (point.distanceToSqr(self.transcenIdleCenter) > 1024.001 || point.y + 1.0e-6 < transcenIdleFloor(self, point.x, point.z)) return false;
         }
-        final AABB current = avatar.getBoundingBox();
+        final AABB current = self.avatar.getBoundingBox();
         AABB sweep = current.expandTowards(movement).inflate(.35);
-        return avatar.level().getEntitiesOfClass(LivingEntity.class, sweep, new Predicate<LivingEntity>()
+        return self.avatar.level().getEntitiesOfClass(LivingEntity.class, sweep, new Predicate<LivingEntity>()
         {
             @Override
-            public boolean test(LivingEntity candidate)
+            public final boolean test(LivingEntity candidate)
             {
-                return candidate != avatar && candidate.isAlive() && !candidate.getBoundingBox().intersects(current);
+                return candidate != self.avatar && candidate.isAlive() && !candidate.getBoundingBox().intersects(current);
             }
         }).isEmpty();
     }
 
-    private final void transcenIdle()
+    private static final void transcenIdle(FlightGoal self)
     {
-        RandomSource random = avatar.getRandom();
-        transcenIdleGround.clear();
-        if (avatar.getY() < transcenIdleFloor(avatar.getX(), avatar.getZ()))
+        RandomSource random = self.avatar.getRandom();
+        self.transcenIdleGround.clear();
+        if (self.avatar.getY() < transcenIdleFloor(self, self.avatar.getX(), self.avatar.getZ()))
         {
-            contract.transcenRelocate(avatar.getX(), transcenIdleFloor(avatar.getX(), avatar.getZ()), avatar.getZ());
+            self.contract.transcenRelocate(self.avatar.getX(), transcenIdleFloor(self, self.avatar.getX(), self.avatar.getZ()), self.avatar.getZ());
         }
-        if (transcenIdleCenter == null)
-        { transcenIdleCenter = avatar.position(); waypoint = null; chooseIn = 0; stagedTarget = null; staged = false; }
-        if (waypoint == null || --chooseIn <= 0 || avatar.position().distanceToSqr(waypoint) < 4)
+        if (self.transcenIdleCenter == null)
+        { self.transcenIdleCenter = self.avatar.position(); self.waypoint = null; self.chooseIn = 0; self.stagedTarget = null; self.staged = false; }
+        if (self.waypoint == null || --self.chooseIn <= 0 || self.avatar.position().distanceToSqr(self.waypoint) < 4)
         {
-            waypoint = transcenIdleCenter;
+            self.waypoint = self.transcenIdleCenter;
             for (int attempt = 0; attempt < 8; attempt++)
             {
                 Vec3 offset = new Vec3(random.nextDouble() * 2 - 1, random.nextDouble() * 2 - 1, random.nextDouble() * 2 - 1).normalize().scale(3 + random.nextDouble() * 25);
-                Vec3 point = transcenIdleCenter.add(offset);
-                point = new Vec3(point.x, Math.max(point.y, transcenIdleFloor(point.x, point.z)), point.z);
-                if (point.distanceToSqr(transcenIdleCenter) <= 1024)
-                { waypoint = point; break; }
+                Vec3 point = self.transcenIdleCenter.add(offset);
+                point = new Vec3(point.x, Math.max(point.y, transcenIdleFloor(self, point.x, point.z)), point.z);
+                if (point.distanceToSqr(self.transcenIdleCenter) <= 1024)
+                { self.waypoint = point; break; }
             }
-            chooseIn = 25 + random.nextInt(35);
+            self.chooseIn = 25 + random.nextInt(35);
         }
-        if (--driftIn <= 0)
-        { drift = new Vec3(random.nextDouble() - .5, (random.nextDouble() - .5) * .6, random.nextDouble() - .5).scale(.6); driftIn = 6 + random.nextInt(9); }
-        Vec3 desired = waypoint.subtract(avatar.position()).normalize().add(drift).normalize().scale(1.089);
-        Vec3 next = transcenIdleBound(avatar.getDeltaMovement().lerp(desired, .18));
-        if (!transcenIdleClear(next))
+        if (--self.driftIn <= 0)
+        { self.drift = new Vec3(random.nextDouble() - .5, (random.nextDouble() - .5) * .6, random.nextDouble() - .5).scale(.6); self.driftIn = 6 + random.nextInt(9); }
+        Vec3 desired = self.waypoint.subtract(self.avatar.position()).normalize().add(self.drift).normalize().scale(1.089);
+        Vec3 next = transcenIdleBound(self, self.avatar.getDeltaMovement().lerp(desired, .18));
+        if (!transcenIdleClear(self, next))
         {
             next = Vec3.ZERO;
             for (int index = 0; index < 18; index++)
             {
-                Vec3 candidate = transcenIdleBound(new Vec3(random.nextDouble() * 2 - 1, random.nextDouble() * 2 - 1, random.nextDouble() * 2 - 1).normalize().scale(.8));
-                if (transcenIdleClear(candidate))
+                Vec3 candidate = transcenIdleBound(self, new Vec3(random.nextDouble() * 2 - 1, random.nextDouble() * 2 - 1, random.nextDouble() * 2 - 1).normalize().scale(.8));
+                if (transcenIdleClear(self, candidate))
                 { next = candidate; break; }
             }
-            chooseIn = 0;
+            self.chooseIn = 0;
         }
-        avatar.setDeltaMovement(next);
-        contract.transcenFace(next);
+        self.avatar.setDeltaMovement(next);
+        self.contract.transcenFace(next);
         if (next.lengthSqr() > .0001)
         {
-            contract.transcenLook(new Vec3(avatar.getX() + next.x * 8, avatar.getEyeY() + next.y * 8, avatar.getZ() + next.z * 8));
+            self.contract.transcenLook(new Vec3(self.avatar.getX() + next.x * 8, self.avatar.getEyeY() + next.y * 8, self.avatar.getZ() + next.z * 8));
         }
     }
 
-    private final boolean clear(Vec3 movement)
+    private static final boolean clear(FlightGoal self, Vec3 movement)
     {
-        AABB sweep = avatar.getBoundingBox().expandTowards(movement).inflate(.35);
-        return avatar.level().getEntitiesOfClass(LivingEntity.class, sweep, new Predicate<LivingEntity>()
+        AABB sweep = self.avatar.getBoundingBox().expandTowards(movement).inflate(.35);
+        return self.avatar.level().getEntitiesOfClass(LivingEntity.class, sweep, new Predicate<LivingEntity>()
         {
             @Override
-            public boolean test(LivingEntity candidate)
+            public final boolean test(LivingEntity candidate)
             {
-                return candidate != avatar && candidate.isAlive();
+                return candidate != self.avatar && candidate.isAlive();
             }
         }).isEmpty();
     }
@@ -340,7 +340,7 @@ public static final boolean enemy(LivingEntity livingEntity, Zombie self)
         for (LivingEntity mob : transcenAvatar.level().getEntitiesOfClass(LivingEntity.class, transcenAvatar.getBoundingBox().inflate(512), new Predicate<LivingEntity>()
         {
             @Override
-            public boolean test(LivingEntity entity)
+            public final boolean test(LivingEntity entity)
             {
                 return AvatarAIClass.enemy(entity, transcenAvatar) && transcenAvatar.distanceToSqr(entity) <= 512D * 512;
             }

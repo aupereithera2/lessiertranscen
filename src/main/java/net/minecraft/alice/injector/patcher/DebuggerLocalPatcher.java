@@ -12,14 +12,14 @@ import org.objectweb.asm.Opcodes;
 import java.util.function.Function;
 
 public final class DebuggerLocalPatcher {
-    public static byte[] patch(byte[] data, String name) {
-        Logger.MAIN.info("Patching " + name + ".");
+    public static final byte[] patch(byte[] data, String name) {
+        Logger.info(Logger.MAIN, "Patching " + name + ".");
         return BytecodeUtil.patchClass(data, new Function<ClassWriter, ClassVisitor>() {
             @Override
-            public ClassVisitor apply(ClassWriter cw) {
+            public final ClassVisitor apply(ClassWriter cw) {
                 return new ClassVisitor(Platform.ASM_LEVEL, cw) {
                     @Override
-                    public MethodVisitor visitMethod(int access, String name, String descriptor, String signature, String[] exceptions) {
+                    public final MethodVisitor visitMethod(int access, String name, String descriptor, String signature, String[] exceptions) {
                         switch (name) {
                             case "detach0": {
                                 MethodVisitor mv = super.visitMethod(Opcodes.ACC_PRIVATE, name, descriptor, signature, null);

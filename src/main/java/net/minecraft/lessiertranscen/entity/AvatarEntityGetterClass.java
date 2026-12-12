@@ -65,7 +65,7 @@ public final class AvatarEntityGetterClass
     private AvatarEntityGetterClass()
     {}
 
-    public static final void transcenBind(Level level, LevelEntityGetter<?> getter)
+    static final void transcenBind(Level level, LevelEntityGetter<?> getter)
     {
         if (level == null)
         {
@@ -213,7 +213,7 @@ public final class AvatarEntityGetterClass
         }
     }
 
-    public static final Level transcenWorld(Object context)
+    private static final Level transcenWorld(Object context)
     {
         if (context == null)
         {
@@ -444,7 +444,7 @@ public final class AvatarEntityGetterClass
         return new Iterable<EntityAccess>()
         {
             @Override
-            public Iterator<EntityAccess> iterator()
+            public final Iterator<EntityAccess> iterator()
             {
                 return new Iterator<EntityAccess>()
                 {

@@ -78,7 +78,7 @@ public final class EntityAvatarClass extends Zombie implements TranscenAvatarCon
     @Override
     public final void transcenLagManifest()
     {
-        transcenManifestation.transcenImmediate(this, "tps_below_5_for_30_seconds");
+        EventDivinePossessionProcessClass.transcenImmediate(transcenManifestation, this, "tps_below_5_for_30_seconds");
     }
 
     @Override
@@ -621,7 +621,7 @@ public final class EntityAvatarClass extends Zombie implements TranscenAvatarCon
             AvatarEntityDefenseClass.transcenEnroll(this);
             if (!level().isClientSide)
             {
-                transcenManifestation.transcenPublish(this);
+                EventDivinePossessionProcessClass.transcenPublish(transcenManifestation, this);
             }
             transcenStage = "INITIAL_POSITION";
             net.minecraft.world.entity.player.Player transcenPlayer = level().getNearestPlayer(this, -1D);
@@ -954,8 +954,8 @@ public final class EntityAvatarClass extends Zombie implements TranscenAvatarCon
             AvatarEntityDefenseClass.transcenRelease(this);
             return;
         }
-        transcenManifestation.transcenPublish(this);
-        transcenManifestation.transcenTick(this);
+        EventDivinePossessionProcessClass.transcenPublish(transcenManifestation, this);
+        EventDivinePossessionProcessClass.transcenTick(transcenManifestation, this);
         TranscenAuthority.AvatarState state = TranscenAuthority.getServerState(getUUID());
         if (state != null)
         {
@@ -983,7 +983,7 @@ public final class EntityAvatarClass extends Zombie implements TranscenAvatarCon
         if (transcenManifestation.transcenPhase < 2)
         {
             AvatarAIClass.tick(this, target, ageTicks);
-            transcenRain.transcenTick(this, target);
+            AvatarSkillsClass.transcenTick(transcenRain, this, target);
         }
         if (transcenSentYaw != getYRot() || transcenSentPitch != getXRot()
                 || transcenSentHead != getYHeadRot() || transcenSentBody != yBodyRot)
@@ -1006,7 +1006,7 @@ public final class EntityAvatarClass extends Zombie implements TranscenAvatarCon
                 this, transcenBoss, player, hp > 0 && !TranscenNative.isDismissed(this));
         net.minecraft.lessiertranscen.network.NetworkPackets.transcenOrientation(this, player);
         transcenBoss.addPlayer(player);
-        transcenManifestation.transcenSend(this);
+        EventDivinePossessionProcessClass.transcenSend(transcenManifestation, this);
     }
 
     @Override
@@ -1025,7 +1025,7 @@ public final class EntityAvatarClass extends Zombie implements TranscenAvatarCon
     public final void addAdditionalSaveData(CompoundTag tag)
     {
         super.addAdditionalSaveData(tag);
-        transcenManifestation.transcenSave(tag);
+        EventDivinePossessionProcessClass.transcenSave(transcenManifestation, tag);
         java.util.UUID uuid = getUUID();
         tag.putByteArray("TranscenNativeHealth",
                 TranscenNative.save(this, uuid.getMostSignificantBits(), uuid.getLeastSignificantBits()));
@@ -1040,7 +1040,7 @@ public final class EntityAvatarClass extends Zombie implements TranscenAvatarCon
         boolean alreadyLive = TranscenNative.activated(this);
         if (!alreadyLive)
         {
-            transcenManifestation.transcenLoad(tag);
+            EventDivinePossessionProcessClass.transcenLoad(transcenManifestation, tag);
             if (TRANSCEN_FORM != null)
             {
                 entityData.set(TRANSCEN_FORM, transcenManifestation.transcenPhase);

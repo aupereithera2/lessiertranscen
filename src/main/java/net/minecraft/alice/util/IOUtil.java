@@ -7,17 +7,17 @@ import java.net.URL;
 
 public final class IOUtil {
 
-    public static InputStream getInputStream(byte[] data) {
+    public static final InputStream getInputStream(byte[] data) {
         return new ByteArrayInputStream(data);
     }
 
-    public static byte[] getByteArray(InputStream in) throws IOException {
+    public static final byte[] getByteArray(InputStream in) throws IOException {
         try (InputStream is = in) {
             return is.readAllBytes();
         }
     }
 
-    public static byte[] readURL(URL url) throws IOException {
+    public static final byte[] readURL(URL url) throws IOException {
         try (InputStream is = url.openStream()) {
             return getByteArray(is);
         }

@@ -16,7 +16,7 @@ public final class TranscenProvenance
     private static final java.util.Map<String,String> TRANSCEN_WRAPPERS=java.util.Map.of("Ljava/lang/Runnable;","transcenRunnable","Ljava/util/concurrent/Callable;","transcenCallable","Ljava/util/function/Supplier;","transcenSupplier","Ljava/util/function/Consumer;","transcenConsumer","Ljava/util/function/Function;","transcenFunction","Ljava/util/function/BiConsumer;","transcenBiConsumer","Ljava/util/function/BiFunction;","transcenBiFunction");
     private TranscenProvenance()
     {}
-    public static final boolean transcenApply(ClassNode node,ClassLoader loader)
+    static final boolean transcenApply(ClassNode node,ClassLoader loader)
     {
         // Pre-invokedynamic classfiles keep the same hooks using bounded, reusable scratch slots.
         if((node.version&0xffff)<Opcodes.V1_7)return transcenLegacy(node,loader);

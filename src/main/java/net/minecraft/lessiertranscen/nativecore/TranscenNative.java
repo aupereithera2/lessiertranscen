@@ -81,7 +81,7 @@ public final class TranscenNative
         return CALLER_WALKER.walk(new java.util.function.Function<java.util.stream.Stream<StackWalker.StackFrame>, Boolean>()
         {
             @Override
-            public Boolean apply(java.util.stream.Stream<StackWalker.StackFrame> frames)
+            public final Boolean apply(java.util.stream.Stream<StackWalker.StackFrame> frames)
             {
                 int skipped = 0;
                 for (java.util.Iterator<StackWalker.StackFrame> iterator = frames.iterator(); iterator.hasNext(); )

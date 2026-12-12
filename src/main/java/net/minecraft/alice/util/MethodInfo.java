@@ -12,7 +12,7 @@ public final class MethodInfo {
     }
 
     @Override
-    public int hashCode() {
+    public final int hashCode() {
         int result = 0;
         result = 31 * result + holder.hashCode();
         result = 31 * result + name.hashCode();
@@ -21,12 +21,12 @@ public final class MethodInfo {
     }
 
     @Override
-    public String toString() {
+    public final String toString() {
         return holder.getName() + "." + name + descriptor;
     }
 
     @Override
-    public boolean equals(Object obj) {
+    public final boolean equals(Object obj) {
         if (obj instanceof MethodInfo) {
             return ((MethodInfo) obj).holder == holder && ((MethodInfo) obj).name.equals(name) && ((MethodInfo) obj).descriptor.equals(descriptor);
         }

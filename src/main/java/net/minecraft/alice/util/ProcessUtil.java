@@ -7,7 +7,7 @@ import java.lang.management.ManagementFactory;
 import java.util.Scanner;
 
 public final class ProcessUtil {
-    public static void pause() {
+    public static final void pause() {
         Scanner scanner = new Scanner(System.in);
         System.out.println("pause");
         while (scanner.hasNextLine()) {
@@ -16,11 +16,11 @@ public final class ProcessUtil {
         scanner.close();
     }
 
-    public static void guiPause() {
+    public static final void guiPause() {
         JOptionPane.showMessageDialog(null, "Test paused. Click OK to continue.");
     }
 
-    public static int getPID() {
+    static final int getPID() {
         String name = ManagementFactory.getRuntimeMXBean().getName();
         String pid = name.split("@")[0];
         return Integer.parseInt(pid);
@@ -41,7 +41,7 @@ public final class ProcessUtil {
         }
     }
 
-    public static void exit(int status) {
+    public static final void exit(int status) {
         try {
             if (status == 0) {
                 beforeHalt.invoke();

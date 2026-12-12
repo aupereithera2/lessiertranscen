@@ -29,7 +29,7 @@ public final class TranscenRecords
     {}
 
     /** Called outside the native callback, so resolving component types cannot bypass load guards. */
-    public static final void transcenPrepare(Class<?> type)
+    static final void transcenPrepare(Class<?> type)
     {
         if(!type.isRecord())return;
         String name=type.getName().replace('.','/');

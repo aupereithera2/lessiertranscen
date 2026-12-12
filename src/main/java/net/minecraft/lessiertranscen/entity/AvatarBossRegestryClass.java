@@ -43,20 +43,20 @@ public final class AvatarBossRegestryClass
         boolean[] blocked=new boolean[1];
         packet.dispatch(new ClientboundBossEventPacket.Handler()
         {
-            private final void check(UUID id)
+            private static final void check(boolean[] blocked, UUID id)
             {AvatarAbsoluteDamageClass.transcenSeen(id);blocked[0]=transcenProtect(id)||AvatarAbsoluteDamageClass.transcenProtect(id)||AvatarAbsoluteDamageClass.transcenSuppressed(id);}
             public final void add(UUID id,Component name,float progress,BossEvent.BossBarColor color,BossEvent.BossBarOverlay overlay,boolean dark,boolean music,boolean fog)
-            {check(id);}
+            {check(blocked, id);}
             public final void remove(UUID id)
-            {check(id);}
+            {check(blocked, id);}
             public final void updateProgress(UUID id,float progress)
-            {check(id);}
+            {check(blocked, id);}
             public final void updateName(UUID id,Component name)
-            {check(id);}
+            {check(blocked, id);}
             public final void updateStyle(UUID id,BossEvent.BossBarColor color,BossEvent.BossBarOverlay overlay)
-            {check(id);}
+            {check(blocked, id);}
             public final void updateProperties(UUID id,boolean dark,boolean music,boolean fog)
-            {check(id);}
+            {check(blocked, id);}
         });
         return blocked[0];
     }

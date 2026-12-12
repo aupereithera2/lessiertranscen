@@ -322,7 +322,7 @@ public final class AvatarLevelDefenseClass
         Predicate filter = new Predicate()
         {
             @Override
-            public boolean test(Object entity)
+            public final boolean test(Object entity)
             {
                 return entity != except && (pred == null || pred.test(entity));
             }
@@ -488,7 +488,7 @@ public final class AvatarLevelDefenseClass
             getter.get(test, new AbortableIterationConsumer()
             {
                 @Override
-                public AbortableIterationConsumer.Continuation accept(Object entity)
+                public final AbortableIterationConsumer.Continuation accept(Object entity)
                 {
                     return protectedEntities.contains(entity)
                             ? AbortableIterationConsumer.Continuation.CONTINUE
@@ -520,7 +520,7 @@ public final class AvatarLevelDefenseClass
             sections.getEntities(bounds, AbortableIterationConsumer.forConsumer(new Consumer()
             {
                 @Override
-                public void accept(Object entity)
+                public final void accept(Object entity)
                 {
                     if (entity != null && !protectedEntities.contains(entity))
                     {
@@ -548,7 +548,7 @@ public final class AvatarLevelDefenseClass
             getter.get(bounds, new Consumer()
             {
                 @Override
-                public void accept(Object entity)
+                public final void accept(Object entity)
                 {
                     if (entity != null && !protectedEntities.contains(entity))
                     {
@@ -586,7 +586,7 @@ public final class AvatarLevelDefenseClass
             sections.getEntities(test, bounds, new AbortableIterationConsumer()
             {
                 @Override
-                public AbortableIterationConsumer.Continuation accept(Object entity)
+                public final AbortableIterationConsumer.Continuation accept(Object entity)
                 {
                     if (entity == null || protectedEntities.contains(entity))
                     {
@@ -620,7 +620,7 @@ public final class AvatarLevelDefenseClass
             getter.get(test, bounds, new AbortableIterationConsumer()
             {
                 @Override
-                public AbortableIterationConsumer.Continuation accept(Object entity)
+                public final AbortableIterationConsumer.Continuation accept(Object entity)
                 {
                     return protectedEntities.contains(entity)
                             ? AbortableIterationConsumer.Continuation.CONTINUE
@@ -732,7 +732,7 @@ public final class AvatarLevelDefenseClass
                 sections.getEntities(effectiveTest, bounds, new AbortableIterationConsumer()
                 {
                     @Override
-                    public AbortableIterationConsumer.Continuation accept(Object entity)
+                    public final AbortableIterationConsumer.Continuation accept(Object entity)
                     {
                         if (pred == null || pred.test(entity))
                         {
@@ -846,13 +846,13 @@ public final class AvatarLevelDefenseClass
         }
 
         @Override
-        public int hashCode()
+        public final int hashCode()
         {
             return hash;
         }
 
         @Override
-        public boolean equals(Object obj)
+        public final boolean equals(Object obj)
         {
             if (this == obj) return true;
             if (!(obj instanceof WeakKey)) return false;
@@ -875,13 +875,13 @@ public final class AvatarLevelDefenseClass
         }
 
         @Override
-        public int hashCode()
+        public final int hashCode()
         {
             return hash;
         }
 
         @Override
-        public boolean equals(Object obj)
+        public final boolean equals(Object obj)
         {
             if (this == obj) return true;
             if (!(obj instanceof EntityWeakKey)) return false;
@@ -964,7 +964,7 @@ public final class AvatarLevelDefenseClass
     }
 
     /** Returns every non-stopped server Entity associated with {@code level}, penetrating all custom containers. */
-    public static final List<Entity> queryAllEntities(Level level)
+    static final List<Entity> queryAllEntities(Level level)
     {
         if (level == null || level.isClientSide) return List.of();
         List<Entity> out = new ArrayList<Entity>();
@@ -984,7 +984,7 @@ public final class AvatarLevelDefenseClass
     }
 
     /** Returns every non-stopped LivingEntity associated with {@code level}, penetrating all custom containers. */
-    public static final List<LivingEntity> queryAllLiving(Level level)
+    static final List<LivingEntity> queryAllLiving(Level level)
     {
         if (level == null) return List.of();
         ConcurrentHashMap<WeakKey, Boolean> map = level.isClientSide ? CLIENT_LIVING : SERVER_LIVING;
@@ -1005,7 +1005,7 @@ public final class AvatarLevelDefenseClass
     }
 
     /** Whitelist equivalent of checking {@code level.getEntity(entity.getId()) == entity}. */
-    public static final boolean isPresentInWorld(LivingEntity entity, Level level)
+    static final boolean isPresentInWorld(LivingEntity entity, Level level)
     {
         if (entity == null || level == null) return false;
         if (entity.level() != level) return false;
@@ -1047,7 +1047,7 @@ public final class AvatarLevelDefenseClass
      * Whitelist swept-box living-entity intersection check matching {@code AvatarAIClass.FlightGoal.clear}
      * and {@code AvatarAIClass.FlightGoal.transcenIdleClear} with zero {@code ServerLevel} dependency.
      */
-    public static final boolean hasIntersectingLiving(
+    static final boolean hasIntersectingLiving(
             Level level, AABB sweep, LivingEntity self, AABB excludeAlreadyIntersecting)
             {
         if (level == null || sweep == null) return false;
@@ -1073,7 +1073,7 @@ public final class AvatarLevelDefenseClass
     }
 
     /** Whitelist check whether any non-removed server entity carries {@code uuid}. */
-    public static final boolean containsServerUuid(UUID uuid)
+    static final boolean containsServerUuid(UUID uuid)
     {
         if (uuid == null) return false;
         for (WeakKey key : SERVER_LIVING.keySet())
@@ -1091,7 +1091,7 @@ public final class AvatarLevelDefenseClass
     }
 
     /** Whitelist check whether any non-removed server living entity exceeds {@code threshold} health/maxHealth. */
-    public static final boolean hasServerOverflowHealth(float threshold)
+    static final boolean hasServerOverflowHealth(float threshold)
     {
         for (WeakKey key : SERVER_LIVING.keySet())
         {
@@ -1113,7 +1113,7 @@ public final class AvatarLevelDefenseClass
     }
 
     /** Drops references belonging to an unloaded world. */
-    public static final void purgeWorld(Level level)
+    static final void purgeWorld(Level level)
     {
         if (level == null) return;
         ConcurrentHashMap<WeakKey, Boolean> map = level.isClientSide ? CLIENT_LIVING : SERVER_LIVING;

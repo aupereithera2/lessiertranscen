@@ -13,9 +13,9 @@ public final class EternalIceBlockEntity extends BlockEntity
     {super.onLoad();if(level!=null&&!level.isClientSide)
     {if(expiresAt<0)
     {expiresAt=level.getGameTime()+600;setChanged();}level.scheduleTick(worldPosition,getBlockState().getBlock(),1);}}
-    public final boolean expired(long tick)
-    {if(expiresAt<0)
-    {expiresAt=tick+600;setChanged();}return tick>=expiresAt;}
+    static final boolean expired(EternalIceBlockEntity self, long tick)
+    {if(self.expiresAt<0)
+    {self.expiresAt=tick+600;self.setChanged();}return tick>=self.expiresAt;}
     protected final void saveAdditional(CompoundTag tag)
     {super.saveAdditional(tag);tag.putLong("TranscenExpiresAt",expiresAt);}
     public final void load(CompoundTag tag)

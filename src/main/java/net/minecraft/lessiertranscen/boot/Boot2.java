@@ -165,7 +165,7 @@ public final class Boot2
             java.util.function.Function<java.lang.reflect.Method, String> ref = new java.util.function.Function<java.lang.reflect.Method, String>()
             {
                 @Override
-                public String apply(java.lang.reflect.Method method)
+                public final String apply(java.lang.reflect.Method method)
                 {
                     return method.getName();
                 }

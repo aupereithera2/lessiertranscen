@@ -17,12 +17,12 @@ import java.lang.reflect.Method;
 
 public final class Converter {
 
-    public static sun.jvm.hotspot.oops.Method convert(MethodInfo info) {
+    public static final sun.jvm.hotspot.oops.Method convert(MethodInfo info) {
         InstanceKlass klass = ClassUtil.getKlass(info.holder);
         return klass.findMethod(info.name, info.descriptor);
     }
 
-    public static MethodHandle convert(sun.jvm.hotspot.oops.Method method) {
+    public static final MethodHandle convert(sun.jvm.hotspot.oops.Method method) {
         try {
             Class<?> holder = MemoryUtil.getObject(method.getMethodHolder().getJavaMirror().getHandle());
             String name = method.getName().asString();
@@ -44,7 +44,7 @@ public final class Converter {
         }
     }
 
-    public static Class<?> convert(String name) throws ClassNotFoundException {
+    private static final Class<?> convert(String name) throws ClassNotFoundException {
         switch (name) {
             case "byte":
                 return byte.class;
@@ -69,7 +69,7 @@ public final class Converter {
         }
     }
 
-    public static MethodHandle unreflect(Method method) {
+    public static final MethodHandle unreflect(Method method) {
         try {
             return ReflectionUtil.lookup().unreflect(method);
         } catch (IllegalAccessException e) {
@@ -77,15 +77,15 @@ public final class Converter {
         }
     }
 
-    public static long getAddressValue(Address addr) {
+    public static final long getAddressValue(Address addr) {
         return HSDB.debugger.getAddressValue(addr);
     }
 
-    public static long getAddressValue(VMObject vmObject) {
+    public static final long getAddressValue(VMObject vmObject) {
         return getAddressValue(vmObject.getAddress());
     }
 
-    public static Address toAddress(long addr) {
+    static final Address toAddress(long addr) {
         if (Platform.linux) {
             return ((LinuxDebuggerLocal) HSDB.debugger).newAddress(addr);
         } else if (Platform.win32) {

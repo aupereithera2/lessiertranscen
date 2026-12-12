@@ -16,7 +16,7 @@ public final class ClientTranscenMod
         event.enqueueWork(new Runnable()
         {
             @Override
-            public void run()
+            public final void run()
             {
                 HUDSuperVanillaClass.transcenPrepare();
             }
@@ -31,7 +31,7 @@ public final class ClientTranscenMod
         event.register(new net.minecraft.client.color.item.ItemColor()
         {
             @Override
-            public int getColor(net.minecraft.world.item.ItemStack stack, int tintIndex)
+            public final int getColor(net.minecraft.world.item.ItemStack stack, int tintIndex)
             {
                 return tintIndex == 0 ? net.minecraft.world.item.alchemy.PotionUtils.getColor(net.minecraft.world.item.alchemy.Potions.HEALING) : 0xffffff;
             }
@@ -42,7 +42,7 @@ public final class ClientTranscenMod
         event.registerEntityRenderer(TranscenMod.KILLER_SPLASH.get(), new EntityRendererProvider<net.minecraft.world.entity.projectile.ThrownPotion>()
         {
             @Override
-            public EntityRenderer<net.minecraft.world.entity.projectile.ThrownPotion> create(EntityRendererProvider.Context context)
+            public final EntityRenderer<net.minecraft.world.entity.projectile.ThrownPotion> create(EntityRendererProvider.Context context)
             {
                 return new FullBrightItemRenderer<>(context, 1.0F);
             }
@@ -50,7 +50,7 @@ public final class ClientTranscenMod
         event.registerEntityRenderer(TranscenMod.TRANSCEN_ARROW.get(), new EntityRendererProvider<net.minecraft.world.entity.projectile.AbstractArrow>()
         {
             @Override
-            public EntityRenderer<net.minecraft.world.entity.projectile.AbstractArrow> create(EntityRendererProvider.Context context)
+            public final EntityRenderer<net.minecraft.world.entity.projectile.AbstractArrow> create(EntityRendererProvider.Context context)
             {
                 return new RendererEntityTranscenArrowClass(context);
             }
@@ -58,7 +58,7 @@ public final class ClientTranscenMod
         event.registerEntityRenderer(TranscenMod.AVATAR.get(), new EntityRendererProvider<net.minecraft.world.entity.monster.Zombie>()
         {
             @Override
-            public EntityRenderer<net.minecraft.world.entity.monster.Zombie> create(EntityRendererProvider.Context context)
+            public final EntityRenderer<net.minecraft.world.entity.monster.Zombie> create(EntityRendererProvider.Context context)
             {
                 return new RendererEntityAvatarClass(context);
             }
@@ -66,7 +66,7 @@ public final class ClientTranscenMod
         event.registerEntityRenderer(TranscenMod.FIREBALL.get(), new EntityRendererProvider<net.minecraft.world.entity.projectile.LargeFireball>()
         {
             @Override
-            public EntityRenderer<net.minecraft.world.entity.projectile.LargeFireball> create(EntityRendererProvider.Context context)
+            public final EntityRenderer<net.minecraft.world.entity.projectile.LargeFireball> create(EntityRendererProvider.Context context)
             {
                 return new FullBrightItemRenderer<>(context, 3F);
             }
@@ -74,7 +74,7 @@ public final class ClientTranscenMod
         event.registerEntityRenderer(TranscenMod.LIGHTNING.get(), new EntityRendererProvider<net.minecraft.world.entity.LightningBolt>()
         {
             @Override
-            public EntityRenderer<net.minecraft.world.entity.LightningBolt> create(EntityRendererProvider.Context context)
+            public final EntityRenderer<net.minecraft.world.entity.LightningBolt> create(EntityRendererProvider.Context context)
             {
                 return new LighningTranscendenceEffectsClass(context);
             }

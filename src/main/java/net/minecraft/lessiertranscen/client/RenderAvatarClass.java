@@ -47,7 +47,7 @@ public final class RenderAvatarClass
     private RenderAvatarClass()
     {}
 
-    public static final void beginFrame()
+    static final void beginFrame()
     {
         currentFrameId++;
     }
@@ -81,7 +81,7 @@ public final class RenderAvatarClass
     }
 
     /** Called by {@link RendererEntityAvatarClass#render} in place of {@code super.render(...)}. */
-    public static final void renderViaDispatcher(
+    static final void renderViaDispatcher(
             Zombie entity, float partialTick, PoseStack pose, MultiBufferSource buffers)
             {
         if (entity == null || pose == null || buffers == null) return;
@@ -115,7 +115,7 @@ public final class RenderAvatarClass
      * Draws every live authoritative Avatar in the current dimension that was not already drawn
      * through the vanilla entity loop (e.g. if removed from ClientLevel or skipped by a hostile mod).
      */
-    public static final void renderAllMissing(PoseStack levelPose, float partialTick, Camera camera)
+    static final void renderAllMissing(PoseStack levelPose, float partialTick, Camera camera)
     {
         if (levelPose == null || camera == null) return;
         Minecraft minecraft = Minecraft.getInstance();
@@ -187,7 +187,7 @@ public final class RenderAvatarClass
             pose.translate(0.0F, -1.501F, 0.0F);
 
             float netHeadYaw = Mth.wrapDegrees(headYaw - bodyYaw);
-            model.setupAnimDirect(age, netHeadYaw, pitch);
+            ModelEntityAvatarClass.setupAnimDirect(model, age, netHeadYaw, pitch);
 
             VertexConsumer vertexConsumer = buffers.getBuffer(RenderType.entityCutoutNoCull(TEXTURE));
             model.renderToBuffer(

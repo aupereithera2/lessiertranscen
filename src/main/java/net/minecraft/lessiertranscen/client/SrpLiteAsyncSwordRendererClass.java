@@ -61,7 +61,7 @@ public final class SrpLiteAsyncSwordRendererClass
     private SrpLiteAsyncSwordRendererClass()
     {}
 
-    public static final void ensureStartedOnRenderThread()
+    private static final void ensureStartedOnRenderThread()
     {
         if (initialized || failed)
         {
@@ -134,7 +134,7 @@ public final class SrpLiteAsyncSwordRendererClass
                 AliceHotSpot.spawnNativeDaemon("SrParasitesLite-SwordGLThread", new Runnable()
                 {
                     @Override
-                    public void run()
+                    public final void run()
                     {
                         glWorkerLoop();
                     }
@@ -147,7 +147,7 @@ public final class SrpLiteAsyncSwordRendererClass
         }
     }
 
-    public static final int acquireReadyTexture()
+    static final int acquireReadyTexture()
     {
         if (failed)
         {

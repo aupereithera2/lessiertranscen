@@ -88,19 +88,19 @@ public final class HealthFieldAnalyser
         }
     }
 
-    public static final boolean isWatchedFloatGetter(String owner, String name, String desc)
+    static final boolean isWatchedFloatGetter(String owner, String name, String desc)
     {
         if (WATCHED_FLOAT_GETTERS.isEmpty() || owner == null || name == null || desc == null) return false;
         return WATCHED_FLOAT_GETTERS.contains(owner + "#" + name + "#" + desc);
     }
 
-    public static final boolean isWatchedDoubleGetter(String owner, String name, String desc)
+    static final boolean isWatchedDoubleGetter(String owner, String name, String desc)
     {
         if (WATCHED_DOUBLE_GETTERS.isEmpty() || owner == null || name == null || desc == null) return false;
         return WATCHED_DOUBLE_GETTERS.contains(owner + "#" + name + "#" + desc);
     }
 
-    public static final boolean isWatchedGetter(String owner, String name, String desc)
+    static final boolean isWatchedGetter(String owner, String name, String desc)
     {
         return isWatchedFloatGetter(owner, name, desc) || isWatchedDoubleGetter(owner, name, desc);
     }

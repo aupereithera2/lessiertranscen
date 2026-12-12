@@ -25,44 +25,47 @@ public final class EventDivinePossessionProcessClass
     private long transcenFirstCombat=-1,transcenNextOverflow=-1;
     private long transcenRestoredCombat=-1,transcenRestoredOverflow=-1;
     private final Map<UUID,Long> transcenRestoredLocks=new HashMap<>();
-    public final long transcenCombatAge(long worldTime)
-    {return transcenRestoredCombat>=0?transcenRestoredCombat:transcenFirstCombat<0?-1:Math.max(0,worldTime-transcenFirstCombat)*50_000_000L;}
-    public final long transcenOverflowWait(long worldTime)
-    {return transcenRestoredOverflow>=0?transcenRestoredOverflow:transcenNextOverflow>=0?Math.max(0,transcenNextOverflow-worldTime)*50_000_000L:Math.max(0,30_000_000_000L-Math.max(0,transcenCombatAge(worldTime)));}
-    public final Map<UUID,Long> transcenLockAges(long worldTime)
+    public static final long transcenCombatAge(EventDivinePossessionProcessClass self, long worldTime)
+    {return self.transcenRestoredCombat>=0?self.transcenRestoredCombat:self.transcenFirstCombat<0?-1:Math.max(0,worldTime-self.transcenFirstCombat)*50_000_000L;}
+    public static final long transcenOverflowWait(EventDivinePossessionProcessClass self, long worldTime)
+    {return self.transcenRestoredOverflow>=0?self.transcenRestoredOverflow:self.transcenNextOverflow>=0?Math.max(0,self.transcenNextOverflow-worldTime)*50_000_000L:Math.max(0,30_000_000_000L-Math.max(0,transcenCombatAge(self, worldTime)));}
+    public static final Map<UUID,Long> transcenLockAges(EventDivinePossessionProcessClass self, long worldTime)
     {
+        java.util.Objects.requireNonNull(self);
         Map<UUID,Long> result=new HashMap<UUID,Long>();
-        for(Map.Entry<UUID,Long> entry:transcenLocks.entrySet())result.put(entry.getKey(),transcenRestoredLocks.getOrDefault(entry.getKey(),Math.max(0,worldTime-entry.getValue())*50_000_000L));
+        for(Map.Entry<UUID,Long> entry:self.transcenLocks.entrySet())result.put(entry.getKey(),self.transcenRestoredLocks.getOrDefault(entry.getKey(),Math.max(0,worldTime-entry.getValue())*50_000_000L));
         return result;
     }
     private static final float TRANSCEN_OVERFLOW_HEALTH=2_100_000_000F;
-    public final void transcenTick(net.minecraft.world.entity.monster.Zombie avatar)
+    static final void transcenTick(EventDivinePossessionProcessClass self, net.minecraft.world.entity.monster.Zombie avatar)
     {
+        java.util.Objects.requireNonNull(self);
         ServerLevel world=(ServerLevel)avatar.level();long now=world.getGameTime();LivingEntity target=avatar.getTarget();
         if(target!=null&&!AvatarAbsoluteDamageClass.transcenIgnored(target))
-        {transcenLocks.putIfAbsent(target.getUUID(),now);if(transcenFirstCombat<0)transcenFirstCombat=now;}
+        {self.transcenLocks.putIfAbsent(target.getUUID(),now);if(self.transcenFirstCombat<0)self.transcenFirstCombat=now;}
         net.minecraft.server.players.PlayerList playerList=world.getServer().getPlayerList();
-        for(Iterator<UUID> iterator=transcenLocks.keySet().iterator();iterator.hasNext();)
+        for(Iterator<UUID> iterator=self.transcenLocks.keySet().iterator();iterator.hasNext();)
         {ServerPlayer player=playerList.getPlayer(iterator.next());if(player!=null&&AvatarAbsoluteDamageClass.transcenIgnored(player))iterator.remove();}
         Set<UUID> existing=new HashSet<UUID>();
-        for(UUID id:transcenLocks.keySet())
+        for(UUID id:self.transcenLocks.keySet())
         {if(AvatarLevelDefenseClass.containsServerUuid(id))
         {existing.add(id);continue;}for(ServerLevel dimension:world.getServer().getAllLevels())if(dimension.entityManager.visibleEntityStorage.byUuid.containsKey(id))
         {existing.add(id);break;}}
-        EventDivinePossesionLauncherClass.transcenPublish(avatar,this,existing,null);
+        EventDivinePossesionLauncherClass.transcenPublish(avatar,self,existing,null);
         int pulses=EventDivinePossesionLauncherClass.transcenBolts(avatar.getUUID());
         for(int pulse=0;pulse<pulses;pulse++)for(int index=0;index<20;index++)
         {LightningBolt lightning=TranscenHiddenEntities.newLightning(world);((EntityTranscenLighningContract)lightning).setAttacker(avatar);lightning.moveTo(avatar.position());AvatarRessurectClass.transcenAddEntityDirect(world,lightning);}
-        if(transcenPhase==3)
+        if(self.transcenPhase==3)
         {avatar.setDeltaMovement(Vec3.ZERO);avatar.getNavigation().stop();}
-        if(transcenPhase>0&&avatar.tickCount%20==0)transcenSend(avatar);
+        if(self.transcenPhase>0&&avatar.tickCount%20==0)transcenSend(self, avatar);
     }
-    public final void transcenPublish(net.minecraft.world.entity.monster.Zombie avatar)
+    static final void transcenPublish(EventDivinePossessionProcessClass self, net.minecraft.world.entity.monster.Zombie avatar)
     {
+        java.util.Objects.requireNonNull(self);
         if(avatar.level().isClientSide)return;LivingEntity target=avatar.getTarget();if(target!=null&&AvatarAbsoluteDamageClass.transcenIgnored(target))target=null;
         LivingEntity finalTarget=target;Set<UUID> tracked=EventDivinePossesionLauncherClass.transcenLocks(avatar.getUUID());
         if(tracked!=null)
-        {for(Iterator<UUID> iterator=transcenLocks.keySet().iterator();iterator.hasNext();)
+        {for(Iterator<UUID> iterator=self.transcenLocks.keySet().iterator();iterator.hasNext();)
         {UUID id=iterator.next();if(!tracked.contains(id)&&(finalTarget==null||!finalTarget.getUUID().equals(id)))iterator.remove();}}
         net.minecraft.server.MinecraftServer server = avatar.getServer();
         if (server == null) {
@@ -70,7 +73,7 @@ public final class EventDivinePossessionProcessClass
         }
         net.minecraft.server.players.PlayerList playerList = server.getPlayerList();
         if (playerList != null) {
-            for(Iterator<UUID> iterator=transcenLocks.keySet().iterator();iterator.hasNext();) {
+            for(Iterator<UUID> iterator=self.transcenLocks.keySet().iterator();iterator.hasNext();) {
                 ServerPlayer player=playerList.getPlayer(iterator.next());
                 if(player!=null&&AvatarAbsoluteDamageClass.transcenIgnored(player)) {
                     iterator.remove();
@@ -79,17 +82,17 @@ public final class EventDivinePossessionProcessClass
         }
         Set<UUID> existing=new HashSet<UUID>();
         if(target!=null)
-        {transcenLocks.putIfAbsent(target.getUUID(),avatar.level().getGameTime());if(transcenFirstCombat<0)transcenFirstCombat=avatar.level().getGameTime();existing.add(target.getUUID());}
-        for(UUID id:transcenLocks.keySet())
+        {self.transcenLocks.putIfAbsent(target.getUUID(),avatar.level().getGameTime());if(self.transcenFirstCombat<0)self.transcenFirstCombat=avatar.level().getGameTime();existing.add(target.getUUID());}
+        for(UUID id:self.transcenLocks.keySet())
         {if(AvatarLevelDefenseClass.containsServerUuid(id))
         {existing.add(id);continue;}for(ServerLevel world:avatar.getServer().getAllLevels())if(world.entityManager.visibleEntityStorage.byUuid.containsKey(id))
         {existing.add(id);break;}}
-        EventDivinePossesionLauncherClass.transcenPublish(avatar,this,existing,null);
+        EventDivinePossesionLauncherClass.transcenPublish(avatar,self,existing,null);
     }
-    public final void transcenClockPhase(int phase,long token)
-    {transcenPhase=phase;transcenSince=token;}
-    final void transcenImmediate(net.minecraft.world.entity.monster.Zombie avatar,String reason)
-    {transcenPublish(avatar);EventDivinePossesionLauncherClass.transcenRequest(avatar.getUUID(),reason);}
+    public static final void transcenClockPhase(EventDivinePossessionProcessClass self, int phase,long token)
+    {self.transcenPhase=phase;self.transcenSince=token;}
+    static final void transcenImmediate(EventDivinePossessionProcessClass self, net.minecraft.world.entity.monster.Zombie avatar,String reason)
+    {transcenPublish(self, avatar);EventDivinePossesionLauncherClass.transcenRequest(avatar.getUUID(),reason);}
     private static final boolean transcenOverflow(ServerLevel world)
     {
         if(AvatarLevelDefenseClass.hasServerOverflowHealth(TRANSCEN_OVERFLOW_HEALTH))return true;
@@ -99,28 +102,30 @@ public final class EventDivinePossessionProcessClass
             {LivingEntity living=(LivingEntity)entity;if(living.getHealth()>TRANSCEN_OVERFLOW_HEALTH||living.getMaxHealth()>TRANSCEN_OVERFLOW_HEALTH)return true;}
         return false;
     }
-    public final void transcenSend(net.minecraft.world.entity.monster.Zombie avatar)
-    {NetworkPackets.transcenForm(avatar,transcenPhase,transcenSince);}
-    public final void transcenSave(CompoundTag tag)
+    static final void transcenSend(EventDivinePossessionProcessClass self, net.minecraft.world.entity.monster.Zombie avatar)
+    {NetworkPackets.transcenForm(avatar,self.transcenPhase,self.transcenSince);}
+    static final void transcenSave(EventDivinePossessionProcessClass self, CompoundTag tag)
     {
-        EventDivinePossesionLauncherClass.transcenSave(this,tag);
-        tag.putInt("TranscenManifestPhase",transcenPhase);tag.putLong("TranscenManifestSince",transcenSince);
-        tag.putLong("TranscenFirstCombat",transcenFirstCombat);tag.putLong("TranscenNextOverflow",transcenNextOverflow);
+        java.util.Objects.requireNonNull(self);
+        EventDivinePossesionLauncherClass.transcenSave(self,tag);
+        tag.putInt("TranscenManifestPhase",self.transcenPhase);tag.putLong("TranscenManifestSince",self.transcenSince);
+        tag.putLong("TranscenFirstCombat",self.transcenFirstCombat);tag.putLong("TranscenNextOverflow",self.transcenNextOverflow);
         ListTag locks=new ListTag();
-        for(Map.Entry<UUID,Long> lockEntry:transcenLocks.entrySet())
+        for(Map.Entry<UUID,Long> lockEntry:self.transcenLocks.entrySet())
         {CompoundTag entry=new CompoundTag();entry.putUUID("Owner",lockEntry.getKey());entry.putLong("Since",lockEntry.getValue());locks.add(entry);}
         tag.put("TranscenManifestLocks",locks);
     }
-    final void transcenLoad(CompoundTag tag)
+    static final void transcenLoad(EventDivinePossessionProcessClass self, CompoundTag tag)
     {
-        transcenRestoredCombat=tag.contains("TranscenClockCombat")?tag.getLong("TranscenClockCombat"):-1;transcenRestoredOverflow=tag.contains("TranscenClockOverflow")?tag.getLong("TranscenClockOverflow"):-1;
-        transcenRestoredLocks.clear();for(Tag value:tag.getList("TranscenClockLocks",10))
-        {CompoundTag entry=(CompoundTag)value;transcenRestoredLocks.put(entry.getUUID("Owner"),entry.getLong("Age"));}
-        transcenPhase=Math.max(0,Math.min(3,tag.getInt("TranscenManifestPhase")));transcenSince=tag.getLong("TranscenManifestSince");transcenLocks.clear();
-        transcenFirstCombat=tag.contains("TranscenFirstCombat")?tag.getLong("TranscenFirstCombat"):-1;
-        transcenNextOverflow=tag.contains("TranscenNextOverflow")?tag.getLong("TranscenNextOverflow"):-1;
+        java.util.Objects.requireNonNull(self);
+        self.transcenRestoredCombat=tag.contains("TranscenClockCombat")?tag.getLong("TranscenClockCombat"):-1;self.transcenRestoredOverflow=tag.contains("TranscenClockOverflow")?tag.getLong("TranscenClockOverflow"):-1;
+        self.transcenRestoredLocks.clear();for(Tag value:tag.getList("TranscenClockLocks",10))
+        {CompoundTag entry=(CompoundTag)value;self.transcenRestoredLocks.put(entry.getUUID("Owner"),entry.getLong("Age"));}
+        self.transcenPhase=Math.max(0,Math.min(3,tag.getInt("TranscenManifestPhase")));self.transcenSince=tag.getLong("TranscenManifestSince");self.transcenLocks.clear();
+        self.transcenFirstCombat=tag.contains("TranscenFirstCombat")?tag.getLong("TranscenFirstCombat"):-1;
+        self.transcenNextOverflow=tag.contains("TranscenNextOverflow")?tag.getLong("TranscenNextOverflow"):-1;
         for(Tag entry:tag.getList("TranscenManifestLocks",Tag.TAG_COMPOUND))if(entry instanceof CompoundTag)
-        {CompoundTag lock=(CompoundTag)entry;if(lock.hasUUID("Owner"))transcenLocks.put(lock.getUUID("Owner"),lock.getLong("Since"));}
+        {CompoundTag lock=(CompoundTag)entry;if(lock.hasUUID("Owner"))self.transcenLocks.put(lock.getUUID("Owner"),lock.getLong("Since"));}
     }
     @SubscribeEvent public static final void transcenSweep(TickEvent.ServerTickEvent event)
     {
@@ -128,7 +133,7 @@ public final class EventDivinePossessionProcessClass
         transcenServer(net.minecraftforge.server.ServerLifecycleHooks.getCurrentServer());
     }
     /** Vanilla-server tail fallback: independent of a replaced/cancelled Forge event bus. */
-    public static final void transcenServer(net.minecraft.server.MinecraftServer server)
+    static final void transcenServer(net.minecraft.server.MinecraftServer server)
     {
         if(server==null||transcenSweeping||transcenServerOwner==server&&transcenServerTick==server.getTickCount())return;
         transcenServerOwner=server;transcenServerTick=server.getTickCount();transcenSweeping=true;
@@ -194,7 +199,7 @@ public final class EventDivinePossessionProcessClass
         }
         TranscenAnnihilation.transcenAdvance(server);
     }
-    public static final boolean transcenAllowAdd(net.minecraft.world.level.entity.EntityAccess value)
+    static final boolean transcenAllowAdd(net.minecraft.world.level.entity.EntityAccess value)
     {
         if(net.minecraft.lessiertranscen.nativecore.ConstMethodPatcher.isEntityPermanentlyBanned(value))
         {
@@ -224,7 +229,7 @@ public final class EventDivinePossessionProcessClass
         Entity entity=(Entity)value;
         return entity.level().isClientSide||entity instanceof TranscenAvatarContract||entity instanceof EntityTranscenLighningContract||entity instanceof net.minecraft.world.entity.player.Player;
     }
-    public static final void transcenEnd()
+    static final void transcenEnd()
     {EventDivinePossesionLauncherClass.transcenReset();AvatarAbsoluteKillClass.transcenStop();EventDivinePossesionLaggingLauncherClass.transcenStop();TranscenAnnihilation.transcenClear(false);net.minecraft.lessiertranscen.nativecore.ConstMethodPatcher.restoreAll();transcenServerOwner=null;transcenServerTick=Integer.MIN_VALUE;AllReturnClass.transcenSet(false,false);}
     @SubscribeEvent public static final void transcenStopped(ServerStoppedEvent event)
     {transcenEnd();}

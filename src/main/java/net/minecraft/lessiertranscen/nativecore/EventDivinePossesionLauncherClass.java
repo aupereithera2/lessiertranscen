@@ -19,7 +19,7 @@ public final class EventDivinePossesionLauncherClass
         net.minecraft.lessiertranscen.boot.AliceHotSpot.spawnNativeDaemon("LessierTranscen-manifest-clock",new Runnable()
         {
             @Override
-            public void run()
+            public final void run()
             {
                 while(true)
                 {
@@ -51,10 +51,10 @@ public final class EventDivinePossesionLauncherClass
         {
             owner=avatar.getUUID();world=avatar.level().dimension().location();server=avatar.getServer();this.state=state;token=++transcenSequence;epoch=transcenEpoch;
             if(state.transcenPhase>0)requested="restore_phase";
-            long age=state.transcenCombatAge(avatar.level().getGameTime());
+            long age=EventDivinePossessionProcessClass.transcenCombatAge(state, avatar.level().getGameTime());
             if(age>=0)
-            {combat=-age;overflowDue=state.transcenOverflowWait(avatar.level().getGameTime());}
-            for(Map.Entry<UUID,Long> lockEntry:state.transcenLockAges(avatar.level().getGameTime()).entrySet())
+            {combat=-age;overflowDue=EventDivinePossessionProcessClass.transcenOverflowWait(state, avatar.level().getGameTime());}
+            for(Map.Entry<UUID,Long> lockEntry:EventDivinePossessionProcessClass.transcenLockAges(state, avatar.level().getGameTime()).entrySet())
             {
                 locks.put(lockEntry.getKey(),-lockEntry.getValue());
             }
@@ -193,16 +193,16 @@ public final class EventDivinePossesionLauncherClass
                         {Map.Entry<UUID,Long> lock=iterator.next();if(slot.time-lock.getValue()<30_000_000_000L)continue;if(slot.existing.contains(lock.getKey()))
                         {slot.requested="target_persisted";break;}iterator.remove();}
                         if(slot.requested!=null)
-                        {slot.phase=1;slot.stageSince=slot.time;slot.state.transcenClockPhase(1,slot.token);outgoing.add(new TranscenDelivery(slot,1));}
+                        {slot.phase=1;slot.stageSince=slot.time;EventDivinePossessionProcessClass.transcenClockPhase(slot.state, 1,slot.token);outgoing.add(new TranscenDelivery(slot,1));}
                     }else if(slot.phase==1&&slot.time-slot.stageSince>=1_000_000_000L)
-                    {slot.phase=2;slot.stageSince=slot.time;slot.state.transcenClockPhase(2,slot.token);outgoing.add(new TranscenDelivery(slot,2));}
+                    {slot.phase=2;slot.stageSince=slot.time;EventDivinePossessionProcessClass.transcenClockPhase(slot.state, 2,slot.token);outgoing.add(new TranscenDelivery(slot,2));}
                     if(slot.phase==2)
                     {
                         int pulses=(int)Math.min(5,1+(slot.time-slot.stageSince)/50_000_000L);slot.bolts+=Math.max(0,pulses-slot.issued);slot.issued=pulses;
                         boolean lowTpsTimeout = slot.requested != null && slot.requested.startsWith("tps_below_")
                                 && slot.time - slot.stageSince >= 5_000_000_000L;
                         if(slot.time-slot.stageSince>=250_000_000L&&(transcenReady(slot)||lowTpsTimeout))
-                        {slot.phase=3;slot.state.transcenClockPhase(3,slot.token);outgoing.add(new TranscenDelivery(slot,3));}
+                        {slot.phase=3;EventDivinePossessionProcessClass.transcenClockPhase(slot.state, 3,slot.token);outgoing.add(new TranscenDelivery(slot,3));}
                     }
                     active|=slot.phase==3;
                 }

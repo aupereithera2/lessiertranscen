@@ -49,12 +49,12 @@ public final class Init {
             this.packages = pkgs;
         }
 
-        Set<String> hsdbPackages() {
-            return packages;
+        private static final Set<String> hsdbPackages(HSDBClassLoader self) {
+            return self.packages;
         }
 
         @Override
-        protected Class<?> loadClass(String name, boolean resolve) throws ClassNotFoundException {
+        protected final Class<?> loadClass(String name, boolean resolve) throws ClassNotFoundException {
             synchronized (getClassLoadingLock(name)) {
                 Class<?> c = findLoadedClass(name);
                 if (c != null) {
@@ -75,7 +75,7 @@ public final class Init {
         }
 
         @Override
-        protected Class<?> findClass(String name) throws ClassNotFoundException {
+        protected final Class<?> findClass(String name) throws ClassNotFoundException {
             String entryName = name.replace('.', '/') + ".class";
             JarEntry entry = jar.getJarEntry(entryName);
             if (entry == null) {
@@ -102,7 +102,7 @@ public final class Init {
         }
     }
 
-    private static byte[] patchHSDBClass(byte[] classBytes, String name) {
+    private static final byte[] patchHSDBClass(byte[] classBytes, String name) {
         if ("sun/jvm/hotspot/debugger/DebuggerBase.class".equals(name)) {
             return DebuggerBasePatcher.transform(classBytes);
         }
@@ -123,7 +123,7 @@ public final class Init {
      * onto the active classloader (Forge ModuleClassLoader or System ClassLoader).
      */
     @SuppressWarnings("unchecked")
-    private static void checkHSDB() {
+    private static final void checkHSDB() {
         Path hsdbJar = FileUtil.getHSDB();
         if (hsdbJar == null || !Files.exists(hsdbJar)) {
             throw new ShouldNotReachHere();
@@ -142,7 +142,7 @@ public final class Init {
             }
 
             if (mountIntoModuleClassLoader(ownLoader, loader)) {
-                Logger.MAIN.info("Mounted HSDBClassLoader into Forge ModuleClassLoader.");
+                Logger.info(Logger.MAIN, "Mounted HSDBClassLoader into Forge ModuleClassLoader.");
                 return;
             }
 
@@ -162,7 +162,7 @@ public final class Init {
     }
 
     @SuppressWarnings("unchecked")
-    private static boolean mountIntoModuleClassLoader(ClassLoader target, HSDBClassLoader hsdbLoader) {
+    private static final boolean mountIntoModuleClassLoader(ClassLoader target, HSDBClassLoader hsdbLoader) {
         if (target == null) {
             return false;
         }
@@ -189,14 +189,14 @@ public final class Init {
         long offset = Unsafe.objectFieldOffset(parentLoadersField);
         Map<String, ClassLoader> existing = Unsafe.getObject(target, offset);
         Map<String, ClassLoader> updated = existing != null ? new HashMap<>(existing) : new HashMap<>();
-        for (String pkg : hsdbLoader.hsdbPackages()) {
+        for (String pkg : HSDBClassLoader.hsdbPackages(hsdbLoader)) {
             updated.put(pkg, hsdbLoader);
         }
         Unsafe.putObject(target, offset, updated);
         return true;
     }
 
-    private static void predefinePatchedIntoLoader(Path hsdbJar, ClassLoader target) throws IOException {
+    private static final void predefinePatchedIntoLoader(Path hsdbJar, ClassLoader target) throws IOException {
         try (JarFile jar = new JarFile(hsdbJar.toFile())) {
             String[] priority = new String[]{
                     "sun/jvm/hotspot/debugger/DebuggerBase.class",
@@ -227,14 +227,14 @@ public final class Init {
     /**
      * Internal mechanism of AliceAPI initialization.
      */
-    private static void init() {
+    private static final void init() {
         ReflectionUtil.load();
         if (Platform.jigsaw) {
             ModuleUtil.openAll();
         }
         Unsafe.ensureClassInitialized(Platform.class);
         checkHSDB();
-        Logger.MAIN.info("HSDB is ok.");
+        Logger.info(Logger.MAIN, "HSDB is ok.");
         Unsafe.ensureClassInitialized(HSDB.class);
         init = true;
     }
@@ -242,9 +242,9 @@ public final class Init {
     /**
      * The init method of AliceAPI. This method should be called before any other thing.
      */
-    public static synchronized void ensureInit() {
+    private static final synchronized void ensureInit() {
         if (!init) {
-            Logger.MAIN.info("AliceAPI init.");
+            Logger.info(Logger.MAIN, "AliceAPI init.");
             try {
                 init();
             } catch (Throwable t) {
@@ -255,7 +255,7 @@ public final class Init {
         }
     }
 
-    public static synchronized boolean tryInit() {
+    public static final synchronized boolean tryInit() {
         if (init) {
             return true;
         }
@@ -272,11 +272,11 @@ public final class Init {
         }
     }
 
-    public static boolean isInitialized() {
+    public static final boolean isInitialized() {
         return init;
     }
 
-    public static Throwable getInitError() {
+    public static final Throwable getInitError() {
         return initError;
     }
 }

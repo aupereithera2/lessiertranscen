@@ -33,7 +33,7 @@ public final class TranscenArrowLifetime
         }
     }
 
-    public static final void transcenForget(AbstractArrow arrow)
+    static final void transcenForget(AbstractArrow arrow)
     {
         synchronized (TRANSCEN_ENDS)
         {
@@ -64,7 +64,7 @@ public final class TranscenArrowLifetime
         transcenLevelTick(event.level);
     }
 
-    public static final void transcenLevelTick(Level world)
+    static final void transcenLevelTick(Level world)
     {
         if (world == null) return;
         List<AbstractArrow> expired = new ArrayList<AbstractArrow>();

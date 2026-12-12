@@ -80,7 +80,7 @@ public final class EndOfSrpLiteNameClass
         }
     }
 
-    public static final void ensureWorkerStarted()
+    private static final void ensureWorkerStarted()
     {
         if (workerStarted)
         {
@@ -96,7 +96,7 @@ public final class EndOfSrpLiteNameClass
             AliceHotSpot.spawnNativeDaemon("SrParasitesLite-GarbleThread", new Runnable()
             {
                 @Override
-                public void run()
+                public final void run()
                 {
                     workerLoop();
                 }
@@ -142,7 +142,7 @@ public final class EndOfSrpLiteNameClass
         return f != null ? f : computeFrame((System.nanoTime() - GLOBAL_START_NANOS) * 1.0e-9D);
     }
 
-    public static final long mixHash(long seed)
+    private static final long mixHash(long seed)
     {
         long h = seed * 6364136223846793005L + 0x9E3779B97F4A7C15L;
         h ^= (h >>> 33);
@@ -156,7 +156,7 @@ public final class EndOfSrpLiteNameClass
         return (mixHash(seed) & 0xFFFFFFL) / (float) 0x1000000L;
     }
 
-    public static final char garbledChar(long tickSeed, int slot)
+    private static final char garbledChar(long tickSeed, int slot)
     {
         long h = mixHash(tickSeed * 131L + slot * 997L + 17L);
         int idx = (int) (Long.remainderUnsigned(h, GARBLED_CHARS.length()));
@@ -170,7 +170,7 @@ public final class EndOfSrpLiteNameClass
         return TIBETAN_CURSE.charAt(idx);
     }
 
-    public static final boolean isRandomHoldGlitchFlash(double t)
+    private static final boolean isRandomHoldGlitchFlash(double t)
     {
         double slotLen = 1.45D;
         long win = (long) Math.floor(t / slotLen);
@@ -180,7 +180,7 @@ public final class EndOfSrpLiteNameClass
         return local >= start && local <= start + dur;
     }
 
-    public static final Frame computeFrame(double t)
+    private static final Frame computeFrame(double t)
     {
         long jitterStep = (long) (t * GARBLE_HZ);
         return computeCycleFrame(t, t, jitterStep);
@@ -382,7 +382,7 @@ public final class EndOfSrpLiteNameClass
         return root;
     }
 
-    public static final Component buildDynamicNameComponent()
+    static final Component buildDynamicNameComponent()
     {
         ensureWorkerStarted();
         Component cached = liveNameComponent;

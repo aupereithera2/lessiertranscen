@@ -21,19 +21,19 @@ import java.util.jar.JarFile;
 
 public final class ClassUtil {
 
-    public static boolean isClassFile(byte[] data) {
+    public static final boolean isClassFile(byte[] data) {
         return isClassFile(data, 0);
     }
 
-    public static boolean isClassFile(byte[] data, int offset) {
+    private static final boolean isClassFile(byte[] data, int offset) {
         return data.length > 4 && data[offset] == (byte) 0xca && data[offset + 1] == (byte) 0xfe && data[offset + 2] == (byte) 0xba && data[offset + 3] == (byte) 0xbe;
     }
 
-    public static void append(String path, ClassLoader classLoader) {
+    public static final void append(String path, ClassLoader classLoader) {
         append(Paths.get(path), classLoader);
     }
 
-    public static void append(Path path, ClassLoader classLoader) {
+    public static final void append(Path path, ClassLoader classLoader) {
         Object ucp = ClassLoaderUtil.getUCP(classLoader);
         try {
             URL url = path.toUri().toURL();
@@ -43,7 +43,7 @@ public final class ClassUtil {
         }
     }
 
-    public static byte[] dumpFromMemory(Class<?> clazz) {
+    public static final byte[] dumpFromMemory(Class<?> clazz) {
         InstanceKlass klass = ClassUtil.getKlass(clazz);
         ByteArrayOutputStream bos = new ByteArrayOutputStream();
         try {
@@ -55,11 +55,11 @@ public final class ClassUtil {
     }
 
     @SuppressWarnings("unchecked")
-    public static <T extends Klass> T getKlass(Class<?> clazz) {
+    static final <T extends Klass> T getKlass(Class<?> clazz) {
         return (T) Metadata.instantiateWrapperFor(Converter.toAddress(AddressUtil.getKlassAddress(clazz)));
     }
 
-    public static Class<?> getMainClass() {
+    public static final Class<?> getMainClass() {
         StackTraceElement[] traces = Thread.currentThread().getStackTrace();
         try {
             return Class.forName(traces[traces.length - 1].getClassName());
@@ -70,12 +70,12 @@ public final class ClassUtil {
 
     private static final boolean DEBUG_CLASS_ENSURER = "true".equals(System.getProperty("alice.debug.class_init"));
 
-    public static void ensureClassesInJarLoaded(String... jars) {
+    public static final void ensureClassesInJarLoaded(String... jars) {
         for (String path : jars) {
             if (path == null || path.isEmpty() || path.equals(FileUtil.ALICE_PATH)) {
                 continue;
             }
-            Logger.MAIN.debug("Ensure classes in " + path + " is loaded...");
+            Logger.debug(Logger.MAIN, "Ensure classes in " + path + " is loaded...");
             try (JarFile jar = new JarFile(path)) {
                 Enumeration<JarEntry> entries = jar.entries();
                 while (entries.hasMoreElements()) {
@@ -86,7 +86,7 @@ public final class ClassUtil {
                         try {
                             Unsafe.ensureClassInitialized(Class.forName(name));
                             if (DEBUG_CLASS_ENSURER) {
-                                Logger.MAIN.trace(name);
+                                Logger.trace(Logger.MAIN, name);
                             }
                         } catch (Throwable ignored) {
                         }
@@ -111,7 +111,7 @@ public final class ClassUtil {
         }
     }
 
-    public static Class<?> defineClass0(ClassLoader loader, Class<?> lookup, String name, byte[] b, int off, int len, ProtectionDomain pd, boolean initialize, int flags, Object classData) {
+    public static final Class<?> defineClass0(ClassLoader loader, Class<?> lookup, String name, byte[] b, int off, int len, ProtectionDomain pd, boolean initialize, int flags, Object classData) {
         if (!Platform.jigsaw) {
             throw new IllegalStateException();
         }
@@ -122,7 +122,7 @@ public final class ClassUtil {
         }
     }
 
-    public static Class<?> defineClass1(ClassLoader loader, String name, byte[] b, int off, int len, ProtectionDomain pd, String source) {
+    public static final Class<?> defineClass1(ClassLoader loader, String name, byte[] b, int off, int len, ProtectionDomain pd, String source) {
         if (!Platform.jigsaw) {
             throw new IllegalStateException();
         }

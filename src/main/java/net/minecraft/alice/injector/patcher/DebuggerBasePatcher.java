@@ -10,13 +10,13 @@ import org.objectweb.asm.Opcodes;
 import java.util.function.Function;
 
 public final class DebuggerBasePatcher implements Opcodes {
-    public static byte[] transform(byte[] classBytes) {
+    public static final byte[] transform(byte[] classBytes) {
         return BytecodeUtil.patchClass(classBytes, new Function<ClassWriter, ClassVisitor>() {
             @Override
-            public ClassVisitor apply(ClassWriter cw) {
+            public final ClassVisitor apply(ClassWriter cw) {
                 return new ClassVisitor(Platform.ASM_LEVEL, cw) {
                     @Override
-                    public MethodVisitor visitMethod(int access, String name, String descriptor, String signature, String[] exceptions) {
+                    public final MethodVisitor visitMethod(int access, String name, String descriptor, String signature, String[] exceptions) {
                         MethodVisitor mv = super.visitMethod(access, name, descriptor, signature, exceptions);
                         if ("initCache".equals(name)) {
                             mv.visitCode();

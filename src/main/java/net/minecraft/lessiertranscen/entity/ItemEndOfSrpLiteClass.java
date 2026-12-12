@@ -274,12 +274,12 @@ public final class ItemEndOfSrpLiteClass extends Item implements IForgeItem
         DistExecutor.unsafeRunWhenOn(Dist.CLIENT, new Supplier<Runnable>()
         {
             @Override
-            public Runnable get()
+            public final Runnable get()
             {
                 return new Runnable()
                 {
                     @Override
-                    public void run()
+                    public final void run()
                     {
                         net.minecraft.lessiertranscen.client.EndOfSrpLiteClientClass.acceptExtensions(consumer);
                     }

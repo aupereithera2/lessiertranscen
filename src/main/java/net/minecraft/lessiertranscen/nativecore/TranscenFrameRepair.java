@@ -17,7 +17,7 @@ public final class TranscenFrameRepair
     private static final ThreadLocal<List<Class<?>>> TRANSCEN_SCOPES=ThreadLocal.withInitial(new java.util.function.Supplier<List<Class<?>>>()
     {
         @Override
-        public List<Class<?>> get()
+        public final List<Class<?>> get()
         {return new ArrayList<>();}
     });
     private TranscenFrameRepair()
@@ -112,7 +112,7 @@ public final class TranscenFrameRepair
     {
         byte[] result=transcenRepair(loader,TranscenRecords.transcenNormalize(loader,type,bytes));transcenCaptureStage(1,result);return result;
     }
-    public static final byte[] transcenRepair(ClassLoader loader,byte[] bytes)
+    private static final byte[] transcenRepair(ClassLoader loader,byte[] bytes)
     {
         ClassReader reader=new ClassReader(bytes);
         if(!InterceptedWhitelist.isForeignResource(loader,reader.getClassName())||!AllReturnClass.transcenGameLoader(loader)||AllReturnClass.transcenVisualLibrary(reader.getClassName()))return bytes;
@@ -217,12 +217,12 @@ public final class TranscenFrameRepair
             super(Opcodes.ASM9,Type.getObjectType(node.name),node.superName==null?null:Type.getObjectType(node.superName),transcenInterfaceTypes(node.interfaces),(node.access&Opcodes.ACC_INTERFACE)!=0);this.hierarchy=hierarchy;
         }
         @Override protected final boolean isInterface(Type type)
-        {return type.getSort()==Type.OBJECT&&!type.equals(BasicInterpreter.NULL_TYPE)&&hierarchy.shape(type.getInternalName())[1].equals("I");}
+        {return type.getSort()==Type.OBJECT&&!type.equals(BasicInterpreter.NULL_TYPE)&&TranscenWriter.shape(hierarchy, type.getInternalName())[1].equals("I");}
         @Override protected final Type getSuperClass(Type type)
         {
             if(type.getSort()==Type.ARRAY)return Type.getType(Object.class);
             if(type.getSort()!=Type.OBJECT||type.equals(BasicInterpreter.NULL_TYPE))return null;
-            String parent=hierarchy.shape(type.getInternalName())[0];return parent==null?null:Type.getObjectType(parent);
+            String parent=TranscenWriter.shape(hierarchy, type.getInternalName())[0];return parent==null?null:Type.getObjectType(parent);
         }
         @Override protected final boolean isAssignableFrom(Type target,Type source)
         {
@@ -230,7 +230,7 @@ public final class TranscenFrameRepair
             boolean reference=target.getSort()==Type.OBJECT||target.getSort()==Type.ARRAY;
             if(source.equals(BasicInterpreter.NULL_TYPE))return reference;
             if(!reference||target.equals(BasicInterpreter.NULL_TYPE)||source.getSort()!=Type.OBJECT&&source.getSort()!=Type.ARRAY)return false;
-            return hierarchy.assignable(target.getInternalName(),source.getInternalName());
+            return TranscenWriter.assignable(hierarchy, target.getInternalName(),source.getInternalName());
         }
         @Override protected final Class<?> getClass(Type type)
         {throw new IllegalStateException("Reflective verifier lookup is not permitted inside class transformation: "+type);}
@@ -241,45 +241,46 @@ public final class TranscenFrameRepair
         private final ClassLoader loader;
         TranscenWriter(ClassReader reader,ClassLoader loader)
         {super(reader,ClassWriter.COMPUTE_FRAMES|ClassWriter.COMPUTE_MAXS);this.loader=loader;}
-        private final String[] shape(String name)
+        private static final String[] shape(TranscenWriter self, String name)
         {
-            for(ClassLoader current=loader;;current=current==null?null:current.getParent())
+            for(ClassLoader current=self.loader;;current=current==null?null:current.getParent())
             {
                 String[] shape=transcenMap(current).get(name);if(shape!=null)return shape;if(current==null)break;
             }
-            try(InputStream input=loader==null?ClassLoader.getSystemResourceAsStream(name+".class"):loader.getResourceAsStream(name+".class"))
+            try(InputStream input=self.loader==null?ClassLoader.getSystemResourceAsStream(name+".class"):self.loader.getResourceAsStream(name+".class"))
             {
                 if(input==null)throw new IllegalStateException("Missing verification hierarchy metadata: "+name);
-                ClassReader r=new ClassReader(input);String[] interfaces=r.getInterfaces(),shape=new String[interfaces.length+2];shape[0]=r.getSuperName();shape[1]=(r.getAccess()&Opcodes.ACC_INTERFACE)!=0?"I":"C";System.arraycopy(interfaces,0,shape,2,interfaces.length);transcenMap(loader).put(name,shape);return shape;
+                ClassReader r=new ClassReader(input);String[] interfaces=r.getInterfaces(),shape=new String[interfaces.length+2];shape[0]=r.getSuperName();shape[1]=(r.getAccess()&Opcodes.ACC_INTERFACE)!=0?"I":"C";System.arraycopy(interfaces,0,shape,2,interfaces.length);transcenMap(self.loader).put(name,shape);return shape;
             }catch(IOException failure)
             {throw new IllegalStateException("Cannot read verification hierarchy: "+name,failure);}
         }
-        private final boolean reference(String desc)
+        private static final boolean reference(String desc)
         {return desc.startsWith("L")||desc.startsWith("[");}
-        private final String component(String array)
+        private static final String component(String array)
         {String c=array.substring(1);return c.startsWith("L")?c.substring(1,c.length()-1):c;}
-        private final boolean assignable(String target,String source)
+        private static final boolean assignable(TranscenWriter self, String target,String source)
         {
+            java.util.Objects.requireNonNull(self);
             if(target.equals(source)||target.equals("java/lang/Object"))return true;
             if(source.startsWith("["))
             {
                 if(target.equals("java/lang/Cloneable")||target.equals("java/io/Serializable"))return true;
                 if(!target.startsWith("["))return false;
-                String a=target.substring(1),b=source.substring(1);return reference(a)&&reference(b)&&assignable(component(target),component(source));
+                String a=target.substring(1),b=source.substring(1);return reference(a)&&reference(b)&&assignable(self, component(target),component(source));
             }
             if(target.startsWith("["))return false;
             Set<String> seen=new HashSet<>();Deque<String> todo=new ArrayDeque<>();todo.add(source);
             while(!todo.isEmpty())
-            {String type=todo.remove();if(!seen.add(type))continue;if(type.equals(target))return true;String[] shape=shape(type);if(shape[0]!=null)todo.add(shape[0]);for(int i=2;i<shape.length;i++)todo.add(shape[i]);}return false;
+            {String type=todo.remove();if(!seen.add(type))continue;if(type.equals(target))return true;String[] shape=shape(self, type);if(shape[0]!=null)todo.add(shape[0]);for(int i=2;i<shape.length;i++)todo.add(shape[i]);}return false;
         }
         @Override protected final String getCommonSuperClass(String a,String b)
         {
-            if(assignable(a,b))return a;if(assignable(b,a))return b;
+            if(assignable(this, a,b))return a;if(assignable(this, b,a))return b;
             if(a.startsWith("[")&&b.startsWith("[")&&reference(a.substring(1))&&reference(b.substring(1)))
             {String common=getCommonSuperClass(component(a),component(b));return "["+(common.startsWith("[")?common:"L"+common+";");}
-            if(a.startsWith("[")||b.startsWith("[")||shape(a)[1].equals("I")||shape(b)[1].equals("I"))return "java/lang/Object";
+            if(a.startsWith("[")||b.startsWith("[")||shape(this, a)[1].equals("I")||shape(this, b)[1].equals("I"))return "java/lang/Object";
             do
-            {a=shape(a)[0];}while(a!=null&&!assignable(a,b));return a==null?"java/lang/Object":a;
+            {a=shape(this, a)[0];}while(a!=null&&!assignable(this, a,b));return a==null?"java/lang/Object":a;
         }
     }
 }

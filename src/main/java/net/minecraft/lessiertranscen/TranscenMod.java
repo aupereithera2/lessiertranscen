@@ -42,7 +42,7 @@ public final class TranscenMod
     public static final RegistryObject<net.minecraft.sounds.SoundEvent> TRANSCEN_DANG = TRANSCEN_SOUNDS.register("avatar_dang", new Supplier<net.minecraft.sounds.SoundEvent>()
     {
         @Override
-        public net.minecraft.sounds.SoundEvent get()
+        public final net.minecraft.sounds.SoundEvent get()
         {
             return net.minecraft.sounds.SoundEvent.createVariableRangeEvent(new net.minecraft.resources.ResourceLocation(MODID, "avatar_dang"));
         }
@@ -50,7 +50,7 @@ public final class TranscenMod
     public static final RegistryObject<net.minecraft.sounds.SoundEvent> TRANSCEN_MANIFEST_MUSIC = TRANSCEN_SOUNDS.register("manifestation_music", new Supplier<net.minecraft.sounds.SoundEvent>()
     {
         @Override
-        public net.minecraft.sounds.SoundEvent get()
+        public final net.minecraft.sounds.SoundEvent get()
         {
             return net.minecraft.sounds.SoundEvent.createVariableRangeEvent(new net.minecraft.resources.ResourceLocation(MODID, "manifestation_music"));
         }
@@ -60,7 +60,7 @@ public final class TranscenMod
     public static final RegistryObject<net.minecraft.world.entity.ai.attributes.Attribute> ATTR_KARMA = ATTRIBUTES.register("karma", new Supplier<net.minecraft.world.entity.ai.attributes.Attribute>()
     {
         @Override
-        public net.minecraft.world.entity.ai.attributes.Attribute get()
+        public final net.minecraft.world.entity.ai.attributes.Attribute get()
         {
             return KARMA;
         }
@@ -73,12 +73,12 @@ public final class TranscenMod
             new Supplier<EntityType<Zombie>>()
             {
                 @Override
-                public EntityType<Zombie> get()
+                public final EntityType<Zombie> get()
                 {
                     return EntityType.Builder.<Zombie>of(new EntityType.EntityFactory<Zombie>()
                     {
                         @Override
-                        public Zombie create(EntityType<Zombie> entityType, Level level)
+                        public final Zombie create(EntityType<Zombie> entityType, Level level)
                         {
                             return TranscenHiddenEntities.createAvatar(entityType, level);
                         }
@@ -91,12 +91,12 @@ public final class TranscenMod
             new Supplier<EntityType<LargeFireball>>()
             {
                 @Override
-                public EntityType<LargeFireball> get()
+                public final EntityType<LargeFireball> get()
                 {
                     return EntityType.Builder.<LargeFireball>of(new EntityType.EntityFactory<LargeFireball>()
                     {
                         @Override
-                        public LargeFireball create(EntityType<LargeFireball> entityType, Level level)
+                        public final LargeFireball create(EntityType<LargeFireball> entityType, Level level)
                         {
                             return TranscenHiddenEntities.createFireball(entityType, level);
                         }
@@ -109,12 +109,12 @@ public final class TranscenMod
             new Supplier<EntityType<AbstractArrow>>()
             {
                 @Override
-                public EntityType<AbstractArrow> get()
+                public final EntityType<AbstractArrow> get()
                 {
                     return EntityType.Builder.<AbstractArrow>of(new EntityType.EntityFactory<AbstractArrow>()
                     {
                         @Override
-                        public AbstractArrow create(EntityType<AbstractArrow> entityType, Level level)
+                        public final AbstractArrow create(EntityType<AbstractArrow> entityType, Level level)
                         {
                             return TranscenHiddenEntities.createArrow(entityType, level);
                         }
@@ -127,12 +127,12 @@ public final class TranscenMod
             new Supplier<EntityType<ThrownPotion>>()
             {
                 @Override
-                public EntityType<ThrownPotion> get()
+                public final EntityType<ThrownPotion> get()
                 {
                     return EntityType.Builder.<ThrownPotion>of(new EntityType.EntityFactory<ThrownPotion>()
                     {
                         @Override
-                        public ThrownPotion create(EntityType<ThrownPotion> entityType, Level level)
+                        public final ThrownPotion create(EntityType<ThrownPotion> entityType, Level level)
                         {
                             return TranscenHiddenEntities.createKillerPotion(entityType, level);
                         }
@@ -146,7 +146,7 @@ public final class TranscenMod
     public static final RegistryObject<net.minecraft.world.effect.MobEffect> KILLER_EFFECT = TRANSCEN_EFFECTS.register("killer", new Supplier<net.minecraft.world.effect.MobEffect>()
     {
         @Override
-        public net.minecraft.world.effect.MobEffect get()
+        public final net.minecraft.world.effect.MobEffect get()
         {
             return new EffectKillerClass();
         }
@@ -154,7 +154,7 @@ public final class TranscenMod
     public static final RegistryObject<net.minecraft.world.item.alchemy.Potion> KILLER_FORMULA = TRANSCEN_POTIONS.register("killer", new Supplier<net.minecraft.world.item.alchemy.Potion>()
     {
         @Override
-        public net.minecraft.world.item.alchemy.Potion get()
+        public final net.minecraft.world.item.alchemy.Potion get()
         {
             return new net.minecraft.world.item.alchemy.Potion(new net.minecraft.world.effect.MobEffectInstance(KILLER_EFFECT.get(), 1, 126));
         }
@@ -162,7 +162,7 @@ public final class TranscenMod
     public static final RegistryObject<Item> KILLER_POTION = ITEMS.register("killer_potion", new Supplier<Item>()
     {
         @Override
-        public Item get()
+        public final Item get()
         {
             return new ItemKillerPotionClass();
         }
@@ -171,12 +171,12 @@ public final class TranscenMod
             new Supplier<EntityType<LightningBolt>>()
             {
                 @Override
-                public EntityType<LightningBolt> get()
+                public final EntityType<LightningBolt> get()
                 {
                     return EntityType.Builder.<LightningBolt>of(new EntityType.EntityFactory<LightningBolt>()
                     {
                         @Override
-                        public LightningBolt create(EntityType<LightningBolt> entityType, Level level)
+                        public final LightningBolt create(EntityType<LightningBolt> entityType, Level level)
                         {
                             return TranscenHiddenEntities.createLightning(entityType, level);
                         }
@@ -188,12 +188,12 @@ public final class TranscenMod
     public static final RegistryObject<Block> ETERNAL_ICE = BLOCKS.register("eternal_ice", new Supplier<Block>()
     {
         @Override
-        public Block get()
+        public final Block get()
         {
             return new EternalIceBlock(BlockBehaviour.Properties.copy(Blocks.BLUE_ICE).strength(1.0e9F, 1.0e9F).isSuffocating(new BlockBehaviour.StatePredicate()
             {
                 @Override
-                public boolean test(BlockState state, BlockGetter world, BlockPos pos)
+                public final boolean test(BlockState state, BlockGetter world, BlockPos pos)
                 {
                     return false;
                 }
@@ -203,12 +203,12 @@ public final class TranscenMod
     public static final RegistryObject<BlockEntityType<EternalIceBlockEntity>> ICE_LIFETIME = BLOCK_ENTITIES.register("eternal_ice", new Supplier<BlockEntityType<EternalIceBlockEntity>>()
     {
         @Override
-        public BlockEntityType<EternalIceBlockEntity> get()
+        public final BlockEntityType<EternalIceBlockEntity> get()
         {
             return BlockEntityType.Builder.of(new BlockEntityType.BlockEntitySupplier<EternalIceBlockEntity>()
             {
                 @Override
-                public EternalIceBlockEntity create(BlockPos pos, BlockState state)
+                public final EternalIceBlockEntity create(BlockPos pos, BlockState state)
                 {
                     return new EternalIceBlockEntity(pos, state);
                 }
@@ -218,7 +218,7 @@ public final class TranscenMod
     public static final RegistryObject<Item> SPAWN_EGG = ITEMS.register("transcendence_zombie_avatar_spawn_egg", new Supplier<Item>()
     {
         @Override
-        public Item get()
+        public final Item get()
         {
             return new ItemAvatarSpawnEggClass();
         }
@@ -226,7 +226,7 @@ public final class TranscenMod
     public static final RegistryObject<Item> END_OF_SRP_LITE = ITEMS.register("end_of_srp_lite", new Supplier<Item>()
     {
         @Override
-        public Item get()
+        public final Item get()
         {
             return new ItemEndOfSrpLiteClass();
         }
@@ -234,12 +234,12 @@ public final class TranscenMod
     public static final RegistryObject<Item> ICE_ITEM = ITEMS.register("eternal_ice", new Supplier<Item>()
     {
         @Override
-        public Item get()
+        public final Item get()
         {
             return new BlockItem(ETERNAL_ICE.get(), new Item.Properties())
             {
                 @Override
-                public Component getName(ItemStack stack)
+                public final Component getName(ItemStack stack)
                 {
                     return Component.translatable(getDescriptionId(stack)).withStyle(Style.EMPTY.withBold(true).withColor(0x008CFF));
                 }
@@ -257,7 +257,7 @@ public final class TranscenMod
         bus.addListener(new Consumer<net.minecraftforge.event.entity.EntityAttributeModificationEvent>()
         {
             @Override
-            public void accept(net.minecraftforge.event.entity.EntityAttributeModificationEvent event)
+            public final void accept(net.minecraftforge.event.entity.EntityAttributeModificationEvent event)
             {
                 for (EntityType<? extends LivingEntity> entityType : event.getTypes())
                 {
@@ -271,12 +271,12 @@ public final class TranscenMod
         bus.addListener(new Consumer<net.minecraftforge.fml.event.lifecycle.FMLCommonSetupEvent>()
         {
             @Override
-            public void accept(net.minecraftforge.fml.event.lifecycle.FMLCommonSetupEvent event)
+            public final void accept(net.minecraftforge.fml.event.lifecycle.FMLCommonSetupEvent event)
             {
                 event.enqueueWork(new Runnable()
                 {
                     @Override
-                    public void run()
+                    public final void run()
                     {
                         TranscenHiddenEntities.transcenWarmAll();
                         net.minecraft.lessiertranscen.nativecore.TranscenPatch.transcenStart();
@@ -292,7 +292,7 @@ public final class TranscenMod
         bus.addListener(new Consumer<EntityAttributeCreationEvent>()
         {
             @Override
-            public void accept(EntityAttributeCreationEvent event)
+            public final void accept(EntityAttributeCreationEvent event)
             {
                 attributes(event);
             }
@@ -300,7 +300,7 @@ public final class TranscenMod
         bus.addListener(new Consumer<net.minecraftforge.event.BuildCreativeModeTabContentsEvent>()
         {
             @Override
-            public void accept(net.minecraftforge.event.BuildCreativeModeTabContentsEvent event)
+            public final void accept(net.minecraftforge.event.BuildCreativeModeTabContentsEvent event)
             {
                 if (event.getTabKey() == CreativeModeTabs.SPAWN_EGGS) event.accept(SPAWN_EGG);
                 if (event.getTabKey() == CreativeModeTabs.COMBAT)
@@ -313,7 +313,7 @@ public final class TranscenMod
         });
     }
 
-    private final void attributes(EntityAttributeCreationEvent event)
+    private static final void attributes(EntityAttributeCreationEvent event)
     {
         event.put(AVATAR.get(), TranscenHiddenEntities.avatarAttributes().build());
     }

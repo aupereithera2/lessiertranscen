@@ -121,7 +121,7 @@ public final class MethodDecompiler
         }
     }
 
-    private static int probeDeoptCall() {
+    private static final int probeDeoptCall() {
         try {
             return (int) PROBE_DEOPT_INVOKER.invokeExact();
         } catch (Throwable ignored) {
@@ -129,7 +129,7 @@ public final class MethodDecompiler
         }
     }
 
-    private static long probeMarkForDeoptOffset() {
+    private static final long probeMarkForDeoptOffset() {
         long methodOff = AliceHotSpot.CompiledMethod_method_offset;
         if (methodOff < 8L || AliceHotSpot.Method_code_offset <= 0L || _comp_level_offset <= 0L) return -1L;
         try {
@@ -171,7 +171,7 @@ public final class MethodDecompiler
         return -1L;
     }
 
-    private static int deoptTriggerCall() {
+    private static final int deoptTriggerCall() {
         try {
             return (int) DEOPT_INVOKER.invokeExact();
         } catch (Throwable ignored) {

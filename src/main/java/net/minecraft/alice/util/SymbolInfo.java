@@ -12,12 +12,12 @@ public final class SymbolInfo {
     }
 
     @Override
-    public int hashCode() {
+    public final int hashCode() {
         return library.concat(name).hashCode();
     }
 
     @Override
-    public boolean equals(Object obj) {
+    public final boolean equals(Object obj) {
         if (obj instanceof SymbolInfo) {
             SymbolInfo other = (SymbolInfo) obj;
             return library.equals(other.library) && name.equals(other.name);

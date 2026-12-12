@@ -118,7 +118,7 @@ public final class TranscenPatch
         net.minecraft.lessiertranscen.boot.AliceHotSpot.spawnNativeDaemon("LessierTranscen-class-guards",new Runnable()
         {
             @Override
-            public void run()
+            public final void run()
             {
                 try
                 {transcenRecheck(loaded);ConstMethodPatcher.neuterKakikuHotspots(TranscenNative.loadedClasses());AvatarAbsoluteKillClass.warmupIndex();AvatarDefense1.transcenPhase("READY");TRANSCEN_BOOT.complete(null);}

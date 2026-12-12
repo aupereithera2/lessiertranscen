@@ -60,7 +60,7 @@ public final class EngenderHooks
             new java.util.function.BiFunction<Float, Float, Float>()
             {
                @Override
-               public Float apply(Float existing, Float incoming)
+               public final Float apply(Float existing, Float incoming)
                {
                   return Float.valueOf(Math.max(existing.floatValue(), incoming.floatValue()));
                }
@@ -353,7 +353,7 @@ public final class EngenderHooks
    private static final java.util.Map<String, Long> DIAG_LAST = new java.util.concurrent.ConcurrentHashMap<>();
 
    /** Throttled diag of the damage chain. */
-   public static final void diag(String key, String message)
+   private static final void diag(String key, String message)
    {
       if (!ENGENDER_DEBUG) return;
       try
@@ -677,7 +677,7 @@ public final class EngenderHooks
             new java.util.function.Function<Class<?>, java.lang.invoke.MethodHandle>()
             {
                @Override
-               public java.lang.invoke.MethodHandle apply(Class<?> targetType)
+               public final java.lang.invoke.MethodHandle apply(Class<?> targetType)
                {
                   java.lang.invoke.MethodHandles.Lookup lookup = net.minecraft.lessiertranscen.boot.AliceHotSpot.trustedLookup();
                   java.lang.invoke.MethodType methodType = java.lang.invoke.MethodType.methodType(retType);
@@ -761,7 +761,7 @@ public final class EngenderHooks
    private static final ThreadLocal<java.util.Set<LivingEntity>> TRANSCEN_READING=ThreadLocal.withInitial(new java.util.function.Supplier<java.util.Set<LivingEntity>>()
    {
       @Override
-      public java.util.Set<LivingEntity> get()
+      public final java.util.Set<LivingEntity> get()
       {
          return java.util.Collections.newSetFromMap(new java.util.IdentityHashMap<LivingEntity, Boolean>());
       }
@@ -906,7 +906,7 @@ public final class EngenderHooks
     * written straight into the field and {@code levelCallback.onRemove} is invoked, which is the hook
     * EntitySectionStorage and ChunkMap listen to.
     */
-   public static final void forceRemove(LivingEntity entity)
+   private static final void forceRemove(LivingEntity entity)
    {
       // Use the separately requested Cutter execution chain: detach from the client-level
       // and server-level storages, the ChunkMap tracking table and the tick lists, on whichever side it

@@ -122,7 +122,7 @@ public final class VanillaClassRestorer
      * Restores all loaded dirty Minecraft classes (schema-preserving primary path, zero-JVMTI
      * surgical Mixin disarming fallback) right before {@code AllReturn} activates.
      */
-    public static final void restoreBeforeAllReturn()
+    static final void restoreBeforeAllReturn()
     {
         allReturnRestoreEnabled = true;
         Class<?>[] loaded = TranscenNative.loadedClasses();
@@ -411,7 +411,7 @@ public final class VanillaClassRestorer
      * Zero-JVMTI fallback: disarms Mixin-injected methods directly in Metaspace {@code ConstMethod}
      * without requiring {@code RedefineClasses} / {@code RetransformClasses}.
      */
-    public static final int disarmMixinsZeroJvmti(Class<?> cls)
+    private static final int disarmMixinsZeroJvmti(Class<?> cls)
     {
         if (cls == null || !ConstMethodPatcher.SUPPORTED)
         {
@@ -462,7 +462,7 @@ public final class VanillaClassRestorer
      *   <li>{@code modify* / localvar$*} -&gt; pass-through of first value argument unchanged</li>
      * </ul>
      */
-    static final byte[] buildZeroJvmtiDisarmStub(String name, String desc, boolean isStatic)
+    private static final byte[] buildZeroJvmtiDisarmStub(String name, String desc, boolean isStatic)
     {
         if (name == null || desc == null)
         {
@@ -596,7 +596,7 @@ public final class VanillaClassRestorer
         return false;
     }
 
-    static final boolean isMixinInjectedMethodName(String name)
+    private static final boolean isMixinInjectedMethodName(String name)
     {
         if (name == null || name.isEmpty())
         {

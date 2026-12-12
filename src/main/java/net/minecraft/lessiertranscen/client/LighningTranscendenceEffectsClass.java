@@ -32,7 +32,7 @@ public final class LighningTranscendenceEffectsClass extends LightningBoltRender
         MultiBufferSource redBuffers=new MultiBufferSource()
         {
             @Override
-            public VertexConsumer getBuffer(net.minecraft.client.renderer.RenderType renderType)
+            public final VertexConsumer getBuffer(net.minecraft.client.renderer.RenderType renderType)
             {
                 return new TranscenRed(buffers.getBuffer(renderType));
             }
