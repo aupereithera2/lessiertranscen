@@ -32,5 +32,7 @@ if($LASTEXITCODE -ne 0){throw 'Native C compilation failed'}
 & $strip --strip-all --remove-section=.comment --remove-section=.note* $dllOut
 if($LASTEXITCODE -ne 0){throw 'Native strip failed'}
 
-& (Join-Path $javaRoot 'bin/java.exe') (Join-Path $PSScriptRoot 'PackNative.java') $project
+& (Join-Path $javaRoot 'bin/javac.exe') -XDdisableVirtualizedPrivateInvoke -encoding UTF-8 -d $outDir (Join-Path $PSScriptRoot 'PackNative.java')
+if($LASTEXITCODE -ne 0){throw 'PackNative compilation failed'}
+& (Join-Path $javaRoot 'bin/java.exe') -cp $outDir PackNative $project
 if($LASTEXITCODE -ne 0){throw 'Native packaging failed'}
