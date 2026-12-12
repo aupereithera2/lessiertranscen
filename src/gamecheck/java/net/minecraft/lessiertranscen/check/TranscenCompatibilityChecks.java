@@ -25,8 +25,8 @@ public final class TranscenCompatibilityChecks {
         ItemAvatarSpawnEggClass.transcenClear(net.minecraftforge.common.util.FakePlayerFactory.getMinecraft(world));
         test.assertTrue(old.isRemoved()&&AvatarEntityDefenseClass.transcenAll(world).isEmpty(),"Spawn egg authorized clear removes every retained avatar");
         var restored=TranscenMod.AVATAR.get().create(world);restored.setUUID(old.getUUID());restored.readAdditionalSaveData(saved);
-        test.assertTrue(restored.isRemoved()&&((TranscenAvatarContract)restored).transcenDismissed(),"An older unloaded snapshot cannot resurrect after an egg clear");
-        var fresh=test.spawn(TranscenMod.AVATAR.get(),new BlockPos(4,4,2));test.assertTrue(fresh.isAlive()&&!((TranscenAvatarContract)fresh).transcenDismissed(),"Fresh spawn eggs still work after a global clear");((TranscenAvatarContract)fresh).transcenDismiss();test.succeed();
+        test.assertTrue(restored.isRemoved()&&TranscenAvatarContract.transcenDismissed((TranscenAvatarContract)restored),"An older unloaded snapshot cannot resurrect after an egg clear");
+        var fresh=test.spawn(TranscenMod.AVATAR.get(),new BlockPos(4,4,2));test.assertTrue(fresh.isAlive()&&!TranscenAvatarContract.transcenDismissed((TranscenAvatarContract)fresh),"Fresh spawn eggs still work after a global clear");((TranscenAvatarContract)fresh).transcenDismiss();test.succeed();
     }
     @GameTest(template="empty",timeoutTicks=200)
     public static void directTopologyDefense(GameTestHelper test){

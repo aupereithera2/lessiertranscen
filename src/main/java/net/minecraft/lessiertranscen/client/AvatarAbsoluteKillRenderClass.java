@@ -560,7 +560,7 @@ public final class AvatarAbsoluteKillRenderClass
             if (entity instanceof TranscenAvatarContract)
             {
                 TranscenAvatarContract avatar = (TranscenAvatarContract) entity;
-                if (avatar.transcenAsZombie().getUUID().equals(message.owner()))
+                if (TranscenAvatarContract.transcenAsZombie(avatar).getUUID().equals(message.owner()))
                 {
                     avatar.transcenOrientation(message.yaw(), message.pitch(), message.head(), message.body());
                 }

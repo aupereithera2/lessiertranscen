@@ -6,9 +6,9 @@ import net.minecraft.world.entity.LivingEntity;
 /** Public contract implemented by the JVM-hidden Lightning entity class. */
 public interface EntityTranscenLighningContract
 {
-    default LightningBolt transcenAsLightning()
+    static LightningBolt transcenAsLightning(EntityTranscenLighningContract self)
     {
-        return (LightningBolt) this;
+        return (LightningBolt) java.util.Objects.requireNonNull(self);
     }
 
     void setAttacker(LivingEntity value);

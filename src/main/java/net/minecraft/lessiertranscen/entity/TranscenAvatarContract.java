@@ -7,14 +7,14 @@ import net.minecraft.world.phys.Vec3;
 /** Public contract implemented by the JVM-hidden Avatar entity class. */
 public interface TranscenAvatarContract
 {
-    default Zombie transcenAsZombie()
+    static Zombie transcenAsZombie(TranscenAvatarContract self)
     {
-        return (Zombie) this;
+        return (Zombie) java.util.Objects.requireNonNull(self);
     }
 
-    default boolean transcenDismissed()
+    static boolean transcenDismissed(TranscenAvatarContract self)
     {
-        return net.minecraft.lessiertranscen.nativecore.TranscenNative.isDismissed(this);
+        return net.minecraft.lessiertranscen.nativecore.TranscenNative.isDismissed(java.util.Objects.requireNonNull(self));
     }
 
     void transcenLagManifest();

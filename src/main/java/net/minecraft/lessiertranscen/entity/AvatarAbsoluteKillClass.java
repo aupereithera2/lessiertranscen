@@ -449,7 +449,12 @@ private static final boolean transcenContains(Object value,Entity target,int dep
             }
             TranscenOp op = work.ops.removeFirst();
             try {
-                if (!op.transcenStep(work)) work.ops.addLast(op);
+                final boolean done;
+                if (op instanceof TranscenFields fields) done = TranscenFields.transcenStep(fields, work);
+                else if (op instanceof TranscenContainer container) done = TranscenContainer.transcenStep(container, work);
+                else if (op instanceof TranscenRenderOwners owners) done = TranscenRenderOwners.transcenStep(owners, work);
+                else throw new IllegalStateException("Unknown operation " + op.getClass().getName());
+                if (!done) work.ops.addLast(op);
             } catch (RuntimeException | LinkageError failure) {
                 AvatarAbsoluteKillClass.transcenFailure("reference slice " + op.getClass().getSimpleName(), failure);
             }
@@ -478,8 +483,7 @@ private static final boolean transcenContains(Object value,Entity target,int dep
     }
     public static final void transcenReset()
     {TRANSCEN_WORK.remove();}
-    private interface TranscenOp
-    {boolean transcenStep(TranscenWork work);}
+    private interface TranscenOp {}
     private static final class TranscenQueue {
         final ArrayDeque<TranscenWork> renderJobs = new ArrayDeque<>();
         final ArrayDeque<TranscenWork> instanceJobs = new ArrayDeque<>();
@@ -516,13 +520,13 @@ private static final boolean transcenContains(Object value,Entity target,int dep
         final Object holder;final List<Field> fields;final int depth;int at;
         TranscenFields(Object holder,Class<?> type,int depth)
         {this.holder=holder;fields=TRANSCEN_FIELDS.get(type);this.depth=depth;}
-        public final boolean transcenStep(TranscenWork work)
+        private static final boolean transcenStep(TranscenFields self, TranscenWork work)
         {
-            if(at>=fields.size())return true;Field field=fields.get(at++);
-            if(Modifier.isStatic(field.getModifiers())==(holder==null))try
-            {TranscenWork.transcenField(work, field,holder,holder==null?depth+1:depth);}catch(RuntimeException|LinkageError failure)
+            if(self.at>=self.fields.size())return true;Field field=self.fields.get(self.at++);
+            if(Modifier.isStatic(field.getModifiers())==(self.holder==null))try
+            {TranscenWork.transcenField(work, field,self.holder,self.holder==null?self.depth+1:self.depth);}catch(RuntimeException|LinkageError failure)
             {AvatarAbsoluteKillClass.transcenFailure("reference field "+field,failure);}
-            return at>=fields.size();
+            return self.at>=self.fields.size();
         }
     }
     private static final boolean isContainerInternal(Object value)
@@ -548,74 +552,74 @@ private static final boolean transcenContains(Object value,Entity target,int dep
             this.container=container;
             this.fields=(container==null||container instanceof Object[])?null:TRANSCEN_FIELDS.get(container.getClass());
         }
-        public final boolean transcenStep(TranscenWork work) {
-            if (container == null) return true;
-            if (at == 0) {
-                int kind = containerKindOf(container);
+        private static final boolean transcenStep(TranscenContainer self, TranscenWork work) {
+            if (self.container == null) return true;
+            if (self.at == 0) {
+                int kind = containerKindOf(self.container);
                 if (kind != 0) {
-                    work.removed += unlinkRecognizedContainer(container, kind, work.target);
+                    work.removed += unlinkRecognizedContainer(self.container, kind, work.target);
                     return true;
                 }
             }
-            if (container instanceof Map.Entry) return true;
-            if (container instanceof Object[]) {
-                Object[] array = (Object[]) container;
-                if (at >= array.length) return true;
+            if (self.container instanceof Map.Entry) return true;
+            if (self.container instanceof Object[]) {
+                Object[] array = (Object[]) self.container;
+                if (self.at >= array.length) return true;
                 int base = UNSAFE.arrayBaseOffset(Object[].class);
                 int scale = UNSAFE.arrayIndexScale(Object[].class);
-                long offset = (long) base + (long) at * (long) scale;
+                long offset = (long) base + (long) self.at * (long) scale;
                 Object value = UNSAFE.getObject(array, offset);
                 if (value == null) {
-                    at++;
+                    self.at++;
                     return false;
                 }
-                if (search == null) {
+                if (self.search == null) {
                     if (isContainerInternal(value)) {
                         TranscenWork.transcenContainer(work, value);
-                        at++;
+                        self.at++;
                         return false;
                     }
-                    search = new TranscenSearch(value, work.target, 3, true);
+                    self.search = new TranscenSearch(value, work.target, 3, true);
                 }
-                if (!TranscenSearch.transcenStep(search)) return false;
-                if (search.found) {
-                    if (transcenMatchRoot(value, work.target) != null || transcenExclusiveOwner(value, search.matchRoot)) {
-                        AvatarAbsoluteKillClass.transcenBind(value, search.matchRoot);
+                if (!TranscenSearch.transcenStep(self.search)) return false;
+                if (self.search.found) {
+                    if (transcenMatchRoot(value, work.target) != null || transcenExclusiveOwner(value, self.search.matchRoot)) {
+                        AvatarAbsoluteKillClass.transcenBind(value, self.search.matchRoot);
                         UNSAFE.putObject(array, offset, null);
                         work.removed++;
                     } else if (!(value instanceof Entity)) {
                         work.ops.addLast(new TranscenFields(value, value.getClass(), 3));
                     }
                 }
-                search = null;
-                at++;
+                self.search = null;
+                self.at++;
                 return false;
             }
-            if (fields == null || at >= fields.size()) return true;
-            Field field = fields.get(at);
+            if (self.fields == null || self.at >= self.fields.size()) return true;
+            Field field = self.fields.get(self.at);
             if (Modifier.isStatic(field.getModifiers()) || field.getType().isPrimitive()) {
-                at++;
+                self.at++;
                 return false;
             }
-            Object value = transcenRead(field, container);
+            Object value = transcenRead(field, self.container);
             if (value == null) {
-                at++;
+                self.at++;
                 return false;
             }
-            if (search == null) {
+            if (self.search == null) {
                 if (isContainerInternal(value)) {
                     TranscenWork.transcenContainer(work, value);
-                    at++;
+                    self.at++;
                     return false;
                 }
-                search = new TranscenSearch(value, work.target, 3, true);
+                self.search = new TranscenSearch(value, work.target, 3, true);
             }
-            if (!TranscenSearch.transcenStep(search)) return false;
-            if (search.found) {
-                if (transcenMatchRoot(value, work.target) != null || transcenExclusiveOwner(value, search.matchRoot)) {
-                    AvatarAbsoluteKillClass.transcenBind(value, search.matchRoot);
+            if (!TranscenSearch.transcenStep(self.search)) return false;
+            if (self.search.found) {
+                if (transcenMatchRoot(value, work.target) != null || transcenExclusiveOwner(value, self.search.matchRoot)) {
+                    AvatarAbsoluteKillClass.transcenBind(value, self.search.matchRoot);
                     try {
-                        UNSAFE.putObject(container, UNSAFE.objectFieldOffset(field), null);
+                        UNSAFE.putObject(self.container, UNSAFE.objectFieldOffset(field), null);
                         work.removed++;
                     } catch (Throwable ignored) {
                     }
@@ -623,8 +627,8 @@ private static final boolean transcenContains(Object value,Entity target,int dep
                     work.ops.addLast(new TranscenFields(value, value.getClass(), 3));
                 }
             }
-            search = null;
-            at++;
+            self.search = null;
+            self.at++;
             return false;
         }
     }
@@ -734,37 +738,37 @@ private static final boolean transcenContains(Object value,Entity target,int dep
     {
         Map<?,?> owners;Iterator<?> cursor;final Set<Object> seen=Collections.newSetFromMap(new IdentityHashMap<>());
         Object owner;List<Field> fields;int at;TranscenSearch search;
-        public final boolean transcenStep(TranscenWork work)
+        private static final boolean transcenStep(TranscenRenderOwners self, TranscenWork work)
         {
             net.minecraftforge.eventbus.api.IEventBus bus=net.minecraftforge.common.MinecraftForge.EVENT_BUS;
-            if(owners==null)
+            if(self.owners==null)
             {try
-            {Object obj=transcenRead(net.minecraftforge.eventbus.EventBus.class.getDeclaredField("listeners"),bus);if(!(obj instanceof Map<?,?>))return true;owners=(Map<?,?>)obj;cursor=owners.keySet().iterator();}catch(ReflectiveOperationException failure)
+            {Object obj=transcenRead(net.minecraftforge.eventbus.EventBus.class.getDeclaredField("listeners"),bus);if(!(obj instanceof Map<?,?>))return true;self.owners=(Map<?,?>)obj;self.cursor=self.owners.keySet().iterator();}catch(ReflectiveOperationException failure)
             {throw new IllegalStateException("Cannot inspect Forge render owners",failure);}return false;}
-            if(owner==null)
+            if(self.owner==null)
             {
                 try
-                {if(!cursor.hasNext())return true;Object next=cursor.next();if(next==null||!seen.add(next))return false;
-                    Class<?> type=next instanceof Class<?>?(Class<?>)next:next.getClass();if(!transcenForeign(type)||!TRANSCEN_RENDER_TYPES.get(type))return false;owner=next;at=0;
-                    if(owner instanceof Class<?>)fields=TRANSCEN_FIELDS.get(type);else search=new TranscenSearch(owner,work.target,4,true);
+                {if(!self.cursor.hasNext())return true;Object next=self.cursor.next();if(next==null||!self.seen.add(next))return false;
+                    Class<?> type=next instanceof Class<?>?(Class<?>)next:next.getClass();if(!transcenForeign(type)||!TRANSCEN_RENDER_TYPES.get(type))return false;self.owner=next;self.at=0;
+                    if(self.owner instanceof Class<?>)self.fields=TRANSCEN_FIELDS.get(type);else self.search=new TranscenSearch(self.owner,work.target,4,true);
                 }catch(ConcurrentModificationException retry)
-                {cursor=owners.keySet().iterator();}return false;
+                {self.cursor=self.owners.keySet().iterator();}return false;
             }
-            if(search==null)
+            if(self.search==null)
             {
-                if(at>=fields.size())
-                {owner=null;fields=null;return false;}Field field=fields.get(at++);
+                if(self.at>=self.fields.size())
+                {self.owner=null;self.fields=null;return false;}Field field=self.fields.get(self.at++);
                 if(Modifier.isStatic(field.getModifiers()))try
-                {search=new TranscenSearch(transcenRead(field,null),work.target,4,true);}catch(RuntimeException|LinkageError failure)
+                {self.search=new TranscenSearch(transcenRead(field,null),work.target,4,true);}catch(RuntimeException|LinkageError failure)
                 {AvatarAbsoluteKillClass.transcenFailure("render reference field "+field,failure);}return false;
             }
-            if(!TranscenSearch.transcenStep(search))return false;
-            boolean holds=search.found;UUID searchRoot=search.matchRoot;search=null;
+            if(!TranscenSearch.transcenStep(self.search))return false;
+            boolean holds=self.search.found;UUID searchRoot=self.search.matchRoot;self.search=null;
             // Static render listeners serve unrelated living entities too. Retire only a private owner.
-            if(holds&&!(owner instanceof Class<?>)&&transcenExclusiveOwner(owner,searchRoot))
-            {bus.unregister(owner);AvatarDefense1.transcenDetail("CLOSURE_RENDER_OWNER_REMOVED","owner="+owner.getClass().getName()+" target="+work.target.getUUID());}
-            if(holds||!(owner instanceof Class<?>))
-            {owner=null;fields=null;}return false;
+            if(holds&&!(self.owner instanceof Class<?>)&&transcenExclusiveOwner(self.owner,searchRoot))
+            {bus.unregister(self.owner);AvatarDefense1.transcenDetail("CLOSURE_RENDER_OWNER_REMOVED","owner="+self.owner.getClass().getName()+" target="+work.target.getUUID());}
+            if(holds||!(self.owner instanceof Class<?>))
+            {self.owner=null;self.fields=null;}return false;
         }
     }
     private static final boolean transcenExclusiveOwner(Object owner,UUID root)

@@ -6,9 +6,9 @@ import net.minecraft.world.phys.Vec3;
 /** Public contract implemented by the JVM-hidden Arrow entity class. */
 public interface EntityTranscenArrowContractClass
 {
-    default AbstractArrow transcenAsArrow()
+    static AbstractArrow transcenAsArrow(EntityTranscenArrowContractClass self)
     {
-        return (AbstractArrow) this;
+        return (AbstractArrow) java.util.Objects.requireNonNull(self);
     }
 
     void transcenLaunch(Vec3 position, Vec3 velocity);
