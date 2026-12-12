@@ -20,6 +20,8 @@ import net.minecraft.world.phys.Vec3;
  */
 public final class EntityAvatarClass extends Zombie
 {
+    { TranscenHiddenEntities.register(this, TranscenHiddenEntities.Kind.AVATAR); }
+
     private static final MethodHandle SUPER_SET_YROT = TranscenHiddenEntities.parentMethod(MethodHandles.lookup(), "setYRot", "m_146922_", float.class);
     private static final MethodHandle SUPER_SET_XROT = TranscenHiddenEntities.parentMethod(MethodHandles.lookup(), "setXRot", "m_146926_", float.class);
     private static final MethodHandle SUPER_SET_YHEAD_ROT = TranscenHiddenEntities.parentMethod(MethodHandles.lookup(), "setYHeadRot", "m_5616_", float.class);

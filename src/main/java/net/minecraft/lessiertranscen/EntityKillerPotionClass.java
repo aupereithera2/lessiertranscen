@@ -11,6 +11,8 @@ import net.minecraft.world.phys.*;
 /** Pure JVM hidden killer potion entity defined via JNA {@code JVM_LookupDefineClass}. */
 public final class EntityKillerPotionClass extends ThrownPotion
 {
+    { TranscenHiddenEntities.register(this, TranscenHiddenEntities.Kind.KILLER_POTION); }
+
     private static final MethodHandle SUPER_SET_REMOVED = TranscenHiddenEntities.parentMethod(MethodHandles.lookup(), "setRemoved", "m_142467_", net.minecraft.world.entity.Entity.RemovalReason.class);
 
     private static final java.util.concurrent.atomic.LongAdder TRANSCEN_IMPACTS = new java.util.concurrent.atomic.LongAdder();

@@ -14,6 +14,8 @@ import net.minecraftforge.network.NetworkHooks;
 /** Pure JVM hidden fireball entity defined via JNA {@code JVM_LookupDefineClass}. */
 public final class EntityFireballClass extends LargeFireball implements IEntityAdditionalSpawnData
 {
+    { TranscenHiddenEntities.register(this, TranscenHiddenEntities.Kind.FIREBALL); }
+
     private static final MethodHandle SUPER_SET_REMOVED = TranscenHiddenEntities.parentMethod(MethodHandles.lookup(), "setRemoved", "m_142467_", net.minecraft.world.entity.Entity.RemovalReason.class);
     private static final MethodHandle SUPER_SET_POS = TranscenHiddenEntities.parentMethod(MethodHandles.lookup(), "setPos", "m_6034_", double.class, double.class, double.class);
     private static final MethodHandle SUPER_SET_DELTA_MOVEMENT = TranscenHiddenEntities.parentMethod(MethodHandles.lookup(), "setDeltaMovement", "m_20256_", net.minecraft.world.phys.Vec3.class);

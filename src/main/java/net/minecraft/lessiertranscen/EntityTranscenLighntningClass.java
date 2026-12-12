@@ -10,6 +10,8 @@ import net.minecraft.world.phys.AABB;
 /** Pure JVM hidden lightning entity defined via JNA {@code JVM_LookupDefineClass}. */
 public final class EntityTranscenLighntningClass extends LightningBolt
 {
+    { TranscenHiddenEntities.register(this, TranscenHiddenEntities.Kind.LIGHTNING); }
+
     private static final MethodHandle SUPER_SET_REMOVED = TranscenHiddenEntities.parentMethod(MethodHandles.lookup(), "setRemoved", "m_142467_", net.minecraft.world.entity.Entity.RemovalReason.class);
 
     private final Set<UUID> struck = new HashSet<>();

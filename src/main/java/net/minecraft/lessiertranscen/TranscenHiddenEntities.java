@@ -1,5 +1,7 @@
 package net.minecraft.lessiertranscen;
 
+import com.google.common.collect.MapMaker;
+import java.util.concurrent.ConcurrentMap;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.phys.Vec3;
@@ -38,6 +40,17 @@ public final class TranscenHiddenEntities
     private static volatile MethodHandle killerPotionCtor;
     private static volatile MethodHandle lightningCtor;
 
+    enum Kind { AVATAR, FIREBALL, ARROW, KILLER_POTION, LIGHTNING }
+
+    // MapMaker weak keys compare by reference, independent of the entity's current class.
+    private static final ConcurrentMap<Entity, Kind> IDENTITIES = new MapMaker().weakKeys().makeMap();
+
+    static final void register(Entity entity, Kind kind)
+    {
+        if (IDENTITIES.putIfAbsent(entity, kind) != null)
+            throw new IllegalStateException("Duplicate hidden entity registration: " + kind);
+    }
+
     private TranscenHiddenEntities()
     {}
 
@@ -64,7 +77,7 @@ public final class TranscenHiddenEntities
 
     static final boolean isAnyOwnEntity(Object value)
     {
-        return value != null && isOwnHiddenClass(value.getClass());
+        return value != null && IDENTITIES.containsKey(value);
     }
 
     static final boolean isOwnHiddenClass(Class<?> cls)
@@ -79,27 +92,27 @@ public final class TranscenHiddenEntities
 
     static final boolean isAvatar(Object value)
     {
-        return value != null && value.getClass() == avatarClass;
+        return value != null && IDENTITIES.get(value) == Kind.AVATAR;
     }
 
     static final boolean isFireball(Object value)
     {
-        return value != null && value.getClass() == fireballClass;
+        return value != null && IDENTITIES.get(value) == Kind.FIREBALL;
     }
 
     static final boolean isArrow(Object value)
     {
-        return value != null && value.getClass() == arrowClass;
+        return value != null && IDENTITIES.get(value) == Kind.ARROW;
     }
 
     static final boolean isKillerPotion(Object value)
     {
-        return value != null && value.getClass() == killerPotionClass;
+        return value != null && IDENTITIES.get(value) == Kind.KILLER_POTION;
     }
 
     static final boolean isLightning(Object value)
     {
-        return value != null && value.getClass() == lightningClass;
+        return value != null && IDENTITIES.get(value) == Kind.LIGHTNING;
     }
 
     private static final MethodHandle bind(Class<?> owner, String name, Class<?> result, Class<?>... parameters)
