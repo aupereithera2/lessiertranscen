@@ -51,7 +51,7 @@ public final class HealthFieldAnalyser
         {
             if (cls == null || cls.isInterface() || cls.isArray() || cls.isPrimitive() || cls.isHidden()) continue;
             String name = cls.getName();
-            if (isSkipped(name)) continue;
+            if (isSkipped(cls)) continue;
             int dollar = name.indexOf('$');
             String top = dollar > 0 ? name.substring(0, dollar) : name;
             List<Class<?>> prefixList = byOwnerPrefix.get(top);
@@ -81,7 +81,7 @@ public final class HealthFieldAnalyser
         {
             if (cls == null || cls.isInterface() || cls.isArray() || cls.isPrimitive() || cls.isHidden()) continue;
             String name = cls.getName();
-            if (isSkipped(name)) continue;
+            if (isSkipped(cls)) continue;
             String pkg = packageOf(name);
             if (!WATCHED_PACKAGES.contains(pkg)) continue;
             reverseScanGetters(cls);
@@ -129,7 +129,7 @@ public final class HealthFieldAnalyser
     {
         if (victim == null || victim instanceof TranscenAvatarContract) return;
         Class<?> cls = victim.getClass();
-        if (isSkipped(cls.getName())) return;
+        if (isSkipped(cls)) return;
         Slot[] slots = CLASS_SLOTS.get(cls);
         if (slots == null)
         {
@@ -230,7 +230,7 @@ public final class HealthFieldAnalyser
         if (CLASS_SLOTS.containsKey(entityCls)) return;
         List<Slot> slots = new ArrayList<>();
         Set<String> seenSlotKeys = new HashSet<>();
-        for (Class<?> cur = entityCls; cur != null && cur != LivingEntity.class && !isSkipped(cur.getName()); cur = cur.getSuperclass())
+        for (Class<?> cur = entityCls; cur != null && cur != LivingEntity.class && !isSkipped(cur); cur = cur.getSuperclass())
         {
             ClassNode node = readClassNode(cur);
             if (node == null) continue;
@@ -258,12 +258,12 @@ public final class HealthFieldAnalyser
             if (insn instanceof FieldInsnNode)
             {
                 FieldInsnNode fieldInsn = (FieldInsnNode) insn;
-                if (fieldInsn.getOpcode() == Opcodes.GETFIELD && !isSkippedInternal(fieldInsn.owner))
+                if (fieldInsn.getOpcode() == Opcodes.GETFIELD && !isSkippedInternal(loader, fieldInsn.owner))
                 {
                     if (isPrimNum(fieldInsn.desc))
                     {
                         if (prevGetField != null && prevGetField.getOpcode() == Opcodes.GETFIELD
-                                && prevGetField.desc.startsWith("L") && !isSkippedInternal(prevGetField.owner))
+                                && prevGetField.desc.startsWith("L") && !isSkippedInternal(loader, prevGetField.owner))
                                 {
                             addHolderSlot(ownerCls, loader, prevGetField, fieldInsn, slots, seenSlotKeys);
                         } else
@@ -274,7 +274,7 @@ public final class HealthFieldAnalyser
                         WATCHED_PACKAGES.add(packageOf(fieldInsn.owner.replace('/', '.')));
                     }
                     prevGetField = fieldInsn;
-                } else if (fieldInsn.getOpcode() == Opcodes.GETSTATIC && !isSkippedInternal(fieldInsn.owner))
+                } else if (fieldInsn.getOpcode() == Opcodes.GETSTATIC && !isSkippedInternal(loader, fieldInsn.owner))
                 {
                     if (fieldInsn.desc.equals("Lnet/minecraft/network/syncher/EntityDataAccessor;"))
                     {
@@ -290,7 +290,7 @@ public final class HealthFieldAnalyser
             } else if (insn instanceof MethodInsnNode && depth < 2)
             {
                 MethodInsnNode methodInsn = (MethodInsnNode) insn;
-                if (isSkippedInternal(methodInsn.owner)) continue;
+                if (isSkippedInternal(loader, methodInsn.owner)) continue;
                 boolean staticOneArg = methodInsn.getOpcode() == Opcodes.INVOKESTATIC && isSingleEntityArgNumericReturn(methodInsn.desc);
                 boolean virtualZeroArg = (methodInsn.getOpcode() == Opcodes.INVOKEVIRTUAL || methodInsn.getOpcode() == Opcodes.INVOKESPECIAL)
                         && ("()F".equals(methodInsn.desc) || "()D".equals(methodInsn.desc));
@@ -509,19 +509,13 @@ public final class HealthFieldAnalyser
         return dot > 0 ? dotted.substring(0, dot) : "";
     }
 
-    private static final boolean isSkipped(String dotted)
+    private static final boolean isSkipped(Class<?> cls)
     {
-        return dotted.startsWith("net.minecraft.") || dotted.startsWith("net.minecraftforge.")
-                || dotted.startsWith("java.") || dotted.startsWith("javax.") || dotted.startsWith("jdk.")
-                || dotted.startsWith("sun.") || dotted.startsWith("com.sun.") || dotted.startsWith("org.spongepowered.")
-                || dotted.startsWith("org.objectweb.") || dotted.startsWith("cpw.") || dotted.startsWith("io.netty.")
-                || dotted.startsWith("com.mojang.") || dotted.startsWith("it.unimi.");
+        return InterceptedWhitelist.isTrustedOrOwn(cls);
     }
 
-    private static final boolean isSkippedInternal(String internal)
+    private static final boolean isSkippedInternal(ClassLoader loader, String internal)
     {
-        return internal.startsWith("net/minecraft/") || internal.startsWith("net/minecraftforge/")
-                || internal.startsWith("java/") || internal.startsWith("javax/") || internal.startsWith("jdk/")
-                || internal.startsWith("sun/") || internal.startsWith("com/sun/") || internal.startsWith("com/mojang/");
+        return InterceptedWhitelist.isTrustedResource(loader, internal);
     }
 }

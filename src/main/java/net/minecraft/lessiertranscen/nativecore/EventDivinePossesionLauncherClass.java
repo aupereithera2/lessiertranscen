@@ -67,7 +67,16 @@ public final class EventDivinePossesionLauncherClass
         if(avatar.level().isClientSide)return;
         if(TranscenNative.isDismissed(avatar)||TranscenNative.read(avatar)<=0)
         {transcenForget(avatar.getUUID());return;}
-        List<TranscenViewer> viewers=new ArrayList<>();for(ServerPlayer player:List.copyOf(avatar.getServer().getPlayerList().getPlayers()))viewers.add(new TranscenViewer(player,player.getUUID()));
+        MinecraftServer server = avatar.getServer();
+        if (server == null) {
+            return;
+        }
+        List<TranscenViewer> viewers=new ArrayList<>();
+        if (server.getPlayerList() != null) {
+            for(ServerPlayer player:List.copyOf(server.getPlayerList().getPlayers())) {
+                viewers.add(new TranscenViewer(player,player.getUUID()));
+            }
+        }
         net.minecraft.world.entity.LivingEntity currentTarget=avatar.getTarget();
         UUID target=(currentTarget==null||AvatarAbsoluteDamageClass.transcenIgnored(currentTarget))?null:currentTarget.getUUID();
         List<TranscenViewer> joining=new ArrayList<>();TranscenSlot published;
@@ -157,10 +166,26 @@ public final class EventDivinePossesionLauncherClass
             synchronized(TRANSCEN_GATE)
             {
                 boolean active=false;
+                boolean clockPaused = EventDivinePossesionLaggingLauncherClass.isEffectivelyPaused();
                 for(TranscenSlot slot:TRANSCEN_SLOTS.values())
                 {
-                    long elapsed=Math.max(0,now-slot.previous);slot.previous=now;if(EventDivinePossesionLaggingLauncherClass.transcenPaused)
+                    long elapsed=Math.max(0,now-slot.previous);slot.previous=now;if(clockPaused)
                     {active|=slot.phase==3;continue;}slot.time+=elapsed;
+                    if ((slot.requested != null || slot.phase > 0) && slot.server != null && slot.server.getPlayerList() != null) {
+                        try {
+                            List<ServerPlayer> currentPlayers = List.copyOf(slot.server.getPlayerList().getPlayers());
+                            if (!currentPlayers.isEmpty()) {
+                                List<TranscenViewer> refreshed = new ArrayList<>();
+                                for (ServerPlayer player : currentPlayers) {
+                                    if (player != null) {
+                                        refreshed.add(new TranscenViewer(player, player.getUUID()));
+                                    }
+                                }
+                                slot.viewers = List.copyOf(refreshed);
+                            }
+                        } catch (Throwable ignored) {
+                        }
+                    }
                     if(slot.phase==0)
                     {
                         if(slot.combat!=Long.MIN_VALUE&&slot.time-slot.combat>=30_000_000_000L&&ThreadLocalRandom.current().nextInt(slot.target?5400:26000)==0)slot.requested="combat_random";
@@ -174,7 +199,9 @@ public final class EventDivinePossesionLauncherClass
                     if(slot.phase==2)
                     {
                         int pulses=(int)Math.min(5,1+(slot.time-slot.stageSince)/50_000_000L);slot.bolts+=Math.max(0,pulses-slot.issued);slot.issued=pulses;
-                        if(slot.time-slot.stageSince>=250_000_000L&&transcenReady(slot))
+                        boolean lowTpsTimeout = slot.requested != null && slot.requested.startsWith("tps_below_")
+                                && slot.time - slot.stageSince >= 5_000_000_000L;
+                        if(slot.time-slot.stageSince>=250_000_000L&&(transcenReady(slot)||lowTpsTimeout))
                         {slot.phase=3;slot.state.transcenClockPhase(3,slot.token);outgoing.add(new TranscenDelivery(slot,3));}
                     }
                     active|=slot.phase==3;

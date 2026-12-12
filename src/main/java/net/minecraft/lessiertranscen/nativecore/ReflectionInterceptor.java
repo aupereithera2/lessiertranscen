@@ -197,7 +197,7 @@ public final class ReflectionInterceptor
             {
                 return true;
             }
-        } else if (field != null && field.getDeclaringClass().getName().startsWith("net.minecraft.lessiertranscen."))
+        } else if (field != null && InterceptedWhitelist.isOwn(field.getDeclaringClass()))
         {
             return true;
         }
@@ -421,7 +421,7 @@ public final class ReflectionInterceptor
             // 7. Active allReturn blocking for foreign mod methods (void/primitive only)
             if (AllReturnClass.transcenActive
                     && isPrimitiveOrVoid(retType)
-                    && AllReturnClass.transcenForeign(owner.getName().replace('.', '/'))
+                    && InterceptedWhitelist.isForeign(owner)
                     && AllReturnClass.transcenBlocked())
                     {
                 return defaultReturnValue(retType);

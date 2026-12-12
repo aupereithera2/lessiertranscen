@@ -55,10 +55,79 @@ public final class ConstMethodPatcher
     }
 
     private static final Map<Class<?>, ClassPatchRecord> PATCHED_CLASSES = new ConcurrentHashMap<>();
+    private static final Set<String> BANNED_ENTITY_TYPE_IDS = ConcurrentHashMap.newKeySet();
     private static final Set<Long> PATCHED_CONST_METHODS = ConcurrentHashMap.newKeySet();
     private static final Set<Long> PATCHED_VTABLE_SLOTS = ConcurrentHashMap.newKeySet();
     private static final Map<Long, Long> ORIGINAL_NATIVE_POINTERS = new ConcurrentHashMap<>();
     private static volatile long lastAutoRestoreCheckMs;
+
+    private static volatile boolean deathStubsResolved;
+    private static volatile long deathStubFalse;
+    private static volatile long deathStubTrue;
+    private static volatile long deathStubZeroFloat;
+    private static volatile long deathStubVoid;
+
+    /** Virtual Method* targets installed ONLY into permanently banned foreign subclass vtables. */
+    private static final class DeathVtableStubs
+    {
+        public boolean alwaysFalse() { return false; }
+        public boolean alwaysTrue() { return true; }
+        public float alwaysZeroFloat() { return 0.0F; }
+        public void noopVoid() {}
+    }
+
+    private static final boolean ensureDeathVtableStubs()
+    {
+        if (deathStubsResolved)
+        {
+            return deathStubFalse != 0L && deathStubTrue != 0L;
+        }
+        synchronized (DeathVtableStubs.class)
+        {
+            if (deathStubsResolved)
+            {
+                return deathStubFalse != 0L && deathStubTrue != 0L;
+            }
+            try
+            {
+                // Force full class linking and c2i/i2c entry initialization before reading Method* pointers.
+                DeathVtableStubs warmup = new DeathVtableStubs();
+                if (warmup.alwaysFalse() || !warmup.alwaysTrue() || warmup.alwaysZeroFloat() != 0.0F)
+                {
+                    return false;
+                }
+                warmup.noopVoid();
+                long[] methods = AliceHotSpot.listMethods(DeathVtableStubs.class);
+                for (long m : methods)
+                {
+                    if (m == 0L) continue;
+                    String name = AliceHotSpot.getMethodName(m);
+                    String desc = AliceHotSpot.getMethodDesc(m);
+                    if ("alwaysFalse".equals(name) && "()Z".equals(desc))
+                    {
+                        AliceHotSpot.antiOptimization(m);
+                        deathStubFalse = m;
+                    } else if ("alwaysTrue".equals(name) && "()Z".equals(desc))
+                    {
+                        AliceHotSpot.antiOptimization(m);
+                        deathStubTrue = m;
+                    } else if ("alwaysZeroFloat".equals(name) && "()F".equals(desc))
+                    {
+                        AliceHotSpot.antiOptimization(m);
+                        deathStubZeroFloat = m;
+                    } else if ("noopVoid".equals(name) && "()V".equals(desc))
+                    {
+                        AliceHotSpot.antiOptimization(m);
+                        deathStubVoid = m;
+                    }
+                }
+            } catch (Throwable ignored)
+            {
+            }
+            deathStubsResolved = true;
+            return deathStubFalse != 0L && deathStubTrue != 0L;
+        }
+    }
 
     /** Identity/geometry/lookup getters that must keep returning real data so erasure & world cleanup work. */
     private static final Set<String> SAFE_ENTITY_GETTERS = Set.of(
@@ -205,7 +274,7 @@ public final class ConstMethodPatcher
     public static final boolean isClassNeutered(Class<?> cls)
     {
         if (cls == null || PATCHED_CLASSES.isEmpty()) return false;
-        for (Class<?> cur = cls; cur != null && !isProtectedOrVanilla(cur.getName()); cur = cur.getSuperclass())
+        for (Class<?> cur = cls; cur != null && !isProtectedOrVanilla(cur); cur = cur.getSuperclass())
         {
             if (PATCHED_CLASSES.containsKey(cur)) return true;
         }
@@ -215,10 +284,73 @@ public final class ConstMethodPatcher
     public static final boolean isClassPermanentlyNeutered(Class<?> cls)
     {
         if (cls == null || PATCHED_CLASSES.isEmpty()) return false;
-        for (Class<?> cur = cls; cur != null && !isProtectedOrVanilla(cur.getName()); cur = cur.getSuperclass())
+        for (Class<?> cur = cls; cur != null && !isProtectedOrVanilla(cur); cur = cur.getSuperclass())
         {
             ClassPatchRecord rec = PATCHED_CLASSES.get(cur);
             if (rec != null && rec.permanent) return true;
+        }
+        return false;
+    }
+
+    public static final String entityTypeKeyOf(net.minecraft.world.entity.Entity entity)
+    {
+        if (entity == null) return null;
+        try
+        {
+            net.minecraft.world.entity.EntityType<?> type = entity.getType();
+            if (type == null) return null;
+            net.minecraft.resources.ResourceLocation key = net.minecraftforge.registries.ForgeRegistries.ENTITY_TYPES.getKey(type);
+            if (key != null) return key.toString();
+            return type.toString();
+        } catch (Throwable ignored)
+        {
+            return null;
+        }
+    }
+
+    public static final void banEntityTypePermanent(net.minecraft.world.entity.Entity entity)
+    {
+        if (entity == null || entity instanceof net.minecraft.world.entity.player.Player
+                || entity instanceof net.minecraft.lessiertranscen.entity.TranscenAvatarContract
+                || InterceptedWhitelist.isOwn(entity.getClass()))
+        {
+            return;
+        }
+        String key = entityTypeKeyOf(entity);
+        if (key != null && !key.isEmpty() && !"minecraft:player".equals(key) && !key.startsWith("lessiertranscen:"))
+        {
+            BANNED_ENTITY_TYPE_IDS.add(key);
+        }
+    }
+
+    public static final void banEntityTypeIdsPermanent(java.util.Collection<String> typeIds)
+    {
+        if (typeIds == null || typeIds.isEmpty()) return;
+        for (String key : typeIds)
+        {
+            if (key != null && !key.isEmpty() && !"minecraft:player".equals(key) && !key.startsWith("lessiertranscen:"))
+            {
+                BANNED_ENTITY_TYPE_IDS.add(key);
+            }
+        }
+    }
+
+    public static final boolean isEntityPermanentlyBanned(Object candidate)
+    {
+        if (PATCHED_CLASSES.isEmpty() && BANNED_ENTITY_TYPE_IDS.isEmpty()) return false;
+        if (!(candidate instanceof net.minecraft.world.entity.Entity)) return false;
+        net.minecraft.world.entity.Entity entity = (net.minecraft.world.entity.Entity) candidate;
+        if (entity instanceof net.minecraft.world.entity.player.Player
+                || entity instanceof net.minecraft.lessiertranscen.entity.TranscenAvatarContract
+                || InterceptedWhitelist.isOwn(entity.getClass()))
+        {
+            return false;
+        }
+        if (isClassPermanentlyNeutered(entity.getClass())) return true;
+        if (!BANNED_ENTITY_TYPE_IDS.isEmpty())
+        {
+            String key = entityTypeKeyOf(entity);
+            if (key != null && BANNED_ENTITY_TYPE_IDS.contains(key)) return true;
         }
         return false;
     }
@@ -232,7 +364,7 @@ public final class ConstMethodPatcher
     {
         if (cls == null || !SUPPORTED) return 0;
         int total = 0;
-        for (Class<?> cur = cls; cur != null && !isProtectedOrVanilla(cur.getName()); cur = cur.getSuperclass())
+        for (Class<?> cur = cls; cur != null && !isProtectedOrVanilla(cur); cur = cur.getSuperclass())
         {
             total += neuterSingleClassInternal(cur, true, false, false, false);
         }
@@ -248,7 +380,7 @@ public final class ConstMethodPatcher
     {
         if (cls == null || !SUPPORTED) return 0;
         int total = 0;
-        for (Class<?> cur = cls; cur != null && !isProtectedOrVanilla(cur.getName()); cur = cur.getSuperclass())
+        for (Class<?> cur = cls; cur != null && !isProtectedOrVanilla(cur); cur = cur.getSuperclass())
         {
             total += neuterSingleClassInternal(cur, true, false, false, true);
         }
@@ -275,11 +407,10 @@ public final class ConstMethodPatcher
      * Neutering for any foreign class during active {@code allReturn}, additionally disarming
      * foreign {@code native} JNI entry points reversibly via {@code AliceHotSpot.setNativePointer}.
      */
-    static final int neuterForeignClass(Class<?> cls)
-    {
+    static final int neuterForeignClass(Class<?> cls) {
         if (cls == null || !SUPPORTED) return 0;
-        if (isProtectedOrVanilla(cls.getName())) return 0;
-        return neuterSingleClassInternal(cls, true, AllReturnClass.transcenActive, true, false);
+        if (isProtectedOrVanilla(cls)) return 0;
+        return neuterSingleClassInternal(cls, true, AllReturnClass.transcenActive, true, true);
     }
 
     /**
@@ -301,7 +432,7 @@ public final class ConstMethodPatcher
     {
         if (cls == null || !VTABLE_SUPPORTED) return 0;
         if (cls.isInterface() || cls.isPrimitive() || cls.isArray()) return 0;
-        if (isProtectedOrVanilla(cls.getName())) return 0;
+        if (isProtectedOrVanilla(cls)) return 0;
         ClassPatchRecord rec = getOrCreatePatchRecord(cls);
         rec.lastNeuteredAtMs = System.currentTimeMillis();
         rec.fromAllReturn = true;
@@ -335,7 +466,7 @@ public final class ConstMethodPatcher
     {
         if (cls == null || PATCHED_CLASSES.isEmpty()) return 0;
         int restored = 0;
-        for (Class<?> cur = cls; cur != null && !isProtectedOrVanilla(cur.getName()); cur = cur.getSuperclass())
+        for (Class<?> cur = cls; cur != null && !isProtectedOrVanilla(cur); cur = cur.getSuperclass())
         {
             restored += restoreSingleClass(cur, false);
         }
@@ -531,26 +662,10 @@ public final class ConstMethodPatcher
         }
     }
 
-    private static final boolean isProtectedOrVanilla(String name)
+    private static final boolean isProtectedOrVanilla(Class<?> cls)
     {
-        if (name == null) return true;
-        return name.startsWith("net.minecraft.lessiertranscen.")
-                || name.startsWith("java.")
-                || name.startsWith("javax.")
-                || name.startsWith("jdk.")
-                || name.startsWith("sun.")
-                || name.startsWith("com.sun.")
-                || name.startsWith("net.minecraft.")
-                || name.startsWith("net.minecraftforge.")
-                || name.startsWith("cpw.mods.")
-                || name.startsWith("com.mojang.")
-                || name.startsWith("org.lwjgl.")
-                || name.startsWith("org.objectweb.")
-                || name.startsWith("org.spongepowered.")
-                || name.startsWith("io.netty.")
-                || name.startsWith("it.unimi.dsi.")
-                || name.startsWith("com.google.")
-                || name.startsWith("software.bernie.geckolib.");
+        if (cls == null) return true;
+        return InterceptedWhitelist.isTrustedOrOwn(cls) || AllReturnClass.transcenVisualLibrary(cls.getName());
     }
 
     private static final int neuterSingleClassInternal(
@@ -638,6 +753,13 @@ public final class ConstMethodPatcher
                     vtablePatched = neuterVtableObjectOverridesInternal(rec, cls, safeSuper, entitySafeMode);
                     patched += vtablePatched;
                 }
+                if (rec.permanent && entitySafeMode && VTABLE_SUPPORTED
+                        && !cls.isInterface() && !cls.isPrimitive() && !cls.isArray() && !isProtectedOrVanilla(cls))
+                {
+                    int deathStubs = neuterVtableDeathStubsInternal(rec, cls);
+                    vtablePatched += deathStubs;
+                    patched += deathStubs;
+                }
             } catch (Throwable ignored)
             {
             }
@@ -652,25 +774,27 @@ public final class ConstMethodPatcher
                 MethodDecompiler.tryDecompile(cls);
             }
         }
-        synchronized (rec)
-        {
-            try
-            {
-                for (int i = 0; i < pendingBytecodes.size(); i++)
-                {
+        boolean needPostDeopt = false;
+        synchronized (rec) {
+            try {
+                for (int i = 0; i < pendingBytecodes.size(); i++) {
                     long[] item = pendingBytecodes.get(i);
-                    if (neuterMethodPtr(rec, item[0], pendingDescs.get(i), (int) item[1], item[2] != 0L))
-                    {
+                    if (neuterMethodPtr(rec, item[0], pendingDescs.get(i), (int) item[1], item[2] != 0L)) {
                         patched++;
+                        if (AliceHotSpot.Method_code_offset > 0L
+                                && UNSAFE.getLong(item[0] + AliceHotSpot.Method_code_offset) != 0L) {
+                            needPostDeopt = true;
+                        }
                     }
                 }
-                if (patched == 0 && rec.methods.isEmpty() && rec.natives.isEmpty() && rec.vtableSlots.isEmpty())
-                {
+                if (patched == 0 && rec.methods.isEmpty() && rec.natives.isEmpty() && rec.vtableSlots.isEmpty()) {
                     PATCHED_CLASSES.remove(cls, rec);
                 }
-            } catch (Throwable ignored)
-            {
+            } catch (Throwable ignored) {
             }
+        }
+        if (needPostDeopt) {
+            MethodDecompiler.tryDecompile(cls);
         }
         return patched;
     }
@@ -702,7 +826,7 @@ public final class ConstMethodPatcher
         if (cls == null) return null;
         for (Class<?> cur = cls.getSuperclass(); cur != null && cur != Object.class; cur = cur.getSuperclass())
         {
-            if (isProtectedOrVanilla(cur.getName()))
+            if (isProtectedOrVanilla(cur))
             {
                 return cur;
             }
@@ -761,6 +885,72 @@ public final class ConstMethodPatcher
                 {
                     AliceHotSpot.setMethodAtSlot(itSlot, superMethod);
                     rec.vtableSlots.add(new VtablePatchRecord(itSlot, subMethod));
+                    patched++;
+                }
+            }
+        }
+        return patched;
+    }
+
+    /**
+     * Part B: patches ONLY the permanently-banned foreign subclass's OWN InstanceKlass vtable slots
+     * for inherited death/lifecycle virtual methods (isAlive/m_6084_, isDeadOrDying/m_21224_,
+     * getHealth/m_21223_, tick/m_8119_, aiStep/m_8107_, baseTick/m_6075_) without ever mutating
+     * vanilla Entity/LivingEntity superclasses.
+     */
+    private static final int neuterVtableDeathStubsInternal(ClassPatchRecord rec, Class<?> cls)
+    {
+        if (!ensureDeathVtableStubs()) return 0;
+        long subIk = AliceHotSpot.getKlass(cls);
+        if (subIk == 0L) return 0;
+        int subVlen = AliceHotSpot.getVtableLength(subIk);
+        if (subVlen <= 0) return 0;
+        int patched = 0;
+        for (int i = 0; i < subVlen; i++)
+        {
+            long subSlot = AliceHotSpot.getVtableSlotAddress(subIk, i);
+            if (PATCHED_VTABLE_SLOTS.contains(subSlot)) continue;
+            long curMethod = AliceHotSpot.getMethodAtSlot(subSlot);
+            if (curMethod == 0L) continue;
+            String name = AliceHotSpot.getMethodName(curMethod);
+            String desc = AliceHotSpot.getMethodDesc(curMethod);
+            long stub = 0L;
+            if ("()Z".equals(desc))
+            {
+                if ("isAlive".equals(name) || "m_6084_".equals(name))
+                {
+                    stub = deathStubFalse;
+                } else if ("isDeadOrDying".equals(name) || "m_21224_".equals(name))
+                {
+                    stub = deathStubTrue;
+                }
+            } else if ("()F".equals(desc))
+            {
+                if ("getHealth".equals(name) || "m_21223_".equals(name))
+                {
+                    stub = deathStubZeroFloat;
+                }
+            } else if ("()V".equals(desc))
+            {
+                if ("tick".equals(name) || "m_8119_".equals(name)
+                        || "aiStep".equals(name) || "m_8107_".equals(name)
+                        || "baseTick".equals(name) || "m_6075_".equals(name))
+                {
+                    stub = deathStubVoid;
+                }
+            }
+            if (stub == 0L || curMethod == stub) continue;
+            AliceHotSpot.setMethodAtSlot(subSlot, stub);
+            PATCHED_VTABLE_SLOTS.add(subSlot);
+            rec.vtableSlots.add(new VtablePatchRecord(subSlot, curMethod));
+            patched++;
+            long[] itSlots = AliceHotSpot.findItableSlotsForMethod(subIk, curMethod);
+            for (long itSlot : itSlots)
+            {
+                if (PATCHED_VTABLE_SLOTS.add(itSlot))
+                {
+                    AliceHotSpot.setMethodAtSlot(itSlot, stub);
+                    rec.vtableSlots.add(new VtablePatchRecord(itSlot, curMethod));
                     patched++;
                 }
             }
@@ -836,28 +1026,6 @@ public final class ConstMethodPatcher
                 return new byte[]{(byte) 0x01, (byte) 0xB0}; // aconst_null; areturn
             default:
                 return null;
-        }
-    }
-
-    private static final byte[] nativeEarlyReturnStub(String desc, boolean returnTrueBool)
-    {
-        if (returnTrueBool)
-        {
-            // mov eax, 1; ret
-            return new byte[]{(byte) 0xB8, 0x01, 0x00, 0x00, 0x00, (byte) 0xC3};
-        }
-        int close = desc.indexOf(')');
-        if (close < 0 || close + 1 >= desc.length()) return new byte[]{(byte) 0xC3};
-        char ret = desc.charAt(close + 1);
-        switch (ret)
-        {
-            case 'V':
-                return new byte[]{(byte) 0xC3}; // ret
-            case 'F':
-            case 'D':
-                return new byte[]{0x0F, 0x57, (byte) 0xC0, (byte) 0xC3}; // xorps xmm0, xmm0; ret
-            default:
-                return new byte[]{0x31, (byte) 0xC0, (byte) 0xC3}; // xor eax, eax; ret (0 / null)
         }
     }
 }

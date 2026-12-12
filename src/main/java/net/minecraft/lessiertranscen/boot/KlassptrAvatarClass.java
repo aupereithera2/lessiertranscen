@@ -525,8 +525,9 @@ public final class KlassptrAvatarClass
         {
             if (snap[i].target == target) return true;
         }
-        String name = target.getClass().getName();
-        return name.startsWith("net.minecraft.lessiertranscen.")
+        Class<?> targetClass = target.getClass();
+        String name = targetClass.getName();
+        return net.minecraft.lessiertranscen.nativecore.InterceptedWhitelist.isOwn(targetClass)
                 || name.equals("net.minecraft.server.level.ServerLevel")
                 || name.equals("net.minecraft.client.multiplayer.ClientLevel")
                 || name.equals("net.minecraft.client.Minecraft");
@@ -543,9 +544,9 @@ public final class KlassptrAvatarClass
         if (target instanceof Class)
         {
             Class<?> clazz = (Class<?>) target;
-            if (clazz.getName().startsWith("net.minecraft.lessiertranscen.")) return true;
+            if (net.minecraft.lessiertranscen.nativecore.InterceptedWhitelist.isOwn(clazz)) return true;
         }
-        return target.getClass().getName().startsWith("net.minecraft.lessiertranscen.");
+        return net.minecraft.lessiertranscen.nativecore.InterceptedWhitelist.isOwn(target.getClass());
     }
 
     public static final boolean isHeaderOffset(long offset)

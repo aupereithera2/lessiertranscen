@@ -22,14 +22,7 @@ public final class AllReturnClass
         "hurt","m_6469_","setHealth","m_21153_","heal","m_5634_","die","m_6667_",
         "remove","m_142687_","setRemoved","m_142467_","isRemoved","m_213877_","discard","m_146870_",
         "removeAfterChangingDimensions","m_6089_","despawn","tick","m_8119_","baseTick","m_6153_","tickServer","m_5705_",
-        "renderLevel","m_109599_");
-    private static final String[] ALWAYS_SELF =
-    {
-            "java/", "javax/", "jdk/", "sun/", "com/sun/", "org/objectweb/asm/",
-            "org/spongepowered/", "cpw/mods/", "net/minecraft/", "net/minecraftforge/",
-            "com/mojang/", "org/apache/", "com/google/", "it/unimi/", "io/netty/",
-            "org/lwjgl/", "org/jline/", "org/slf4j/", "com/typesafe/",
-    };
+        "defineSynchedData","m_8097_","renderLevel","m_109599_");
     private static final String[] PICTURE_PACKAGES =
     {
             "/renderer/", "/model/", "/client/render", "/client/model",
@@ -42,6 +35,52 @@ public final class AllReturnClass
             "HUD", "GUI", "SKY",
     };
     private static final String TRANSCEN_OWNER="net/minecraft/lessiertranscen/nativecore/AllReturnClass";
+    private static final String BOOT_GATE_OWNER="jdk/internal/misc/LtGate";
+    private static final String BOOT_GATE_METHOD="allReturnBlocked";
+    private static final boolean BOOT_GATE_READY;
+    private static final java.lang.invoke.MethodHandle BOOT_GATE_SET_ACTIVE;
+
+    static
+    {
+        boolean ready=false;
+        java.lang.invoke.MethodHandle setActive=null;
+        try
+        {
+            net.minecraft.lessiertranscen.boot.Boot2.exportBootGatePackageToAll();
+            Class<?> gateClass=Class.forName("jdk.internal.misc.LtGate",false,null);
+            java.lang.invoke.MethodHandles.Lookup trusted=net.minecraft.lessiertranscen.boot.AliceHotSpot.trustedLookup();
+            setActive=trusted.findStatic(gateClass,"setAllReturnActive",java.lang.invoke.MethodType.methodType(void.class,boolean.class));
+            java.lang.invoke.MethodHandle setGate=trusted.findStatic(gateClass,"setAllReturnGate",java.lang.invoke.MethodType.methodType(void.class,java.util.function.BooleanSupplier.class));
+            setGate.invokeExact((java.util.function.BooleanSupplier)new java.util.function.BooleanSupplier()
+            {
+                @Override
+                public boolean getAsBoolean()
+                {
+                    return AllReturnClass.transcenBlocked();
+                }
+            });
+            setActive.invokeExact(transcenActive);
+            ready=true;
+        }catch(Throwable ignored)
+        {
+        }
+        BOOT_GATE_READY=ready;
+        BOOT_GATE_SET_ACTIVE=setActive;
+    }
+
+    private static final void syncBootGate(boolean active)
+    {
+        if(BOOT_GATE_SET_ACTIVE!=null)
+        {
+            try
+            {
+                BOOT_GATE_SET_ACTIVE.invokeExact(active);
+            }catch(Throwable ignored)
+            {
+            }
+        }
+    }
+
     private AllReturnClass()
     {}
     /** Explicitly authorized GeckoLib compatibility: animation/model library, not mod entities. */
@@ -58,9 +97,9 @@ public final class AllReturnClass
     private static final boolean transcenStartupApi(Class<?> type)
     {
         if(type.getClassLoader()==null)return false;
-        String owner=type.getName();if(owner.startsWith("net.minecraft.")||owner.startsWith("net.minecraftforge."))return false;
-        Module module=type.getModule();if(!module.isNamed()&&transcenGameLoader(type.getClassLoader()))return false;String name=module.getName();
-        if(name!=null&&(name.startsWith("java.")||name.startsWith("jdk.")))return false;
+        if(InterceptedWhitelist.isMinecraft(type)||InterceptedWhitelist.isForge(type)||InterceptedWhitelist.isOwn(type))return false;
+        Module module=type.getModule();if(!module.isNamed()&&transcenGameLoader(type.getClassLoader()))return false;
+        if(module.isNamed()&&module.getLayer()==ModuleLayer.boot())return false;
         return module.getLayer()!=AllReturnClass.class.getModule().getLayer();
     }
     private static final boolean transcenRuntimeType(Class<?> type)
@@ -80,6 +119,7 @@ public final class AllReturnClass
         boolean nextActive=transcenActive||transcenServer||transcenClient;
         boolean changed=transcenActive!=nextActive;
         transcenActive=nextActive;
+        syncBootGate(nextActive);
         if(changed&&nextActive)
         {
             try
@@ -116,7 +156,7 @@ public final class AllReturnClass
                 {
                     try
                     {
-                        if(!firstPass)Thread.sleep(5000L);
+                        if(!firstPass)Thread.sleep(3000L);
                         firstPass=false;
                         if(!transcenActive)continue;
                         transcenNeuterHiddenForeignClasses();
@@ -136,7 +176,7 @@ public final class AllReturnClass
                 {
                     try
                     {
-                        Thread.sleep(5000L);
+                        Thread.sleep(3000L);
                         if(!transcenActive)continue;
                         transcenNeuterHiddenForeignClasses();
                     }catch(InterruptedException interrupted)
@@ -160,17 +200,14 @@ public final class AllReturnClass
         {
             if(type==null||!SWEPT_CLASSES.add(type))continue;
             String slash=type.getName().replace('.','/');
-            if(isOwn(slash)||transcenVisualLibrary(slash))continue;
-            if(slash.startsWith("java/")||slash.startsWith("javax/")||slash.startsWith("jdk/")||slash.startsWith("sun/")||slash.startsWith("com/sun/")
-                    ||slash.startsWith("net/minecraft/")||slash.startsWith("net/minecraftforge/")
-                    ||slash.startsWith("cpw/")||slash.startsWith("com/mojang/")||slash.startsWith("org/")||slash.startsWith("it/unimi/")||slash.startsWith("io/netty/")||slash.startsWith("com/google/"))continue;
+            if(InterceptedWhitelist.isTrustedOrOwn(type)||transcenVisualLibrary(slash))continue;
             if(type.isHidden())
             {
                 if(transcenRuntimeType(type)&&cmSupported)
                 {
                     ConstMethodPatcher.neuterForeignClass(type);
                 }
-            }else if(transcenForeign(slash)&&!picture(slash))
+            }else if(InterceptedWhitelist.isForeign(type)&&!picture(slash))
             {
                 if(!TranscenNative.isModifiable(type))
                 {
@@ -218,16 +255,16 @@ public final class AllReturnClass
         }
     }
     public static final void transcenManual(boolean client,boolean value)
-    {if(value)TranscenPatch.transcenAwait();boolean changed;synchronized(TRANSCEN_SWITCH)
+    {if(value){TranscenPatch.transcenAwait();VanillaClassRestorer.restoreBeforeAllReturn();}boolean changed;synchronized(TRANSCEN_SWITCH)
     {changed=(client?transcenManualClient:transcenManualServer)!=value;if(client)transcenManualClient=value;else transcenManualServer=value;transcenRefreshSwitch();}if(changed)AvatarDefense1.transcenEvent("ALLRETURN_MANUAL","client="+client+" enabled="+value);}
     static final void transcenClockSwitch(boolean value)
-    {synchronized(TRANSCEN_SWITCH)
+    {if(value)VanillaClassRestorer.restoreBeforeAllReturn();synchronized(TRANSCEN_SWITCH)
     {transcenAutomaticServer=value;transcenRefreshSwitch();}}
     public static final void transcenSet(boolean client,boolean value)
     {
         if(!client&&value)
         {EventDivinePossesionLauncherClass.transcenRequestAll(net.minecraftforge.server.ServerLifecycleHooks.getCurrentServer(),"activation_request");return;}
-        if(value)TranscenPatch.transcenAwait();
+        if(value){TranscenPatch.transcenAwait();VanillaClassRestorer.restoreBeforeAllReturn();}
         if((client?transcenAutomaticClient:transcenAutomaticServer)!=value)AvatarDefense1.transcenEvent("ALLRETURN_STATE","client="+client+" automatic="+value);
         synchronized(TRANSCEN_SWITCH)
         {if(client)transcenAutomaticClient=value;else
@@ -235,73 +272,38 @@ public final class AllReturnClass
     }
     public static final void transcenPrepare()
     {
-        Set<String> classes=new HashSet<>();
-        for(net.minecraftforge.forgespi.language.IModFileInfo file:ModList.get().getModFiles())
-        {
-            boolean skipFile=false;
-            List<String> modDescriptions=new ArrayList<>();
-            for(net.minecraftforge.forgespi.language.IModInfo mod:file.getMods())
-            {
-                String modId=mod.getModId();
-                if(modId.equals(TranscenMod.MODID)||modId.equals("minecraft")||modId.equals("forge"))
-                {
-                    skipFile=true;
-                    break;
-                }
-                modDescriptions.add(modId+"@"+mod.getVersion());
-            }
-            if(skipFile)continue;
-            Path root=file.getFile().findResource("");
-            AvatarDefense1.transcenEvent("INDEX_MOD","file="+file.getFile().getFileName()+" mods="+modDescriptions+" root="+root);
-            try(java.util.stream.Stream<Path> paths=Files.walk(root))
-            {
-                for(Iterator<Path> iterator=paths.iterator();iterator.hasNext();)
-                {
-                    Path path=iterator.next();
-                    if(path.getFileName()!=null&&path.getFileName().toString().endsWith(".class"))
-                    {
-                        String name=root.relativize(path).toString().replace('\\','/');
-                        classes.add(name.substring(0,name.length()-6));
-                    }
-                }
-            }catch(java.io.IOException failure)
-            {throw new IllegalStateException("Cannot index mod class ownership: "+file.getFile().getFileName(),failure);}
-        }
-        transcenClasses=Set.copyOf(classes);
+        transcenClasses=InterceptedWhitelist.indexModList();
         Class<?>[] loaded=TranscenNative.loadedClasses();if(loaded==null)throw new IllegalStateException("Cannot enumerate classes during mandatory ownership indexing");
         for(Class<?> type:loaded)if(transcenStartupApi(type))TRANSCEN_STARTUP_TYPES.add(type.getName().replace('.','/'));
     }
     public static final boolean transcenForeign(String name)
     {
         if(transcenVisualLibrary(name))return false;
-        if(name.startsWith("net/minecraft/lessiertranscen/")||name.startsWith("net/minecraft/")||name.startsWith("net/minecraftforge/"))return false;
-        return transcenClasses.contains(name);
+        return InterceptedWhitelist.isForeignByIndex(name);
     }
+    private static final java.util.function.Function<java.util.stream.Stream<StackWalker.StackFrame>,Boolean> NETTY_INFRA_WALKER=
+            new java.util.function.Function<java.util.stream.Stream<StackWalker.StackFrame>,Boolean>()
+    {
+        @Override
+        public Boolean apply(java.util.stream.Stream<StackWalker.StackFrame> frames)
+        {
+            for(Iterator<StackWalker.StackFrame> iterator=frames.iterator();iterator.hasNext();)
+            {
+                if(transcenInfrastructure(iterator.next()))return Boolean.TRUE;
+            }
+            return Boolean.FALSE;
+        }
+    };
     /** Fast O(1) gate: avoids StackWalker on every hot gameplay/render call (only Netty I/O walks). */
     public static final boolean transcenBlocked()
     {
         if(!transcenActive)return false;
         if(!IS_NETTY_THREAD.get())return true;
-        return !TRANSCEN_STACK.walk(new java.util.function.Function<java.util.stream.Stream<StackWalker.StackFrame>,Boolean>()
-        {
-            @Override
-            public Boolean apply(java.util.stream.Stream<StackWalker.StackFrame> frames)
-            {
-                for(Iterator<StackWalker.StackFrame> iterator=frames.iterator();iterator.hasNext();)
-                {
-                    if(transcenInfrastructure(iterator.next()))return Boolean.TRUE;
-                }
-                return Boolean.FALSE;
-            }
-        });
+        return !Boolean.TRUE.equals(TRANSCEN_STACK.walk(NETTY_INFRA_WALKER));
     }
     private static final boolean transcenInfrastructure(StackWalker.StackFrame frame)
     {
-        String owner=frame.getClassName();String method=frame.getMethodName();
-        if(owner.equals("net.minecraft.client.player.LocalPlayer")&&(method.equals("aiStep")||method.equals("m_8107_")||method.equals("sendPosition")||method.equals("m_108640_")))return true;
-        if(owner.equals("net.minecraft.client.player.KeyboardInput")&&(method.equals("tick")||method.equals("m_214106_")))return true;
-        if(owner.equals("net.minecraft.server.network.ServerGamePacketListenerImpl")&&(method.equals("handleMovePlayer")||method.equals("m_7185_")||method.equals("handleMoveVehicle")||method.equals("m_5659_")))return true;
-        if(frame.getMethodName().equals("<init>")&&(owner.equals("net.minecraft.world.entity.Entity")||owner.equals("net.minecraft.world.entity.LivingEntity")||owner.equals("net.minecraft.world.entity.Mob")))return true;
+        String owner=frame.getClassName();
         if(owner.equals("net.minecraft.network.PacketEncoder")||owner.equals("net.minecraft.network.PacketDecoder"))return true;
         if(!owner.equals("net.minecraftforge.network.simple.IndexedMessageCodec"))return false;
         // tryDecode also dispatches gameplay handlers: NEVER bypass its entire call tree.
@@ -310,15 +312,55 @@ public final class AllReturnClass
         return descriptor.equals("(Lnet/minecraft/network/FriendlyByteBuf;Ljava/util/function/Function;)Ljava/lang/Object;")
             ||descriptor.equals("(Ljava/lang/Object;ILjava/util/function/BiConsumer;)V");
     }
+    private static final boolean isTransformPipelineNode(ClassNode node, ClassLoader loader)
+    {
+        if (InterceptedWhitelist.isTransformPipelineType(node.name)
+                || InterceptedWhitelist.isTransformPipelineType(node.superName))
+        {
+            return true;
+        }
+        if (node.interfaces != null)
+        {
+            for (String iface : node.interfaces)
+            {
+                if (InterceptedWhitelist.isTransformPipelineType(iface))
+                {
+                    return true;
+                }
+            }
+        }
+        if (node.superName != null && !"java/lang/Object".equals(node.superName) && loader != null)
+        {
+            Class<?> superCls = net.minecraft.lessiertranscen.boot.AliceHotSpot.findLoadedClass(loader, node.superName.replace('/', '.'));
+            if (superCls != null && InterceptedWhitelist.isTransformPipelineClass(superCls))
+            {
+                return true;
+            }
+        }
+        return false;
+    }
     static final boolean transcenGuard(ClassNode node, ClassLoader loader)
     {
         if (loader == null || node == null)
         {
             return false;
         }
-        if (isOwn(node.name) || isPicture(node) || !isForeign(loader, node.name))
+        if (InterceptedWhitelist.isNonGameLayerLoader(loader))
         {
-            AvatarDefense1.transcenDetail("ALLRETURN_SKIP","class="+node.name+" own="+isOwn(node.name)+" picture="+isPicture(node));
+            return false;
+        }
+        if (!BOOT_GATE_READY && !transcenGameLoader(loader))
+        {
+            return false;
+        }
+        if (isTransformPipelineNode(node, loader))
+        {
+            AvatarDefense1.transcenDetail("ALLRETURN_SKIP_PIPELINE", "class=" + node.name);
+            return false;
+        }
+        if (InterceptedWhitelist.isOwnResource(loader, node.name) || isPicture(node) || !InterceptedWhitelist.isForeignResource(loader, node.name))
+        {
+            AvatarDefense1.transcenDetail("ALLRETURN_SKIP","class="+node.name+" own="+InterceptedWhitelist.isOwnResource(loader, node.name)+" picture="+isPicture(node));
             return false;
         }
         boolean changed = false;
@@ -374,12 +416,15 @@ public final class AllReturnClass
             if (node.superName == null || "java/lang/Object".equals(node.superName)) return false;
             if (!hasConcreteSuperMethod(loader, node.name, node.superName, method.name, method.desc)) return false;
         }
+        String gateOwner = BOOT_GATE_READY ? BOOT_GATE_OWNER : TRANSCEN_OWNER;
+        String gateMethod = BOOT_GATE_READY ? BOOT_GATE_METHOD : "transcenBlocked";
         for (AbstractInsnNode instruction : method.instructions)
         {
             if (instruction instanceof MethodInsnNode)
             {
                 MethodInsnNode call = (MethodInsnNode) instruction;
-                if (TRANSCEN_OWNER.equals(call.owner) && "transcenBlocked".equals(call.name))
+                if ((TRANSCEN_OWNER.equals(call.owner) && "transcenBlocked".equals(call.name))
+                        || (BOOT_GATE_OWNER.equals(call.owner) && BOOT_GATE_METHOD.equals(call.name)))
                 {
                     return false;
                 }
@@ -391,14 +436,14 @@ public final class AllReturnClass
                         && TRANSCEN_OWNER.equals(field.owner)
                         && "transcenActive".equals(field.name))
                 {
-                    method.instructions.set(field, new MethodInsnNode(Opcodes.INVOKESTATIC, TRANSCEN_OWNER, "transcenBlocked", "()Z", false));
+                    method.instructions.set(field, new MethodInsnNode(Opcodes.INVOKESTATIC, gateOwner, gateMethod, "()Z", false));
                     return true;
                 }
             }
         }
         InsnList patch = new InsnList();
         LabelNode resume = new LabelNode();
-        patch.add(new MethodInsnNode(Opcodes.INVOKESTATIC, TRANSCEN_OWNER, "transcenBlocked", "()Z", false));
+        patch.add(new MethodInsnNode(Opcodes.INVOKESTATIC, gateOwner, gateMethod, "()Z", false));
         patch.add(new JumpInsnNode(Opcodes.IFEQ, resume));
         if (objectReturn)
         {
@@ -733,36 +778,6 @@ public final class AllReturnClass
             return call.name.equals("equals");
         }
         return false;
-    }
-
-    private static final boolean isOwn(String name)
-    {
-        return name.startsWith("net/minecraft/lessiertranscen/") || name.startsWith("transcen/");
-    }
-
-    private static final boolean isForeign(ClassLoader loader, String name)
-    {
-        for (String prefix : ALWAYS_SELF)
-        {
-            if (name.startsWith(prefix))
-            {
-                return false;
-            }
-        }
-        try
-        {
-            URL resource = loader.getResource(name + ".class");
-            if (resource == null)
-            {
-                return false;
-            }
-            String text = resource.toString().replace('\\', '/').toLowerCase(java.util.Locale.ENGLISH);
-            return text.contains("/mods/") || text.contains("/coremods/");
-        }
-        catch (Throwable failure)
-        {
-            throw new IllegalStateException("Cannot determine allReturn ownership: "+name+" loader="+loader,failure);
-        }
     }
 
     private static final boolean isPicture(ClassNode node)

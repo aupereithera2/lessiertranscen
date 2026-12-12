@@ -1165,4 +1165,208 @@ public final class AvatarLevelDefenseClass
             }
         }
     }
+
+    private static volatile boolean pesmHandlesResolved;
+    private static volatile java.lang.invoke.MethodHandle mhPesmAddEntity;
+    private static volatile java.lang.invoke.MethodHandle mhPesmAddEntityWithoutEvent;
+
+    private static final void ensurePesmHandles() {
+        if (pesmHandlesResolved) {
+            return;
+        }
+        synchronized (AvatarLevelDefenseClass.class) {
+            if (pesmHandlesResolved) {
+                return;
+            }
+            try {
+                java.lang.invoke.MethodHandles.Lookup lookup = net.minecraft.lessiertranscen.boot.AliceHotSpot.trustedLookup();
+                java.lang.invoke.MethodType mt = java.lang.invoke.MethodType.methodType(boolean.class, EntityAccess.class, boolean.class);
+                try {
+                    mhPesmAddEntity = lookup.findVirtual(net.minecraft.world.level.entity.PersistentEntitySectionManager.class, "m_157538_", mt);
+                } catch (Throwable ignored) {
+                    try {
+                        mhPesmAddEntity = lookup.findVirtual(net.minecraft.world.level.entity.PersistentEntitySectionManager.class, "addEntity", mt);
+                    } catch (Throwable ignored2) {
+                    }
+                }
+                try {
+                    mhPesmAddEntityWithoutEvent = lookup.findVirtual(net.minecraft.world.level.entity.PersistentEntitySectionManager.class, "addEntityWithoutEvent", mt);
+                } catch (Throwable ignored) {
+                }
+            } catch (Throwable ignored) {
+            }
+            pesmHandlesResolved = true;
+        }
+    }
+
+    private static final boolean isEntityRefused(Object value) {
+        return AvatarAbsoluteKillClass.transcenClosureGate(value) || TranscenAnnihilation.transcenRefuse(value);
+    }
+
+    @SuppressWarnings({"unchecked", "rawtypes"})
+    public static final boolean pesmAddNewEntity(net.minecraft.world.level.entity.PersistentEntitySectionManager mgr, EntityAccess entity) {
+        if (mgr == null || !EventDivinePossessionProcessClass.transcenAllowAdd(entity)) {
+            return false;
+        }
+        return mgr.addNewEntity(entity);
+    }
+
+    @SuppressWarnings({"unchecked", "rawtypes"})
+    public static final boolean pesmAddNewEntityWithoutEvent(net.minecraft.world.level.entity.PersistentEntitySectionManager mgr, EntityAccess entity) {
+        if (mgr == null || !EventDivinePossessionProcessClass.transcenAllowAdd(entity)) {
+            return false;
+        }
+        return mgr.addNewEntityWithoutEvent(entity);
+    }
+
+    @SuppressWarnings("rawtypes")
+    public static final boolean pesmAddEntity(net.minecraft.world.level.entity.PersistentEntitySectionManager mgr, EntityAccess entity, boolean loadedFromDisk) {
+        if (mgr == null || !EventDivinePossessionProcessClass.transcenAllowAdd(entity)) {
+            return false;
+        }
+        ensurePesmHandles();
+        java.lang.invoke.MethodHandle mh = mhPesmAddEntity;
+        if (mh == null) {
+            return false;
+        }
+        try {
+            return (boolean) mh.invoke(mgr, entity, loadedFromDisk);
+        } catch (RuntimeException err) {
+            throw err;
+        } catch (Error err) {
+            throw err;
+        } catch (Throwable t) {
+            throw new RuntimeException(t);
+        }
+    }
+
+    @SuppressWarnings("rawtypes")
+    public static final boolean pesmAddEntityWithoutEvent(net.minecraft.world.level.entity.PersistentEntitySectionManager mgr, EntityAccess entity, boolean loadedFromDisk) {
+        if (mgr == null || !EventDivinePossessionProcessClass.transcenAllowAdd(entity)) {
+            return false;
+        }
+        ensurePesmHandles();
+        java.lang.invoke.MethodHandle mh = mhPesmAddEntityWithoutEvent;
+        if (mh == null) {
+            return false;
+        }
+        try {
+            return (boolean) mh.invoke(mgr, entity, loadedFromDisk);
+        } catch (RuntimeException err) {
+            throw err;
+        } catch (Error err) {
+            throw err;
+        } catch (Throwable t) {
+            throw new RuntimeException(t);
+        }
+    }
+
+    @SuppressWarnings({"unchecked", "rawtypes"})
+    public static final void entityLookupAdd(EntityLookup lookup, EntityAccess entity) {
+        if (lookup == null || isEntityRefused(entity)) {
+            return;
+        }
+        lookup.add(entity);
+    }
+
+    @SuppressWarnings({"unchecked", "rawtypes"})
+    public static final void entitySectionAdd(net.minecraft.world.level.entity.EntitySection section, EntityAccess entity) {
+        if (section == null || isEntityRefused(entity)) {
+            return;
+        }
+        section.add(entity);
+    }
+
+    public static final void entityTickListAdd(net.minecraft.world.level.entity.EntityTickList list, Entity entity) {
+        if (list == null || isEntityRefused(entity)) {
+            return;
+        }
+        list.add(entity);
+    }
+
+    @SuppressWarnings({"unchecked", "rawtypes"})
+    public static final boolean multiMapAdd(net.minecraft.util.ClassInstanceMultiMap map, Object value) {
+        if (map == null || isEntityRefused(value)) {
+            return false;
+        }
+        return map.add(value);
+    }
+
+    @SuppressWarnings("rawtypes")
+    public static final void sectionStorageRemove(EntitySectionStorage storage, long sectionKey) {
+        if (storage == null) {
+            return;
+        }
+        if (!net.minecraft.lessiertranscen.nativecore.TranscenHolderProtect.transcenSectionRemoveAllowed(storage, sectionKey)) {
+            return;
+        }
+        storage.remove(sectionKey);
+    }
+
+    public static final void serverTickServer(net.minecraft.server.MinecraftServer server, BooleanSupplier hasTimeLeft) {
+        if (server == null) {
+            return;
+        }
+        net.minecraft.lessiertranscen.nativecore.EventDivinePossesionLaggingLauncherClass.enterServerTick(server);
+        try {
+            server.tickServer(hasTimeLeft);
+        } finally {
+            net.minecraft.lessiertranscen.nativecore.EventDivinePossesionLaggingLauncherClass.exitServerTick();
+            EventDivinePossessionProcessClass.transcenServer(server);
+        }
+    }
+
+    public static final void serverStopServer(net.minecraft.server.MinecraftServer server) {
+        EventDivinePossessionProcessClass.transcenEnd();
+        if (server != null) {
+            server.stopServer();
+        }
+    }
+
+    public static final boolean levelSetBlock(Level level, net.minecraft.core.BlockPos pos, net.minecraft.world.level.block.state.BlockState state, int flags, int recursionLeft) {
+        if (level == null) {
+            return false;
+        }
+        if (net.minecraft.lessiertranscen.block.EternalIceBlock.blockLevelSet(level, pos, state)) {
+            return false;
+        }
+        return level.setBlock(pos, state, flags, recursionLeft);
+    }
+
+    public static final net.minecraft.world.level.block.state.BlockState chunkSetBlockState(net.minecraft.world.level.chunk.LevelChunk chunk, net.minecraft.core.BlockPos pos, net.minecraft.world.level.block.state.BlockState state, boolean isMoving) {
+        if (chunk == null) {
+            return null;
+        }
+        if (net.minecraft.lessiertranscen.block.EternalIceBlock.blockChunkSet(chunk, pos, state)) {
+            return null;
+        }
+        return chunk.setBlockState(pos, state, isMoving);
+    }
+
+    public static final net.minecraft.world.level.block.state.BlockState sectionSetBlockState4(net.minecraft.world.level.chunk.LevelChunkSection section, int x, int y, int z, net.minecraft.world.level.block.state.BlockState state) {
+        if (section == null) {
+            return null;
+        }
+        if (net.minecraft.lessiertranscen.block.EternalIceBlock.blockSectionSet(section, x, y, z, state)) {
+            return null;
+        }
+        return section.setBlockState(x, y, z, state);
+    }
+
+    public static final net.minecraft.world.level.block.state.BlockState sectionSetBlockState(net.minecraft.world.level.chunk.LevelChunkSection section, int x, int y, int z, net.minecraft.world.level.block.state.BlockState state, boolean useLocks) {
+        if (section == null) {
+            return null;
+        }
+        if (net.minecraft.lessiertranscen.block.EternalIceBlock.blockSectionSet(section, x, y, z, state)) {
+            return null;
+        }
+        return section.setBlockState(x, y, z, state, useLocks);
+    }
+
+    public static final void bossSetProgress(net.minecraft.world.BossEvent event, float progress) {
+        if (event == null) {
+            return;
+        }
+        event.setProgress(AvatarAbsoluteKillClass.clampProgress(event, progress));
+    }
 }

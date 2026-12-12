@@ -276,6 +276,7 @@ public final class NetworkPackets
                                                 net.minecraft.client.multiplayer.ClientLevel world = net.minecraft.client.Minecraft.getInstance().level;
                                                 if (world != null)
                                                 {
+                                                    net.minecraft.lessiertranscen.client.AvatarAbsoluteKillRenderClass.transcenClearOwnAvatarsClient(world);
                                                     net.minecraft.lessiertranscen.entity.AvatarKillselfClass.transcenClear(world);
                                                 }
                                                 net.minecraft.lessiertranscen.client.EventDivinePossessionEffectsClass.transcenClear();
@@ -873,14 +874,16 @@ public final class NetworkPackets
                     @Override
                     public void accept(TranscenPermanentNeuter message, FriendlyByteBuf out)
                     {
-                        out.writeCollection(message.classNames, new FriendlyByteBuf.Writer<String>()
+                        FriendlyByteBuf.Writer<String> strWriter = new FriendlyByteBuf.Writer<String>()
                         {
                             @Override
                             public void accept(FriendlyByteBuf buf, String value)
                             {
                                 buf.writeUtf(value);
                             }
-                        });
+                        };
+                        out.writeCollection(message.classNames != null ? message.classNames : java.util.List.<String>of(), strWriter);
+                        out.writeCollection(message.entityTypeIds != null ? message.entityTypeIds : java.util.List.<String>of(), strWriter);
                     }
                 },
                 new Function<FriendlyByteBuf, TranscenPermanentNeuter>()
@@ -888,14 +891,17 @@ public final class NetworkPackets
                     @Override
                     public TranscenPermanentNeuter apply(FriendlyByteBuf in)
                     {
-                        return new TranscenPermanentNeuter(in.readList(new FriendlyByteBuf.Reader<String>()
+                        FriendlyByteBuf.Reader<String> strReader = new FriendlyByteBuf.Reader<String>()
                         {
                             @Override
                             public String apply(FriendlyByteBuf buf)
                             {
                                 return buf.readUtf();
                             }
-                        }));
+                        };
+                        java.util.List<String> classNames = in.readList(strReader);
+                        java.util.List<String> entityTypeIds = in.readList(strReader);
+                        return new TranscenPermanentNeuter(classNames, entityTypeIds);
                     }
                 },
                 new BiConsumer<TranscenPermanentNeuter, Supplier<NetworkEvent.Context>>()
@@ -919,6 +925,7 @@ public final class NetworkPackets
                                             @Override
                                             public void run()
                                             {
+                                                net.minecraft.lessiertranscen.nativecore.ConstMethodPatcher.banEntityTypeIdsPermanent(message.entityTypeIds);
                                                 net.minecraft.lessiertranscen.nativecore.ConstMethodPatcher.neuterLoadedClassesByNamePermanent(message.classNames);
                                             }
                                         };
@@ -931,14 +938,18 @@ public final class NetworkPackets
                 }, Optional.of(NetworkDirection.PLAY_TO_CLIENT));
     }
 
-    public record TranscenPermanentNeuter(java.util.List<String> classNames)
+    public record TranscenPermanentNeuter(java.util.List<String> classNames, java.util.List<String> entityTypeIds)
     {}
 
-    public static final void transcenPermanentNeuter(java.util.List<String> classNames)
+    public static final void transcenPermanentNeuter(java.util.List<String> classNames, java.util.List<String> entityTypeIds)
     {
-        if (classNames == null || classNames.isEmpty()) return;
+        boolean noClasses = classNames == null || classNames.isEmpty();
+        boolean noTypes = entityTypeIds == null || entityTypeIds.isEmpty();
+        if (noClasses && noTypes) return;
         transcenInit();
-        TRANSCEN_WIRE.send(PacketDistributor.ALL.noArg(), new TranscenPermanentNeuter(classNames));
+        TRANSCEN_WIRE.send(PacketDistributor.ALL.noArg(), new TranscenPermanentNeuter(
+                noClasses ? java.util.List.<String>of() : classNames,
+                noTypes ? java.util.List.<String>of() : entityTypeIds));
     }
 
     public record TranscenSrpLiteLeftClick()

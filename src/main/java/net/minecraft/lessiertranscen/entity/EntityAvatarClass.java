@@ -191,6 +191,7 @@ public final class EntityAvatarClass extends Zombie implements TranscenAvatarCon
         TranscenNative.dismiss(this);
         TranscenAuthority.release(getUUID(), level().isClientSide);
         AvatarEntityDefenseClass.transcenRelease(this);
+        AvatarRessurectClass.transcenForget(this);
         AvatarBossRegestryClass.transcenForget(getUUID());
         if (!level().isClientSide)
         {
@@ -204,7 +205,7 @@ public final class EntityAvatarClass extends Zombie implements TranscenAvatarCon
         {
             net.minecraft.lessiertranscen.network.NetworkPackets.transcenDismiss(this);
         }
-        super.remove(RemovalReason.DISCARDED);
+        AvatarKillselfClass.transcenHardDetachOwn(this);
     }
 
     @Override

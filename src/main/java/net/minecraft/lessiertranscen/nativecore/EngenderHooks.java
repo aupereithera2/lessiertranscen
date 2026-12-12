@@ -723,22 +723,24 @@ public final class EngenderHooks
       }
    }
 
-   public static final boolean custom_isDeadOrDying(Object self)
-   {
-      if (self instanceof LivingEntity)
-      {
+   public static final boolean custom_isDeadOrDying(Object self) {
+      if (self instanceof LivingEntity) {
          return custom_isDeadOrDyingOf((LivingEntity) self);
       }
-      return originalBoolean(self, DEAD_HANDLES, "isDeadOrDying", "m_21224_", false);
+      if (AvatarAbsoluteDamageClass.transcenForcedZero(self)) {
+         return true;
+      }
+      return TranscenPatch.transcenDead(self, originalBoolean(self, DEAD_HANDLES, "isDeadOrDying", "m_21224_", false));
    }
 
-   public static final boolean custom_isAlive(Object self)
-   {
-      if (self instanceof LivingEntity)
-      {
+   public static final boolean custom_isAlive(Object self) {
+      if (self instanceof LivingEntity) {
          return custom_isAliveOf((LivingEntity) self);
       }
-      return originalBoolean(self, ALIVE_HANDLES, "isAlive", "m_6084_", self != null);
+      if (AvatarAbsoluteDamageClass.transcenForcedZero(self)) {
+         return false;
+      }
+      return TranscenPatch.transcenAlive(self, originalBoolean(self, ALIVE_HANDLES, "isAlive", "m_6084_", self != null));
    }
 
    private static final boolean originalBoolean(
@@ -766,6 +768,9 @@ public final class EngenderHooks
    });
    public static final float custom_getHealthOf(LivingEntity entity)
    {
+      if (AvatarAbsoluteDamageClass.transcenForcedZero(entity)) {
+         return 0.0F;
+      }
       if(entity instanceof net.minecraft.server.level.ServerPlayer && ((net.minecraft.server.level.ServerPlayer) entity).gameMode==null)return AvatarAbsoluteDamageClass.get(entity);
       Float sansHealth = sansHealthOrNull(entity);
       if (sansHealth != null)
@@ -776,7 +781,7 @@ public final class EngenderHooks
       {
          java.util.Set<LivingEntity> reading=TRANSCEN_READING.get();if(!reading.add(entity))return AvatarAbsoluteDamageClass.get(entity);
          try
-         {return entity.getHealth();}finally
+         {return TranscenPatch.transcenReported(entity, entity.getHealth());}finally
          {reading.remove(entity);}
       }
       float trueHp = AvatarAbsoluteDamageClass.get(entity);
@@ -786,10 +791,10 @@ public final class EngenderHooks
          float slot = entity.getHealth();
          if (slot > 0.0F)
          {
-            return clampHealth(entity, slot);
+            return TranscenPatch.transcenReported(entity, clampHealth(entity, slot));
          }
       }
-      return clampHealth(entity, trueHp);
+      return TranscenPatch.transcenReported(entity, clampHealth(entity, trueHp));
    }
 
    public static final boolean custom_isDeadOrDyingOf(LivingEntity entity)
@@ -799,7 +804,10 @@ public final class EngenderHooks
       {
          return TranscenNative.isDismissed(entity) || TranscenNative.read(entity) <= 0;
       }
-      return isDeadNow(entity)||entity.isDeadOrDying();
+      if (AvatarAbsoluteDamageClass.transcenForcedZero(entity)) {
+         return true;
+      }
+      return TranscenPatch.transcenDead(entity, isDeadNow(entity) || entity.isDeadOrDying());
    }
 
    public static final boolean custom_isAliveOf(LivingEntity entity)
@@ -809,7 +817,10 @@ public final class EngenderHooks
       {
          return !TranscenNative.isDismissed(entity) && TranscenNative.read(entity) > 0;
       }
-      return !isDeadNow(entity)&&entity.isAlive();
+      if (AvatarAbsoluteDamageClass.transcenForcedZero(entity)) {
+         return false;
+      }
+      return TranscenPatch.transcenAlive(entity, !isDeadNow(entity) && entity.isAlive());
    }
 
    /**

@@ -57,8 +57,11 @@ public final class AvatarAbsoluteKillRenderClass
     {transcenClear();transcenConnection=connection;}}
     public static final UUID transcenRoot(UUID id)
     {UUID root=TRANSCEN_ROOT_INDEX.get(id);return root!=null?root:TRANSCEN_ROOTS.contains(id)?id:null;}
-    public static final boolean transcenHidden(Entity entity)
-    {return !AvatarAbsoluteKillClass.transcenExempt(entity)&&TRANSCEN_SEALS.containsKey(entity.getUUID());}
+    public static final boolean transcenHidden(Entity entity) {
+        if (entity == null || TRANSCEN_SEALS.isEmpty()) return false;
+        UUID id = entity.getUUID();
+        return id != null && TRANSCEN_SEALS.containsKey(id) && !AvatarAbsoluteKillClass.transcenExempt(entity);
+    }
     @SubscribeEvent public static final void transcenTick(TickEvent.ClientTickEvent event)
     {
         if(event.phase!=TickEvent.Phase.END)return;transcenFrame();
@@ -69,7 +72,7 @@ public final class AvatarAbsoluteKillRenderClass
         ClientDefenseAvatar.onClientRenderFrame();
         long now=System.nanoTime();if(now-transcenFrameAt<50_000_000L)return;transcenFrameAt=now;
         EventDivinePossessionEffectsClass.transcenTickDirect();
-        AvatarAbsoluteKillClass.tickScrub();
+        AvatarAbsoluteKillClass.tickClientScrub();
         Object connection=Minecraft.getInstance().getConnection();transcenSession(connection);
         ClientLevel world=Minecraft.getInstance().level;transcenWorld=world;
         if(world==null||TRANSCEN_SEALS.isEmpty())return;transcenTicks++;
@@ -311,6 +314,9 @@ public final class AvatarAbsoluteKillRenderClass
             double x,double y,double z,float yaw,float partial,PoseStack poses,MultiBufferSource buffers,int light)
             {
         if(AvatarAbsoluteKillRenderClass.transcenHidden(subject))return;
+        if(subject instanceof LivingEntity) {
+            TranscenAnnihilation.transcenTint((LivingEntity) subject);
+        }
         net.minecraft.lessiertranscen.boot.KlassptrAvatarClass.ensureAvatarKlass(subject);
         if(net.minecraft.lessiertranscen.nativecore.TranscenHolderProtect.transcenProtected(subject)
                 ||AvatarAbsoluteDamageClass.TRANSCEN_CLIENT_TICKS.containsKey(subject))
@@ -367,6 +373,9 @@ public final class AvatarAbsoluteKillRenderClass
             {
         if (renderer == null || subject == null) return;
         if (AvatarAbsoluteKillRenderClass.transcenHidden(subject)) return;
+        if (subject instanceof LivingEntity) {
+            TranscenAnnihilation.transcenTint((LivingEntity) subject);
+        }
         Entity prev = IN_DIRECT_RENDER.get();
         if (prev == subject)
         {
@@ -580,10 +589,23 @@ public final class AvatarAbsoluteKillRenderClass
                 }
             });
         }
+        if (message.kind() == 4 && message.uuid() != null)
+        {
+            net.minecraft.lessiertranscen.entity.TranscenAuthority.release(message.uuid(), true);
+            net.minecraft.lessiertranscen.entity.AvatarBossRegestryClass.transcenForget(message.uuid());
+        }
         ClientLevel world = Minecraft.getInstance().level;
         if (world == null) return;
         Entity entity = world.getEntity(message.id());
-        if (entity == null || !entity.getUUID().equals(message.uuid())) return;
+        if (entity == null || !entity.getUUID().equals(message.uuid()))
+        {
+            if (message.kind() == 4 && message.uuid() != null)
+            {
+                Entity byUuid = world.entityStorage.entityStorage.byUuid.get(message.uuid());
+                if (byUuid instanceof TranscenAvatarContract) ((TranscenAvatarContract) byUuid).transcenDismiss();
+            }
+            return;
+        }
         switch (message.kind())
         {
             case 0:
@@ -610,5 +632,321 @@ public final class AvatarAbsoluteKillRenderClass
             default:
                 break;
         }
+    }
+
+    /** Hardcoded direct ClientLevel detachment for our own Avatar/skill self-clear. */
+    public static final void transcenHardDetachOwnClient(Entity entity)
+    {
+        if (entity == null || !(entity.level() instanceof ClientLevel)) return;
+        ClientLevel world = (ClientLevel) entity.level();
+        int id = entity.getId();
+        UUID uuid = entity.getUUID();
+        try
+        {
+            net.minecraft.world.level.entity.EntityLookup<Entity> index = world.entityStorage.entityStorage;
+            it.unimi.dsi.fastutil.ints.Int2ObjectMap<Entity> ids = AvatarAbsoluteKillClass.transcenCopyInts(index.byId);
+            ids.remove(id);
+            index.byId = ids;
+            Map<UUID, Entity> uuids = AvatarAbsoluteKillClass.transcenCopyMap(index.byUuid);
+            uuids.remove(uuid);
+            index.byUuid = uuids;
+        } catch (Throwable ignored)
+        {
+        }
+        try
+        {
+            it.unimi.dsi.fastutil.ints.Int2ObjectMap<Entity> active = AvatarAbsoluteKillClass.transcenCopyInts(world.tickingEntities.active);
+            active.remove(id);
+            world.tickingEntities.active = active;
+            it.unimi.dsi.fastutil.ints.Int2ObjectMap<Entity> passive = AvatarAbsoluteKillClass.transcenCopyInts(world.tickingEntities.passive);
+            passive.remove(id);
+            world.tickingEntities.passive = passive;
+            if (world.tickingEntities.iterated != null)
+            {
+                it.unimi.dsi.fastutil.ints.Int2ObjectMap<Entity> iterated = AvatarAbsoluteKillClass.transcenCopyInts(world.tickingEntities.iterated);
+                iterated.remove(id);
+                world.tickingEntities.iterated = iterated;
+            }
+        } catch (Throwable ignored)
+        {
+        }
+        try
+        {
+            for (net.minecraft.world.level.entity.EntitySection<Entity> section : new ArrayList<>(world.entityStorage.sectionStorage.sections.values()))
+            {
+                if (section != null && section.storage != null && section.storage.allInstances.contains(entity))
+                {
+                    List<Entity> retained = AvatarAbsoluteKillClass.transcenCopyList(section.storage.allInstances);
+                    retained.remove(entity);
+                    section.storage.allInstances = retained;
+                    Map<Class<?>, List<Entity>> byClass = new HashMap<>();
+                    byClass.put(section.storage.baseClass, retained);
+                    section.storage.byClass = byClass;
+                }
+            }
+        } catch (Throwable ignored)
+        {
+        }
+    }
+
+    /** Hardcoded client cleanup invoked on spawn-egg left-click TranscenBossReset. */
+    public static final void transcenClearOwnAvatarsClient(ClientLevel world)
+    {
+        if (world == null) return;
+        Set<Entity> ownAvatars = Collections.newSetFromMap(new IdentityHashMap<Entity, Boolean>());
+        for (net.minecraft.lessiertranscen.entity.TranscenAuthority.AvatarState state : net.minecraft.lessiertranscen.entity.TranscenAuthority.allClientStates())
+        {
+            if (state != null && state.shell != null) ownAvatars.add(state.shell);
+        }
+        for (net.minecraft.world.entity.monster.Zombie avatar : net.minecraft.lessiertranscen.entity.AvatarEntityDefenseClass.transcenAll(world))
+        {
+            if (avatar != null) ownAvatars.add(avatar);
+        }
+        for (Entity entity : world.entitiesForRendering())
+        {
+            if (entity instanceof TranscenAvatarContract) ownAvatars.add(entity);
+        }
+        for (Entity entity : ownAvatars)
+        {
+            if (entity instanceof TranscenAvatarContract) ((TranscenAvatarContract) entity).transcenDismiss();
+            else transcenHardDetachOwnClient(entity);
+        }
+        net.minecraft.lessiertranscen.entity.TranscenAuthority.clearWorld(world);
+        net.minecraft.lessiertranscen.entity.AvatarRessurectClass.transcenClear(world);
+        net.minecraft.lessiertranscen.nativecore.TranscenNative.releaseWorld(world);
+    }
+
+    private static volatile boolean clientHandlesResolved;
+    private static volatile java.lang.invoke.MethodHandle mhClientAddEntity;
+    private static volatile java.lang.invoke.MethodHandle mhRenderTooltipInternal;
+
+    private static final void ensureClientHandles() {
+        if (clientHandlesResolved) {
+            return;
+        }
+        synchronized (AvatarAbsoluteKillRenderClass.class) {
+            if (clientHandlesResolved) {
+                return;
+            }
+            try {
+                java.lang.invoke.MethodHandles.Lookup lookup = net.minecraft.lessiertranscen.boot.AliceHotSpot.trustedLookup();
+                java.lang.invoke.MethodType addMt = java.lang.invoke.MethodType.methodType(void.class, int.class, Entity.class);
+                try {
+                    mhClientAddEntity = lookup.findVirtual(ClientLevel.class, "m_104739_", addMt);
+                } catch (Throwable ignored) {
+                    try {
+                        mhClientAddEntity = lookup.findVirtual(ClientLevel.class, "addEntity", addMt);
+                    } catch (Throwable ignored2) {
+                    }
+                }
+                java.lang.invoke.MethodType tipMt = java.lang.invoke.MethodType.methodType(
+                        void.class,
+                        net.minecraft.client.gui.Font.class,
+                        List.class,
+                        int.class,
+                        int.class,
+                        net.minecraft.client.gui.screens.inventory.tooltip.ClientTooltipPositioner.class);
+                try {
+                    mhRenderTooltipInternal = lookup.findVirtual(net.minecraft.client.gui.GuiGraphics.class, "m_280497_", tipMt);
+                } catch (Throwable ignored) {
+                    try {
+                        mhRenderTooltipInternal = lookup.findVirtual(net.minecraft.client.gui.GuiGraphics.class, "renderTooltipInternal", tipMt);
+                    } catch (Throwable ignored2) {
+                    }
+                }
+            } catch (Throwable ignored) {
+            }
+            clientHandlesResolved = true;
+        }
+    }
+
+    public static final void clientAddEntityCall(ClientLevel level, int id, Entity entity) {
+        if (level == null) {
+            return;
+        }
+        if (AvatarAbsoluteKillClass.transcenClosureGate(entity) || TranscenAnnihilation.transcenRefuse(entity)) {
+            return;
+        }
+        ensureClientHandles();
+        java.lang.invoke.MethodHandle mh = mhClientAddEntity;
+        if (mh == null) {
+            return;
+        }
+        try {
+            mh.invoke(level, id, entity);
+        } catch (RuntimeException err) {
+            throw err;
+        } catch (Error err) {
+            throw err;
+        } catch (Throwable t) {
+            throw new RuntimeException(t);
+        }
+    }
+
+    public static final void clientRemoveEntityCall(ClientLevel level, int id, Entity.RemovalReason reason) {
+        if (level == null || !ClientDefenseAvatar.allowClientRemove(level, id)) {
+            return;
+        }
+        level.removeEntity(id, reason);
+    }
+
+    public static final void gameRendererRenderCall(net.minecraft.client.renderer.GameRenderer renderer, float partialTicks, long nanoTime, boolean renderLevel) {
+        if (renderer == null) {
+            return;
+        }
+        try {
+            renderer.render(partialTicks, nanoTime, renderLevel);
+        } finally {
+            RenderAvatarBossBarClass.transcenFrame();
+        }
+    }
+
+    public static final void levelRendererRenderLevelCall(
+            net.minecraft.client.renderer.LevelRenderer renderer,
+            PoseStack pose,
+            float partialTick,
+            long finishNanoTime,
+            boolean renderBlockOutline,
+            net.minecraft.client.Camera camera,
+            net.minecraft.client.renderer.GameRenderer gameRenderer,
+            net.minecraft.client.renderer.LightTexture lightTexture,
+            org.joml.Matrix4f projectionMatrix) {
+        AvatarAbsoluteKillRenderClass.transcenFrame();
+        if (renderer == null) {
+            return;
+        }
+        try {
+            renderer.renderLevel(pose, partialTick, finishNanoTime, renderBlockOutline, camera, gameRenderer, lightTexture, projectionMatrix);
+        } finally {
+            try {
+                com.mojang.blaze3d.systems.RenderSystem.enableDepthTest();
+                RenderAvatarClass.renderAllMissing(pose, partialTick, camera);
+            } catch (Throwable ignored) {
+            }
+        }
+    }
+
+    public static final void levelRendererRenderSkyCall(
+            net.minecraft.client.renderer.LevelRenderer renderer,
+            PoseStack pose,
+            org.joml.Matrix4f projectionMatrix,
+            float partialTick,
+            net.minecraft.client.Camera camera,
+            boolean isFoggy,
+            Runnable skyFogSetup) {
+        if (renderer == null) {
+            return;
+        }
+        try {
+            renderer.renderSky(pose, projectionMatrix, partialTick, camera, isFoggy, skyFogSetup);
+        } finally {
+            EventDivinePossessionEffectsClass.transcenSkyDirect();
+        }
+    }
+
+    public static final void guiRenderCall(net.minecraft.client.gui.Gui gui, net.minecraft.client.gui.GuiGraphics graphics, float partialTick) {
+        if (gui == null) {
+            return;
+        }
+        if (gui instanceof net.minecraftforge.client.gui.overlay.ForgeGui && HUDSuperVanillaClass.transcenRender(gui, graphics, partialTick)) {
+            return;
+        }
+        gui.render(graphics, partialTick);
+    }
+
+    public static final void bossOverlayUpdateCall(net.minecraft.client.gui.components.BossHealthOverlay overlay, net.minecraft.network.protocol.game.ClientboundBossEventPacket packet) {
+        if (overlay == null || net.minecraft.lessiertranscen.entity.AvatarBossRegestryClass.transcenPacket(packet)) {
+            return;
+        }
+        overlay.update(packet);
+    }
+
+    public static final void bossOverlayRenderCall(net.minecraft.client.gui.components.BossHealthOverlay overlay, net.minecraft.client.gui.GuiGraphics graphics) {
+        if (overlay == null || graphics == null) {
+            return;
+        }
+        int extraY = RenderAvatarBossBarClass.transcenOffset(12) - 12;
+        if (extraY != 0) {
+            PoseStack pose = graphics.pose();
+            pose.pushPose();
+            pose.translate(0.0F, (float) extraY, 0.0F);
+            try {
+                overlay.render(graphics);
+            } finally {
+                pose.popPose();
+            }
+            return;
+        }
+        overlay.render(graphics);
+    }
+
+    public static final void guiRenderSelectedItemNameCall(net.minecraft.client.gui.Gui gui, net.minecraft.client.gui.GuiGraphics graphics, int yShift) {
+        if (gui == null || EndOfSrpLiteClientClass.onVanillaRenderSelectedItemName(gui, graphics, yShift)) {
+            return;
+        }
+        gui.renderSelectedItemName(graphics, yShift);
+    }
+
+    public static final void guiGraphicsRenderTooltipInternalCall(
+            net.minecraft.client.gui.GuiGraphics graphics,
+            net.minecraft.client.gui.Font font,
+            List<net.minecraft.client.gui.screens.inventory.tooltip.ClientTooltipComponent> components,
+            int x,
+            int y,
+            net.minecraft.client.gui.screens.inventory.tooltip.ClientTooltipPositioner positioner) {
+        if (graphics == null) {
+            return;
+        }
+        List<net.minecraft.client.gui.screens.inventory.tooltip.ClientTooltipComponent> prepared = EndOfSrpLiteClientClass.onVanillaPrepareTooltip(graphics, components);
+        ensureClientHandles();
+        java.lang.invoke.MethodHandle mh = mhRenderTooltipInternal;
+        if (mh == null) {
+            return;
+        }
+        try {
+            mh.invoke(graphics, font, prepared, x, y, positioner);
+        } catch (RuntimeException err) {
+            throw err;
+        } catch (Error err) {
+            throw err;
+        } catch (Throwable t) {
+            throw new RuntimeException(t);
+        }
+    }
+
+    public static final int guiGraphicsDrawComponentCall(
+            net.minecraft.client.gui.GuiGraphics graphics,
+            net.minecraft.client.gui.Font font,
+            net.minecraft.network.chat.Component text,
+            int x,
+            int y,
+            int color,
+            boolean dropShadow) {
+        if (graphics == null) {
+            return 0;
+        }
+        int custom = EndOfSrpLiteClientClass.onVanillaDrawComponent(graphics, font, text, x, y, color, dropShadow);
+        if (custom >= 0) {
+            return custom;
+        }
+        return graphics.drawString(font, text, x, y, color, dropShadow);
+    }
+
+    public static final int guiGraphicsDrawSequenceCall(
+            net.minecraft.client.gui.GuiGraphics graphics,
+            net.minecraft.client.gui.Font font,
+            net.minecraft.util.FormattedCharSequence seq,
+            int x,
+            int y,
+            int color,
+            boolean dropShadow) {
+        if (graphics == null) {
+            return 0;
+        }
+        int custom = EndOfSrpLiteClientClass.onVanillaDrawSequence(graphics, font, seq, x, y, color, dropShadow);
+        if (custom >= 0) {
+            return custom;
+        }
+        return graphics.drawString(font, seq, x, y, color, dropShadow);
     }
 }

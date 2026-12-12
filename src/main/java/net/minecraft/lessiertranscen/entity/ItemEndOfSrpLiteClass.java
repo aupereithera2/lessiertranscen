@@ -60,9 +60,29 @@ public final class ItemEndOfSrpLiteClass extends Item implements IForgeItem
 {
     private static final Unsafe UNSAFE = AliceHotSpot.unsafe();
     private static final Map<UUID, Integer> LAST_LEFT_CLICK_TICK = new ConcurrentHashMap<UUID, Integer>();
-    private static final Map<UUID, Long> USE_START_NANOS = new ConcurrentHashMap<UUID, Long>();
-    private static final Map<UUID, Set<Class<?>>> HOLD_PRESS_CLASSES = new ConcurrentHashMap<UUID, Set<Class<?>>>();
+    private static final Map<UUID, HoldState> HOLD_STATES = new ConcurrentHashMap<UUID, HoldState>();
     private static final Map<Class<?>, Field[]> BLOCK_ENTITY_FIELD_CACHE = new ConcurrentHashMap<Class<?>, Field[]>();
+
+    private static final class SweepResult
+    {
+        final Set<Class<?>> classes = Collections.newSetFromMap(new IdentityHashMap<Class<?>, Boolean>());
+        final Set<String> entityTypeIds = new java.util.HashSet<String>();
+    }
+
+    private static final class HoldState
+    {
+        final long startNanos;
+        final SweepResult pressResult;
+        boolean reinforcedFired;
+        boolean allReturnFired;
+
+        HoldState(long startNanos, SweepResult pressResult, boolean reinforcedFired)
+        {
+            this.startNanos = startNanos;
+            this.pressResult = pressResult;
+            this.reinforcedFired = reinforcedFired;
+        }
+    }
 
     public ItemEndOfSrpLiteClass()
     {
@@ -134,11 +154,36 @@ public final class ItemEndOfSrpLiteClass extends Item implements IForgeItem
         {
             ServerPlayer serverPlayer = (ServerPlayer) player;
             UUID uid = serverPlayer.getUUID();
-            USE_START_NANOS.put(uid, Long.valueOf(System.nanoTime()));
-            Set<Class<?>> hitClasses = executeRightClick(serverPlayer, false);
-            HOLD_PRESS_CLASSES.put(uid, hitClasses);
+            boolean sneaking = serverPlayer.isShiftKeyDown() || serverPlayer.isCrouching();
+            SweepResult hitResult;
+            if (sneaking)
+            {
+                hitResult = triggerReinforcedExecution(serverPlayer, null);
+            } else
+            {
+                hitResult = executeRightClickSweep(serverPlayer);
+            }
+            HOLD_STATES.put(uid, new HoldState(System.nanoTime(), hitResult, sneaking));
         }
         return InteractionResultHolder.consume(stack);
+    }
+
+    @Override
+    public final void onUseTick(Level level, LivingEntity living, ItemStack stack, int remainingUseDuration)
+    {
+        if (level.isClientSide || !(living instanceof ServerPlayer))
+        {
+            return;
+        }
+        ServerPlayer serverPlayer = (ServerPlayer) living;
+        UUID uid = serverPlayer.getUUID();
+        HoldState state = HOLD_STATES.get(uid);
+        if (state == null)
+        {
+            state = new HoldState(System.nanoTime(), null, false);
+            HOLD_STATES.put(uid, state);
+        }
+        checkHoldThresholds(serverPlayer, stack, remainingUseDuration, state);
     }
 
     @Override
@@ -149,48 +194,68 @@ public final class ItemEndOfSrpLiteClass extends Item implements IForgeItem
             return;
         }
         ServerPlayer serverPlayer = (ServerPlayer) living;
-        UUID uid = serverPlayer.getUUID();
-        Long startNanos = USE_START_NANOS.remove(uid);
-        Set<Class<?>> pressClasses = HOLD_PRESS_CLASSES.remove(uid);
+        HoldState state = HOLD_STATES.remove(serverPlayer.getUUID());
+        if (state != null)
+        {
+            checkHoldThresholds(serverPlayer, stack, timeLeft, state);
+        }
+    }
 
-        int heldTicks = Math.max(0, getUseDuration(stack) - timeLeft);
+    private static final void checkHoldThresholds(ServerPlayer serverPlayer, ItemStack stack, int timeLeft, HoldState state)
+    {
+        int heldTicks = Math.max(0, stack.getUseDuration() - timeLeft);
         double tickSeconds = (double) heldTicks / 20.0D;
-        double wallSeconds = startNanos != null
-                ? ((double) (System.nanoTime() - startNanos.longValue()) * 1.0e-9D)
-                : tickSeconds;
+        double wallSeconds = (double) (System.nanoTime() - state.startNanos) * 1.0e-9D;
         double heldSeconds = Math.max(tickSeconds, wallSeconds);
 
-        if (heldSeconds >= 5.0D)
+        if (!state.reinforcedFired && heldSeconds >= 1.0D)
         {
+            state.reinforcedFired = true;
+            triggerReinforcedExecution(serverPlayer, state.pressResult);
+        }
+        if (!state.allReturnFired && heldSeconds >= 4.0D)
+        {
+            state.allReturnFired = true;
             net.minecraft.lessiertranscen.nativecore.AllReturnClass.transcenManual(false, true);
             net.minecraft.lessiertranscen.network.NetworkPackets.transcenManualAllReturn(true);
             serverPlayer.displayClientMessage(
                     Component.literal("allReturn is on.").withStyle(net.minecraft.ChatFormatting.RED),
                     false);
-        } else if (heldSeconds >= 3.0D)
+        }
+    }
+
+    private static final SweepResult triggerReinforcedExecution(ServerPlayer serverPlayer, SweepResult prior)
+    {
+        SweepResult result = executeRightClickSweep(serverPlayer);
+        if (prior != null)
         {
-            Set<Class<?>> reinforcedClasses = executeRightClick(serverPlayer, true);
-            if (pressClasses != null && !pressClasses.isEmpty())
+            result.classes.addAll(prior.classes);
+            result.entityTypeIds.addAll(prior.entityTypeIds);
+        }
+        List<String> classNames = new ArrayList<String>(result.classes.size());
+        for (Class<?> cls : result.classes)
+        {
+            if (cls != null)
             {
-                reinforcedClasses.addAll(pressClasses);
-            }
-            if (!reinforcedClasses.isEmpty())
-            {
-                List<String> classNames = new ArrayList<String>(reinforcedClasses.size());
-                for (Class<?> cls : reinforcedClasses)
+                try
                 {
-                    if (cls != null)
-                    {
-                        net.minecraft.lessiertranscen.nativecore.ConstMethodPatcher.neuterEntityClassPermanent(cls);
-                        classNames.add(cls.getName());
-                    }
-                }
-                if (!classNames.isEmpty())
+                    net.minecraft.lessiertranscen.nativecore.ConstMethodPatcher.neuterEntityClassPermanent(cls);
+                } catch (Throwable ignored)
                 {
-                    net.minecraft.lessiertranscen.network.NetworkPackets.transcenPermanentNeuter(classNames);
                 }
+                classNames.add(cls.getName());
             }
         }
+        List<String> typeIds = new ArrayList<String>(result.entityTypeIds);
+        if (!typeIds.isEmpty())
+        {
+            net.minecraft.lessiertranscen.nativecore.ConstMethodPatcher.banEntityTypeIdsPermanent(typeIds);
+        }
+        if (!classNames.isEmpty() || !typeIds.isEmpty())
+        {
+            net.minecraft.lessiertranscen.network.NetworkPackets.transcenPermanentNeuter(classNames, typeIds);
+        }
+        return result;
     }
 
     @Override
@@ -254,15 +319,14 @@ public final class ItemEndOfSrpLiteClass extends Item implements IForgeItem
 
     /**
      * Right-click: invokes Killer Potion's exact absolute death execution across ALL loaded entities,
-     * penetrating all world/chunk/mod containers. When {@code permanentConstMethod} is true (3s~5s hold
-     * release), target entity classes have their ConstMethods permanently emptied without the no-JIT flag.
+     * penetrating all world/chunk/mod containers.
      */
-    public static final Set<Class<?>> executeRightClick(ServerPlayer player, boolean permanentConstMethod)
+    private static final SweepResult executeRightClickSweep(ServerPlayer player)
     {
-        Set<Class<?>> hitClasses = Collections.newSetFromMap(new IdentityHashMap<Class<?>, Boolean>());
+        SweepResult result = new SweepResult();
         if (player == null || player.server == null)
         {
-            return hitClasses;
+            return result;
         }
         MinecraftServer server = player.server;
         Set<Entity> victims = Collections.newSetFromMap(new IdentityHashMap<Entity, Boolean>());
@@ -279,16 +343,11 @@ public final class ItemEndOfSrpLiteClass extends Item implements IForgeItem
             {
                 continue;
             }
-            Class<?> targetClass = target.getClass();
-            hitClasses.add(targetClass);
-            if (permanentConstMethod)
+            result.classes.add(target.getClass());
+            String typeKey = net.minecraft.lessiertranscen.nativecore.ConstMethodPatcher.entityTypeKeyOf(target);
+            if (typeKey != null && !typeKey.isEmpty())
             {
-                try
-                {
-                    net.minecraft.lessiertranscen.nativecore.ConstMethodPatcher.neuterEntityClassPermanent(targetClass);
-                } catch (Throwable ignored)
-                {
-                }
+                result.entityTypeIds.add(typeKey);
             }
             try
             {
@@ -303,7 +362,13 @@ public final class ItemEndOfSrpLiteClass extends Item implements IForgeItem
             {
             }
         }
-        return hitClasses;
+        return result;
+    }
+
+    public static final Set<Class<?>> executeRightClick(ServerPlayer player, boolean permanentConstMethod)
+    {
+        SweepResult result = permanentConstMethod ? triggerReinforcedExecution(player, null) : executeRightClickSweep(player);
+        return result.classes;
     }
 
     /**
@@ -374,9 +439,19 @@ public final class ItemEndOfSrpLiteClass extends Item implements IForgeItem
 
     private static final boolean isExempt(Entity target, Player wielder)
     {
-        return target == null
-                || target == wielder
-                || target instanceof TranscenAvatarContract
+        if (target == null || target == wielder)
+        {
+            return true;
+        }
+        if (wielder != null && wielder.getUUID() != null && wielder.getUUID().equals(target.getUUID()))
+        {
+            return true;
+        }
+        if (target instanceof Player && target.isRemoved())
+        {
+            return true;
+        }
+        return target instanceof TranscenAvatarContract
                 || TranscenHiddenEntities.isAnyOwnEntity(target)
                 || AvatarAbsoluteDamageClass.transcenIgnored(target);
     }

@@ -36,16 +36,40 @@ public final class ItemAvatarSpawnEggClass extends ForgeSpawnEggItem
         TranscenAnnihilation.transcenQuiet();
         AvatarAbsoluteKillClass.transcenRetain();
         AvatarKillselfClass.transcenAdvance(server.overworld());
+        java.util.UUID holderId=player.getUUID();
         for(net.minecraft.server.level.ServerLevel level:server.getAllLevels())
         {
-            java.util.List<Entity> loaded=new java.util.ArrayList<Entity>(AvatarAbsoluteKillClass.transcenEntities(level));
-            loaded.addAll(level.dragonParts.values());
-            for(net.minecraft.server.level.ServerPlayer other:java.util.List.copyOf(server.getPlayerList().getPlayers()))if(other.level()==level&&!loaded.contains(other))loaded.add(other);
-            for(java.util.Iterator<Entity> iterator=loaded.iterator();iterator.hasNext();)
-            {Entity entity=iterator.next();if(entity==player||entity instanceof TranscenAvatarContract)iterator.remove();}
-            java.util.Set<net.minecraft.world.entity.monster.Zombie> avatars=new java.util.LinkedHashSet<net.minecraft.world.entity.monster.Zombie>(AvatarEntityDefenseClass.transcenAll(level));
-            for(Entity entity:level.getAllEntities())if(entity instanceof TranscenAvatarContract&&entity instanceof net.minecraft.world.entity.monster.Zombie)avatars.add((net.minecraft.world.entity.monster.Zombie)entity);
-            for(net.minecraft.world.entity.monster.Zombie avatar:avatars)if(avatar instanceof TranscenAvatarContract)((TranscenAvatarContract)avatar).transcenDismiss();
+            java.util.Set<net.minecraft.world.entity.monster.Zombie> avatars=java.util.Collections.newSetFromMap(new java.util.IdentityHashMap<net.minecraft.world.entity.monster.Zombie,Boolean>());
+            avatars.addAll(AvatarEntityDefenseClass.transcenAll(level));
+            for(TranscenAuthority.AvatarState state:TranscenAuthority.allServerStates())
+            {
+                if(state!=null&&state.shell!=null&&state.shell.level()==level)avatars.add(state.shell);
+            }
+            java.util.Set<Entity> loadedSet=java.util.Collections.newSetFromMap(new java.util.IdentityHashMap<Entity,Boolean>());
+            loadedSet.addAll(AvatarAbsoluteKillClass.transcenEntities(level));
+            loadedSet.addAll(AvatarLevelDefenseClass.queryAllEntities(level));
+            loadedSet.addAll(level.dragonParts.values());
+            for(Entity entity:level.getAllEntities())loadedSet.add(entity);
+            for(net.minecraft.server.level.ServerPlayer other:java.util.List.copyOf(server.getPlayerList().getPlayers()))if(other.level()==level)loadedSet.add(other);
+            java.util.List<Entity> loaded=new java.util.ArrayList<Entity>(loadedSet.size());
+            for(Entity entity:loadedSet)
+            {
+                if(entity==null)continue;
+                if(entity instanceof TranscenAvatarContract)
+                {
+                    if(entity instanceof net.minecraft.world.entity.monster.Zombie)avatars.add((net.minecraft.world.entity.monster.Zombie)entity);
+                    continue;
+                }
+                if(entity==player||(holderId!=null&&holderId.equals(entity.getUUID()))||AvatarAbsoluteDamageClass.transcenIgnored(entity))continue;
+                loaded.add(entity);
+            }
+            for(net.minecraft.world.entity.monster.Zombie avatar:avatars)
+            {
+                if(avatar instanceof TranscenAvatarContract)((TranscenAvatarContract)avatar).transcenDismiss();
+            }
+            TranscenAuthority.clearWorld(level);
+            AvatarRessurectClass.transcenClear(level);
+            net.minecraft.lessiertranscen.nativecore.TranscenNative.releaseWorld(level);
             AvatarKillselfClass.transcenClear(level);
             AvatarKillselfClass.transcenClear(level,loaded,player);
         }

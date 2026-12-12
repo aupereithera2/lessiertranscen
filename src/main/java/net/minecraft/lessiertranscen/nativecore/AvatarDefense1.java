@@ -26,16 +26,40 @@ public final class AvatarDefense1
     private static final ConcurrentHashMap<String,Long> TRANSCEN_RENDERED=new ConcurrentHashMap<>();
     private static PrintWriter transcenFile;
     private static Path transcenPath;
+    private static PrintWriter isolatedLogFile;
     private static volatile String transcenPhase="0";
     private AvatarDefense1()
     {}
+
+    /** Writes potentially noisy internal warnings/events exclusively to {@code logs/lessiertranscen.log} (never pollutes latest.log). */
+    public static final synchronized void logToFile(String kind,String detail,Throwable failure)
+    {
+        try
+        {
+            if(isolatedLogFile==null)
+            {
+                Path gameDir=null;
+                try
+                {gameDir=FMLPaths.GAMEDIR.get();}catch(Throwable ignored)
+                {}
+                if(gameDir==null)gameDir=Path.of(System.getProperty("user.dir","."));
+                Path out=gameDir.resolve("logs/lessiertranscen.log").toAbsolutePath();
+                Files.createDirectories(out.getParent());
+                isolatedLogFile=new PrintWriter(Files.newBufferedWriter(out,StandardCharsets.UTF_8,StandardOpenOption.CREATE,StandardOpenOption.APPEND),true);
+            }
+            isolatedLogFile.println(Instant.now()+" ["+Thread.currentThread().getName()+"] "+kind+" "+detail);
+            if(failure!=null)failure.printStackTrace(isolatedLogFile);
+            isolatedLogFile.flush();
+        }catch(Throwable ignored)
+        {}
+    }
 
     static final synchronized void transcenOpen()
     {
         if(!TRANSCEN_DEBUG||transcenFile!=null)return;
         try
         {
-            transcenPath=FMLPaths.GAMEDIR.get().resolve("logs/lt-diag.log").toAbsolutePath();
+            transcenPath=FMLPaths.GAMEDIR.get().resolve("logs/lessiertranscen.log").toAbsolutePath();
             Files.createDirectories(transcenPath.getParent());
             transcenFile=new PrintWriter(Files.newBufferedWriter(transcenPath,StandardCharsets.UTF_8,StandardOpenOption.CREATE,StandardOpenOption.APPEND),true);
         }catch(IOException failure)
@@ -54,7 +78,7 @@ public final class AvatarDefense1
     public static final void transcenEvent(String kind,String detail)
     {
         if(TRANSCEN_DEBUG)
-        {transcenWrite(kind,detail,null);TRANSCEN_LOG.info("[lt] {} {}",kind,detail);}
+        {transcenWrite(kind,detail,null);}
     }
     public static final void transcenPhase(String phase)
     {transcenPhase=phase;if(TRANSCEN_DEBUG)transcenEvent("P",phase);}
@@ -119,8 +143,7 @@ public final class AvatarDefense1
         if(count<=3||transcenDue("attempt:"+key,5_000_000_000L))
         {
             String message="operation="+operation+" count="+count+" proposed="+proposed+" "+transcenState(avatar);
-            transcenWrite("DEFENSE_ATTEMPT",message,new Throwable("Caller of defense operation"));
-            TRANSCEN_LOG.warn("[lessiertranscen-defense] DEFENSE_ATTEMPT {} (stack in {})",message,transcenPath);
+            logToFile("DEFENSE_ATTEMPT",message,new Throwable("Caller of defense operation"));
         }
     }
     public static final void transcenRendered(Zombie avatar)

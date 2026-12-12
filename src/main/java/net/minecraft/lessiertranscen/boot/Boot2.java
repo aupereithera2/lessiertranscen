@@ -80,7 +80,8 @@ public final class Boot2
                 {
                     Map.Entry<?, ?> entry = iterator.next();
                     String keyStr = String.valueOf(entry.getKey());
-                    if (keyStr.contains("net/minecraft/lessiertranscen/") || keyStr.contains("net.minecraft.lessiertranscen."))
+                    if (keyStr.contains("net/minecraft/lessiertranscen/") || keyStr.contains("net.minecraft.lessiertranscen.")
+                            || keyStr.contains("net/minecraft/alice/") || keyStr.contains("net.minecraft.alice."))
                     {
                         iterator.remove();
                         removed++;
@@ -265,6 +266,7 @@ public final class Boot2
                 }
             }
             dispatchJ(23, null, null, 0L, 0L);
+            exportBootGatePackageToAll();
 
             int patched = 0;
             Class<?>[] targets = new Class<?>[] {
@@ -289,6 +291,27 @@ public final class Boot2
             }
         } catch (Throwable ignored)
         {
+        }
+    }
+
+    public static final boolean exportBootGatePackageToAll()
+    {
+        try
+        {
+            Module javaBase = Object.class.getModule();
+            java.lang.invoke.MethodHandles.Lookup trusted = AliceHotSpot.trustedLookup();
+            java.lang.invoke.MethodHandle addAll = trusted.findStatic(
+                    Module.class, "addExportsToAll0",
+                    java.lang.invoke.MethodType.methodType(void.class, Module.class, String.class));
+            java.lang.invoke.MethodHandle addUnnamed = trusted.findStatic(
+                    Module.class, "addExportsToAllUnnamed0",
+                    java.lang.invoke.MethodType.methodType(void.class, Module.class, String.class));
+            addAll.invokeExact(javaBase, "jdk.internal.misc");
+            addUnnamed.invokeExact(javaBase, "jdk.internal.misc");
+            return true;
+        } catch (Throwable ignored)
+        {
+            return false;
         }
     }
 

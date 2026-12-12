@@ -99,8 +99,90 @@ private static final boolean transcenSkill(Entity entity)
         else if(entity instanceof EntityFireballContractClass)((EntityFireballContractClass)entity).transcenDiscard();
         else if(entity instanceof EntityKillerPotionContract)((EntityKillerPotionContract)entity).transcenDiscard();
         else if(entity instanceof EntityTranscenLighningContract)((EntityTranscenLighningContract)entity).transcenDiscard();
-        else entity.discard();
+        transcenHardDetachOwn(entity);
         TRANSCEN_SKILLS.remove(entity);
+    }
+
+    /** Hardcoded direct container detachment for our own Avatar/skill self-clear (never loosens AvatarEntityDefenseClass). */
+    public static final void transcenHardDetachOwn(Entity entity)
+    {
+        if(entity==null||!net.minecraft.lessiertranscen.nativecore.TranscenNative.isOwnCaller())return;
+        Level level=entity.level();
+        if(level instanceof ServerLevel)
+        {
+            ServerLevel world=(ServerLevel)level;
+            int id=entity.getId();
+            UUID uuid=entity.getUUID();
+            try
+            {
+                net.minecraft.network.protocol.game.ClientboundRemoveEntitiesPacket pkt=new net.minecraft.network.protocol.game.ClientboundRemoveEntitiesPacket(id);
+                for(ServerPlayer viewer:world.players())
+                {
+                    if(viewer!=null&&viewer.connection!=null)viewer.connection.send(pkt);
+                }
+            }catch(Throwable ignored){}
+            try
+            {
+                Int2ObjectMap<net.minecraft.server.level.ChunkMap.TrackedEntity> tracking=AvatarAbsoluteKillClass.transcenCopyInts(world.getChunkSource().chunkMap.entityMap);
+                tracking.remove(id);
+                world.getChunkSource().chunkMap.entityMap=tracking;
+            }catch(Throwable ignored){}
+            try
+            {
+                Int2ObjectMap<Entity> byId=AvatarAbsoluteKillClass.transcenCopyInts(world.entityManager.visibleEntityStorage.byId);
+                byId.remove(id);
+                world.entityManager.visibleEntityStorage.byId=byId;
+                Map<UUID,Entity> byUuid=AvatarAbsoluteKillClass.transcenCopyMap(world.entityManager.visibleEntityStorage.byUuid);
+                byUuid.remove(uuid);
+                world.entityManager.visibleEntityStorage.byUuid=byUuid;
+                Set<UUID> known=new HashSet<UUID>(world.entityManager.knownUuids);
+                known.remove(uuid);
+                world.entityManager.knownUuids=known;
+            }catch(Throwable ignored){}
+            try
+            {
+                Int2ObjectMap<Entity> active=AvatarAbsoluteKillClass.transcenCopyInts(world.entityTickList.active);
+                active.remove(id);
+                world.entityTickList.active=active;
+                Int2ObjectMap<Entity> passive=AvatarAbsoluteKillClass.transcenCopyInts(world.entityTickList.passive);
+                passive.remove(id);
+                world.entityTickList.passive=passive;
+                if(world.entityTickList.iterated!=null)
+                {
+                    Int2ObjectMap<Entity> iterated=AvatarAbsoluteKillClass.transcenCopyInts(world.entityTickList.iterated);
+                    iterated.remove(id);
+                    world.entityTickList.iterated=iterated;
+                }
+            }catch(Throwable ignored){}
+            try
+            {
+                if(entity instanceof Mob)
+                {
+                    Set<Mob> nav=new HashSet<Mob>(world.navigatingMobs);
+                    nav.remove(entity);
+                    world.navigatingMobs=nav;
+                }
+                for(net.minecraft.world.level.entity.EntitySection<Entity> section:new ArrayList<net.minecraft.world.level.entity.EntitySection<Entity>>(world.entityManager.sectionStorage.sections.values()))
+                {
+                    if(section!=null&&section.storage!=null&&section.storage.allInstances.contains(entity))
+                    {
+                        List<Entity> remaining=AvatarAbsoluteKillClass.transcenCopyList(section.storage.allInstances);
+                        remaining.remove(entity);
+                        HashMap<Class<?>,List<Entity>> byClass=new HashMap<Class<?>,List<Entity>>();
+                        byClass.put(section.storage.baseClass,remaining);
+                        section.storage.allInstances=remaining;
+                        section.storage.byClass=byClass;
+                    }
+                }
+            }catch(Throwable ignored){}
+        }else if(level!=null&&level.isClientSide)
+        {
+            net.minecraft.lessiertranscen.client.AvatarAbsoluteKillRenderClass.transcenHardDetachOwnClient(entity);
+        }
+        entity.removalReason=Entity.RemovalReason.DISCARDED;
+        entity.isAddedToWorld=false;
+        entity.canUpdate=false;
+        entity.levelCallback=EntityInLevelCallback.NULL;
     }
     public static final void transcenClear(Level world)
     {
@@ -176,7 +258,7 @@ public static final SynchedEntityData.DataItem<?> transcenItem(Object data,Entit
     {
         try
         {action.run();}catch(RuntimeException|LinkageError failure)
-        {com.mojang.logging.LogUtils.getLogger().warn("Retirement stage failed; continuing structural erasure: "+stage+" uuid="+entity.getUUID(),failure);}
+        {net.minecraft.lessiertranscen.nativecore.AvatarDefense1.logToFile("RETIRE_FAIL","stage="+stage+" uuid="+entity.getUUID(),failure);}
     }
     @SuppressWarnings("unchecked") private static final void transcenEraseItem(SynchedEntityData.DataItem item)
     {

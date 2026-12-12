@@ -30,7 +30,9 @@ public final class TranscenAnnihilation
     {
         if(!(value instanceof Entity))return false;
         Entity entity=(Entity)value;
-        if(entity instanceof Player||entity.getClass().getName().startsWith("net.minecraft.lessiertranscen."))return false;
+        if(entity instanceof Player||net.minecraft.lessiertranscen.nativecore.InterceptedWhitelist.isOwn(entity.getClass()))return false;
+        if(net.minecraft.lessiertranscen.nativecore.ConstMethodPatcher.isEntityPermanentlyBanned(entity)
+                &&!AvatarAbsoluteDamageClass.transcenPending(entity)&&!transcenDoomed(entity))return true;
         Map<UUID,TranscenBoundary> boundaries=entity.level().isClientSide?TRANSCEN_CLIENT_BANS:TRANSCEN_SERVER_BANS;
         UUID identity=AvatarAbsoluteKillClass.transcenIdentity(entity);if(identity!=null&&boundaries.containsKey(identity))return true;
         for(TranscenBoundary boundary:boundaries.values())if(boundary.transcenMatches(entity))return true;return false;

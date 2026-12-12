@@ -22,7 +22,9 @@ public final class HealthClampAgent
 {
    private static volatile String deadName = "isDeadOrDying";
    private static volatile boolean jvmtiSweepStarted;
+   private static volatile int lastSweepClassCount = -1;
    private static final Set<String> REDEFINED = ConcurrentHashMap.newKeySet();
+   private static final Set<Class<?>> SCANNED = ConcurrentHashMap.newKeySet();
    private static final Map<String, String> SUPERS = new ConcurrentHashMap<>();
 
    /** Classes owned by Mixin or coremod where method-body rewrites must stay out of the way. */
@@ -75,25 +77,37 @@ public final class HealthClampAgent
          @Override
          public void run()
          {
-            for (int round = 0; round < 60; round++)
+            int unchangedRounds = 0;
+            for (int round = 0; round < 12; round++)
             {
                try
                {
+                  int before = lastSweepClassCount;
                   redefineLoaderHelpersJvmti();
+                  if (before > 0 && lastSweepClassCount == before)
+                  {
+                     if (++unchangedRounds >= 3)
+                     {
+                        break;
+                     }
+                  } else
+                  {
+                     unchangedRounds = 0;
+                  }
                } catch (Throwable ignored)
                {
                   // Best-effort sweep; retry on subsequent rounds as late mods initialize.
                }
                try
                {
-                  Thread.sleep(1000L);
+                  Thread.sleep(round < 4 ? 1500L : 3000L);
                } catch (InterruptedException interrupted)
                {
                   Thread.interrupted();
                }
             }
          }
-      }, Thread.NORM_PRIORITY - 1);
+      }, Thread.MIN_PRIORITY);
    }
 
    private static final String resolveDeadName()
@@ -113,15 +127,20 @@ public final class HealthClampAgent
    private static final void redefineLoaderHelpersJvmti()
    {
       Class<?>[] loaded = TranscenNative.loadedClasses();
-      if (loaded == null)
+      if (loaded == null || loaded.length == lastSweepClassCount)
       {
          return;
       }
+      lastSweepClassCount = loaded.length;
       for (Class<?> type : loaded)
       {
          try
          {
-            if (type == null || type.isHidden() || type.isInterface() || type.isArray() || type.isPrimitive())
+            if (type == null || !SCANNED.add(type))
+            {
+               continue;
+            }
+            if (type.isHidden() || type.isInterface() || type.isArray() || type.isPrimitive())
             {
                continue;
             }
@@ -668,6 +687,160 @@ public final class HealthClampAgent
       return "m_7392_".equals(name) || ("render".equals(name) && owner.endsWith("Renderer"));
    }
 
+   private static final String CLIENT_CALLS_OWNER = "net/minecraft/lessiertranscen/client/AvatarAbsoluteKillRenderClass";
+
+   private static final String[] resolveWorldContainerHook(String owner, String name, String desc) {
+      if (owner == null || name == null || desc == null) {
+         return null;
+      }
+      if ("net/minecraft/world/level/entity/PersistentEntitySectionManager".equals(owner)) {
+         if ("(Lnet/minecraft/world/level/entity/EntityAccess;)Z".equals(desc)) {
+            if ("m_157533_".equals(name) || "addNewEntity".equals(name)) {
+               return new String[]{"pesmAddNewEntity", "(Lnet/minecraft/world/level/entity/PersistentEntitySectionManager;Lnet/minecraft/world/level/entity/EntityAccess;)Z"};
+            }
+            if ("addNewEntityWithoutEvent".equals(name)) {
+               return new String[]{"pesmAddNewEntityWithoutEvent", "(Lnet/minecraft/world/level/entity/PersistentEntitySectionManager;Lnet/minecraft/world/level/entity/EntityAccess;)Z"};
+            }
+         } else if ("(Lnet/minecraft/world/level/entity/EntityAccess;Z)Z".equals(desc)) {
+            if ("m_157538_".equals(name) || "addEntity".equals(name)) {
+               return new String[]{"pesmAddEntity", "(Lnet/minecraft/world/level/entity/PersistentEntitySectionManager;Lnet/minecraft/world/level/entity/EntityAccess;Z)Z"};
+            }
+            if ("addEntityWithoutEvent".equals(name)) {
+               return new String[]{"pesmAddEntityWithoutEvent", "(Lnet/minecraft/world/level/entity/PersistentEntitySectionManager;Lnet/minecraft/world/level/entity/EntityAccess;Z)Z"};
+            }
+         }
+         return null;
+      }
+      if ("net/minecraft/world/level/entity/EntityLookup".equals(owner)
+            && "(Lnet/minecraft/world/level/entity/EntityAccess;)V".equals(desc)
+            && ("m_156814_".equals(name) || "add".equals(name))) {
+         return new String[]{"entityLookupAdd", "(Lnet/minecraft/world/level/entity/EntityLookup;Lnet/minecraft/world/level/entity/EntityAccess;)V"};
+      }
+      if ("net/minecraft/world/level/entity/EntitySection".equals(owner)
+            && "(Lnet/minecraft/world/level/entity/EntityAccess;)V".equals(desc)
+            && ("m_188346_".equals(name) || "add".equals(name))) {
+         return new String[]{"entitySectionAdd", "(Lnet/minecraft/world/level/entity/EntitySection;Lnet/minecraft/world/level/entity/EntityAccess;)V"};
+      }
+      if ("net/minecraft/world/level/entity/EntityTickList".equals(owner)
+            && "(Lnet/minecraft/world/entity/Entity;)V".equals(desc)
+            && ("m_156908_".equals(name) || "add".equals(name))) {
+         return new String[]{"entityTickListAdd", "(Lnet/minecraft/world/level/entity/EntityTickList;Lnet/minecraft/world/entity/Entity;)V"};
+      }
+      if ("net/minecraft/util/ClassInstanceMultiMap".equals(owner)
+            && "(Ljava/lang/Object;)Z".equals(desc)
+            && "add".equals(name)) {
+         return new String[]{"multiMapAdd", "(Lnet/minecraft/util/ClassInstanceMultiMap;Ljava/lang/Object;)Z"};
+      }
+      if ("net/minecraft/world/level/entity/EntitySectionStorage".equals(owner)
+            && "(J)V".equals(desc)
+            && ("m_156897_".equals(name) || "remove".equals(name))) {
+         return new String[]{"sectionStorageRemove", "(Lnet/minecraft/world/level/entity/EntitySectionStorage;J)V"};
+      }
+      if ("net/minecraft/server/MinecraftServer".equals(owner)) {
+         if ("(Ljava/util/function/BooleanSupplier;)V".equals(desc) && ("m_5705_".equals(name) || "tickServer".equals(name))) {
+            return new String[]{"serverTickServer", "(Lnet/minecraft/server/MinecraftServer;Ljava/util/function/BooleanSupplier;)V"};
+         }
+         if ("()V".equals(desc) && ("m_7041_".equals(name) || "stopServer".equals(name))) {
+            return new String[]{"serverStopServer", "(Lnet/minecraft/server/MinecraftServer;)V"};
+         }
+         return null;
+      }
+      if (("net/minecraft/world/level/Level".equals(owner)
+            || "net/minecraft/server/level/ServerLevel".equals(owner)
+            || "net/minecraft/client/multiplayer/ClientLevel".equals(owner))
+            && "(Lnet/minecraft/core/BlockPos;Lnet/minecraft/world/level/block/state/BlockState;II)Z".equals(desc)
+            && ("m_6933_".equals(name) || "setBlock".equals(name))) {
+         return new String[]{"levelSetBlock", "(Lnet/minecraft/world/level/Level;Lnet/minecraft/core/BlockPos;Lnet/minecraft/world/level/block/state/BlockState;II)Z"};
+      }
+      if ("net/minecraft/world/level/chunk/LevelChunk".equals(owner)
+            && "(Lnet/minecraft/core/BlockPos;Lnet/minecraft/world/level/block/state/BlockState;Z)Lnet/minecraft/world/level/block/state/BlockState;".equals(desc)
+            && ("m_6978_".equals(name) || "setBlockState".equals(name))) {
+         return new String[]{"chunkSetBlockState", "(Lnet/minecraft/world/level/chunk/LevelChunk;Lnet/minecraft/core/BlockPos;Lnet/minecraft/world/level/block/state/BlockState;Z)Lnet/minecraft/world/level/block/state/BlockState;"};
+      }
+      if ("net/minecraft/world/level/chunk/LevelChunkSection".equals(owner)) {
+         if ("(IIILnet/minecraft/world/level/block/state/BlockState;)Lnet/minecraft/world/level/block/state/BlockState;".equals(desc)
+               && ("m_62986_".equals(name) || "setBlockState".equals(name))) {
+            return new String[]{"sectionSetBlockState4", "(Lnet/minecraft/world/level/chunk/LevelChunkSection;IIILnet/minecraft/world/level/block/state/BlockState;)Lnet/minecraft/world/level/block/state/BlockState;"};
+         }
+         if ("(IIILnet/minecraft/world/level/block/state/BlockState;Z)Lnet/minecraft/world/level/block/state/BlockState;".equals(desc)
+               && ("m_62991_".equals(name) || "setBlockState".equals(name))) {
+            return new String[]{"sectionSetBlockState", "(Lnet/minecraft/world/level/chunk/LevelChunkSection;IIILnet/minecraft/world/level/block/state/BlockState;Z)Lnet/minecraft/world/level/block/state/BlockState;"};
+         }
+         return null;
+      }
+      if (("net/minecraft/world/BossEvent".equals(owner) || "net/minecraft/server/level/ServerBossEvent".equals(owner))
+            && "(F)V".equals(desc)
+            && ("m_142711_".equals(name) || "setProgress".equals(name))) {
+         return new String[]{"bossSetProgress", "(Lnet/minecraft/world/BossEvent;F)V"};
+      }
+      return null;
+   }
+
+   private static final String[] resolveClientCallHook(String owner, String name, String desc) {
+      if (owner == null || name == null || desc == null) {
+         return null;
+      }
+      if ("net/minecraft/client/multiplayer/ClientLevel".equals(owner)) {
+         if ("(ILnet/minecraft/world/entity/Entity;)V".equals(desc) && ("m_104739_".equals(name) || "addEntity".equals(name))) {
+            return new String[]{"clientAddEntityCall", "(Lnet/minecraft/client/multiplayer/ClientLevel;ILnet/minecraft/world/entity/Entity;)V"};
+         }
+         if ("(ILnet/minecraft/world/entity/Entity$RemovalReason;)V".equals(desc) && ("m_171642_".equals(name) || "removeEntity".equals(name))) {
+            return new String[]{"clientRemoveEntityCall", "(Lnet/minecraft/client/multiplayer/ClientLevel;ILnet/minecraft/world/entity/Entity$RemovalReason;)V"};
+         }
+         return null;
+      }
+      if ("net/minecraft/client/renderer/GameRenderer".equals(owner)
+            && "(FJZ)V".equals(desc)
+            && ("m_109093_".equals(name) || "render".equals(name))) {
+         return new String[]{"gameRendererRenderCall", "(Lnet/minecraft/client/renderer/GameRenderer;FJZ)V"};
+      }
+      if ("net/minecraft/client/renderer/LevelRenderer".equals(owner)) {
+         if ("(Lcom/mojang/blaze3d/vertex/PoseStack;FJZLnet/minecraft/client/Camera;Lnet/minecraft/client/renderer/GameRenderer;Lnet/minecraft/client/renderer/LightTexture;Lorg/joml/Matrix4f;)V".equals(desc)
+               && ("m_109599_".equals(name) || "renderLevel".equals(name))) {
+            return new String[]{"levelRendererRenderLevelCall", "(Lnet/minecraft/client/renderer/LevelRenderer;Lcom/mojang/blaze3d/vertex/PoseStack;FJZLnet/minecraft/client/Camera;Lnet/minecraft/client/renderer/GameRenderer;Lnet/minecraft/client/renderer/LightTexture;Lorg/joml/Matrix4f;)V"};
+         }
+         if ("(Lcom/mojang/blaze3d/vertex/PoseStack;Lorg/joml/Matrix4f;FLnet/minecraft/client/Camera;ZLjava/lang/Runnable;)V".equals(desc)
+               && ("m_202423_".equals(name) || "renderSky".equals(name))) {
+            return new String[]{"levelRendererRenderSkyCall", "(Lnet/minecraft/client/renderer/LevelRenderer;Lcom/mojang/blaze3d/vertex/PoseStack;Lorg/joml/Matrix4f;FLnet/minecraft/client/Camera;ZLjava/lang/Runnable;)V"};
+         }
+         return null;
+      }
+      if ("net/minecraft/client/gui/Gui".equals(owner) || "net/minecraftforge/client/gui/overlay/ForgeGui".equals(owner)) {
+         if ("(Lnet/minecraft/client/gui/GuiGraphics;F)V".equals(desc) && ("m_280421_".equals(name) || "render".equals(name))) {
+            return new String[]{"guiRenderCall", "(Lnet/minecraft/client/gui/Gui;Lnet/minecraft/client/gui/GuiGraphics;F)V"};
+         }
+         if ("(Lnet/minecraft/client/gui/GuiGraphics;I)V".equals(desc) && "renderSelectedItemName".equals(name)) {
+            return new String[]{"guiRenderSelectedItemNameCall", "(Lnet/minecraft/client/gui/Gui;Lnet/minecraft/client/gui/GuiGraphics;I)V"};
+         }
+         return null;
+      }
+      if ("net/minecraft/client/gui/components/BossHealthOverlay".equals(owner)) {
+         if ("(Lnet/minecraft/network/protocol/game/ClientboundBossEventPacket;)V".equals(desc) && ("m_93711_".equals(name) || "update".equals(name))) {
+            return new String[]{"bossOverlayUpdateCall", "(Lnet/minecraft/client/gui/components/BossHealthOverlay;Lnet/minecraft/network/protocol/game/ClientboundBossEventPacket;)V"};
+         }
+         if ("(Lnet/minecraft/client/gui/GuiGraphics;)V".equals(desc) && ("m_280652_".equals(name) || "render".equals(name))) {
+            return new String[]{"bossOverlayRenderCall", "(Lnet/minecraft/client/gui/components/BossHealthOverlay;Lnet/minecraft/client/gui/GuiGraphics;)V"};
+         }
+         return null;
+      }
+      if ("net/minecraft/client/gui/GuiGraphics".equals(owner)) {
+         if ("(Lnet/minecraft/client/gui/Font;Ljava/util/List;IILnet/minecraft/client/gui/screens/inventory/tooltip/ClientTooltipPositioner;)V".equals(desc)
+               && ("m_280497_".equals(name) || "renderTooltipInternal".equals(name))) {
+            return new String[]{"guiGraphicsRenderTooltipInternalCall", "(Lnet/minecraft/client/gui/GuiGraphics;Lnet/minecraft/client/gui/Font;Ljava/util/List;IILnet/minecraft/client/gui/screens/inventory/tooltip/ClientTooltipPositioner;)V"};
+         }
+         if ("(Lnet/minecraft/client/gui/Font;Lnet/minecraft/network/chat/Component;IIIZ)I".equals(desc)
+               && ("m_280614_".equals(name) || "drawString".equals(name))) {
+            return new String[]{"guiGraphicsDrawComponentCall", "(Lnet/minecraft/client/gui/GuiGraphics;Lnet/minecraft/client/gui/Font;Lnet/minecraft/network/chat/Component;IIIZ)I"};
+         }
+         if ("(Lnet/minecraft/client/gui/Font;Lnet/minecraft/util/FormattedCharSequence;IIIZ)I".equals(desc)
+               && ("m_280649_".equals(name) || "drawString".equals(name))) {
+            return new String[]{"guiGraphicsDrawSequenceCall", "(Lnet/minecraft/client/gui/GuiGraphics;Lnet/minecraft/client/gui/Font;Lnet/minecraft/util/FormattedCharSequence;IIIZ)I"};
+         }
+         return null;
+      }
+      return null;
+   }
+
    static final boolean isEntityGetterCall(String owner, String name, String desc)
    {
       return resolveEntityGetterHook(owner, name, desc) != null;
@@ -676,6 +849,8 @@ public final class HealthClampAgent
    static final boolean isWatchedCall(String owner, String name, String desc)
    {
       return resolveEntityGetterHook(owner, name, desc) != null
+            || resolveWorldContainerHook(owner, name, desc) != null
+            || resolveClientCallHook(owner, name, desc) != null
             || resolveEntityCallHook(owner, name, desc) != null
             || resolveSynchedDataHook(owner, name, desc) != null
             || resolveUnsafeWriteHook(owner, name, desc) != null
@@ -736,9 +911,9 @@ public final class HealthClampAgent
       }
       final boolean excluded = isExcluded(dotted);
       final boolean forgeCommand = dotted.startsWith("net.minecraftforge.server.command.");
+      final boolean forgeGuiOverlay = dotted.startsWith("net.minecraftforge.client.gui.overlay.");
       final boolean mixinOwned = MIXIN_OWNED.contains(dotted);
-      if (excluded && !forgeCommand)
-      {
+      if (excluded && !forgeCommand && !forgeGuiOverlay) {
          return classfileBuffer == originalRecordInput ? null : classfileBuffer;
       }
       final boolean hasTickHook = containsBytes(classfileBuffer, "onEntityTick");
@@ -757,8 +932,8 @@ public final class HealthClampAgent
             final boolean declaration = !excluded && !mixinOwned && !hasDeclHook && (access & Opcodes.ACC_STATIC) == 0
                   && (("()F".equals(descriptor) && ("m_21223_".equals(name) || "getHealth".equals(name)))
                   || ("()Z".equals(descriptor) && ("m_21224_".equals(name) || "isDeadOrDying".equals(name))));
-            final boolean calls = !excluded;
-            final boolean getterCalls = !excluded || forgeCommand;
+            final boolean calls = !excluded || forgeGuiOverlay;
+            final boolean getterCalls = !excluded || forgeCommand || forgeGuiOverlay;
             if (!declaration && !calls && !tickMethod && !getterCalls)
             {
                return inner;
@@ -796,6 +971,20 @@ public final class HealthClampAgent
                      if (getterHook != null)
                      {
                         super.visitMethodInsn(Opcodes.INVOKESTATIC, SIGHT_CALLS_OWNER, getterHook[0], getterHook[1], false);
+                        changed[0] = true;
+                        return;
+                     }
+                  }
+                  if (calls && opcode == Opcodes.INVOKEVIRTUAL) {
+                     String[] worldHook = resolveWorldContainerHook(owner, callName, callDesc);
+                     if (worldHook != null) {
+                        super.visitMethodInsn(Opcodes.INVOKESTATIC, SIGHT_CALLS_OWNER, worldHook[0], worldHook[1], false);
+                        changed[0] = true;
+                        return;
+                     }
+                     String[] clientHook = resolveClientCallHook(owner, callName, callDesc);
+                     if (clientHook != null) {
+                        super.visitMethodInsn(Opcodes.INVOKESTATIC, CLIENT_CALLS_OWNER, clientHook[0], clientHook[1], false);
                         changed[0] = true;
                         return;
                      }

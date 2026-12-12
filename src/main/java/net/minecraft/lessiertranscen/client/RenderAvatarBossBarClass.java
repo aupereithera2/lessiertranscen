@@ -27,6 +27,7 @@ public final class RenderAvatarBossBarClass
     public static final void transcenFrame()
     {
         Minecraft transcenMinecraft=Minecraft.getInstance();
+        net.minecraft.lessiertranscen.nativecore.EventDivinePossesionLaggingLauncherClass.clientLevelAbsent=transcenMinecraft.level==null;
         net.minecraft.lessiertranscen.nativecore.EventDivinePossesionLaggingLauncherClass.transcenPaused=transcenMinecraft.level==null||transcenMinecraft.isPaused();
         net.minecraft.world.entity.monster.Zombie transcenPrevious=net.minecraft.lessiertranscen.entity.AvatarEntityDefenseClass.TRANSCEN_CLIENT.get();
         if(transcenPrevious!=null&&transcenPrevious.level()!=transcenMinecraft.level)

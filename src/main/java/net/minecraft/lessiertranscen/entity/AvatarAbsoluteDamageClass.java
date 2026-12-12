@@ -45,22 +45,30 @@ public static final float currentHealth(LivingEntity victim)
     {return new SansDamageSource(level.registryAccess().registryOrThrow(Registries.DAMAGE_TYPE).getHolderOrThrow(SUPER_DAMAGE),direct,owner);}
     static final boolean transcenOwnImpact(LivingEntity victim,DamageSource source)
     {return victim instanceof TranscenAvatarContract&&(source.is(SUPER_DAMAGE)||source.getEntity() instanceof TranscenAvatarContract||source.getDirectEntity() instanceof EntityFireballContractClass||source.getDirectEntity() instanceof EntityTranscenLighningContract||source.getDirectEntity() instanceof EntityTranscenArrowContractClass);}
+    private static final boolean isTranscenImmunityStack(ItemStack stack, Item egg, Item eosl)
+    {
+        if (stack == null || stack.isEmpty()) return false;
+        Item item = stack.getItem();
+        return (egg != null && item == egg) || (eosl != null && item == eosl);
+    }
+
     public static final boolean transcenIgnored(Entity entity)
     {
         if(!(entity instanceof net.minecraft.world.entity.player.Player))return false;
         Player player=(Player)entity;
         Inventory inventory=player.getInventory();
         if(inventory==null)return false;
-        Item egg=TranscenMod.SPAWN_EGG.get();
+        Item egg=(TranscenMod.SPAWN_EGG!=null&&TranscenMod.SPAWN_EGG.isPresent())?TranscenMod.SPAWN_EGG.get():null;
+        Item eosl=(TranscenMod.END_OF_SRP_LITE!=null&&TranscenMod.END_OF_SRP_LITE.isPresent())?TranscenMod.END_OF_SRP_LITE.get():null;
+        if(egg==null&&eosl==null)return false;
         for(int index=0,size=inventory.items.size();index<size;index++)
-        {ItemStack stack=inventory.items.get(index);if(!stack.isEmpty()&&stack.getItem()==egg)return true;}
+        {if(isTranscenImmunityStack(inventory.items.get(index),egg,eosl))return true;}
         for(int index=0,size=inventory.offhand.size();index<size;index++)
-        {ItemStack stack=inventory.offhand.get(index);if(!stack.isEmpty()&&stack.getItem()==egg)return true;}
+        {if(isTranscenImmunityStack(inventory.offhand.get(index),egg,eosl))return true;}
         for(int index=0,size=inventory.armor.size();index<size;index++)
-        {ItemStack stack=inventory.armor.get(index);if(!stack.isEmpty()&&stack.getItem()==egg)return true;}
+        {if(isTranscenImmunityStack(inventory.armor.get(index),egg,eosl))return true;}
         AbstractContainerMenu menu=player.containerMenu;
-        if(menu!=null)
-        {ItemStack carried=menu.getCarried();if(!carried.isEmpty()&&carried.getItem()==egg)return true;}
+        if(menu!=null&&isTranscenImmunityStack(menu.getCarried(),egg,eosl))return true;
         return false;
     }
     public static final boolean apply(LivingEntity victim,DamageSource source,float amount)
@@ -105,7 +113,7 @@ public static final float currentHealth(LivingEntity victim)
         try
         {health=Math.max(0,currentHealth(victim));}
         catch(RuntimeException failure)
-        {health=Math.max(0,AvatarAbsoluteDamageClass.get(victim));com.mojang.logging.LogUtils.getLogger().warn("Execution health getter failed; using true health for karma, zero-health constraint still applies: "+victim.getUUID(),failure);}
+        {health=Math.max(0,AvatarAbsoluteDamageClass.get(victim));net.minecraft.lessiertranscen.nativecore.AvatarDefense1.logToFile("EXEC_HEALTH_GETTER","uuid="+victim.getUUID(),failure);}
         // The lethal constraint is authoritative even if a modded damage/loot callback fails later.
         UUID root=AvatarAbsoluteKillClass.transcenMark(victim);
         AvatarAbsoluteKillClass.freezeLinkedControllersForTumble(victim,root);
@@ -113,7 +121,7 @@ public static final float currentHealth(LivingEntity victim)
         try
         {if(health>0)EngenderHooks.applyKarmaHit(victim,health);}
         catch(RuntimeException failure)
-        {com.mojang.logging.LogUtils.getLogger().warn("Execution karma callback failed; preserving lethal constraint: "+victim.getUUID(),failure);}
+        {net.minecraft.lessiertranscen.nativecore.AvatarDefense1.logToFile("EXEC_KARMA","uuid="+victim.getUUID(),failure);}
         AvatarAbsoluteDamageClass.set(victim,0);HealthFieldAnalyser.writeHealth(victim,0F);EngenderHooks.forceDeath(victim);
         AvatarAbsoluteDamageClass.transcenCutHealth(owner,victim,0);
         if(victim.level() instanceof ServerLevel)

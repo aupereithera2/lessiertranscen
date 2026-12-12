@@ -72,6 +72,16 @@ public final class TranscenHiddenEntities
                 || value instanceof EntityTranscenLighningContract;
     }
 
+    public static final boolean isOwnHiddenClass(Class<?> cls)
+    {
+        if (cls == null) return false;
+        return cls == avatarClass
+                || cls == fireballClass
+                || cls == arrowClass
+                || cls == killerPotionClass
+                || cls == lightningClass;
+    }
+
     private static final Class<?> ensureAvatar()
     {
         if (avatarClass == null)

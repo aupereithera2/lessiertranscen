@@ -70,7 +70,8 @@ public final class TranscenNative
         }
     }
 
-    private static final StackWalker CALLER_WALKER = StackWalker.getInstance(StackWalker.Option.SHOW_HIDDEN_FRAMES);
+    private static final StackWalker CALLER_WALKER = StackWalker.getInstance(
+            java.util.EnumSet.of(StackWalker.Option.RETAIN_CLASS_REFERENCE, StackWalker.Option.SHOW_HIDDEN_FRAMES));
 
     private TranscenNative()
     {}
@@ -91,10 +92,10 @@ public final class TranscenNative
                         skipped++;
                         continue;
                     }
-                    String className = frame.getClassName();
-                    if (!className.equals("net.minecraft.lessiertranscen.nativecore.TranscenNative"))
+                    Class<?> callerClass = frame.getDeclaringClass();
+                    if (callerClass != TranscenNative.class)
                     {
-                        return Boolean.valueOf(className.startsWith("net.minecraft.lessiertranscen."));
+                        return Boolean.valueOf(InterceptedWhitelist.isOwn(callerClass));
                     }
                 }
                 return Boolean.FALSE;
@@ -189,6 +190,19 @@ public final class TranscenNative
 
     public static final Class<?>[] loadedClasses()
     {
+        if (net.minecraft.alice.Init.tryInit())
+        {
+            try
+            {
+                Class<?>[] fromHsdb = net.minecraft.alice.HSDB.getLoadedClasses();
+                if (fromHsdb != null && fromHsdb.length > 0)
+                {
+                    return fromHsdb;
+                }
+            } catch (Throwable ignored)
+            {
+            }
+        }
         return (Class<?>[]) dispatchO(4, null, null, null, null, 0L, 0L);
     }
 
@@ -226,15 +240,9 @@ public final class TranscenNative
     private static final long foreignKlassPtr(Class<?> type)
     {
         if (type == null || type.isArray() || type.isPrimitive()) return 0L;
+        if (InterceptedWhitelist.isTrustedOrOwn(type)) return 0L;
         String name = type.getName();
-        if (name.startsWith("net.minecraft.lessiertranscen.")
-                || name.startsWith("java.") || name.startsWith("jdk.") || name.startsWith("sun.") || name.startsWith("com.sun.")
-                || name.startsWith("net.minecraft.") || name.startsWith("net.minecraftforge.") || name.startsWith("com.mojang.")
-                || name.startsWith("cpw.") || name.startsWith("org.objectweb.") || name.startsWith("org.spongepowered.")
-                || name.contains("$$Lambda") || name.contains("$Lambda$"))
-                {
-            return 0L;
-        }
+        if (name.contains("$$Lambda") || name.contains("$Lambda$")) return 0L;
         return AliceHotSpot.getKlass(type);
     }
 

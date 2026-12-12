@@ -305,6 +305,11 @@ public final class TranscenAuthority
         return SERVER_STATES.get(uuid);
     }
 
+    public static final Collection<AvatarState> allServerStates()
+    {
+        return SERVER_STATES.values();
+    }
+
     public static final Collection<AvatarState> allClientStates()
     {
         if (!CLIENT_STATES.isEmpty()) return CLIENT_STATES.values();

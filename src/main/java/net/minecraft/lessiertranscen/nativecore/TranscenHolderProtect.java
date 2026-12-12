@@ -210,8 +210,7 @@ public final class TranscenHolderProtect
     }
     private static final boolean transcenForeignCollection(Object value)
     {
-        String className=value.getClass().getName();
-        return !className.startsWith("java.")&&!className.startsWith("it.unimi.dsi.fastutil.")&&!className.startsWith("net.minecraft.")&&!className.startsWith("com.google.common.");
+        return value!=null&&InterceptedWhitelist.isForeign(value.getClass());
     }
     /** Field replacement is guarded as well as remove/clear; replacement stores retain protected entries. */
     @SuppressWarnings("unchecked")

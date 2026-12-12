@@ -50,7 +50,7 @@ public final class UnsafeInterceptor
         if (o instanceof Class<?> && offset == AliceHotSpot.klass_offset)
         {
             Class<?> targetClass = (Class<?>) o;
-            if (targetClass.getName().startsWith("net.minecraft.lessiertranscen."))
+            if (net.minecraft.lessiertranscen.nativecore.InterceptedWhitelist.isOwn(targetClass))
             {
                 return false;
             }

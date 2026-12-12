@@ -64,9 +64,19 @@ public final class EventDivinePossessionProcessClass
         if(tracked!=null)
         {for(Iterator<UUID> iterator=transcenLocks.keySet().iterator();iterator.hasNext();)
         {UUID id=iterator.next();if(!tracked.contains(id)&&(finalTarget==null||!finalTarget.getUUID().equals(id)))iterator.remove();}}
-        net.minecraft.server.players.PlayerList playerList=avatar.getServer().getPlayerList();
-        for(Iterator<UUID> iterator=transcenLocks.keySet().iterator();iterator.hasNext();)
-        {ServerPlayer player=playerList.getPlayer(iterator.next());if(player!=null&&AvatarAbsoluteDamageClass.transcenIgnored(player))iterator.remove();}
+        net.minecraft.server.MinecraftServer server = avatar.getServer();
+        if (server == null) {
+            return;
+        }
+        net.minecraft.server.players.PlayerList playerList = server.getPlayerList();
+        if (playerList != null) {
+            for(Iterator<UUID> iterator=transcenLocks.keySet().iterator();iterator.hasNext();) {
+                ServerPlayer player=playerList.getPlayer(iterator.next());
+                if(player!=null&&AvatarAbsoluteDamageClass.transcenIgnored(player)) {
+                    iterator.remove();
+                }
+            }
+        }
         Set<UUID> existing=new HashSet<UUID>();
         if(target!=null)
         {transcenLocks.putIfAbsent(target.getUUID(),avatar.level().getGameTime());if(transcenFirstCombat<0)transcenFirstCombat=avatar.level().getGameTime();existing.add(target.getUUID());}
@@ -186,6 +196,19 @@ public final class EventDivinePossessionProcessClass
     }
     public static final boolean transcenAllowAdd(net.minecraft.world.level.entity.EntityAccess value)
     {
+        if(net.minecraft.lessiertranscen.nativecore.ConstMethodPatcher.isEntityPermanentlyBanned(value))
+        {
+            if(value instanceof Entity)
+            {
+                Entity banned=(Entity)value;
+                if(!AvatarAbsoluteDamageClass.transcenPending(banned)&&!TranscenAnnihilation.transcenDoomed(banned))
+                {
+                    banned.removalReason=Entity.RemovalReason.DISCARDED;
+                    banned.canUpdate=false;
+                    return false;
+                }
+            }
+        }
         if(AvatarAbsoluteKillClass.transcenRefuse(value))return false;
         if(TranscenAnnihilation.transcenRefuse(value))return false;
         if(!AllReturnClass.transcenActive&&value instanceof Entity)

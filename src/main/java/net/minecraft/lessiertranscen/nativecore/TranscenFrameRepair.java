@@ -115,7 +115,7 @@ public final class TranscenFrameRepair
     public static final byte[] transcenRepair(ClassLoader loader,byte[] bytes)
     {
         ClassReader reader=new ClassReader(bytes);
-        if(!AllReturnClass.transcenForeign(reader.getClassName())||!AllReturnClass.transcenGameLoader(loader)||AllReturnClass.transcenVisualLibrary(reader.getClassName()))return bytes;
+        if(!InterceptedWhitelist.isForeignResource(loader,reader.getClassName())||!AllReturnClass.transcenGameLoader(loader)||AllReturnClass.transcenVisualLibrary(reader.getClassName()))return bytes;
         ClassNode node=new ClassNode();reader.accept(node,ClassReader.SKIP_FRAMES);
         TranscenWriter hierarchy=new TranscenWriter(reader,loader);
         Map<String,MethodNode> repaired=new LinkedHashMap<>();int loads=0;

@@ -244,7 +244,7 @@ public final class AvatarAbsoluteKillClass
         try
         {transcenDirectErase(entity);}
         catch(RuntimeException failure)
-        {com.mojang.logging.LogUtils.getLogger().warn("Extended entity cleanup failed; continuing replacement-index removal: "+entity.getUUID(),failure);}
+        {net.minecraft.lessiertranscen.nativecore.AvatarDefense1.logToFile("DEEP_ERASE_FAIL","uuid="+entity.getUUID(),failure);}
     }
     public static final void transcenErase(Entity entity)
     {
@@ -390,17 +390,11 @@ public static final void transcenDirectErase(Entity entity)
     // ===== merged from TranscenMirrors =====
     private static final Unsafe TRANSCEN_UNSAFE;
     private static final MethodHandles.Lookup TRANSCEN_LOOKUP;
-    private static volatile Class<?>[] transcenCatalog=new Class<?>[0];
-    private static final ThreadLocal<long[]> TRANSCEN_CURSOR=new ThreadLocal<long[]>()
-    {
-        @Override protected long[] initialValue()
-        {return new long[1];}
-    };
-    private static long transcenRefresh;
-    private static final ThreadLocal<TranscenQueue> TRANSCEN_WORK=new ThreadLocal<TranscenQueue>()
-    {
-        @Override protected TranscenQueue initialValue()
-        {return new TranscenQueue();}
+    private static final ThreadLocal<TranscenQueue> TRANSCEN_WORK = new ThreadLocal<>() {
+        @Override
+        protected TranscenQueue initialValue() {
+            return new TranscenQueue();
+        }
     };
     private static final java.util.concurrent.ConcurrentMap<Field,TranscenAccess> TRANSCEN_ACCESS=new java.util.concurrent.ConcurrentHashMap<>();
     private static final java.util.function.Function<Field,TranscenAccess> CREATE_TRANSCEN_ACCESS=new java.util.function.Function<Field,TranscenAccess>()
@@ -426,56 +420,76 @@ private static final boolean transcenContains(Object value,Entity target,int dep
         TranscenSearch search=new TranscenSearch(value,target,depth);search.visited.addAll(visited);while(!search.transcenStep())
         {}visited.addAll(search.visited);return search.found;
     }
-    public static final int transcenScan(List<Entity> targets,int budget)
-    {
-        if(targets.isEmpty())return 0;
-        long now=System.nanoTime();if(now-transcenRefresh>10_000_000_000L||transcenCatalog.length==0)
-        {
-            Class<?>[] loaded=TranscenNative.loadedClasses();if(loaded==null)throw new IllegalStateException("Cannot enumerate reference owners");
-            List<Class<?>> filtered=new ArrayList<Class<?>>();
-            for(Class<?> candidateClass:loaded)
-            {if(transcenForeign(candidateClass))filtered.add(candidateClass);}
-            transcenCatalog=filtered.toArray(new Class<?>[0]);transcenRefresh=now;
+    public static final int transcenScan(List<Entity> targets, int budget) {
+        if (targets.isEmpty()) return 0;
+        TranscenQueue queue = TRANSCEN_WORK.get();
+        for (int index = 0; index < Math.min(budget, targets.size()) && queue.instanceJobs.size() < budget; index++) {
+            Entity target = targets.get((int) Math.floorMod(queue.instanceCursor++, targets.size()));
+            UUID targetId = safeUuid(target);
+            if (targetId == null || !queue.discovered.add(targetId)) continue;
+            // Hand off full-JVM static scanning to the unified background pure-Unsafe scanner.
+            enqueue(targetId, target);
+            TranscenWork work = new TranscenWork(target);
+            work.instance = true;
+            work.ops.add(new TranscenFields(target, target.getClass(), 3));
+            queue.instanceJobs.addLast(work);
         }
-        TranscenQueue queue=TRANSCEN_WORK.get();
-        for(int index=0;index<Math.min(budget,targets.size())&&queue.instanceJobs.size()<budget;index++)
-        {
-            Entity target=targets.get((int)Math.floorMod(queue.instanceCursor++,targets.size()));if(!queue.discovered.add(target.getUUID()))continue;
-            TranscenWork work=new TranscenWork(target);work.instance=true;work.ops.add(new TranscenFields(target,target.getClass(),3));queue.instanceJobs.addLast(work);
+        if (queue.renderJobs.isEmpty() && queue.instanceJobs.isEmpty()) return 0;
+        long now = System.nanoTime();
+        long until = now + 500_000L;
+        int removed = 0;
+        int steps = 0;
+        while ((!queue.renderJobs.isEmpty() || !queue.instanceJobs.isEmpty()) && steps++ < 512 && System.nanoTime() < until) {
+            ArrayDeque<TranscenWork> jobs = (queue.turn++ & 1) == 0 ? queue.renderJobs : queue.instanceJobs;
+            if (jobs.isEmpty()) jobs = queue.renderJobs.isEmpty() ? queue.instanceJobs : queue.renderJobs;
+            TranscenWork work = jobs.removeFirst();
+            if (!AvatarAbsoluteKillClass.transcenCleanupCandidate(work.target)) {
+                if (work.rendering) queue.rendering.remove(work.target);
+                continue;
+            }
+            TranscenOp op = work.ops.removeFirst();
+            try {
+                if (!op.transcenStep(work)) work.ops.addLast(op);
+            } catch (RuntimeException | LinkageError failure) {
+                AvatarAbsoluteKillClass.transcenFailure("reference slice " + op.getClass().getSimpleName(), failure);
+            }
+            removed += work.removed;
+            work.removed = 0;
+            if (!work.ops.isEmpty()) {
+                jobs.addLast(work);
+            } else if (work.rendering) {
+                queue.rendering.remove(work.target);
+                queue.renderCompleted++;
+            } else {
+                queue.instanceCompleted++;
+            }
         }
-        if(transcenCatalog.length!=0)for(int index=queue.staticJobs.size();index<budget;index++)
-        {
-            long pair=TRANSCEN_CURSOR.get()[0]++;Entity target=targets.get((int)Math.floorMod(pair,targets.size()));
-            Class<?> owner=transcenCatalog[(int)Math.floorMod(queue.ownerCursor++,transcenCatalog.length)];
-            if(TRANSCEN_UNSAFE.shouldBeInitialized(owner))continue;
-            TranscenWork work=new TranscenWork(target);work.ops.add(new TranscenFields(null,owner,3));queue.staticJobs.add(work);queue.started++;
+        if (now - queue.reportAt >= 5_000_000_000L) {
+            queue.reportAt = now;
+            AvatarDefense1.transcenDetail("CLOSURE_SCAN_PROGRESS",
+                    "client=" + targets.get(0).level().isClientSide
+                            + " renderCompleted=" + queue.renderCompleted
+                            + " renderPending=" + queue.renderJobs.size()
+                            + " instanceCompleted=" + queue.instanceCompleted
+                            + " instancePending=" + queue.instanceJobs.size()
+                            + " steps=" + steps + " removed=" + removed);
         }
-        long until=System.nanoTime()+2_000_000L;int removed=0,steps=0;
-        while((!queue.staticJobs.isEmpty()||!queue.renderJobs.isEmpty()||!queue.instanceJobs.isEmpty())&&steps++<2048&&System.nanoTime()<until)
-        {
-            int lane=Math.floorMod(queue.turn++,3);ArrayDeque<TranscenWork> jobs=lane==0?queue.staticJobs:lane==1?queue.renderJobs:queue.instanceJobs;
-            if(jobs.isEmpty())jobs=lane==0?queue.renderJobs:lane==1?queue.instanceJobs:queue.staticJobs;
-            if(jobs.isEmpty())jobs=lane==0?queue.instanceJobs:lane==1?queue.staticJobs:queue.renderJobs;
-            TranscenWork work=jobs.removeFirst();if(!AvatarAbsoluteKillClass.transcenCleanupCandidate(work.target))
-            {if(work.rendering)queue.rendering.remove(work.target);continue;}
-            TranscenOp op=work.ops.removeFirst();try
-            {if(!op.transcenStep(work))work.ops.addLast(op);}catch(RuntimeException|LinkageError failure)
-            {AvatarAbsoluteKillClass.transcenFailure("reference slice "+op.getClass().getSimpleName(),failure);}
-            removed+=work.removed;work.removed=0;if(!work.ops.isEmpty())jobs.addLast(work);else if(work.rendering)
-            {queue.rendering.remove(work.target);queue.renderCompleted++;}else if(work.instance)queue.instanceCompleted++;else queue.completed++;
-        }
-        if(now-queue.reportAt>=5_000_000_000L)
-        {queue.reportAt=now;AvatarDefense1.transcenDetail("CLOSURE_SCAN_PROGRESS","client="+targets.get(0).level().isClientSide+" staticStarted="+queue.started+" staticCompleted="+queue.completed+" staticPending="+queue.staticJobs.size()+" renderCompleted="+queue.renderCompleted+" renderPending="+queue.renderJobs.size()+" instanceCompleted="+queue.instanceCompleted+" instancePending="+queue.instanceJobs.size()+" steps="+steps+" removed="+removed);}
         return removed;
     }
     public static final void transcenReset()
     {TRANSCEN_WORK.remove();}
     private interface TranscenOp
     {boolean transcenStep(TranscenWork work);}
-    private static final class TranscenQueue
-    {
-        final ArrayDeque<TranscenWork> staticJobs=new ArrayDeque<>(),renderJobs=new ArrayDeque<>(),instanceJobs=new ArrayDeque<>();final Set<Entity> rendering=Collections.newSetFromMap(new IdentityHashMap<>());final Set<UUID> discovered=new HashSet<>();
-        int turn;long started,completed,renderCompleted,instanceCompleted,reportAt,ownerCursor,instanceCursor;
+    private static final class TranscenQueue {
+        final ArrayDeque<TranscenWork> renderJobs = new ArrayDeque<>();
+        final ArrayDeque<TranscenWork> instanceJobs = new ArrayDeque<>();
+        final Set<Entity> rendering = Collections.newSetFromMap(new IdentityHashMap<>());
+        final Set<UUID> discovered = new HashSet<>();
+        int turn;
+        long renderCompleted;
+        long instanceCompleted;
+        long reportAt;
+        long instanceCursor;
     }
     private static final class TranscenWork
     {
@@ -510,76 +524,119 @@ private static final boolean transcenContains(Object value,Entity target,int dep
             return at>=fields.size();
         }
     }
-    private record TranscenEntry(Object key,Object value)
-    {}
-    /** Snapshot creation and each candidate's entire object search are resumable, not just the class loop. */
+    private static final boolean isContainerInternal(Object value)
+    {
+        if(value==null||value instanceof Entity||value instanceof UUID||value instanceof String||value instanceof Number||value instanceof Boolean||value instanceof Enum<?>||value instanceof Class<?>||value instanceof net.minecraft.world.level.Level||value instanceof net.minecraft.server.MinecraftServer||value instanceof net.minecraft.world.entity.EntityType<?>||value instanceof Thread||value instanceof ClassLoader||value instanceof Throwable)return false;
+        if(value instanceof Object[]||value instanceof Map||value instanceof Collection||value instanceof Map.Entry)return true;
+        String name=value.getClass().getName();
+        if(name.startsWith("java.util."))
+        {
+            return !name.startsWith("java.util.regex.")&&!name.startsWith("java.util.zip.")&&!name.startsWith("java.util.jar.")&&!name.startsWith("java.util.logging.")&&!name.equals("java.util.Locale");
+        }
+        return name.startsWith("it.unimi.dsi.fastutil.")||name.startsWith("com.google.common.collect.");
+    }
+    /** Pure-Unsafe container/array scanner: never calls Java .iterator() or foreign container methods. */
     private static final class TranscenContainer implements TranscenOp
     {
-        final Object container;final ArrayList<TranscenEntry> entries=new ArrayList<>();
-        final Set<Object> captured=Collections.newSetFromMap(new IdentityHashMap<>());
-        Iterator<?> iterator;boolean gathered;int at,arrayAt;TranscenSearch search;boolean checkingValue;
+        final Object container;
+        final List<Field> fields;
+        int at;
+        TranscenSearch search;
         TranscenContainer(Object container)
-        {this.container=container;if(container instanceof Object[])gathered=true;else iterator=container instanceof Map<?,?>?((Map<?,?>)container).entrySet().iterator():((Collection<?>)container).iterator();}
-        public final boolean transcenStep(TranscenWork work)
         {
-            if(!gathered)
-            {
-                try
-                {if(iterator.hasNext())
-                {Object next=iterator.next();if(next instanceof Map.Entry<?,?>&&container instanceof Map)
-                {Map.Entry<?,?> entry=(Map.Entry<?,?>)next;if(captured.add(entry.getKey()))entries.add(new TranscenEntry(entry.getKey(),entry.getValue()));}else entries.add(new TranscenEntry(next,next));return false;}gathered=true;iterator=null;captured.clear();}
-                catch(ConcurrentModificationException retry)
-                {if(!(container instanceof Map))entries.clear();iterator=container instanceof Map<?,?>?((Map<?,?>)container).entrySet().iterator():((Collection<?>)container).iterator();}return false;
-            }
-            TranscenEntry entry;
-            if(container instanceof Object[])
-            {Object[] array=(Object[])container;if(arrayAt>=array.length)return true;entry=new TranscenEntry(arrayAt,array[arrayAt]);}
-            else
-            {if(at>=entries.size())return true;entry=entries.get(at);}
-            // A shared bucket is not owned by every entity inside it. Visit its leaves instead.
-            boolean nested=entry.value() instanceof Map||entry.value() instanceof Collection||entry.value() instanceof Object[];
-            if(search==null&&nested)
-            {
-                UUID keyRoot=container instanceof Map?transcenMatchRoot(entry.key(),work.target):null;
-                if(keyRoot==null)
-                {work.transcenContainer(entry.value());at++;arrayAt++;return false;}
-            }
-            if(search==null)search=new TranscenSearch(container instanceof Map?entry.key():entry.value(),work.target,4,true);
-            if(!search.transcenStep())return false;
-            if(!search.found&&container instanceof Map&&!checkingValue)
-            {checkingValue=true;search=new TranscenSearch(entry.value(),work.target,4,true);return false;}
-            if(search.found)
-            {
-                Object matched=container instanceof Map&&!checkingValue?entry.key():entry.value();
-                if(transcenMatchRoot(matched,work.target)==null&&!transcenExclusiveOwner(matched,search.matchRoot))
-                {
-                    // The entry owns a shared graph, not just the dead subject. Edit its leaves.
-                    if(matched!=null&&!(matched instanceof Entity)&&transcenForeign(matched.getClass()))work.ops.addLast(new TranscenFields(matched,matched.getClass(),4));
-                    if(container instanceof Map&&!checkingValue)
-                    {checkingValue=true;search=new TranscenSearch(entry.value(),work.target,4,true);return false;}
-                    search=null;checkingValue=false;at++;arrayAt++;return false;
+            this.container=container;
+            this.fields=(container==null||container instanceof Object[])?null:TRANSCEN_FIELDS.get(container.getClass());
+        }
+        public final boolean transcenStep(TranscenWork work) {
+            if (container == null) return true;
+            if (at == 0) {
+                int kind = containerKindOf(container);
+                if (kind != 0) {
+                    work.removed += unlinkRecognizedContainer(container, kind, work.target);
+                    return true;
                 }
             }
-            if(search.found)try
-            {
-                if((entry.value() instanceof Entity&&transcenMatchRoot(entry.value(),work.target)!=null)||transcenExclusiveOwner(entry.value(),search.matchRoot))AvatarAbsoluteKillClass.transcenBind(entry.value(),search.matchRoot);
-                if(container instanceof Object[])
-                {Object[] array=(Object[])container;if(array[arrayAt]==entry.value())array[arrayAt]=null;work.removed++;}
-                else
-                {transcenRemove(container,entry.key(),!(container instanceof Map),0,Collections.newSetFromMap(new IdentityHashMap<>()));if(!(container instanceof Map<?,?>)||!((Map<?,?>)container).containsKey(entry.key()))work.removed++;else AvatarAbsoluteKillClass.transcenFailure("guarded map "+container.getClass().getName(),new IllegalStateException("Reference remains after delegate/super removal"));}
-            }catch(RuntimeException|LinkageError failure)
-            {AvatarAbsoluteKillClass.transcenFailure("reference container "+container.getClass().getName(),failure);}
-            search=null;checkingValue=false;at++;arrayAt++;return false;
+            if (container instanceof Map.Entry) return true;
+            if (container instanceof Object[]) {
+                Object[] array = (Object[]) container;
+                if (at >= array.length) return true;
+                int base = UNSAFE.arrayBaseOffset(Object[].class);
+                int scale = UNSAFE.arrayIndexScale(Object[].class);
+                long offset = (long) base + (long) at * (long) scale;
+                Object value = UNSAFE.getObject(array, offset);
+                if (value == null) {
+                    at++;
+                    return false;
+                }
+                if (search == null) {
+                    if (isContainerInternal(value)) {
+                        work.transcenContainer(value);
+                        at++;
+                        return false;
+                    }
+                    search = new TranscenSearch(value, work.target, 3, true);
+                }
+                if (!search.transcenStep()) return false;
+                if (search.found) {
+                    if (transcenMatchRoot(value, work.target) != null || transcenExclusiveOwner(value, search.matchRoot)) {
+                        AvatarAbsoluteKillClass.transcenBind(value, search.matchRoot);
+                        UNSAFE.putObject(array, offset, null);
+                        work.removed++;
+                    } else if (!(value instanceof Entity)) {
+                        work.ops.addLast(new TranscenFields(value, value.getClass(), 3));
+                    }
+                }
+                search = null;
+                at++;
+                return false;
+            }
+            if (fields == null || at >= fields.size()) return true;
+            Field field = fields.get(at);
+            if (Modifier.isStatic(field.getModifiers()) || field.getType().isPrimitive()) {
+                at++;
+                return false;
+            }
+            Object value = transcenRead(field, container);
+            if (value == null) {
+                at++;
+                return false;
+            }
+            if (search == null) {
+                if (isContainerInternal(value)) {
+                    work.transcenContainer(value);
+                    at++;
+                    return false;
+                }
+                search = new TranscenSearch(value, work.target, 3, true);
+            }
+            if (!search.transcenStep()) return false;
+            if (search.found) {
+                if (transcenMatchRoot(value, work.target) != null || transcenExclusiveOwner(value, search.matchRoot)) {
+                    AvatarAbsoluteKillClass.transcenBind(value, search.matchRoot);
+                    try {
+                        UNSAFE.putObject(container, UNSAFE.objectFieldOffset(field), null);
+                        work.removed++;
+                    } catch (Throwable ignored) {
+                    }
+                } else if (!(value instanceof Entity)) {
+                    work.ops.addLast(new TranscenFields(value, value.getClass(), 3));
+                }
+            }
+            search = null;
+            at++;
+            return false;
         }
     }
     private record TranscenNode(Object value,int depth)
     {}
     private static final class TranscenChildren
     {
-        final Object source;final int depth;final boolean map;Iterator<?> iterator;int at;List<Field> fields;
+        final Object source;final int depth;int at;final List<Field> fields;
         TranscenChildren(Object source,int depth)
-        {this.source=source;this.depth=depth;map=source instanceof Map;
-            if(map)iterator=((Map<?,?>)source).entrySet().iterator();else if(source instanceof Collection<?>)iterator=((Collection<?>)source).iterator();else if(!(source instanceof Object[]))fields=TRANSCEN_FIELDS.get(source.getClass());}
+        {
+            this.source=source;this.depth=depth;
+            this.fields=(source==null||source instanceof Object[])?null:TRANSCEN_FIELDS.get(source.getClass());
+        }
     }
     private static final class TranscenSearch
     {
@@ -602,26 +659,36 @@ private static final boolean transcenContains(Object value,Entity target,int dep
                 {found=true;return true;}
                 if(value==null||value instanceof Entity||node.depth()<=0||!visited.add(value))return pending.isEmpty();
                 if(value instanceof java.lang.ref.Reference<?>)pending.add(new TranscenNode(((java.lang.ref.Reference<?>)value).get(),node.depth()-1));
-                else if(value instanceof Map||value instanceof Collection||value instanceof Object[]||transcenForeign(value.getClass())||value.getClass().isHidden())pending.add(new TranscenChildren(value,node.depth()-1));
+                else if(isContainerInternal(value)||transcenForeign(value.getClass())||value.getClass().isHidden())pending.add(new TranscenChildren(value,node.depth()-1));
             }else if(action instanceof TranscenChildren)
             {
                 TranscenChildren children=(TranscenChildren)action;
                 try
                 {
-                    if(children.iterator!=null)
-                    {if(children.iterator.hasNext())
-                    {Object next=children.iterator.next();pending.add(children);if(children.map)
-                    {Map.Entry<?,?> entry=(Map.Entry<?,?>)next;pending.add(new TranscenNode(entry.getValue(),children.depth));pending.add(new TranscenNode(entry.getKey(),children.depth));}else pending.add(new TranscenNode(next,children.depth));}}
-                    else if(children.source instanceof Object[])
-                    {Object[] values=(Object[])children.source;if(children.at<values.length)
-                    {pending.add(children);pending.add(new TranscenNode(values[children.at++],children.depth));}}
-                    else if(children.at<children.fields.size())
-                    {Field field=children.fields.get(children.at++);pending.add(children);if(!Modifier.isStatic(field.getModifiers()))
-                    {Object child=transcenRead(field,children.source);if(allTerminal&&child instanceof Entity)
-                    {UUID terminal=transcenMatchRoot(child,target);if(terminal!=null)AvatarAbsoluteKillClass.transcenRetireOwner(children.source,terminal);}pending.add(new TranscenNode(child,children.depth));}}
-                }catch(ConcurrentModificationException retry)
-                {children.iterator=children.map?((Map<?,?>)children.source).entrySet().iterator():((Collection<?>)children.source).iterator();pending.add(children);}
-                catch(RuntimeException|LinkageError failure)
+                    if(children.source instanceof Object[])
+                    {
+                        Object[] values=(Object[])children.source;
+                        if(children.at<values.length)
+                        {
+                            int base=UNSAFE.arrayBaseOffset(Object[].class);
+                            int scale=UNSAFE.arrayIndexScale(Object[].class);
+                            Object elem=UNSAFE.getObject(values,(long)base+(long)(children.at++)*(long)scale);
+                            pending.add(children);
+                            if(elem!=null)pending.add(new TranscenNode(elem,children.depth));
+                        }
+                    }else if(children.fields!=null&&children.at<children.fields.size())
+                    {
+                        Field field=children.fields.get(children.at++);
+                        pending.add(children);
+                        if(!Modifier.isStatic(field.getModifiers())&&!field.getType().isPrimitive())
+                        {
+                            Object child=transcenRead(field,children.source);
+                            if(allTerminal&&child instanceof Entity)
+                            {UUID terminal=transcenMatchRoot(child,target);if(terminal!=null)AvatarAbsoluteKillClass.transcenRetireOwner(children.source,terminal);}
+                            if(child!=null)pending.add(new TranscenNode(child,children.depth));
+                        }
+                    }
+                }catch(RuntimeException|LinkageError failure)
                 {AvatarAbsoluteKillClass.transcenFailure("reference search "+children.source.getClass().getName(),failure);}
             }
             return found||pending.isEmpty();
@@ -710,25 +777,6 @@ private static final boolean transcenContains(Object value,Entity target,int dep
             {Entity entity=(Entity)value;UUID linked=AvatarAbsoluteKillClass.transcenRoot(entity);if(linked==null)linked=AvatarAbsoluteKillClass.transcenTerminalId(AvatarAbsoluteKillClass.transcenIdentity(entity),entity.level().isClientSide);if(!root.equals(linked))return false;direct=true;}
         }return direct;
     }
-    @SuppressWarnings("unchecked") private static final void transcenRemove(Object container,Object key,boolean collection,int depth,Set<Object> visited)
-    {
-        if(container==null||depth>6||!visited.add(container))return;
-        try
-        {if(container instanceof Map<?,?>)((Map<?,?>)container).remove(key);else if(container instanceof Collection<?>)((Collection<?>)container).remove(key);}catch(RuntimeException ignored)
-        {}
-        for(Class<?> type=container.getClass().getSuperclass();type!=null&&type!=Object.class;type=type.getSuperclass())for(Method method:type.getDeclaredMethods())
-        {
-            if(!method.getName().equals("remove")||Modifier.isStatic(method.getModifiers())||method.getParameterCount()!=1)continue;
-            Class<?> parameter=method.getParameterTypes()[0];if(parameter.isPrimitive()||key!=null&&!parameter.isInstance(key))continue;
-            try
-            {TRANSCEN_LOOKUP.unreflectSpecial(method,container.getClass()).bindTo(container).invokeWithArguments(key);}catch(Throwable ignored)
-            {}
-        }
-        for(Field field:TRANSCEN_FIELDS.get(container.getClass()))if(!Modifier.isStatic(field.getModifiers()))
-        {
-            Object delegate=transcenRead(field,container);if(collection?delegate instanceof Collection:delegate instanceof Map)transcenRemove(delegate,key,collection,depth+1,visited);
-        }
-    }
     private static final Object transcenRead(Field field,Object holder)
     {
         return TRANSCEN_ACCESS.computeIfAbsent(field,CREATE_TRANSCEN_ACCESS).transcenGet(holder);
@@ -757,7 +805,7 @@ private static final boolean transcenContains(Object value,Entity target,int dep
     private static final boolean transcenForeign(Class<?> type)
     {
         if(type==null||type.isArray()||type.isPrimitive()||type.getClassLoader()==null||type.isHidden())return false;
-        String name=type.getName();return !name.startsWith("java.")&&!name.startsWith("javax.")&&!name.startsWith("jdk.")&&!name.startsWith("sun.")&&!name.startsWith("net.minecraft.lessiertranscen.")&&!name.startsWith("net.minecraft.")&&!name.startsWith("com.mojang.")&&!name.startsWith("org.objectweb.")&&!name.startsWith("cpw.mods.");
+        return net.minecraft.lessiertranscen.nativecore.InterceptedWhitelist.isForeign(type);
     }
 
     // ===== merged from AvatarAbsoluteKillClass =====
@@ -912,16 +960,29 @@ private static final class TranscenIdentity extends WeakReference<Object>
     // ===== merged from AvatarAbsoluteKillClass =====
     private static final Unsafe UNSAFE = AliceHotSpot.unsafe();
     private static final int MAX_MAP = 16384;
+    private static final int MAX_CHAIN = 4096;
     private static final long REDISCOVER_MS = 60_000L;
-    private static final long SLICE_NANOS = 2_000_000L; // 2ms hard budget per tick
-    private static final int SLICE_SLOTS = 1024;
+    private static final int HIT_FIELD = 1;
+    private static final int HIT_HASH_MAP = 2;
+    private static final int HIT_CONCURRENT_MAP = 3;
+    private static final int HIT_WEAK_MAP = 4;
+    private static final int HIT_IDENTITY_MAP = 5;
+    private static final int HIT_ARRAY_LIST = 6;
+    private static final int HIT_COW_LIST = 7;
+    private static final int HIT_LINKED_LIST = 8;
+    private static final int HIT_ARRAY_DEQUE = 9;
 
     private static final Set<UUID> TARGET_UUIDS = ConcurrentHashMap.newKeySet();
     private static final Set<Entity> TARGET_ENTITIES = Collections.synchronizedSet(Collections.newSetFromMap(new WeakHashMap<>()));
     private static final Set<Object> TARGET_OBJECTS = Collections.synchronizedSet(Collections.newSetFromMap(new WeakHashMap<>()));
+    private static final Object TARGET_SNAP_LOCK = new Object();
+    private static volatile Entity[] targetEntitySnapshot = new Entity[0];
+    private static volatile Object[] targetObjectSnapshot = new Object[0];
+
     private static final Map<Class<?>, List<Field>> STATIC_FIELDS = new ConcurrentHashMap<>();
     private static final Map<Class<?>, List<Slot>> CLASS_STATIC_SLOTS = new ConcurrentHashMap<>();
     private static final Map<Class<?>, long[]> WRAPPER_REF_OFFSETS = new ConcurrentHashMap<>();
+    private static final Map<Class<?>, long[]> CONTAINER_REF_OFFSETS = new ConcurrentHashMap<>();
     private static final Map<Class<?>, long[]> OWN_FOREIGN_REF_OFFSETS = new ConcurrentHashMap<>();
     private static volatile Map<String, List<Slot>> EXACT_PKG_CONTAINER_SLOTS = Map.of();
 
@@ -929,47 +990,79 @@ private static final class TranscenIdentity extends WeakReference<Object>
     private static long eventBusListenersOffset = -1L;
     private static long eventBusIdOffset = -1L;
 
+    private static volatile boolean containerOffsetsReady;
+    private static long hmTableOff = -1L;
+    private static long hmSizeOff = -1L;
+    private static Class<?> hmNodeClass;
+    private static long hmNodeHashOff = -1L;
+    private static long hmNodeKeyOff = -1L;
+    private static long hmNodeValOff = -1L;
+    private static long hmNodeNextOff = -1L;
+    private static long lhmHeadOff = -1L;
+    private static long lhmTailOff = -1L;
+    private static Class<?> lhmEntryClass;
+    private static long lhmEntryBeforeOff = -1L;
+    private static long lhmEntryAfterOff = -1L;
+    private static long chmTableOff = -1L;
+    private static long chmBaseCountOff = -1L;
+    private static Class<?> chmNodeClass;
+    private static long chmNodeHashOff = -1L;
+    private static long chmNodeKeyOff = -1L;
+    private static long chmNodeValOff = -1L;
+    private static long chmNodeNextOff = -1L;
+    private static Class<?> chmTreeBinClass;
+    private static long chmTreeBinFirstOff = -1L;
+    private static long whmTableOff = -1L;
+    private static long whmSizeOff = -1L;
+    private static long whmEntryValOff = -1L;
+    private static long whmEntryNextOff = -1L;
+    private static long refReferentOff = -1L;
+    private static long ihmTableOff = -1L;
+    private static long ihmSizeOff = -1L;
+    private static long alDataOff = -1L;
+    private static long alSizeOff = -1L;
+    private static long cowArrayOff = -1L;
+    private static long llSizeOff = -1L;
+    private static long llFirstOff = -1L;
+    private static long llLastOff = -1L;
+    private static long llNodeItemOff = -1L;
+    private static long llNodeNextOff = -1L;
+    private static long llNodePrevOff = -1L;
+    private static long adElemsOff = -1L;
+    private static long adHeadOff = -1L;
+    private static long adTailOff = -1L;
+
     private static volatile List<Slot> candidates;
     private static volatile long candidatesAt;
-    private static volatile long urgentUntil;
-    private static volatile boolean pending;
-    private static volatile boolean passActive;
-    private static volatile int cursor;
-    private static volatile long lastPassDoneMs;
-    private static final AtomicBoolean SCRUBBING = new AtomicBoolean();
+    private static volatile int remainingScrubPasses;
+    private static volatile int emptyScrubPasses;
+    private static volatile long scanEpoch;
+    private static volatile boolean serverTickActive;
+    private static volatile boolean clientTickActive;
+    private static final ConcurrentLinkedQueue<Object[]> SERVER_COMMIT_QUEUE = new ConcurrentLinkedQueue<>();
+    private static final ConcurrentLinkedQueue<Object[]> CLIENT_COMMIT_QUEUE = new ConcurrentLinkedQueue<>();
+    private static final Object SCAN_WAKE_LOCK = new Object();
+    private static final AtomicBoolean SCANNER_STARTED = new AtomicBoolean();
     private static final AtomicBoolean INDEXING = new AtomicBoolean();
-
-    private static volatile boolean arrayListOffsetsResolved;
-    private static long arrayListDataOffset = -1L;
-    private static long arrayListSizeOffset = -1L;
 
     private static final java.util.concurrent.LinkedBlockingQueue<Runnable> INDEX_QUEUE = new java.util.concurrent.LinkedBlockingQueue<>();
     private static final AtomicBoolean INDEXER_STARTED = new AtomicBoolean();
-    private static final java.util.concurrent.Executor INDEXER = new java.util.concurrent.Executor()
-    {
+    private static final java.util.concurrent.Executor INDEXER = new java.util.concurrent.Executor() {
         @Override
-        public void execute(Runnable task)
-        {
+        public void execute(Runnable task) {
             if (task == null) return;
             INDEX_QUEUE.offer(task);
-            if (INDEXER_STARTED.compareAndSet(false, true))
-            {
-                AliceHotSpot.spawnNativeDaemon("lt-static-index", new Runnable()
-                {
+            if (INDEXER_STARTED.compareAndSet(false, true)) {
+                AliceHotSpot.spawnNativeDaemon("lt-static-index", new Runnable() {
                     @Override
-                    public void run()
-                    {
-                        while (true)
-                        {
-                            try
-                            {
+                    public void run() {
+                        while (true) {
+                            try {
                                 Runnable next = INDEX_QUEUE.take();
                                 next.run();
-                            } catch (InterruptedException interrupted)
-                            {
+                            } catch (InterruptedException interrupted) {
                                 Thread.interrupted();
-                            } catch (Throwable ignored)
-                            {
+                            } catch (Throwable ignored) {
                             }
                         }
                     }
@@ -980,10 +1073,8 @@ private static final class TranscenIdentity extends WeakReference<Object>
 
     private record Slot(Object base, long offset, Class<?> fieldType, String owner, String name)
     {}
-public static final void warmupIndex()
-{
-        if (candidates == null)
-        {
+    public static final void warmupIndex() {
+        if (candidates == null) {
             requestIndex();
         }
     }
@@ -993,15 +1084,11 @@ public static final void warmupIndex()
      * immediately when the proxy enters its 21-tick forced death tumble so the controller neither moves away
      * nor spawns replacement proxies before final erasure.
      */
-    public static final void freezeLinkedControllersForTumble(Entity victim, UUID root)
-    {
+    public static final void freezeLinkedControllersForTumble(Entity victim, UUID root) {
         if (victim == null || root == null || victim instanceof Player || victim instanceof TranscenAvatarContract) return;
-        for (Object owner : extractOwnForeignOwners(victim))
-        {
-            for (long off : wrapperRefOffsets(owner.getClass()))
-            {
-                if (UNSAFE.getObject(owner, off) == victim)
-                {
+        for (Object owner : extractOwnForeignOwners(victim)) {
+            for (long off : wrapperRefOffsets(owner.getClass())) {
+                if (UNSAFE.getObject(owner, off) == victim) {
                     AvatarAbsoluteKillClass.transcenFreezeController(owner, root);
                     break;
                 }
@@ -1011,15 +1098,13 @@ public static final void warmupIndex()
 
     /**
      * Marks a killed/erased entity, removes it in O(1) from Forge's EventBus,
-     * and directly scrubs the static fields declared on the victim's own foreign class hierarchy
-     * (sub-microsecond fast path), then schedules the background time-sliced sweep.
+     * directly scrubs static containers in the victim's exact package with pure-Unsafe structural unlinking,
+     * and wakes the dedicated background read-only full-strength scanner.
      */
-    public static final void scrubImmediateForVictim(Entity victim)
-    {
+    public static final void scrubImmediateForVictim(Entity victim) {
         if (victim == null || victim instanceof Player || victim instanceof TranscenAvatarContract) return;
         UUID id = safeUuid(victim);
-        if (id != null)
-        {
+        if (id != null) {
             TARGET_UUIDS.add(id);
         }
         TARGET_ENTITIES.add(victim);
@@ -1031,63 +1116,50 @@ public static final void warmupIndex()
         // declared on the victim's own foreign class hierarchy without scanning any other classes.
         List<Object> linkedOwners = extractOwnForeignOwners(victim);
         List<Entity> linkedProxies = null;
-        for (Object owner : linkedOwners)
-        {
+        for (Object owner : linkedOwners) {
             TARGET_OBJECTS.add(owner);
             scrubEventBusDirect(owner);
             retireOwnerBossEvents(owner);
             linkedProxies = collectOwnerEntities(owner, victim, linkedProxies);
         }
+        refreshTargetSnapshots();
 
-        // O(1) pre-indexed exact-package container scrub (<1us): hits static Collection/Map/array registries
-        // in the exact package of the victim and its 1-hop linked owner(s) with zero class scanning.
+        // O(1) pre-indexed exact-package container scrub: hits static Collection/Map/array registries
+        // in the exact package of the victim and its 1-hop linked owner(s) with zero full-JVM scan.
         Map<String, List<Slot>> byPkg = EXACT_PKG_CONTAINER_SLOTS;
         String victimPkg = exactPackageOf(victim.getClass().getName());
         boolean scrubbedPkg = scrubExactPackageSlots(byPkg, victimPkg);
-        for (Object owner : linkedOwners)
-        {
+        for (Object owner : linkedOwners) {
             String ownerPkg = exactPackageOf(owner.getClass().getName());
-            if (ownerPkg != null && !ownerPkg.equals(victimPkg))
-            {
+            if (ownerPkg != null && !ownerPkg.equals(victimPkg)) {
                 scrubExactPackageSlots(byPkg, ownerPkg);
             }
         }
 
         // Direct fallback if startup index has not finished populating yet: inspect victim's own static fields.
-        if (!scrubbedPkg)
-        {
-            for (Class<?> clazz = victim.getClass(); clazz != null && clazz != Object.class && !skipClass(clazz.getName()); clazz = clazz.getSuperclass())
-            {
-                for (Slot slot : directStaticSlotsOf(clazz))
-                {
-                    try
-                    {
-                        scrubSlot(slot);
-                    } catch (Throwable ignored)
-                    {
+        if (!scrubbedPkg) {
+            Set<Object> visited = Collections.newSetFromMap(new IdentityHashMap<>());
+            for (Class<?> clazz = victim.getClass(); clazz != null && clazz != Object.class && !skipClass(clazz); clazz = clazz.getSuperclass()) {
+                for (Slot slot : directStaticSlotsOf(clazz)) {
+                    try {
+                        scrubSlotSync(slot, visited);
+                    } catch (Throwable ignored) {
                     }
                 }
             }
         }
 
-        if (linkedProxies != null)
-        {
-            for (Entity proxy : linkedProxies)
-            {
-                if (proxy.level() instanceof net.minecraft.server.level.ServerLevel)
-                {
+        if (linkedProxies != null) {
+            for (Entity proxy : linkedProxies) {
+                if (proxy.level() instanceof net.minecraft.server.level.ServerLevel) {
                     AvatarAbsoluteKillClass.transcenErase(proxy);
                 }
             }
         }
 
-        long now = System.currentTimeMillis();
-        pending = true;
-        urgentUntil = Math.max(urgentUntil, now + 15_000L);
-        if (candidates == null || now - candidatesAt > REDISCOVER_MS)
-        {
-            requestIndex();
-        }
+        remainingScrubPasses = 3;
+        emptyScrubPasses = 0;
+        wakeBackgroundScanner();
     }
 
     private static final boolean ensureEventBusOffsets()
@@ -1182,129 +1254,312 @@ public static final void warmupIndex()
         });
     }
 
-    private static final void enqueue(UUID id, Entity victim)
-    {
+    private static final void enqueue(UUID id, Entity victim) {
         if (victim instanceof Player || victim instanceof TranscenAvatarContract) return;
-        if (id != null) TARGET_UUIDS.add(id);
-        if (victim != null) TARGET_ENTITIES.add(victim);
-        long now = System.currentTimeMillis();
-        pending = true;
-        urgentUntil = Math.max(urgentUntil, now + 15_000L);
-        if (candidates == null || now - candidatesAt > REDISCOVER_MS)
-        {
-            requestIndex();
+        boolean added = false;
+        if (id != null && TARGET_UUIDS.add(id)) {
+            added = true;
+        }
+        if (victim != null && TARGET_ENTITIES.add(victim)) {
+            added = true;
+        }
+        if (added) {
+            refreshTargetSnapshots();
+        }
+        remainingScrubPasses = 3;
+        emptyScrubPasses = 0;
+        wakeBackgroundScanner();
+    }
+
+    private static final void refreshTargetSnapshots() {
+        synchronized (TARGET_SNAP_LOCK) {
+            List<Entity> entities = new ArrayList<>();
+            synchronized (TARGET_ENTITIES) {
+                for (Entity entity : TARGET_ENTITIES) {
+                    if (entity != null) entities.add(entity);
+                }
+            }
+            targetEntitySnapshot = entities.toArray(new Entity[0]);
+
+            List<Object> objs = new ArrayList<>();
+            synchronized (TARGET_OBJECTS) {
+                for (Object obj : TARGET_OBJECTS) {
+                    if (obj != null) objs.add(obj);
+                }
+            }
+            targetObjectSnapshot = objs.toArray(new Object[0]);
         }
     }
 
-    static final void clearTargets()
-    {
+    private static final boolean hasActiveTargets() {
+        return !TARGET_UUIDS.isEmpty() || targetEntitySnapshot.length > 0 || targetObjectSnapshot.length > 0;
+    }
+
+    static final void clearTargets() {
         TARGET_UUIDS.clear();
         TARGET_ENTITIES.clear();
         TARGET_OBJECTS.clear();
-        pending = false;
-        passActive = false;
-        cursor = 0;
+        targetEntitySnapshot = new Entity[0];
+        targetObjectSnapshot = new Object[0];
+        remainingScrubPasses = 0;
+        emptyScrubPasses = 0;
+        SERVER_COMMIT_QUEUE.clear();
+        CLIENT_COMMIT_QUEUE.clear();
     }
 
-    @SubscribeEvent
-    public static final void onServerTick(TickEvent.ServerTickEvent event)
-    {
-        if (event.phase != TickEvent.Phase.END) return;
-        tickScrub();
+    /** Server-thread commit step (<0.05ms): applies pre-located hits via pure-Unsafe structural unlinking. */
+    public static final void tickScrub() {
+        serverTickActive = true;
+        drainCommitQueue(SERVER_COMMIT_QUEUE, 128);
     }
 
-    @SubscribeEvent
-    public static final void onClientTick(TickEvent.ClientTickEvent event)
-    {
-        if (event.phase != TickEvent.Phase.END) return;
-        tickScrub();
-    }
-
-    public static final void tickScrub()
-    {
-        if (TARGET_UUIDS.isEmpty() && TARGET_ENTITIES.isEmpty() && TARGET_OBJECTS.isEmpty()) return;
-        long now = System.currentTimeMillis();
-        long interval = (pending || now < urgentUntil) ? 500L : 5000L;
-        if (!passActive && now - lastPassDoneMs < interval)
-        {
-            return;
-        }
-        int removed = scrubSlice();
-        if (removed == 0 && pending && now > urgentUntil)
-        {
-            pending = false;
+    /** Client-thread commit step (<0.02ms): applies client-owned hits on the client thread safely. */
+    public static final void tickClientScrub() {
+        clientTickActive = true;
+        drainCommitQueue(CLIENT_COMMIT_QUEUE, 128);
+        if (!serverTickActive) {
+            drainCommitQueue(SERVER_COMMIT_QUEUE, 128);
         }
     }
 
-    private static final void requestIndex()
-    {
-        if (!INDEXING.compareAndSet(false, true)) return;
-        INDEXER.execute(new Runnable()
-        {
-            @Override
-            public void run()
-            {
-                try
-                {
+    private static final int drainCommitQueue(ConcurrentLinkedQueue<Object[]> queue, int maxItems) {
+        if (queue.isEmpty()) return 0;
+        int applied = 0;
+        for (int i = 0; i < maxItems; i++) {
+            Object[] hit = queue.poll();
+            if (hit == null) break;
+            try {
+                applied += applyCommitHit(hit);
+            } catch (Throwable ignored) {
+            }
+        }
+        return applied;
+    }
+
+    private static final int applyCommitHit(Object[] hit) {
+        if (hit == null || hit.length < 2) return 0;
+        int kind = ((Integer) hit[0]).intValue();
+        if (kind == HIT_FIELD) {
+            if (hit.length < 4) return 0;
+            Object base = hit[1];
+            long offset = ((Long) hit[2]).longValue();
+            Object expected = hit[3];
+            Object current = UNSAFE.getObject(base, offset);
+            if (current == null) return 0;
+            if (current == expected || matches(current)) {
+                scrubWrapperInPlace(current);
+                UNSAFE.putObject(base, offset, null);
+                return 1;
+            }
+            return 0;
+        }
+        return unlinkRecognizedContainer(hit[1], kind, null);
+    }
+
+    private static final void wakeBackgroundScanner() {
+        scanEpoch++;
+        if (SCANNER_STARTED.compareAndSet(false, true)) {
+            AliceHotSpot.spawnNativeDaemon("lt-ref-scrub", new Runnable() {
+                @Override
+                public void run() {
+                    runBackgroundScrubLoop();
+                }
+            }, Thread.MIN_PRIORITY);
+        }
+        synchronized (SCAN_WAKE_LOCK) {
+            SCAN_WAKE_LOCK.notifyAll();
+        }
+    }
+
+    private static final void runBackgroundScrubLoop() {
+        IdentityHashMap<Object, Boolean> visitedMap = new IdentityHashMap<>(4096);
+        Set<Object> visited = Collections.newSetFromMap(visitedMap);
+        IdentityHashMap<Object, Boolean> queuedMap = new IdentityHashMap<>(64);
+        Set<Object> queuedContainers = Collections.newSetFromMap(queuedMap);
+        int[] yieldBox = new int[1];
+        while (true) {
+            try {
+                synchronized (SCAN_WAKE_LOCK) {
+                    while (remainingScrubPasses <= 0 || !hasActiveTargets()) {
+                        SCAN_WAKE_LOCK.wait(2000L);
+                    }
+                }
+                long startEpoch = scanEpoch;
+                long now = System.currentTimeMillis();
+                if (candidates == null || now - candidatesAt > REDISCOVER_MS) {
                     buildIndex();
-                } catch (Throwable ignored)
-                {
-                } finally
-                {
+                }
+                List<Slot> slots = candidates;
+                if (slots == null || slots.isEmpty()) {
+                    remainingScrubPasses = 0;
+                    clearTargets();
+                    continue;
+                }
+                visited.clear();
+                queuedContainers.clear();
+                yieldBox[0] = 0;
+                int passHits = runBackgroundPass(slots, visited, queuedContainers, yieldBox);
+                visited.clear();
+                queuedContainers.clear();
+
+                if (passHits == 0) {
+                    emptyScrubPasses++;
+                } else {
+                    emptyScrubPasses = 0;
+                }
+                remainingScrubPasses--;
+                if (remainingScrubPasses <= 0 || emptyScrubPasses >= 2) {
+                    synchronized (SCAN_WAKE_LOCK) {
+                        if (scanEpoch == startEpoch) {
+                            SCAN_WAKE_LOCK.wait(150L);
+                        }
+                    }
+                    if (scanEpoch == startEpoch && SERVER_COMMIT_QUEUE.isEmpty() && CLIENT_COMMIT_QUEUE.isEmpty()) {
+                        clearTargets();
+                    }
+                } else {
+                    synchronized (SCAN_WAKE_LOCK) {
+                        if (scanEpoch == startEpoch) {
+                            SCAN_WAKE_LOCK.wait(500L);
+                        }
+                    }
+                }
+            } catch (InterruptedException interrupted) {
+                Thread.interrupted();
+            } catch (Throwable ignored) {
+                visited.clear();
+                queuedContainers.clear();
+            }
+        }
+    }
+
+    private static final int runBackgroundPass(List<Slot> slots, Set<Object> visited, Set<Object> queuedContainers, int[] yieldBox) {
+        int hits = 0;
+        int size = slots.size();
+        for (int i = 0; i < size; i++) {
+            if (!hasActiveTargets()) break;
+            if ((i & 0xFF) == 255) {
+                Thread.yield();
+            }
+            Slot slot = slots.get(i);
+            try {
+                Object value = UNSAFE.getObject(slot.base, slot.offset);
+                if (value == null) continue;
+                boolean clientSlot = clientTickActive && isClientOwnerName(slot.owner);
+                if (matches(value)) {
+                    enqueueCommit(clientSlot, new Object[] {Integer.valueOf(HIT_FIELD), slot.base, Long.valueOf(slot.offset), value});
+                    hits++;
+                } else if (isContainerInternal(value) || !skipClass(value.getClass())) {
+                    hits += scanObjectReadOnly(value, 5, visited, queuedContainers, clientSlot, yieldBox);
+                }
+            } catch (Throwable ignored) {
+            }
+        }
+        return hits;
+    }
+
+    private static final void enqueueCommit(boolean clientSlot, Object[] hit) {
+        if (clientSlot) {
+            CLIENT_COMMIT_QUEUE.offer(hit);
+        } else {
+            SERVER_COMMIT_QUEUE.offer(hit);
+        }
+    }
+
+    private static final boolean isClientOwnerName(String className) {
+        if (className == null) return false;
+        return className.contains(".client.") || className.endsWith("Renderer") || className.endsWith("Model")
+                || className.endsWith("Overlay") || className.endsWith("Screen") || className.endsWith("Hud");
+    }
+
+    private static final void requestIndex() {
+        if (!INDEXING.compareAndSet(false, true)) return;
+        INDEXER.execute(new Runnable() {
+            @Override
+            public void run() {
+                try {
+                    buildIndex();
+                } catch (Throwable ignored) {
+                } finally {
                     INDEXING.set(false);
                 }
             }
         });
     }
 
-    private static final void buildIndex()
-    {
-        Class<?>[] classes = TranscenNative.loadedClasses();
-        if (classes == null) return;
-        List<Slot> out = new ArrayList<>(512);
-        Map<String, List<Slot>> byPkg = new HashMap<>(256);
-        for (Class<?> type : classes)
-        {
-            if (type == null || type.isArray() || type.isPrimitive() || skipClass(type.getName())) continue;
-            int before = out.size();
-            appendStaticSlots(type, out);
-            if (out.size() > before)
-            {
-                String pkg = exactPackageOf(type.getName());
-                if (pkg != null)
-                {
-                    for (int index = before; index < out.size(); index++)
-                    {
-                        Slot slot = out.get(index);
-                        if (isContainerOrForeignSlot(slot.fieldType))
-                        {
-                            List<Slot> pkgSlots = byPkg.get(pkg);
-                            if (pkgSlots == null)
-                            {
-                                pkgSlots = new ArrayList<>(4);
-                                byPkg.put(pkg, pkgSlots);
+    private static final void buildIndex() {
+        synchronized (INDEXING) {
+            if (candidates != null && System.currentTimeMillis() - candidatesAt <= REDISCOVER_MS) {
+                return;
+            }
+            Class<?>[] classes = TranscenNative.loadedClasses();
+            if (classes == null) return;
+            List<Slot> out = new ArrayList<>(512);
+            Map<String, List<Slot>> byPkg = new HashMap<>(256);
+            for (Class<?> type : classes) {
+                if (type == null || type.isArray() || type.isPrimitive() || skipClass(type) || UNSAFE.shouldBeInitialized(type)) continue;
+                int before = out.size();
+                appendStaticSlots(type, out);
+                if (out.size() > before) {
+                    String pkg = exactPackageOf(type.getName());
+                    if (pkg != null) {
+                        for (int index = before; index < out.size(); index++) {
+                            Slot slot = out.get(index);
+                            if (isContainerOrForeignSlot(slot.fieldType)) {
+                                List<Slot> pkgSlots = byPkg.get(pkg);
+                                if (pkgSlots == null) {
+                                    pkgSlots = new ArrayList<>(4);
+                                    byPkg.put(pkg, pkgSlots);
+                                }
+                                pkgSlots.add(slot);
                             }
-                            pkgSlots.add(slot);
                         }
                     }
                 }
             }
+            candidates = out;
+            EXACT_PKG_CONTAINER_SLOTS = byPkg;
+            candidatesAt = System.currentTimeMillis();
         }
-        candidates = out;
-        EXACT_PKG_CONTAINER_SLOTS = byPkg;
-        candidatesAt = System.currentTimeMillis();
     }
 
-    private static final boolean isContainerOrForeignSlot(Class<?> fieldType)
-    {
-        if (fieldType == null || fieldType.isPrimitive()) return false;
+    private static final boolean isContainerOrForeignSlot(Class<?> fieldType) {
+        if (fieldType == null || fieldType.isPrimitive() || isPureLeafType(fieldType)) return false;
         if (Collection.class.isAssignableFrom(fieldType) || Map.class.isAssignableFrom(fieldType)) return true;
         if (fieldType.isArray() && !fieldType.getComponentType().isPrimitive()) return true;
-        return !skipClass(fieldType.getName());
+        return !skipClass(fieldType);
     }
 
-    private static final String exactPackageOf(String className)
-    {
+    private static final boolean isPureLeafType(Class<?> ft) {
+        if (ft == null || ft.isPrimitive()) return true;
+        if (ft.isArray() && ft.getComponentType().isPrimitive()) return true;
+        if (ft.isEnum()) return true;
+        if (ft == String.class || ft == Boolean.class || ft == Character.class
+                || ft == Byte.class || ft == Short.class || ft == Integer.class
+                || ft == Long.class || ft == Float.class || ft == Double.class
+                || ft == Class.class || ft == java.util.regex.Pattern.class || ft == Locale.class
+                || ft == Method.class || ft == Field.class || ft == Constructor.class
+                || ft == MethodHandle.class || ft == MethodType.class
+                || ft == net.minecraft.resources.ResourceLocation.class
+                || ft == net.minecraft.tags.TagKey.class
+                || ft == net.minecraft.sounds.SoundEvent.class
+                || ft == net.minecraft.core.BlockPos.class
+                || ft == net.minecraft.world.phys.Vec3.class) {
+            return true;
+        }
+        String name = ft.getName();
+        return name != null && (name.endsWith(".Logger") || name.equals("java.lang.Void"));
+    }
+
+    private static final boolean canHoldEntityOrUuid(Class<?> ft) {
+        if (ft == null || ft.isPrimitive() || ft.isArray() || ft.isEnum()) return false;
+        if (ft == Object.class || ft == UUID.class || Entity.class.isAssignableFrom(ft) || ft.isAssignableFrom(Entity.class)) {
+            return true;
+        }
+        return ft.isInterface();
+    }
+
+    private static final String exactPackageOf(String className) {
         if (className == null) return null;
         int slash = className.indexOf('/');
         if (slash > 0) className = className.substring(0, slash);
@@ -1312,46 +1567,37 @@ public static final void warmupIndex()
         return dot > 0 ? className.substring(0, dot + 1) : null;
     }
 
-    private static final boolean scrubExactPackageSlots(Map<String, List<Slot>> byPkg, String pkg)
-    {
+    private static final boolean scrubExactPackageSlots(Map<String, List<Slot>> byPkg, String pkg) {
         if (pkg == null) return false;
         List<Slot> slots = byPkg.get(pkg);
-        if (slots == null)
-        {
+        if (slots == null) {
             slots = indexSingleExactPackage(pkg);
         }
         if (slots == null || slots.isEmpty()) return false;
-        for (Slot slot : slots)
-        {
-            try
-            {
-                scrubSlot(slot);
-            } catch (Throwable ignored)
-            {
+        Set<Object> visited = Collections.newSetFromMap(new IdentityHashMap<>());
+        for (Slot slot : slots) {
+            try {
+                scrubSlotSync(slot, visited);
+            } catch (Throwable ignored) {
             }
         }
         return true;
     }
 
-    private static final List<Slot> indexSingleExactPackage(String pkg)
-    {
+    private static final List<Slot> indexSingleExactPackage(String pkg) {
         Class<?>[] classes = TranscenNative.loadedClasses();
         if (classes == null) return List.of();
         List<Slot> found = new ArrayList<>(4);
-        for (Class<?> type : classes)
-        {
-            if (type == null || type.isArray() || type.isPrimitive()) continue;
+        for (Class<?> type : classes) {
+            if (type == null || type.isArray() || type.isPrimitive() || UNSAFE.shouldBeInitialized(type)) continue;
             String name = type.getName();
-            if (!name.startsWith(pkg) || name.indexOf('.', pkg.length()) >= 0 || skipClass(name)) continue;
-            for (Field field : staticFieldsOf(type))
-            {
+            if (!name.startsWith(pkg) || name.indexOf('.', pkg.length()) >= 0 || skipClass(type)) continue;
+            for (Field field : staticFieldsOf(type)) {
                 if (!isContainerOrForeignSlot(field.getType())) continue;
-                try
-                {
+                try {
                     found.add(new Slot(UNSAFE.staticFieldBase(field), UNSAFE.staticFieldOffset(field),
                             field.getType(), name, field.getName()));
-                } catch (Throwable ignored)
-                {
+                } catch (Throwable ignored) {
                 }
             }
         }
@@ -1361,34 +1607,26 @@ public static final void warmupIndex()
         return found;
     }
 
-    private static final List<Object> extractOwnForeignOwners(Entity victim)
-    {
+    private static final List<Object> extractOwnForeignOwners(Entity victim) {
         Class<?> cls = victim.getClass();
         String victimPrefix = foreignPackagePrefix(cls);
         if (victimPrefix == null) return List.of();
-        long[] offsets = OWN_FOREIGN_REF_OFFSETS.computeIfAbsent(cls, new java.util.function.Function<Class<?>, long[]>()
-        {
+        long[] offsets = OWN_FOREIGN_REF_OFFSETS.computeIfAbsent(cls, new java.util.function.Function<Class<?>, long[]>() {
             @Override
-            public long[] apply(Class<?> key)
-            {
+            public long[] apply(Class<?> key) {
                 List<Long> list = new ArrayList<>(4);
-                for (Class<?> clazz = key; clazz != null && clazz != Object.class && !skipClass(clazz.getName()); clazz = clazz.getSuperclass())
-                {
-                    for (Field field : AliceHotSpot.getDeclaredFieldsBypass(clazz))
-                    {
+                for (Class<?> clazz = key; clazz != null && clazz != Object.class && !skipClass(clazz); clazz = clazz.getSuperclass()) {
+                    for (Field field : AliceHotSpot.getDeclaredFieldsBypass(clazz)) {
                         if (Modifier.isStatic(field.getModifiers()) || field.getType().isPrimitive()) continue;
                         Class<?> fieldType = field.getType();
-                        if (fieldType.isArray() || skipClass(fieldType.getName())
+                        if (fieldType.isArray() || skipClass(fieldType)
                                 || Map.class.isAssignableFrom(fieldType) || Collection.class.isAssignableFrom(fieldType)
-                                || Entity.class.isAssignableFrom(fieldType))
-                                {
+                                || Entity.class.isAssignableFrom(fieldType)) {
                             continue;
                         }
-                        try
-                        {
+                        try {
                             list.add(UNSAFE.objectFieldOffset(field));
-                        } catch (Throwable ignored)
-                        {
+                        } catch (Throwable ignored) {
                         }
                     }
                 }
@@ -1399,56 +1637,44 @@ public static final void warmupIndex()
         });
         if (offsets.length == 0) return List.of();
         List<Object> out = new ArrayList<>(offsets.length);
-        for (long offset : offsets)
-        {
+        for (long offset : offsets) {
             Object val = UNSAFE.getObject(victim, offset);
-            if (val == null || val == victim || val instanceof Entity || val instanceof Map<?, ?> || val instanceof Collection<?>)
-            {
+            if (val == null || val == victim || val instanceof Entity || val instanceof Map<?, ?> || val instanceof Collection<?>) {
                 continue;
             }
             String valName = val.getClass().getName();
-            if (!skipClass(valName) && valName.startsWith(victimPrefix))
-            {
+            if (!skipClass(val.getClass()) && valName.startsWith(victimPrefix)) {
                 out.add(val);
             }
         }
         return out;
     }
 
-    private static final void retireOwnerBossEvents(Object owner)
-    {
+    private static final void retireOwnerBossEvents(Object owner) {
         if (owner == null) return;
-        for (long offset : wrapperRefOffsets(owner.getClass()))
-        {
+        for (long offset : containerRefOffsets(owner.getClass())) {
             Object val = UNSAFE.getObject(owner, offset);
-            if (val instanceof net.minecraft.server.level.ServerBossEvent)
-            {
+            if (val instanceof net.minecraft.server.level.ServerBossEvent) {
                 net.minecraft.server.level.ServerBossEvent bar = (net.minecraft.server.level.ServerBossEvent) val;
-                try
-                {
+                try {
                     bar.setVisible(false);
                     bar.removeAllPlayers();
-                } catch (Throwable ignored)
-                {
+                } catch (Throwable ignored) {
                 }
             }
         }
     }
 
-    private static final List<Entity> collectOwnerEntities(Object owner, Entity victim, List<Entity> acc)
-    {
+    private static final List<Entity> collectOwnerEntities(Object owner, Entity victim, List<Entity> acc) {
         if (owner == null) return acc;
         String prefix = foreignPackagePrefix(victim.getClass());
         if (prefix == null) return acc;
-        for (long offset : wrapperRefOffsets(owner.getClass()))
-        {
+        for (long offset : wrapperRefOffsets(owner.getClass())) {
             Object val = UNSAFE.getObject(owner, offset);
-            if (val instanceof Entity)
-            {
+            if (val instanceof Entity) {
                 Entity linkedEntity = (Entity) val;
                 if (linkedEntity != victim && !(linkedEntity instanceof Player) && !(linkedEntity instanceof TranscenAvatarContract)
-                        && linkedEntity.getClass().getName().startsWith(prefix))
-                        {
+                        && linkedEntity.getClass().getName().startsWith(prefix)) {
                     UNSAFE.putObject(owner, offset, null);
                     UUID entityId = safeUuid(linkedEntity);
                     if (entityId != null) TARGET_UUIDS.add(entityId);
@@ -1461,67 +1687,29 @@ public static final void warmupIndex()
         return acc;
     }
 
-    private static final List<Slot> collectSlotsForPrefix(String pkgPrefix)
-    {
-        List<Slot> cached = candidates;
-        if (cached != null)
-        {
-            List<Slot> matched = new ArrayList<>(64);
-            for (Slot slot : cached)
-            {
-                if (slot.owner.startsWith(pkgPrefix))
-                {
-                    matched.add(slot);
-                }
-            }
-            if (!matched.isEmpty()) return matched;
-        }
-        Class<?>[] classes = TranscenNative.loadedClasses();
-        if (classes == null) return List.of();
-        List<Slot> out = new ArrayList<>(64);
-        for (Class<?> type : classes)
-        {
-            if (type == null || type.isArray() || type.isPrimitive()) continue;
-            String name = type.getName();
-            if (!name.startsWith(pkgPrefix) || skipClass(name)) continue;
-            appendStaticSlots(type, out);
-        }
-        return out;
-    }
-
-    private static final void appendStaticSlots(Class<?> type, List<Slot> out)
-    {
-        try
-        {
-            for (Field field : staticFieldsOf(type))
-            {
-                try
-                {
+    private static final void appendStaticSlots(Class<?> type, List<Slot> out) {
+        try {
+            for (Field field : staticFieldsOf(type)) {
+                try {
                     Object base = UNSAFE.staticFieldBase(field);
                     long offset = UNSAFE.staticFieldOffset(field);
                     out.add(new Slot(base, offset, field.getType(), type.getName(), field.getName()));
-                } catch (Throwable ignored)
-                {
+                } catch (Throwable ignored) {
                 }
             }
-        } catch (Throwable ignored)
-        {
+        } catch (Throwable ignored) {
         }
     }
 
-    private static final List<Field> staticFieldsOf(Class<?> type)
-    {
-        return STATIC_FIELDS.computeIfAbsent(type, new java.util.function.Function<Class<?>, List<Field>>()
-        {
+    private static final List<Field> staticFieldsOf(Class<?> type) {
+        return STATIC_FIELDS.computeIfAbsent(type, new java.util.function.Function<Class<?>, List<Field>>() {
             @Override
-            public List<Field> apply(Class<?> key)
-            {
+            public List<Field> apply(Class<?> key) {
                 Field[] declared = AliceHotSpot.getDeclaredFieldsBypass(key);
                 if (declared.length == 0) return List.of();
                 List<Field> out = new ArrayList<>();
-                for (Field field : declared)
-                {
-                    if (!Modifier.isStatic(field.getModifiers()) || field.getType().isPrimitive()) continue;
+                for (Field field : declared) {
+                    if (!Modifier.isStatic(field.getModifiers()) || isPureLeafType(field.getType())) continue;
                     out.add(field);
                 }
                 return out.isEmpty() ? List.of() : out;
@@ -1529,446 +1717,1068 @@ public static final void warmupIndex()
         });
     }
 
-    private static final int scrubSlice()
-    {
-        if (!SCRUBBING.compareAndSet(false, true)) return 0;
-        int changed = 0;
-        try
-        {
-            List<Slot> slots = candidates;
-            if (slots == null)
-            {
-                requestIndex();
-                return 0;
-            }
-            long now = System.currentTimeMillis();
-            if (now - candidatesAt > REDISCOVER_MS)
-            {
-                requestIndex();
-            }
-            if (slots.isEmpty())
-            {
-                passActive = false;
-                cursor = 0;
-                lastPassDoneMs = now;
-                return 0;
-            }
-            int i = cursor;
-            if (i <= 0)
-            {
-                passActive = true;
-            }
-            int limit = Math.min(slots.size(), i + SLICE_SLOTS);
-            long deadline = System.nanoTime() + SLICE_NANOS;
-            for (; i < limit; i++)
-            {
-                try
-                {
-                    changed += scrubSlot(slots.get(i));
-                } catch (Throwable ignored)
-                {
-                }
-                if ((i & 0x3F) == 63 && System.nanoTime() > deadline)
-                {
-                    i++;
-                    break;
+    private static final long fieldOffsetOrNeg(Class<?> cls, String name) {
+        if (cls == null || name == null) return -1L;
+        for (Class<?> cur = cls; cur != null && cur != Object.class; cur = cur.getSuperclass()) {
+            for (Field field : AliceHotSpot.getDeclaredFieldsBypass(cur)) {
+                if (!Modifier.isStatic(field.getModifiers()) && name.equals(field.getName())) {
+                    try {
+                        return UNSAFE.objectFieldOffset(field);
+                    } catch (Throwable ignored) {
+                        return -1L;
+                    }
                 }
             }
-            if (i >= slots.size())
-            {
-                cursor = 0;
-                passActive = false;
-                lastPassDoneMs = System.currentTimeMillis();
-            } else
-            {
-                cursor = i;
-            }
-        } finally
-        {
-            SCRUBBING.set(false);
         }
-        return changed;
+        return -1L;
     }
 
-    private static final int scrubSlot(Slot slot)
-    {
+    private static final void ensureContainerOffsets() {
+        if (containerOffsetsReady) return;
+        synchronized (TARGET_SNAP_LOCK) {
+            if (containerOffsetsReady) return;
+            try {
+                hmTableOff = fieldOffsetOrNeg(HashMap.class, "table");
+                hmSizeOff = fieldOffsetOrNeg(HashMap.class, "size");
+                hmNodeClass = Class.forName("java.util.HashMap$Node");
+                hmNodeHashOff = fieldOffsetOrNeg(hmNodeClass, "hash");
+                hmNodeKeyOff = fieldOffsetOrNeg(hmNodeClass, "key");
+                hmNodeValOff = fieldOffsetOrNeg(hmNodeClass, "value");
+                hmNodeNextOff = fieldOffsetOrNeg(hmNodeClass, "next");
+            } catch (Throwable ignored) {
+            }
+            try {
+                lhmHeadOff = fieldOffsetOrNeg(LinkedHashMap.class, "head");
+                lhmTailOff = fieldOffsetOrNeg(LinkedHashMap.class, "tail");
+                lhmEntryClass = Class.forName("java.util.LinkedHashMap$Entry");
+                lhmEntryBeforeOff = fieldOffsetOrNeg(lhmEntryClass, "before");
+                lhmEntryAfterOff = fieldOffsetOrNeg(lhmEntryClass, "after");
+            } catch (Throwable ignored) {
+            }
+            try {
+                chmTableOff = fieldOffsetOrNeg(ConcurrentHashMap.class, "table");
+                chmBaseCountOff = fieldOffsetOrNeg(ConcurrentHashMap.class, "baseCount");
+                chmNodeClass = Class.forName("java.util.concurrent.ConcurrentHashMap$Node");
+                chmNodeHashOff = fieldOffsetOrNeg(chmNodeClass, "hash");
+                chmNodeKeyOff = fieldOffsetOrNeg(chmNodeClass, "key");
+                chmNodeValOff = fieldOffsetOrNeg(chmNodeClass, "val");
+                chmNodeNextOff = fieldOffsetOrNeg(chmNodeClass, "next");
+                chmTreeBinClass = Class.forName("java.util.concurrent.ConcurrentHashMap$TreeBin");
+                chmTreeBinFirstOff = fieldOffsetOrNeg(chmTreeBinClass, "first");
+            } catch (Throwable ignored) {
+            }
+            try {
+                whmTableOff = fieldOffsetOrNeg(WeakHashMap.class, "table");
+                whmSizeOff = fieldOffsetOrNeg(WeakHashMap.class, "size");
+                Class<?> whmEntryClass = Class.forName("java.util.WeakHashMap$Entry");
+                whmEntryValOff = fieldOffsetOrNeg(whmEntryClass, "value");
+                whmEntryNextOff = fieldOffsetOrNeg(whmEntryClass, "next");
+                refReferentOff = fieldOffsetOrNeg(Reference.class, "referent");
+            } catch (Throwable ignored) {
+            }
+            try {
+                ihmTableOff = fieldOffsetOrNeg(IdentityHashMap.class, "table");
+                ihmSizeOff = fieldOffsetOrNeg(IdentityHashMap.class, "size");
+            } catch (Throwable ignored) {
+            }
+            try {
+                alDataOff = fieldOffsetOrNeg(ArrayList.class, "elementData");
+                alSizeOff = fieldOffsetOrNeg(ArrayList.class, "size");
+            } catch (Throwable ignored) {
+            }
+            try {
+                cowArrayOff = fieldOffsetOrNeg(CopyOnWriteArrayList.class, "array");
+            } catch (Throwable ignored) {
+            }
+            try {
+                llSizeOff = fieldOffsetOrNeg(LinkedList.class, "size");
+                llFirstOff = fieldOffsetOrNeg(LinkedList.class, "first");
+                llLastOff = fieldOffsetOrNeg(LinkedList.class, "last");
+                Class<?> llNodeClass = Class.forName("java.util.LinkedList$Node");
+                llNodeItemOff = fieldOffsetOrNeg(llNodeClass, "item");
+                llNodeNextOff = fieldOffsetOrNeg(llNodeClass, "next");
+                llNodePrevOff = fieldOffsetOrNeg(llNodeClass, "prev");
+            } catch (Throwable ignored) {
+            }
+            try {
+                adElemsOff = fieldOffsetOrNeg(ArrayDeque.class, "elements");
+                adHeadOff = fieldOffsetOrNeg(ArrayDeque.class, "head");
+                adTailOff = fieldOffsetOrNeg(ArrayDeque.class, "tail");
+            } catch (Throwable ignored) {
+            }
+            containerOffsetsReady = true;
+        }
+    }
+
+    private static final int containerKindOf(Object obj) {
+        if (obj == null) return 0;
+        if (obj instanceof ConcurrentHashMap) return HIT_CONCURRENT_MAP;
+        if (obj instanceof HashMap) return HIT_HASH_MAP;
+        if (obj instanceof WeakHashMap) return HIT_WEAK_MAP;
+        if (obj instanceof IdentityHashMap) return HIT_IDENTITY_MAP;
+        if (obj instanceof ArrayList) return HIT_ARRAY_LIST;
+        if (obj instanceof CopyOnWriteArrayList) return HIT_COW_LIST;
+        if (obj instanceof LinkedList) return HIT_LINKED_LIST;
+        if (obj instanceof ArrayDeque) return HIT_ARRAY_DEQUE;
+        return 0;
+    }
+
+    private static final boolean matchesAny(Object candidate, Entity extraTarget) {
+        if (candidate == null) return false;
+        if (matches(candidate)) return true;
+        return extraTarget != null && transcenMatchRoot(candidate, extraTarget) != null;
+    }
+
+    private static final int unlinkRecognizedContainer(Object container, int kind, Entity extraTarget) {
+        if (container == null) return 0;
+        ensureContainerOffsets();
+        if (kind == HIT_CONCURRENT_MAP) return unlinkConcurrentHashMapUnsafe((ConcurrentHashMap<?, ?>) container, extraTarget);
+        if (kind == HIT_HASH_MAP) return unlinkHashMapUnsafe((HashMap<?, ?>) container, extraTarget);
+        if (kind == HIT_WEAK_MAP) return unlinkWeakHashMapUnsafe((WeakHashMap<?, ?>) container, extraTarget);
+        if (kind == HIT_IDENTITY_MAP) return unlinkIdentityHashMapUnsafe((IdentityHashMap<?, ?>) container, extraTarget);
+        if (kind == HIT_ARRAY_LIST) return unlinkArrayListUnsafe((ArrayList<?>) container, extraTarget);
+        if (kind == HIT_COW_LIST) return unlinkCowListUnsafe((CopyOnWriteArrayList<?>) container, extraTarget);
+        if (kind == HIT_LINKED_LIST) return unlinkLinkedListUnsafe((LinkedList<?>) container, extraTarget);
+        if (kind == HIT_ARRAY_DEQUE) return unlinkArrayDequeUnsafe((ArrayDeque<?>) container, extraTarget);
+        return 0;
+    }
+
+    private static final void unlinkLinkedEntry(LinkedHashMap<?, ?> map, Object entry) {
+        if (lhmHeadOff < 0L || lhmTailOff < 0L || lhmEntryBeforeOff < 0L || lhmEntryAfterOff < 0L || entry == null) return;
+        Object before = UNSAFE.getObject(entry, lhmEntryBeforeOff);
+        Object after = UNSAFE.getObject(entry, lhmEntryAfterOff);
+        if (before == null) {
+            UNSAFE.putObject(map, lhmHeadOff, after);
+        } else {
+            UNSAFE.putObject(before, lhmEntryAfterOff, after);
+        }
+        if (after == null) {
+            UNSAFE.putObject(map, lhmTailOff, before);
+        } else {
+            UNSAFE.putObject(after, lhmEntryBeforeOff, before);
+        }
+        UNSAFE.putObject(entry, lhmEntryBeforeOff, null);
+        UNSAFE.putObject(entry, lhmEntryAfterOff, null);
+    }
+
+    private static final int unlinkHashMapUnsafe(HashMap<?, ?> map, Entity extraTarget) {
+        if (hmTableOff < 0L || hmNodeKeyOff < 0L || hmNodeValOff < 0L || hmNodeNextOff < 0L) return 0;
+        Object tableObj = UNSAFE.getObject(map, hmTableOff);
+        if (!(tableObj instanceof Object[])) return 0;
+        Object[] table = (Object[]) tableObj;
+        int base = UNSAFE.arrayBaseOffset(Object[].class);
+        int scale = UNSAFE.arrayIndexScale(Object[].class);
+        boolean isLhm = map instanceof LinkedHashMap;
+        int removed = 0;
+        for (int b = 0; b < table.length; b++) {
+            long bucketOff = (long) base + (long) b * (long) scale;
+            Object head = UNSAFE.getObject(table, bucketOff);
+            if (head == null) continue;
+            if (head.getClass().getName().endsWith("$TreeNode")) {
+                removed += unlinkHashMapTreeBucket(map, isLhm, table, bucketOff, head, extraTarget);
+                continue;
+            }
+            Object prev = null;
+            Object cur = head;
+            int guard = 0;
+            while (cur != null && guard++ < MAX_CHAIN) {
+                Object next = UNSAFE.getObject(cur, hmNodeNextOff);
+                Object key = UNSAFE.getObject(cur, hmNodeKeyOff);
+                Object val = UNSAFE.getObject(cur, hmNodeValOff);
+                if (matchesAny(key, extraTarget) || matchesAny(val, extraTarget)) {
+                    scrubWrapperInPlace(key);
+                    scrubWrapperInPlace(val);
+                    if (prev == null) {
+                        UNSAFE.putObject(table, bucketOff, next);
+                    } else {
+                        UNSAFE.putObject(prev, hmNodeNextOff, next);
+                    }
+                    if (isLhm) {
+                        unlinkLinkedEntry((LinkedHashMap<?, ?>) map, cur);
+                    }
+                    removed++;
+                } else {
+                    prev = cur;
+                }
+                cur = next;
+            }
+        }
+        if (removed > 0 && hmSizeOff >= 0L) {
+            int sz = UNSAFE.getInt(map, hmSizeOff);
+            UNSAFE.putInt(map, hmSizeOff, Math.max(0, sz - removed));
+        }
+        return removed;
+    }
+
+    private static final int unlinkHashMapTreeBucket(HashMap<?, ?> map, boolean isLhm, Object[] table, long bucketOff, Object head, Entity extraTarget) {
+        Class<?> allocClass = isLhm ? lhmEntryClass : hmNodeClass;
+        if (allocClass == null || hmNodeHashOff < 0L) return 0;
+        List<Object> survivors = null;
+        int removed = 0;
+        Object cur = head;
+        int guard = 0;
+        while (cur != null && guard++ < MAX_CHAIN) {
+            Object next = UNSAFE.getObject(cur, hmNodeNextOff);
+            Object key = UNSAFE.getObject(cur, hmNodeKeyOff);
+            Object val = UNSAFE.getObject(cur, hmNodeValOff);
+            if (matchesAny(key, extraTarget) || matchesAny(val, extraTarget)) {
+                scrubWrapperInPlace(key);
+                scrubWrapperInPlace(val);
+                if (isLhm) {
+                    unlinkLinkedEntry((LinkedHashMap<?, ?>) map, cur);
+                }
+                removed++;
+            } else {
+                if (survivors == null) survivors = new ArrayList<>(8);
+                survivors.add(cur);
+            }
+            cur = next;
+        }
+        if (removed == 0) return 0;
+        if (survivors == null || survivors.isEmpty()) {
+            UNSAFE.putObject(table, bucketOff, null);
+            return removed;
+        }
+        Object newHead = null;
+        Object newTail = null;
+        LinkedHashMap<?, ?> lhm = isLhm ? (LinkedHashMap<?, ?>) map : null;
+        for (int i = 0; i < survivors.size(); i++) {
+            Object old = survivors.get(i);
+            try {
+                Object fresh = UNSAFE.allocateInstance(allocClass);
+                UNSAFE.putInt(fresh, hmNodeHashOff, UNSAFE.getInt(old, hmNodeHashOff));
+                UNSAFE.putObject(fresh, hmNodeKeyOff, UNSAFE.getObject(old, hmNodeKeyOff));
+                UNSAFE.putObject(fresh, hmNodeValOff, UNSAFE.getObject(old, hmNodeValOff));
+                UNSAFE.putObject(fresh, hmNodeNextOff, null);
+                if (isLhm && lhmHeadOff >= 0L && lhmTailOff >= 0L && lhmEntryBeforeOff >= 0L && lhmEntryAfterOff >= 0L) {
+                    Object before = UNSAFE.getObject(old, lhmEntryBeforeOff);
+                    Object after = UNSAFE.getObject(old, lhmEntryAfterOff);
+                    UNSAFE.putObject(fresh, lhmEntryBeforeOff, before);
+                    UNSAFE.putObject(fresh, lhmEntryAfterOff, after);
+                    if (before == null) {
+                        UNSAFE.putObject(lhm, lhmHeadOff, fresh);
+                    } else {
+                        UNSAFE.putObject(before, lhmEntryAfterOff, fresh);
+                    }
+                    if (after == null) {
+                        UNSAFE.putObject(lhm, lhmTailOff, fresh);
+                    } else {
+                        UNSAFE.putObject(after, lhmEntryBeforeOff, fresh);
+                    }
+                    UNSAFE.putObject(old, lhmEntryBeforeOff, null);
+                    UNSAFE.putObject(old, lhmEntryAfterOff, null);
+                }
+                if (newHead == null) {
+                    newHead = fresh;
+                } else {
+                    UNSAFE.putObject(newTail, hmNodeNextOff, fresh);
+                }
+                newTail = fresh;
+            } catch (Throwable ignored) {
+                return removed;
+            }
+        }
+        UNSAFE.putObject(table, bucketOff, newHead);
+        return removed;
+    }
+
+    private static final int unlinkConcurrentHashMapUnsafe(ConcurrentHashMap<?, ?> map, Entity extraTarget) {
+        if (chmTableOff < 0L || chmNodeHashOff < 0L || chmNodeKeyOff < 0L || chmNodeValOff < 0L || chmNodeNextOff < 0L) return 0;
+        Object tableObj = UNSAFE.getObjectVolatile(map, chmTableOff);
+        if (!(tableObj instanceof Object[])) return 0;
+        Object[] table = (Object[]) tableObj;
+        int base = UNSAFE.arrayBaseOffset(Object[].class);
+        int scale = UNSAFE.arrayIndexScale(Object[].class);
+        int removed = 0;
+        for (int b = 0; b < table.length; b++) {
+            long bucketOff = (long) base + (long) b * (long) scale;
+            Object head = UNSAFE.getObjectVolatile(table, bucketOff);
+            if (head == null) continue;
+            if (chmTreeBinClass != null && chmTreeBinClass.isInstance(head)) {
+                removed += unlinkConcurrentTreeBin(table, bucketOff, head, extraTarget);
+                continue;
+            }
+            int headHash = UNSAFE.getInt(head, chmNodeHashOff);
+            if (headHash < 0) continue;
+            Object prev = null;
+            Object cur = head;
+            int guard = 0;
+            while (cur != null && guard++ < MAX_CHAIN) {
+                Object next = UNSAFE.getObjectVolatile(cur, chmNodeNextOff);
+                int curHash = UNSAFE.getInt(cur, chmNodeHashOff);
+                if (curHash < 0) {
+                    prev = cur;
+                    cur = next;
+                    continue;
+                }
+                Object key = UNSAFE.getObject(cur, chmNodeKeyOff);
+                Object val = UNSAFE.getObjectVolatile(cur, chmNodeValOff);
+                if (matchesAny(key, extraTarget) || matchesAny(val, extraTarget)) {
+                    scrubWrapperInPlace(key);
+                    scrubWrapperInPlace(val);
+                    if (prev == null) {
+                        UNSAFE.putObjectVolatile(table, bucketOff, next);
+                    } else {
+                        UNSAFE.putObjectVolatile(prev, chmNodeNextOff, next);
+                    }
+                    removed++;
+                } else {
+                    prev = cur;
+                }
+                cur = next;
+            }
+        }
+        if (removed > 0 && chmBaseCountOff >= 0L) {
+            for (int tries = 0; tries < 4; tries++) {
+                long oldCount = UNSAFE.getLongVolatile(map, chmBaseCountOff);
+                long newCount = oldCount >= removed ? oldCount - removed : 0L;
+                if (UNSAFE.compareAndSwapLong(map, chmBaseCountOff, oldCount, newCount)) break;
+            }
+        }
+        return removed;
+    }
+
+    private static final int unlinkConcurrentTreeBin(Object[] table, long bucketOff, Object treeBin, Entity extraTarget) {
+        if (chmTreeBinFirstOff < 0L || chmNodeClass == null) return 0;
+        Object cur = UNSAFE.getObjectVolatile(treeBin, chmTreeBinFirstOff);
+        List<Object> survivors = null;
+        int removed = 0;
+        int guard = 0;
+        while (cur != null && guard++ < MAX_CHAIN) {
+            Object next = UNSAFE.getObjectVolatile(cur, chmNodeNextOff);
+            Object key = UNSAFE.getObject(cur, chmNodeKeyOff);
+            Object val = UNSAFE.getObjectVolatile(cur, chmNodeValOff);
+            if (matchesAny(key, extraTarget) || matchesAny(val, extraTarget)) {
+                scrubWrapperInPlace(key);
+                scrubWrapperInPlace(val);
+                removed++;
+            } else {
+                if (survivors == null) survivors = new ArrayList<>(8);
+                survivors.add(cur);
+            }
+            cur = next;
+        }
+        if (removed == 0) return 0;
+        if (survivors == null || survivors.isEmpty()) {
+            UNSAFE.putObjectVolatile(table, bucketOff, null);
+            return removed;
+        }
+        Object newHead = null;
+        Object newTail = null;
+        for (int i = 0; i < survivors.size(); i++) {
+            Object old = survivors.get(i);
+            try {
+                Object fresh = UNSAFE.allocateInstance(chmNodeClass);
+                UNSAFE.putInt(fresh, chmNodeHashOff, UNSAFE.getInt(old, chmNodeHashOff));
+                UNSAFE.putObject(fresh, chmNodeKeyOff, UNSAFE.getObject(old, chmNodeKeyOff));
+                UNSAFE.putObject(fresh, chmNodeValOff, UNSAFE.getObjectVolatile(old, chmNodeValOff));
+                UNSAFE.putObject(fresh, chmNodeNextOff, null);
+                if (newHead == null) {
+                    newHead = fresh;
+                } else {
+                    UNSAFE.putObject(newTail, chmNodeNextOff, fresh);
+                }
+                newTail = fresh;
+            } catch (Throwable ignored) {
+                return removed;
+            }
+        }
+        UNSAFE.putObjectVolatile(table, bucketOff, newHead);
+        return removed;
+    }
+
+    private static final int unlinkWeakHashMapUnsafe(WeakHashMap<?, ?> map, Entity extraTarget) {
+        if (whmTableOff < 0L || whmEntryValOff < 0L || whmEntryNextOff < 0L || refReferentOff < 0L) return 0;
+        Object tableObj = UNSAFE.getObject(map, whmTableOff);
+        if (!(tableObj instanceof Object[])) return 0;
+        Object[] table = (Object[]) tableObj;
+        int base = UNSAFE.arrayBaseOffset(Object[].class);
+        int scale = UNSAFE.arrayIndexScale(Object[].class);
+        int removed = 0;
+        for (int b = 0; b < table.length; b++) {
+            long bucketOff = (long) base + (long) b * (long) scale;
+            Object prev = null;
+            Object cur = UNSAFE.getObject(table, bucketOff);
+            int guard = 0;
+            while (cur != null && guard++ < MAX_CHAIN) {
+                Object next = UNSAFE.getObject(cur, whmEntryNextOff);
+                Object key = UNSAFE.getObject(cur, refReferentOff);
+                Object val = UNSAFE.getObject(cur, whmEntryValOff);
+                if (matchesAny(key, extraTarget) || matchesAny(val, extraTarget)) {
+                    scrubWrapperInPlace(key);
+                    scrubWrapperInPlace(val);
+                    if (prev == null) {
+                        UNSAFE.putObject(table, bucketOff, next);
+                    } else {
+                        UNSAFE.putObject(prev, whmEntryNextOff, next);
+                    }
+                    removed++;
+                } else {
+                    prev = cur;
+                }
+                cur = next;
+            }
+        }
+        if (removed > 0 && whmSizeOff >= 0L) {
+            int sz = UNSAFE.getInt(map, whmSizeOff);
+            UNSAFE.putInt(map, whmSizeOff, Math.max(0, sz - removed));
+        }
+        return removed;
+    }
+
+    private static final int unlinkIdentityHashMapUnsafe(IdentityHashMap<?, ?> map, Entity extraTarget) {
+        if (ihmTableOff < 0L) return 0;
+        Object tableObj = UNSAFE.getObject(map, ihmTableOff);
+        if (!(tableObj instanceof Object[])) return 0;
+        Object[] table = (Object[]) tableObj;
+        int len = table.length;
+        if (len < 2 || (len & 1) != 0) return 0;
+        int base = UNSAFE.arrayBaseOffset(Object[].class);
+        int scale = UNSAFE.arrayIndexScale(Object[].class);
+        boolean anyHit = false;
+        for (int i = 0; i < len; i += 2) {
+            Object k = UNSAFE.getObject(table, (long) base + (long) i * (long) scale);
+            if (k == null) continue;
+            Object v = UNSAFE.getObject(table, (long) base + (long) (i + 1) * (long) scale);
+            if (matchesAny(k, extraTarget) || matchesAny(v, extraTarget)) {
+                anyHit = true;
+                break;
+            }
+        }
+        if (!anyHit) return 0;
+        List<Object> survKeys = new ArrayList<>();
+        List<Object> survVals = new ArrayList<>();
+        int removed = 0;
+        for (int i = 0; i < len; i += 2) {
+            long kOff = (long) base + (long) i * (long) scale;
+            long vOff = (long) base + (long) (i + 1) * (long) scale;
+            Object k = UNSAFE.getObject(table, kOff);
+            if (k == null) continue;
+            Object v = UNSAFE.getObject(table, vOff);
+            UNSAFE.putObject(table, kOff, null);
+            UNSAFE.putObject(table, vOff, null);
+            if (matchesAny(k, extraTarget) || matchesAny(v, extraTarget)) {
+                scrubWrapperInPlace(k);
+                scrubWrapperInPlace(v);
+                removed++;
+            } else {
+                survKeys.add(k);
+                survVals.add(v);
+            }
+        }
+        for (int s = 0; s < survKeys.size(); s++) {
+            Object k = survKeys.get(s);
+            Object v = survVals.get(s);
+            int h = System.identityHashCode(k);
+            int idx = ((h << 1) - (h << 8)) & (len - 1);
+            while (UNSAFE.getObject(table, (long) base + (long) idx * (long) scale) != null) {
+                idx = idx + 2 < len ? idx + 2 : 0;
+            }
+            UNSAFE.putObject(table, (long) base + (long) idx * (long) scale, k);
+            UNSAFE.putObject(table, (long) base + (long) (idx + 1) * (long) scale, v);
+        }
+        if (ihmSizeOff >= 0L) {
+            UNSAFE.putInt(map, ihmSizeOff, survKeys.size());
+        }
+        return removed;
+    }
+
+    private static final int unlinkArrayListUnsafe(ArrayList<?> list, Entity extraTarget) {
+        if (alDataOff < 0L || alSizeOff < 0L) return 0;
+        Object dataObj = UNSAFE.getObject(list, alDataOff);
+        if (!(dataObj instanceof Object[])) return 0;
+        Object[] data = (Object[]) dataObj;
+        int sz = UNSAFE.getInt(list, alSizeOff);
+        if (sz <= 0) return 0;
+        int cap = Math.min(sz, data.length);
+        int base = UNSAFE.arrayBaseOffset(Object[].class);
+        int scale = UNSAFE.arrayIndexScale(Object[].class);
+        int write = 0;
+        int removed = 0;
+        for (int read = 0; read < cap; read++) {
+            Object elem = UNSAFE.getObject(data, (long) base + (long) read * (long) scale);
+            if (elem != null && matchesAny(elem, extraTarget)) {
+                scrubWrapperInPlace(elem);
+                removed++;
+            } else {
+                if (write != read) {
+                    UNSAFE.putObject(data, (long) base + (long) write * (long) scale, elem);
+                }
+                write++;
+            }
+        }
+        if (removed > 0) {
+            for (int i = write; i < cap; i++) {
+                UNSAFE.putObject(data, (long) base + (long) i * (long) scale, null);
+            }
+            UNSAFE.putInt(list, alSizeOff, write);
+        }
+        return removed;
+    }
+
+    private static final int unlinkCowListUnsafe(CopyOnWriteArrayList<?> list, Entity extraTarget) {
+        if (cowArrayOff < 0L) return 0;
+        Object arrObj = UNSAFE.getObjectVolatile(list, cowArrayOff);
+        if (!(arrObj instanceof Object[])) return 0;
+        Object[] arr = (Object[]) arrObj;
+        if (arr.length == 0) return 0;
+        int base = UNSAFE.arrayBaseOffset(Object[].class);
+        int scale = UNSAFE.arrayIndexScale(Object[].class);
+        int removed = 0;
+        for (int i = 0; i < arr.length; i++) {
+            Object elem = UNSAFE.getObject(arr, (long) base + (long) i * (long) scale);
+            if (elem != null && matchesAny(elem, extraTarget)) {
+                removed++;
+            }
+        }
+        if (removed == 0) return 0;
+        Object[] next = new Object[arr.length - removed];
+        int write = 0;
+        for (int i = 0; i < arr.length; i++) {
+            Object elem = UNSAFE.getObject(arr, (long) base + (long) i * (long) scale);
+            if (elem != null && matchesAny(elem, extraTarget)) {
+                scrubWrapperInPlace(elem);
+            } else if (write < next.length) {
+                next[write++] = elem;
+            }
+        }
+        if (write < next.length) {
+            next = Arrays.copyOf(next, write);
+        }
+        UNSAFE.putObjectVolatile(list, cowArrayOff, next);
+        return removed;
+    }
+
+    private static final int unlinkLinkedListUnsafe(LinkedList<?> list, Entity extraTarget) {
+        if (llFirstOff < 0L || llLastOff < 0L || llSizeOff < 0L || llNodeItemOff < 0L || llNodeNextOff < 0L || llNodePrevOff < 0L) return 0;
+        Object cur = UNSAFE.getObject(list, llFirstOff);
+        int removed = 0;
+        int guard = 0;
+        while (cur != null && guard++ < MAX_MAP) {
+            Object next = UNSAFE.getObject(cur, llNodeNextOff);
+            Object item = UNSAFE.getObject(cur, llNodeItemOff);
+            if (item != null && matchesAny(item, extraTarget)) {
+                scrubWrapperInPlace(item);
+                Object prev = UNSAFE.getObject(cur, llNodePrevOff);
+                if (prev == null) {
+                    UNSAFE.putObject(list, llFirstOff, next);
+                } else {
+                    UNSAFE.putObject(prev, llNodeNextOff, next);
+                }
+                if (next == null) {
+                    UNSAFE.putObject(list, llLastOff, prev);
+                } else {
+                    UNSAFE.putObject(next, llNodePrevOff, prev);
+                }
+                UNSAFE.putObject(cur, llNodePrevOff, null);
+                UNSAFE.putObject(cur, llNodeNextOff, null);
+                UNSAFE.putObject(cur, llNodeItemOff, null);
+                removed++;
+            }
+            cur = next;
+        }
+        if (removed > 0) {
+            int sz = UNSAFE.getInt(list, llSizeOff);
+            UNSAFE.putInt(list, llSizeOff, Math.max(0, sz - removed));
+        }
+        return removed;
+    }
+
+    private static final int unlinkArrayDequeUnsafe(ArrayDeque<?> deque, Entity extraTarget) {
+        if (adElemsOff < 0L || adHeadOff < 0L || adTailOff < 0L) return 0;
+        Object elemsObj = UNSAFE.getObject(deque, adElemsOff);
+        if (!(elemsObj instanceof Object[])) return 0;
+        Object[] elems = (Object[]) elemsObj;
+        int cap = elems.length;
+        if (cap == 0) return 0;
+        int head = UNSAFE.getInt(deque, adHeadOff);
+        int tail = UNSAFE.getInt(deque, adTailOff);
+        if (head == tail || head < 0 || head >= cap || tail < 0 || tail >= cap) return 0;
+        int base = UNSAFE.arrayBaseOffset(Object[].class);
+        int scale = UNSAFE.arrayIndexScale(Object[].class);
+        boolean anyHit = false;
+        int idx = head;
+        int steps = 0;
+        while (idx != tail && steps++ < cap) {
+            Object elem = UNSAFE.getObject(elems, (long) base + (long) idx * (long) scale);
+            if (elem != null && matchesAny(elem, extraTarget)) {
+                anyHit = true;
+                break;
+            }
+            idx = idx + 1 < cap ? idx + 1 : 0;
+        }
+        if (!anyHit) return 0;
+        List<Object> survivors = new ArrayList<>();
+        int removed = 0;
+        idx = head;
+        steps = 0;
+        while (idx != tail && steps++ < cap) {
+            long off = (long) base + (long) idx * (long) scale;
+            Object elem = UNSAFE.getObject(elems, off);
+            UNSAFE.putObject(elems, off, null);
+            if (elem != null && matchesAny(elem, extraTarget)) {
+                scrubWrapperInPlace(elem);
+                removed++;
+            } else if (elem != null) {
+                survivors.add(elem);
+            }
+            idx = idx + 1 < cap ? idx + 1 : 0;
+        }
+        for (int i = 0; i < survivors.size(); i++) {
+            UNSAFE.putObject(elems, (long) base + (long) i * (long) scale, survivors.get(i));
+        }
+        UNSAFE.putInt(deque, adHeadOff, 0);
+        UNSAFE.putInt(deque, adTailOff, survivors.size() < cap ? survivors.size() : 0);
+        return removed;
+    }
+
+    /** Background read-only full-strength traversal: never mutates containers on the background thread. */
+    private static final int scanObjectReadOnly(Object obj, int depth, Set<Object> visited, Set<Object> queuedContainers, boolean clientSlot, int[] yieldBox) {
+        if (obj == null || !visited.add(obj)) return 0;
+        if ((++yieldBox[0] & 0xFFF) == 0) {
+            if (!hasActiveTargets()) return 0;
+            Thread.yield();
+        }
+        int kind = containerKindOf(obj);
+        if (kind != 0) {
+            return scanRecognizedContainerReadOnly(obj, kind, depth, visited, queuedContainers, clientSlot, yieldBox);
+        }
+        int hits = 0;
+        if (obj instanceof Object[]) {
+            Object[] array = (Object[]) obj;
+            int cap = Math.min(array.length, MAX_MAP);
+            int base = UNSAFE.arrayBaseOffset(Object[].class);
+            int scale = UNSAFE.arrayIndexScale(Object[].class);
+            for (int index = 0; index < cap; index++) {
+                long offset = (long) base + (long) index * (long) scale;
+                Object elem = UNSAFE.getObject(array, offset);
+                if (elem == null) continue;
+                if (matches(elem)) {
+                    enqueueCommit(clientSlot, new Object[] {Integer.valueOf(HIT_FIELD), array, Long.valueOf(offset), elem});
+                    hits++;
+                } else if (depth > 0 && (isContainerInternal(elem) || !skipClass(elem.getClass()))) {
+                    hits += scanObjectReadOnly(elem, depth - 1, visited, queuedContainers, clientSlot, yieldBox);
+                }
+            }
+            return hits;
+        }
+        Class<?> cls = obj.getClass();
+        boolean isMapEntry = obj instanceof Map.Entry;
+        long[] offsets = containerRefOffsets(cls);
+        for (int index = 0; index < offsets.length; index++) {
+            long offset = offsets[index];
+            Object child = UNSAFE.getObject(obj, offset);
+            if (child == null) continue;
+            if (matches(child)) {
+                if (!isMapEntry) {
+                    enqueueCommit(clientSlot, new Object[] {Integer.valueOf(HIT_FIELD), obj, Long.valueOf(offset), child});
+                    hits++;
+                }
+            } else if (depth > 0 && (isContainerInternal(child) || !skipClass(child.getClass()))) {
+                int nextDepth = (child.getClass() == cls) ? depth : depth - 1;
+                hits += scanObjectReadOnly(child, nextDepth, visited, queuedContainers, clientSlot, yieldBox);
+            }
+        }
+        return hits;
+    }
+
+    private static final int scanRecognizedContainerReadOnly(Object container, int kind, int depth, Set<Object> visited, Set<Object> queuedContainers, boolean clientSlot, int[] yieldBox) {
+        ensureContainerOffsets();
+        int hits = 0;
+        boolean directMatched = false;
+        int base = UNSAFE.arrayBaseOffset(Object[].class);
+        int scale = UNSAFE.arrayIndexScale(Object[].class);
+        if (kind == HIT_CONCURRENT_MAP && chmTableOff >= 0L && chmNodeKeyOff >= 0L && chmNodeValOff >= 0L && chmNodeNextOff >= 0L) {
+            Object tableObj = UNSAFE.getObjectVolatile(container, chmTableOff);
+            if (!(tableObj instanceof Object[])) return 0;
+            Object[] table = (Object[]) tableObj;
+            int cap = Math.min(table.length, MAX_MAP);
+            for (int b = 0; b < cap; b++) {
+                Object head = UNSAFE.getObjectVolatile(table, (long) base + (long) b * (long) scale);
+                if (head == null) continue;
+                Object cur;
+                if (chmTreeBinClass != null && chmTreeBinClass.isInstance(head)) {
+                    cur = chmTreeBinFirstOff >= 0L ? UNSAFE.getObjectVolatile(head, chmTreeBinFirstOff) : null;
+                } else {
+                    if (chmNodeHashOff >= 0L && UNSAFE.getInt(head, chmNodeHashOff) < 0) continue;
+                    cur = head;
+                }
+                int guard = 0;
+                while (cur != null && guard++ < MAX_CHAIN) {
+                    Object key = UNSAFE.getObject(cur, chmNodeKeyOff);
+                    Object val = UNSAFE.getObjectVolatile(cur, chmNodeValOff);
+                    if (matches(key) || matches(val)) {
+                        directMatched = true;
+                    } else if (depth > 0 && val != null && (isContainerInternal(val) || !skipClass(val.getClass()))) {
+                        hits += scanObjectReadOnly(val, depth - 1, visited, queuedContainers, clientSlot, yieldBox);
+                    }
+                    cur = UNSAFE.getObjectVolatile(cur, chmNodeNextOff);
+                }
+            }
+        } else if (kind == HIT_HASH_MAP && hmTableOff >= 0L && hmNodeKeyOff >= 0L && hmNodeValOff >= 0L && hmNodeNextOff >= 0L) {
+            Object tableObj = UNSAFE.getObject(container, hmTableOff);
+            if (!(tableObj instanceof Object[])) return 0;
+            Object[] table = (Object[]) tableObj;
+            int cap = Math.min(table.length, MAX_MAP);
+            for (int b = 0; b < cap; b++) {
+                Object cur = UNSAFE.getObject(table, (long) base + (long) b * (long) scale);
+                int guard = 0;
+                while (cur != null && guard++ < MAX_CHAIN) {
+                    Object key = UNSAFE.getObject(cur, hmNodeKeyOff);
+                    Object val = UNSAFE.getObject(cur, hmNodeValOff);
+                    if (matches(key) || matches(val)) {
+                        directMatched = true;
+                    } else if (depth > 0 && val != null && (isContainerInternal(val) || !skipClass(val.getClass()))) {
+                        hits += scanObjectReadOnly(val, depth - 1, visited, queuedContainers, clientSlot, yieldBox);
+                    }
+                    cur = UNSAFE.getObject(cur, hmNodeNextOff);
+                }
+            }
+        } else if (kind == HIT_WEAK_MAP && whmTableOff >= 0L && whmEntryValOff >= 0L && whmEntryNextOff >= 0L && refReferentOff >= 0L) {
+            Object tableObj = UNSAFE.getObject(container, whmTableOff);
+            if (!(tableObj instanceof Object[])) return 0;
+            Object[] table = (Object[]) tableObj;
+            int cap = Math.min(table.length, MAX_MAP);
+            for (int b = 0; b < cap; b++) {
+                Object cur = UNSAFE.getObject(table, (long) base + (long) b * (long) scale);
+                int guard = 0;
+                while (cur != null && guard++ < MAX_CHAIN) {
+                    Object key = UNSAFE.getObject(cur, refReferentOff);
+                    Object val = UNSAFE.getObject(cur, whmEntryValOff);
+                    if (matches(key) || matches(val)) {
+                        directMatched = true;
+                    } else if (depth > 0 && val != null && (isContainerInternal(val) || !skipClass(val.getClass()))) {
+                        hits += scanObjectReadOnly(val, depth - 1, visited, queuedContainers, clientSlot, yieldBox);
+                    }
+                    cur = UNSAFE.getObject(cur, whmEntryNextOff);
+                }
+            }
+        } else if (kind == HIT_IDENTITY_MAP && ihmTableOff >= 0L) {
+            Object tableObj = UNSAFE.getObject(container, ihmTableOff);
+            if (!(tableObj instanceof Object[])) return 0;
+            Object[] table = (Object[]) tableObj;
+            int cap = Math.min(table.length, MAX_MAP * 2);
+            for (int i = 0; i + 1 < cap; i += 2) {
+                Object k = UNSAFE.getObject(table, (long) base + (long) i * (long) scale);
+                if (k == null) continue;
+                Object v = UNSAFE.getObject(table, (long) base + (long) (i + 1) * (long) scale);
+                if (matches(k) || matches(v)) {
+                    directMatched = true;
+                } else if (depth > 0 && v != null && (isContainerInternal(v) || !skipClass(v.getClass()))) {
+                    hits += scanObjectReadOnly(v, depth - 1, visited, queuedContainers, clientSlot, yieldBox);
+                }
+            }
+        } else if (kind == HIT_ARRAY_LIST && alDataOff >= 0L && alSizeOff >= 0L) {
+            Object dataObj = UNSAFE.getObject(container, alDataOff);
+            if (!(dataObj instanceof Object[])) return 0;
+            Object[] data = (Object[]) dataObj;
+            int sz = UNSAFE.getInt(container, alSizeOff);
+            int cap = Math.min(Math.min(Math.max(sz, 0), data.length), MAX_MAP);
+            for (int i = 0; i < cap; i++) {
+                Object elem = UNSAFE.getObject(data, (long) base + (long) i * (long) scale);
+                if (elem == null) continue;
+                if (matches(elem)) {
+                    directMatched = true;
+                } else if (depth > 0 && (isContainerInternal(elem) || !skipClass(elem.getClass()))) {
+                    hits += scanObjectReadOnly(elem, depth - 1, visited, queuedContainers, clientSlot, yieldBox);
+                }
+            }
+        } else if (kind == HIT_COW_LIST && cowArrayOff >= 0L) {
+            Object arrObj = UNSAFE.getObjectVolatile(container, cowArrayOff);
+            if (!(arrObj instanceof Object[])) return 0;
+            Object[] arr = (Object[]) arrObj;
+            int cap = Math.min(arr.length, MAX_MAP);
+            for (int i = 0; i < cap; i++) {
+                Object elem = UNSAFE.getObject(arr, (long) base + (long) i * (long) scale);
+                if (elem == null) continue;
+                if (matches(elem)) {
+                    directMatched = true;
+                } else if (depth > 0 && (isContainerInternal(elem) || !skipClass(elem.getClass()))) {
+                    hits += scanObjectReadOnly(elem, depth - 1, visited, queuedContainers, clientSlot, yieldBox);
+                }
+            }
+        } else if (kind == HIT_LINKED_LIST && llFirstOff >= 0L && llNodeItemOff >= 0L && llNodeNextOff >= 0L) {
+            Object cur = UNSAFE.getObject(container, llFirstOff);
+            int guard = 0;
+            while (cur != null && guard++ < MAX_MAP) {
+                Object item = UNSAFE.getObject(cur, llNodeItemOff);
+                if (item != null) {
+                    if (matches(item)) {
+                        directMatched = true;
+                    } else if (depth > 0 && (isContainerInternal(item) || !skipClass(item.getClass()))) {
+                        hits += scanObjectReadOnly(item, depth - 1, visited, queuedContainers, clientSlot, yieldBox);
+                    }
+                }
+                cur = UNSAFE.getObject(cur, llNodeNextOff);
+            }
+        } else if (kind == HIT_ARRAY_DEQUE && adElemsOff >= 0L && adHeadOff >= 0L && adTailOff >= 0L) {
+            Object elemsObj = UNSAFE.getObject(container, adElemsOff);
+            if (!(elemsObj instanceof Object[])) return 0;
+            Object[] elems = (Object[]) elemsObj;
+            int cap = elems.length;
+            int head = UNSAFE.getInt(container, adHeadOff);
+            int tail = UNSAFE.getInt(container, adTailOff);
+            if (cap > 0 && head >= 0 && head < cap && tail >= 0 && tail < cap) {
+                int idx = head;
+                int steps = 0;
+                int limit = Math.min(cap, MAX_MAP);
+                while (idx != tail && steps++ < limit) {
+                    Object elem = UNSAFE.getObject(elems, (long) base + (long) idx * (long) scale);
+                    if (elem != null) {
+                        if (matches(elem)) {
+                            directMatched = true;
+                        } else if (depth > 0 && (isContainerInternal(elem) || !skipClass(elem.getClass()))) {
+                            hits += scanObjectReadOnly(elem, depth - 1, visited, queuedContainers, clientSlot, yieldBox);
+                        }
+                    }
+                    idx = idx + 1 < cap ? idx + 1 : 0;
+                }
+            }
+        }
+        if (directMatched && queuedContainers.add(container)) {
+            enqueueCommit(clientSlot, new Object[] {Integer.valueOf(kind), container});
+            hits++;
+        }
+        return hits;
+    }
+
+    /** Synchronous exact-package pure-Unsafe scrubber used right on kill (structural unlinking, zero .iterator()). */
+    private static final int scrubSlotSync(Slot slot, Set<Object> visited) {
         Object value = UNSAFE.getObject(slot.base, slot.offset);
         if (value == null) return 0;
-        if (value instanceof Map<?, ?>)
-        {
-            return scrubMap(slot, null, -1, (Map<?, ?>) value);
-        }
-        if (value instanceof Collection<?>)
-        {
-            return scrubCollection(slot, null, -1, (Collection<?>) value);
-        }
-        if (value.getClass().isArray() && !value.getClass().getComponentType().isPrimitive())
-        {
-            return scrubArray(value);
-        }
-        if (matches(value))
-        {
+        if (matches(value)) {
+            scrubWrapperInPlace(value);
             UNSAFE.putObject(slot.base, slot.offset, null);
             return 1;
+        }
+        if (isContainerInternal(value) || !skipClass(value.getClass())) {
+            return scrubObjectUnsafe(value, 5, visited, new int[] {0});
         }
         return 0;
     }
 
-    private static final int scrubArray(Object array)
-    {
+    private static final int scrubObjectUnsafe(Object obj, int depth, Set<Object> visited, int[] budget) {
+        if (obj == null || budget[0] >= 4096 || !visited.add(obj)) return 0;
+        budget[0]++;
+        int kind = containerKindOf(obj);
+        if (kind != 0) {
+            int removed = unlinkRecognizedContainer(obj, kind, null);
+            if (depth > 0) {
+                removed += scrubNestedInContainerUnsafe(obj, kind, depth - 1, visited, budget);
+            }
+            return removed;
+        }
         int removed = 0;
-        int length = Array.getLength(array);
-        int cap = Math.min(length, MAX_MAP);
-        for (int index = 0; index < cap; index++)
-        {
-            Object elem = Array.get(array, index);
-            if (elem == null) continue;
-            if (elem instanceof Map<?, ?>)
-            {
-                removed += scrubMap(null, array, index, (Map<?, ?>) elem);
-            } else if (elem instanceof Collection<?>)
-            {
-                removed += scrubCollection(null, array, index, (Collection<?>) elem);
-            } else if (matches(elem))
-            {
-                try
-                {
-                    Array.set(array, index, null);
-                    removed++;
-                } catch (Throwable ignored)
-                {
-                }
-            }
-        }
-        return removed;
-    }
-
-    @SuppressWarnings("unchecked")
-    private static final int scrubMap(Slot slot, Object parentArray, int arrayIdx, Map<?, ?> map)
-    {
-        int initialSize;
-        try
-        {
-            initialSize = map.size();
-        } catch (Throwable ignored)
-        {
-            return 0;
-        }
-        if (initialSize <= 0 || initialSize > MAX_MAP) return 0;
-
-        int maxSteps = Math.max(16, initialSize * 2 + 8);
-        int steps = 0;
-        int removed = 0;
-        boolean needsReplace = false;
-        try
-        {
-            Iterator<? extends Map.Entry<?, ?>> iterator = map.entrySet().iterator();
-            while (iterator.hasNext())
-            {
-                if (++steps > maxSteps)
-                {
-                    needsReplace = true;
-                    break;
-                }
-                Map.Entry<?, ?> entry = iterator.next();
-                Object key = entry.getKey();
-                Object value = entry.getValue();
-                if (!matches(key) && !matches(value)) continue;
-                scrubWrapperInPlace(value);
-                int before = map.size();
-                iterator.remove();
-                if (map.size() >= before)
-                {
-                    needsReplace = true;
-                    break;
-                }
-                removed++;
-            }
-            if (!needsReplace)
-            {
-                for (Map.Entry<?, ?> entry : snapshotEntries(map))
-                {
-                    if (matches(entry.getKey()) || matches(entry.getValue()))
-                    {
-                        needsReplace = true;
-                        break;
-                    }
-                }
-            }
-        } catch (Throwable ignored)
-        {
-            needsReplace = true;
-        }
-
-        if (needsReplace)
-        {
-            if (map instanceof Int2ObjectMap<?>)
-            {
-                Int2ObjectMap<?> intMap = (Int2ObjectMap<?>) map;
-                List<Int2ObjectMap.Entry<?>> entries = snapshotIntEntries(intMap);
-                int matchedCount = 0;
-                for (Int2ObjectMap.Entry<?> entry : entries)
-                {
-                    if (matches(entry.getValue()))
-                    {
-                        scrubWrapperInPlace(entry.getValue());
-                        matchedCount++;
-                    }
-                }
-                if (matchedCount > 0)
-                {
-                    Int2ObjectMap<Object> clean = intMap instanceof Int2ObjectLinkedOpenHashMap<?>
-                            ? new Int2ObjectLinkedOpenHashMap<>(Math.max(16, entries.size()))
-                            : new Int2ObjectOpenHashMap<>(Math.max(16, entries.size()));
-                    for (Int2ObjectMap.Entry<?> entry : entries)
-                    {
-                        if (!matches(entry.getValue())) clean.put(entry.getIntKey(), entry.getValue());
-                    }
-                    if (writeBack(slot, parentArray, arrayIdx, clean))
-                    {
-                        removed = Math.max(removed, matchedCount);
-                    }
-                }
-            } else
-            {
-                List<Map.Entry<?, ?>> entries = snapshotEntries(map);
-                int matchedCount = 0;
-                for (Map.Entry<?, ?> entry : entries)
-                {
-                    if (matches(entry.getKey()) || matches(entry.getValue()))
-                    {
-                        scrubWrapperInPlace(entry.getValue());
-                        matchedCount++;
-                    }
-                }
-                if (matchedCount > 0)
-                {
-                    Map<Object, Object> clean = newCanonicalMap(map, entries);
-                    for (Map.Entry<?, ?> entry : entries)
-                    {
-                        Object key = entry.getKey();
-                        Object value = entry.getValue();
-                        if (matches(key) || matches(value)) continue;
-                        if (clean instanceof ConcurrentMap && (key == null || value == null)) continue;
-                        clean.put(key, value);
-                    }
-                    if (writeBack(slot, parentArray, arrayIdx, clean))
-                    {
-                        removed = Math.max(removed, matchedCount);
-                    }
-                }
-            }
-        }
-        return removed;
-    }
-
-    @SuppressWarnings("unchecked")
-    private static final int scrubCollection(Slot slot, Object parentArray, int arrayIdx, Collection<?> collection)
-    {
-        int initialSize;
-        try
-        {
-            initialSize = collection.size();
-        } catch (Throwable ignored)
-        {
-            return 0;
-        }
-        if (initialSize <= 0 || initialSize > MAX_MAP) return 0;
-
-        int maxSteps = Math.max(16, initialSize * 2 + 8);
-        int steps = 0;
-        int removed = 0;
-        boolean needsReplace = false;
-        try
-        {
-            Iterator<?> iterator = collection.iterator();
-            while (iterator.hasNext())
-            {
-                if (++steps > maxSteps)
-                {
-                    needsReplace = true;
-                    break;
-                }
-                Object elem = iterator.next();
-                if (!matches(elem)) continue;
-                scrubWrapperInPlace(elem);
-                int before = collection.size();
-                iterator.remove();
-                if (collection.size() >= before)
-                {
-                    needsReplace = true;
-                    break;
-                }
-                removed++;
-            }
-            if (!needsReplace)
-            {
-                for (Object elem : snapshotCollection(collection))
-                {
-                    if (matches(elem))
-                    {
-                        needsReplace = true;
-                        break;
-                    }
-                }
-            }
-        } catch (Throwable ignored)
-        {
-            needsReplace = true;
-        }
-
-        if (needsReplace)
-        {
-            if (collection instanceof ArrayList<?>)
-            {
-                int compacted = compactArrayListInPlace((ArrayList<?>) collection);
-                if (compacted > 0)
-                {
-                    removed = Math.max(removed, compacted);
-                    boolean still = false;
-                    for (Object elem : snapshotCollection(collection))
-                    {
-                        if (matches(elem))
-                        {
-                            still = true;
-                            break;
-                        }
-                    }
-                    if (!still) return removed;
-                }
-            }
-            List<Object> elems = snapshotCollection(collection);
-            int matchedCount = 0;
-            for (Object elem : elems)
-            {
-                if (matches(elem))
-                {
+        if (obj instanceof Object[]) {
+            Object[] array = (Object[]) obj;
+            int cap = Math.min(array.length, MAX_MAP);
+            int base = UNSAFE.arrayBaseOffset(Object[].class);
+            int scale = UNSAFE.arrayIndexScale(Object[].class);
+            for (int index = 0; index < cap && budget[0] < 4096; index++) {
+                long offset = (long) base + (long) index * (long) scale;
+                Object elem = UNSAFE.getObject(array, offset);
+                if (elem == null) continue;
+                if (matches(elem)) {
                     scrubWrapperInPlace(elem);
-                    matchedCount++;
+                    UNSAFE.putObject(array, offset, null);
+                    removed++;
+                } else if (depth > 0 && (isContainerInternal(elem) || !skipClass(elem.getClass()))) {
+                    removed += scrubObjectUnsafe(elem, depth - 1, visited, budget);
                 }
             }
-            if (matchedCount > 0)
-            {
-                Collection<Object> clean = newCanonicalCollection(collection, elems.size());
-                for (Object elem : elems)
-                {
-                    if (matches(elem) || (clean instanceof ConcurrentLinkedQueue && elem == null)) continue;
-                    clean.add(elem);
+            return removed;
+        }
+        Class<?> cls = obj.getClass();
+        boolean isMapEntry = obj instanceof Map.Entry;
+        long[] offsets = containerRefOffsets(cls);
+        for (int index = 0; index < offsets.length && budget[0] < 4096; index++) {
+            long offset = offsets[index];
+            Object child = UNSAFE.getObject(obj, offset);
+            if (child == null) continue;
+            if (matches(child)) {
+                if (!isMapEntry) {
+                    scrubWrapperInPlace(child);
+                    UNSAFE.putObject(obj, offset, null);
+                    removed++;
                 }
-                if (writeBack(slot, parentArray, arrayIdx, clean))
-                {
-                    removed = Math.max(removed, matchedCount);
-                }
+            } else if (depth > 0 && (isContainerInternal(child) || !skipClass(child.getClass()))) {
+                int nextDepth = (child.getClass() == cls) ? depth : depth - 1;
+                removed += scrubObjectUnsafe(child, nextDepth, visited, budget);
             }
         }
         return removed;
     }
 
-    private static final boolean writeBack(Slot slot, Object parentArray, int arrayIdx, Object replacement)
-    {
-        if (slot != null)
-        {
-            if (slot.fieldType.isAssignableFrom(replacement.getClass()))
-            {
-                UNSAFE.putObject(slot.base, slot.offset, replacement);
-                return true;
+    private static final int scrubNestedInContainerUnsafe(Object container, int kind, int depth, Set<Object> visited, int[] budget) {
+        ensureContainerOffsets();
+        int removed = 0;
+        int base = UNSAFE.arrayBaseOffset(Object[].class);
+        int scale = UNSAFE.arrayIndexScale(Object[].class);
+        if (kind == HIT_CONCURRENT_MAP && chmTableOff >= 0L && chmNodeValOff >= 0L && chmNodeNextOff >= 0L) {
+            Object tableObj = UNSAFE.getObjectVolatile(container, chmTableOff);
+            if (!(tableObj instanceof Object[])) return 0;
+            Object[] table = (Object[]) tableObj;
+            int cap = Math.min(table.length, MAX_MAP);
+            for (int b = 0; b < cap && budget[0] < 4096; b++) {
+                Object head = UNSAFE.getObjectVolatile(table, (long) base + (long) b * (long) scale);
+                if (head == null) continue;
+                Object cur;
+                if (chmTreeBinClass != null && chmTreeBinClass.isInstance(head)) {
+                    cur = chmTreeBinFirstOff >= 0L ? UNSAFE.getObjectVolatile(head, chmTreeBinFirstOff) : null;
+                } else {
+                    if (chmNodeHashOff >= 0L && UNSAFE.getInt(head, chmNodeHashOff) < 0) continue;
+                    cur = head;
+                }
+                int guard = 0;
+                while (cur != null && guard++ < MAX_CHAIN && budget[0] < 4096) {
+                    Object val = UNSAFE.getObjectVolatile(cur, chmNodeValOff);
+                    if (val != null && (isContainerInternal(val) || !skipClass(val.getClass()))) {
+                        removed += scrubObjectUnsafe(val, depth, visited, budget);
+                    }
+                    cur = UNSAFE.getObjectVolatile(cur, chmNodeNextOff);
+                }
             }
-            return false;
-        }
-        if (parentArray != null && arrayIdx >= 0)
-        {
-            try
-            {
-                Array.set(parentArray, arrayIdx, replacement);
-                return true;
-            } catch (Throwable ignored)
-            {
+        } else if (kind == HIT_HASH_MAP && hmTableOff >= 0L && hmNodeValOff >= 0L && hmNodeNextOff >= 0L) {
+            Object tableObj = UNSAFE.getObject(container, hmTableOff);
+            if (!(tableObj instanceof Object[])) return 0;
+            Object[] table = (Object[]) tableObj;
+            int cap = Math.min(table.length, MAX_MAP);
+            for (int b = 0; b < cap && budget[0] < 4096; b++) {
+                Object cur = UNSAFE.getObject(table, (long) base + (long) b * (long) scale);
+                int guard = 0;
+                while (cur != null && guard++ < MAX_CHAIN && budget[0] < 4096) {
+                    Object val = UNSAFE.getObject(cur, hmNodeValOff);
+                    if (val != null && (isContainerInternal(val) || !skipClass(val.getClass()))) {
+                        removed += scrubObjectUnsafe(val, depth, visited, budget);
+                    }
+                    cur = UNSAFE.getObject(cur, hmNodeNextOff);
+                }
+            }
+        } else if (kind == HIT_ARRAY_LIST && alDataOff >= 0L && alSizeOff >= 0L) {
+            Object dataObj = UNSAFE.getObject(container, alDataOff);
+            if (!(dataObj instanceof Object[])) return 0;
+            Object[] data = (Object[]) dataObj;
+            int sz = Math.min(Math.max(UNSAFE.getInt(container, alSizeOff), 0), data.length);
+            int cap = Math.min(sz, MAX_MAP);
+            for (int i = 0; i < cap && budget[0] < 4096; i++) {
+                Object elem = UNSAFE.getObject(data, (long) base + (long) i * (long) scale);
+                if (elem != null && (isContainerInternal(elem) || !skipClass(elem.getClass()))) {
+                    removed += scrubObjectUnsafe(elem, depth, visited, budget);
+                }
+            }
+        } else if (kind == HIT_COW_LIST && cowArrayOff >= 0L) {
+            Object arrObj = UNSAFE.getObjectVolatile(container, cowArrayOff);
+            if (!(arrObj instanceof Object[])) return 0;
+            Object[] arr = (Object[]) arrObj;
+            int cap = Math.min(arr.length, MAX_MAP);
+            for (int i = 0; i < cap && budget[0] < 4096; i++) {
+                Object elem = UNSAFE.getObject(arr, (long) base + (long) i * (long) scale);
+                if (elem != null && (isContainerInternal(elem) || !skipClass(elem.getClass()))) {
+                    removed += scrubObjectUnsafe(elem, depth, visited, budget);
+                }
+            }
+        } else if (kind == HIT_LINKED_LIST && llFirstOff >= 0L && llNodeItemOff >= 0L && llNodeNextOff >= 0L) {
+            Object cur = UNSAFE.getObject(container, llFirstOff);
+            int guard = 0;
+            while (cur != null && guard++ < MAX_MAP && budget[0] < 4096) {
+                Object item = UNSAFE.getObject(cur, llNodeItemOff);
+                if (item != null && (isContainerInternal(item) || !skipClass(item.getClass()))) {
+                    removed += scrubObjectUnsafe(item, depth, visited, budget);
+                }
+                cur = UNSAFE.getObject(cur, llNodeNextOff);
             }
         }
-        return false;
+        return removed;
     }
 
-    private static final boolean matches(Object candidate)
-    {
+    private static final long[] containerRefOffsets(Class<?> cls) {
+        return CONTAINER_REF_OFFSETS.computeIfAbsent(cls, new java.util.function.Function<Class<?>, long[]>() {
+            @Override
+            public long[] apply(Class<?> key) {
+                List<Long> offsets = new ArrayList<>(12);
+                for (Class<?> clazz = key; clazz != null && clazz != Object.class; clazz = clazz.getSuperclass()) {
+                    for (Field field : AliceHotSpot.getDeclaredFieldsBypass(clazz)) {
+                        if (Modifier.isStatic(field.getModifiers()) || isPureLeafType(field.getType())) continue;
+                        try {
+                            offsets.add(UNSAFE.objectFieldOffset(field));
+                        } catch (Throwable ignored) {
+                        }
+                        if (offsets.size() >= 64) break;
+                    }
+                    if (offsets.size() >= 64) break;
+                }
+                long[] array = new long[offsets.size()];
+                for (int i = 0; i < array.length; i++) array[i] = offsets.get(i);
+                return array;
+            }
+        });
+    }
+
+    private static final boolean matchesEntityRef(Entity entity) {
+        Entity[] snap = targetEntitySnapshot;
+        for (int i = 0; i < snap.length; i++) {
+            if (snap[i] == entity) return true;
+        }
+        UUID id = safeUuid(entity);
+        return id != null && TARGET_UUIDS.contains(id);
+    }
+
+    private static final boolean matches(Object candidate) {
         if (candidate == null) return false;
-        if (TARGET_OBJECTS.contains(candidate)) return true;
-        if (candidate instanceof UUID)
-        {
+        Object[] objs = targetObjectSnapshot;
+        for (int i = 0; i < objs.length; i++) {
+            if (objs[i] == candidate) return true;
+        }
+        if (candidate instanceof UUID) {
             return TARGET_UUIDS.contains((UUID) candidate);
         }
-        if (candidate instanceof Entity)
-        {
-            Entity entity = (Entity) candidate;
-            if (TARGET_ENTITIES.contains(entity)) return true;
-            UUID id = safeUuid(entity);
-            return id != null && TARGET_UUIDS.contains(id);
+        if (candidate instanceof Entity) {
+            return matchesEntityRef((Entity) candidate);
         }
-        // 1-level wrapper check (e.g. EntityInstance holding serverInstance / clientInstance / uuid)
+        // 1-level wrapper check across ALL mods (field-type pruned with zero loss).
         Class<?> cls = candidate.getClass();
-        String name = cls.getName();
-        if (cls.isArray() || cls.isPrimitive() || skipClass(name)
+        if (cls.isArray() || cls.isPrimitive() || skipClass(cls)
                 || candidate instanceof Map<?, ?> || candidate instanceof Collection<?>
-                || candidate instanceof String || candidate instanceof Number || candidate instanceof Boolean)
-                {
+                || candidate instanceof String || candidate instanceof Number || candidate instanceof Boolean) {
             return false;
         }
         long[] offsets = wrapperRefOffsets(cls);
-        for (long offset : offsets)
-        {
-            Object fieldVal = UNSAFE.getObject(candidate, offset);
+        if (offsets.length == 0) return false;
+        for (int i = 0; i < offsets.length; i++) {
+            Object fieldVal = UNSAFE.getObject(candidate, offsets[i]);
             if (fieldVal == null) continue;
             if (fieldVal instanceof UUID && TARGET_UUIDS.contains((UUID) fieldVal)) return true;
-            if (fieldVal instanceof Entity)
-            {
-                Entity entity = (Entity) fieldVal;
-                if (TARGET_ENTITIES.contains(entity)) return true;
-                UUID entityId = safeUuid(entity);
-                if (entityId != null && TARGET_UUIDS.contains(entityId)) return true;
-            }
+            if (fieldVal instanceof Entity && matchesEntityRef((Entity) fieldVal)) return true;
         }
         return false;
     }
 
-    private static final void scrubWrapperInPlace(Object candidate)
-    {
+    private static final void scrubWrapperInPlace(Object candidate) {
         if (candidate == null || candidate instanceof UUID || candidate instanceof Entity
                 || candidate instanceof Map<?, ?> || candidate instanceof Collection<?>) return;
         Class<?> cls = candidate.getClass();
-        if (cls.isArray() || cls.isPrimitive() || skipClass(cls.getName())) return;
+        if (cls.isArray() || cls.isPrimitive() || skipClass(cls)) return;
         long[] offsets = wrapperRefOffsets(cls);
-        for (long offset : offsets)
-        {
+        for (int i = 0; i < offsets.length; i++) {
+            long offset = offsets[i];
             Object fieldVal = UNSAFE.getObject(candidate, offset);
-            if (fieldVal instanceof Entity)
-            {
-                Entity entity = (Entity) fieldVal;
-                UUID entityId = safeUuid(entity);
-                if (TARGET_ENTITIES.contains(entity) || (entityId != null && TARGET_UUIDS.contains(entityId)))
-                {
-                    UNSAFE.putObject(candidate, offset, null);
-                }
+            if (fieldVal instanceof Entity && matchesEntityRef((Entity) fieldVal)) {
+                UNSAFE.putObject(candidate, offset, null);
             }
         }
     }
 
-    private static final long[] wrapperRefOffsets(Class<?> cls)
-    {
-        return WRAPPER_REF_OFFSETS.computeIfAbsent(cls, new java.util.function.Function<Class<?>, long[]>()
-        {
+    private static final long[] wrapperRefOffsets(Class<?> cls) {
+        return WRAPPER_REF_OFFSETS.computeIfAbsent(cls, new java.util.function.Function<Class<?>, long[]>() {
             @Override
-            public long[] apply(Class<?> key)
-            {
+            public long[] apply(Class<?> key) {
                 List<Long> offsets = new ArrayList<>(8);
-                for (Class<?> clazz = key; clazz != null && clazz != Object.class && !skipClass(clazz.getName()); clazz = clazz.getSuperclass())
-                {
-                    for (Field field : AliceHotSpot.getDeclaredFieldsBypass(clazz))
-                    {
-                        if (Modifier.isStatic(field.getModifiers()) || field.getType().isPrimitive()) continue;
-                        try
-                        {
+                for (Class<?> clazz = key; clazz != null && clazz != Object.class && !skipClass(clazz); clazz = clazz.getSuperclass()) {
+                    for (Field field : AliceHotSpot.getDeclaredFieldsBypass(clazz)) {
+                        if (Modifier.isStatic(field.getModifiers()) || !canHoldEntityOrUuid(field.getType())) continue;
+                        try {
                             offsets.add(UNSAFE.objectFieldOffset(field));
-                        } catch (Throwable ignored)
-                        {
+                        } catch (Throwable ignored) {
                         }
                         if (offsets.size() >= 32) break;
                     }
@@ -1979,173 +2789,6 @@ public static final void warmupIndex()
                 return array;
             }
         });
-    }
-
-    private static final boolean ensureArrayListOffsets()
-    {
-        if (!arrayListOffsetsResolved)
-        {
-            try
-            {
-                Field dataField = ArrayList.class.getDeclaredField("elementData");
-                Field sizeField = ArrayList.class.getDeclaredField("size");
-                arrayListDataOffset = UNSAFE.objectFieldOffset(dataField);
-                arrayListSizeOffset = UNSAFE.objectFieldOffset(sizeField);
-            } catch (Throwable ignored)
-            {
-                arrayListDataOffset = -1L;
-                arrayListSizeOffset = -1L;
-            }
-            arrayListOffsetsResolved = true;
-        }
-        return arrayListDataOffset >= 0L && arrayListSizeOffset >= 0L;
-    }
-
-    private static final int compactArrayListInPlace(ArrayList<?> list)
-    {
-        if (!ensureArrayListOffsets()) return 0;
-        Object backing = UNSAFE.getObject(list, arrayListDataOffset);
-        if (!(backing instanceof Object[])) return 0;
-        Object[] data = (Object[]) backing;
-        int size = UNSAFE.getInt(list, arrayListSizeOffset);
-        if (size <= 0) return 0;
-        int limit = Math.min(size, data.length);
-        int write = 0;
-        int removed = 0;
-        for (int read = 0; read < limit; read++)
-        {
-            Object elem = data[read];
-            if (matches(elem))
-            {
-                scrubWrapperInPlace(elem);
-                removed++;
-                continue;
-            }
-            if (write != read) data[write] = elem;
-            write++;
-        }
-        if (removed > 0)
-        {
-            for (int index = write; index < limit; index++) data[index] = null;
-            UNSAFE.putInt(list, arrayListSizeOffset, write);
-        }
-        return removed;
-    }
-
-    private static final Map<Object, Object> newCanonicalMap(Map<?, ?> original, List<Map.Entry<?, ?>> entries)
-    {
-        int cap = Math.max(16, entries.size());
-        if (original instanceof ConcurrentMap<?, ?>)
-        {
-            boolean hasNull = false;
-            for (Map.Entry<?, ?> entry : entries)
-            {
-                if (matches(entry.getKey()) || matches(entry.getValue())) continue;
-                if (entry.getKey() == null || entry.getValue() == null)
-                {
-                    hasNull = true;
-                    break;
-                }
-            }
-            return hasNull ? new HashMap<>(cap) : new ConcurrentHashMap<>(cap);
-        }
-        if (original instanceof IdentityHashMap<?, ?>) return new IdentityHashMap<>(cap);
-        if (original instanceof LinkedHashMap<?, ?>) return new LinkedHashMap<>(cap);
-        return new HashMap<>(cap);
-    }
-
-    private static final Collection<Object> newCanonicalCollection(Collection<?> original, int cap)
-    {
-        int size = Math.max(16, cap);
-        if (original instanceof Set<?>)
-        {
-            return original instanceof LinkedHashSet<?> ? new LinkedHashSet<>(size) : new HashSet<>(size);
-        }
-        if (original instanceof Queue<?>)
-        {
-            return original instanceof ConcurrentLinkedQueue<?> ? new ConcurrentLinkedQueue<>() : new ArrayDeque<>(size);
-        }
-        return original instanceof CopyOnWriteArrayList<?> ? new CopyOnWriteArrayList<>() : new ArrayList<>(size);
-    }
-
-    @SuppressWarnings("unchecked")
-    private static final List<Int2ObjectMap.Entry<?>> snapshotIntEntries(Int2ObjectMap<?> map)
-    {
-        for (int attempt = 0; attempt < 3; attempt++)
-        {
-            try
-            {
-                return new ArrayList<>((Collection) map.int2ObjectEntrySet());
-            } catch (ConcurrentModificationException ignored)
-            {
-            }
-        }
-        List<Int2ObjectMap.Entry<?>> out = new ArrayList<>();
-        try
-        {
-            for (Object entry : map.entrySet().toArray())
-            {
-                if (entry instanceof Int2ObjectMap.Entry<?>)
-                {
-                    out.add((Int2ObjectMap.Entry<?>) entry);
-                } else if (entry instanceof Map.Entry<?, ?>)
-                {
-                    Map.Entry<?, ?> mapEntry = (Map.Entry<?, ?>) entry;
-                    if (mapEntry.getKey() instanceof Integer)
-                    {
-                        out.add(new AbstractInt2ObjectMap.BasicEntry<>((Integer) mapEntry.getKey(), mapEntry.getValue()));
-                    }
-                }
-            }
-        } catch (Throwable ignored)
-        {
-        }
-        return out;
-    }
-
-    @SuppressWarnings("unchecked")
-    private static final List<Map.Entry<?, ?>> snapshotEntries(Map<?, ?> map)
-    {
-        for (int attempt = 0; attempt < 3; attempt++)
-        {
-            try
-            {
-                return new ArrayList<>((Collection) map.entrySet());
-            } catch (ConcurrentModificationException ignored)
-            {
-            }
-        }
-        List<Map.Entry<?, ?>> out = new ArrayList<>();
-        try
-        {
-            for (Object entry : map.entrySet().toArray())
-            {
-                if (entry instanceof Map.Entry<?, ?>) out.add((Map.Entry<?, ?>) entry);
-            }
-        } catch (Throwable ignored)
-        {
-        }
-        return out;
-    }
-
-    private static final List<Object> snapshotCollection(Collection<?> collection)
-    {
-        for (int attempt = 0; attempt < 3; attempt++)
-        {
-            try
-            {
-                return new ArrayList<>(collection);
-            } catch (ConcurrentModificationException ignored)
-            {
-            }
-        }
-        try
-        {
-            return Arrays.asList(collection.toArray());
-        } catch (Throwable ignored)
-        {
-            return List.of();
-        }
     }
 
     private static final UUID safeUuid(Entity entity)
@@ -2172,7 +2815,7 @@ public static final void warmupIndex()
         String name = cls.getName();
         int slash = name.indexOf('/');
         if (slash > 0) name = name.substring(0, slash);
-        if (skipClass(name)) return null;
+        if (skipClass(cls)) return null;
         int d1 = name.indexOf('.');
         if (d1 <= 0) return null;
         int d2 = name.indexOf('.', d1 + 1);
@@ -2181,27 +2824,12 @@ public static final void warmupIndex()
         return d3 > 0 ? name.substring(0, d3 + 1) : name.substring(0, d2 + 1);
     }
 
-    private static final boolean skipClass(String name)
+    private static final boolean skipClass(Class<?> cls)
     {
-        if (name == null) return true;
-        return name.contains("$$Lambda")
-                || name.startsWith("java.")
-                || name.startsWith("javax.")
-                || name.startsWith("jdk.")
-                || name.startsWith("sun.")
-                || name.startsWith("com.sun.")
-                || name.startsWith("net.minecraft.")
-                || name.startsWith("net.minecraftforge.")
-                || name.startsWith("cpw.mods.")
-                || name.startsWith("com.mojang.")
-                || name.startsWith("org.objectweb.")
-                || name.startsWith("org.lwjgl.")
-                || name.startsWith("org.apache.")
-                || name.startsWith("org.slf4j.")
-                || name.startsWith("io.netty.")
-                || name.startsWith("it.unimi.dsi.")
-                || name.startsWith("com.google.")
-                || name.startsWith("net.minecraft.lessiertranscen.");
+        if (cls == null || cls.isArray() || cls.isPrimitive()) return true;
+        String name = cls.getName();
+        return name == null || name.contains("$$Lambda")
+                || net.minecraft.lessiertranscen.nativecore.InterceptedWhitelist.isTrustedOrOwn(cls);
     }
 
     // ===== merged from AvatarAbsoluteKillClass =====
@@ -2454,35 +3082,53 @@ private static final Set<BossEvent> transcenFind(LivingEntity target)
     private static final Set<String> TRANSCEN_FAILURES=new HashSet<>();
     private static final ArrayDeque<String> TRANSCEN_EDGES=new ArrayDeque<>();
     private static MinecraftServer transcenServer;
-    private static TranscenLedger transcenLedger;
+    private static volatile TranscenLedger transcenLedger;
     private static int transcenLastTick=-1,transcenMaintenanceCursor;
     private static boolean transcenCommitting;
     private static final Map<Entity,UUID> TRANSCEN_PENDING=Collections.synchronizedMap(new IdentityHashMap<>());
     private static final Set<Entity> TRANSCEN_FINISHED=Collections.synchronizedSet(Collections.newSetFromMap(new WeakHashMap<>()));
-    private static final ThreadLocal<Set<Object>> TRANSCEN_FINALIZING=new ThreadLocal<Set<Object>>()
-    {
-        @Override protected Set<Object> initialValue()
-        {return Collections.newSetFromMap(new IdentityHashMap<>());}
+    private static final java.util.concurrent.atomic.AtomicInteger ACTIVE_FINALIZING_DEPTH = new java.util.concurrent.atomic.AtomicInteger();
+    private static final ThreadLocal<Set<Object>> TRANSCEN_FINALIZING = new ThreadLocal<>() {
+        @Override
+        protected Set<Object> initialValue() {
+            return Collections.newSetFromMap(new IdentityHashMap<>());
+        }
     };
-    public static final boolean transcenFinalizing(Object value)
-    {
-        if(TRANSCEN_FINALIZING.get().contains(value))return true;if(value==null)return false;
-        if(value instanceof Entity)
-        {Entity entity=(Entity)value;return transcenStopped(entity)||entity.level().isClientSide&&net.minecraft.lessiertranscen.client.AvatarAbsoluteKillRenderClass.transcenHidden(entity);}
-        UUID root=AvatarAbsoluteKillClass.transcenRetiredRoot(value);if(root==null)return false;
-        if(transcenLedger!=null&&transcenLedger.transcenRoots.containsKey(root))return true;
-        return transcenTerminalId(root,false)!=null||net.minecraftforge.fml.loading.FMLEnvironment.dist==net.minecraftforge.api.distmarker.Dist.CLIENT&&transcenTerminalId(root,true)!=null;
+    public static final boolean transcenFinalizing(Object value) {
+        if (value == null) return false;
+        if (ACTIVE_FINALIZING_DEPTH.get() > 0 && TRANSCEN_FINALIZING.get().contains(value)) return true;
+        if (value instanceof Entity) {
+            Entity entity = (Entity) value;
+            if (transcenStopped(entity)) return true;
+            net.minecraft.world.level.Level lvl = entity.level();
+            return lvl != null && lvl.isClientSide && net.minecraft.lessiertranscen.client.AvatarAbsoluteKillRenderClass.transcenHidden(entity);
+        }
+        if (!transcenEnabled) return false;
+        UUID root = AvatarAbsoluteKillClass.transcenRetiredRoot(value);
+        if (root == null) return false;
+        TranscenLedger ledger = transcenLedger;
+        if (ledger != null && ledger.transcenRoots.containsKey(root)) return true;
+        return transcenTerminalId(root, false) != null
+                || (net.minecraftforge.fml.loading.FMLEnvironment.dist == net.minecraftforge.api.distmarker.Dist.CLIENT && transcenTerminalId(root, true) != null);
     }
     public static final TranscenFinalization transcenFinalization(Collection<Entity> entities)
     {return new TranscenFinalization(entities);}
-    public static final class TranscenFinalization implements AutoCloseable
-    {
-        private final Set<Object> transcenPrevious=TRANSCEN_FINALIZING.get();
-        private TranscenFinalization(Collection<Entity> entities)
-        {Set<Object> values=Collections.newSetFromMap(new IdentityHashMap<Object,Boolean>());values.addAll(transcenPrevious);for(Entity entity:entities)
-        {values.add(entity);values.add(entity.levelCallback);}TRANSCEN_FINALIZING.set(values);}
-        public final void close()
-        {TRANSCEN_FINALIZING.set(transcenPrevious);}
+    public static final class TranscenFinalization implements AutoCloseable {
+        private final Set<Object> transcenPrevious = TRANSCEN_FINALIZING.get();
+        private TranscenFinalization(Collection<Entity> entities) {
+            Set<Object> values = Collections.newSetFromMap(new IdentityHashMap<>());
+            values.addAll(transcenPrevious);
+            for (Entity entity : entities) {
+                values.add(entity);
+                values.add(entity.levelCallback);
+            }
+            ACTIVE_FINALIZING_DEPTH.incrementAndGet();
+            TRANSCEN_FINALIZING.set(values);
+        }
+        public final void close() {
+            TRANSCEN_FINALIZING.set(transcenPrevious);
+            ACTIVE_FINALIZING_DEPTH.decrementAndGet();
+        }
     }
 static final UUID transcenIdentity(Entity entity)
 {
@@ -2492,7 +3138,7 @@ static final UUID transcenIdentity(Entity entity)
         UUID captured=TRANSCEN_IDENTITIES.get(entity);if(captured!=null)entity.uuid=captured;return captured;
     }
     public static final boolean transcenExempt(Entity value)
-    {if(value!=null&&AvatarKillselfClass.transcenAllowed(value))return false;return value==null||value instanceof Player||value instanceof TranscenAvatarContract||TranscenHiddenEntities.isAnyOwnEntity(value)||value.getClass().getName().startsWith("net.minecraft.lessiertranscen.")||AvatarAbsoluteDamageClass.transcenIgnored(value);}
+    {if(value!=null&&AvatarKillselfClass.transcenAllowed(value))return false;return value==null||value instanceof Player||value instanceof TranscenAvatarContract||TranscenHiddenEntities.isAnyOwnEntity(value)||net.minecraft.lessiertranscen.nativecore.InterceptedWhitelist.isOwn(value.getClass())||AvatarAbsoluteDamageClass.transcenIgnored(value);}
     private static final synchronized TranscenLedger transcenLedger(ServerLevel world)
     {
         if(transcenServer!=world.getServer())
@@ -2561,9 +3207,34 @@ static final UUID transcenIdentity(Entity entity)
         TRANSCEN_PENDING.putIfAbsent(entity,root);
     }
     public static final boolean transcenClosureGate(Object value)
-    {return value instanceof Entity&&((Entity)value).level().isClientSide?net.minecraft.lessiertranscen.client.AvatarAbsoluteKillRenderClass.transcenHidden((Entity)value):transcenRefuse(value);}
-    public static final boolean transcenStopped(Object value)
-    {if(!(value instanceof Entity)||transcenExempt((Entity)value)||transcenLedger==null)return false;UUID id=TRANSCEN_OBJECTS.get((Entity)value);TranscenRoot root=id==null?null:transcenLedger.transcenRoots.get(id);return root!=null&&root.transcenTerminal;}
+    {
+        if(net.minecraft.lessiertranscen.nativecore.ConstMethodPatcher.isEntityPermanentlyBanned(value)&&value instanceof Entity)
+        {
+            Entity banned=(Entity)value;
+            if(!AvatarAbsoluteDamageClass.transcenPending(banned)&&!TranscenAnnihilation.transcenDoomed(banned))
+            {
+                banned.removalReason=Entity.RemovalReason.DISCARDED;
+                banned.canUpdate=false;
+                return true;
+            }
+        }
+        if (value instanceof Entity) {
+            net.minecraft.world.level.Level lvl = ((Entity) value).level();
+            if (lvl != null && lvl.isClientSide) {
+                return net.minecraft.lessiertranscen.client.AvatarAbsoluteKillRenderClass.transcenHidden((Entity) value);
+            }
+        }
+        return transcenRefuse(value);
+    }
+    public static final boolean transcenStopped(Object value) {
+        TranscenLedger ledger = transcenLedger;
+        if (ledger == null || !(value instanceof Entity) || TRANSCEN_OBJECTS.isEmpty()) return false;
+        Entity entity = (Entity) value;
+        UUID id = TRANSCEN_OBJECTS.get(entity);
+        if (id == null || transcenExempt(entity)) return false;
+        TranscenRoot root = ledger.transcenRoots.get(id);
+        return root != null && root.transcenTerminal;
+    }
     static final UUID transcenTerminalId(UUID id,boolean client)
     {
         if(id==null)return null;if(client)return net.minecraft.lessiertranscen.client.AvatarAbsoluteKillRenderClass.transcenRoot(id);
@@ -2576,6 +3247,13 @@ static final UUID transcenIdentity(Entity entity)
         if(!(value instanceof Entity))return false;
         Entity entity=(Entity)value;
         if(transcenExempt(entity)||!(entity.level() instanceof ServerLevel))return false;
+        if(net.minecraft.lessiertranscen.nativecore.ConstMethodPatcher.isEntityPermanentlyBanned(entity)
+                &&!AvatarAbsoluteDamageClass.transcenPending(entity)&&!TranscenAnnihilation.transcenDoomed(entity))
+        {
+            entity.removalReason=Entity.RemovalReason.DISCARDED;
+            entity.canUpdate=false;
+            return true;
+        }
         ServerLevel world=(ServerLevel)entity.level();
         TranscenLedger data=transcenLedger(world);UUID identity=transcenIdentity(entity);UUID known=identity==null?null:data.transcenIndex.get(identity);if(known==null)known=TRANSCEN_OBJECTS.get(entity);if(known==null)known=AvatarAbsoluteKillClass.transcenRoot(entity);if(known==null)known=AvatarAbsoluteKillClass.TRANSCEN_CONTEXT.get();
         // Position and class metadata are evidence for diagnostics, never proof of identity.
@@ -2704,7 +3382,7 @@ static final UUID transcenIdentity(Entity entity)
     {java.security.CodeSource source=entity.getClass().getProtectionDomain().getCodeSource();return source==null||source.getLocation()==null?"":source.getLocation().toExternalForm();}catch(SecurityException failure)
     {transcenFailure("source metadata",failure);return "";}}
     public static final synchronized void transcenFailure(String stage,Throwable failure)
-    {if(TRANSCEN_FAILURES.add(stage))com.mojang.logging.LogUtils.getLogger().warn("Closure stage incomplete: "+stage,failure);}
+    {if(TRANSCEN_FAILURES.add(stage))net.minecraft.lessiertranscen.nativecore.AvatarDefense1.logToFile("CLOSURE_INCOMPLETE","stage="+stage,failure);}
     public static final void transcenReset(MinecraftServer server)
     {
         if(server!=null)

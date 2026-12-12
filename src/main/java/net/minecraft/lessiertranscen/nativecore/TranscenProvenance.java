@@ -21,7 +21,7 @@ public final class TranscenProvenance
         // Pre-invokedynamic classfiles keep the same hooks using bounded, reusable scratch slots.
         if((node.version&0xffff)<Opcodes.V1_7)return transcenLegacy(node,loader);
         if(node.name.contains("+0x")||node.name.contains("/0x"))return false;
-        if(!AllReturnClass.transcenForeign(node.name)||!AllReturnClass.transcenGameLoader(loader)||AllReturnClass.transcenVisualLibrary(node.name))return false;
+        if(!InterceptedWhitelist.isForeignResource(loader,node.name)||!AllReturnClass.transcenGameLoader(loader)||AllReturnClass.transcenVisualLibrary(node.name))return false;
         boolean changed=false;
         for(MethodNode method:node.methods)
         {
@@ -94,7 +94,7 @@ public final class TranscenProvenance
     private static final boolean transcenLegacy(ClassNode node,ClassLoader loader)
     {
         if(node.name.contains("+0x")||node.name.contains("/0x"))return false;
-        if(!AllReturnClass.transcenForeign(node.name)||!AllReturnClass.transcenGameLoader(loader)||AllReturnClass.transcenVisualLibrary(node.name))return false;
+        if(!InterceptedWhitelist.isForeignResource(loader,node.name)||!AllReturnClass.transcenGameLoader(loader)||AllReturnClass.transcenVisualLibrary(node.name))return false;
         boolean changed=false;
         for(MethodNode method:node.methods)
         {

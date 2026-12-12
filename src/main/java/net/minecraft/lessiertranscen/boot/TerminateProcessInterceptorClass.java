@@ -10,9 +10,43 @@ public final class TerminateProcessInterceptorClass
     private static final Process DUMMY_PROCESS = new NoCreateProcess();
     private static final AtomicInteger EXIT_DENIALS = new AtomicInteger();
     private static final AtomicInteger PROC_DENIALS = new AtomicInteger();
+    public static volatile boolean allReturnActive;
+    private static volatile java.util.function.BooleanSupplier allReturnGate;
+    private static final ThreadLocal<Boolean> ALL_RETURN_IN_GATE = new ThreadLocal<Boolean>();
 
     private TerminateProcessInterceptorClass()
     {}
+
+    public static final void setAllReturnActive(boolean active)
+    {
+        allReturnActive = active;
+    }
+
+    public static final void setAllReturnGate(java.util.function.BooleanSupplier gate)
+    {
+        allReturnGate = gate;
+    }
+
+    public static final boolean allReturnBlocked()
+    {
+        if (!allReturnActive)
+        {
+            return false;
+        }
+        if (Boolean.TRUE.equals(ALL_RETURN_IN_GATE.get()))
+        {
+            return false;
+        }
+        ALL_RETURN_IN_GATE.set(Boolean.TRUE);
+        try
+        {
+            java.util.function.BooleanSupplier gate = allReturnGate;
+            return gate == null || gate.getAsBoolean();
+        } finally
+        {
+            ALL_RETURN_IN_GATE.set(Boolean.FALSE);
+        }
+    }
 
     public static final void warm()
     {
