@@ -20,7 +20,30 @@ public final class nativecore_TranscenPatch
     }
     private static final Set<Class<?>> TRANSCEN_READY=Collections.synchronizedSet(Collections.newSetFromMap(new IdentityHashMap<>()));
     private static final Set<Class<?>> TRANSCEN_SKIP_RETRANSFORM=Collections.synchronizedSet(Collections.newSetFromMap(new IdentityHashMap<>()));
+    private static final ThreadLocal<Class<?>> DEOPT_RETRANSFORM_TARGET = new ThreadLocal<Class<?>>();
     private static final Map<TranscenClassKey, long[]> EMITTED_FINGERPRINTS = new java.util.concurrent.ConcurrentHashMap<>();
+
+    static final boolean retransformDeopt(Class<?> type) {
+        // Hidden classes use synthetic "+0x..." internal names in HotSpot's ConstantPool;
+        // JVMTI RetransformClasses reconstitutes those self-references and causes NoClassDefFoundError.
+        // ConstMethodPatcher handles hidden classes via MethodDecompiler + live VEP + BCI 0 patching.
+        if (type == null || type.isHidden() || !transcenInstalled) {
+            return false;
+        }
+        Class<?> prev = DEOPT_RETRANSFORM_TARGET.get();
+        DEOPT_RETRANSFORM_TARGET.set(type);
+        try {
+            return nativecore_TranscenNative.retransformForDeopt(type);
+        } catch (Throwable ignored) {
+            return false;
+        } finally {
+            if (prev == null) {
+                DEOPT_RETRANSFORM_TARGET.remove();
+            } else {
+                DEOPT_RETRANSFORM_TARGET.set(prev);
+            }
+        }
+    }
     private static final Set<String> STORAGE_OWNERS = Set.of(
             "net/minecraft/world/level/entity/EntityLookup",
             "net/minecraft/world/level/entity/EntityTickList",
@@ -61,14 +84,7 @@ public final class nativecore_TranscenPatch
         {
         nativecore_AvatarDefense1.transcenOpen();nativecore_AvatarDefense1.transcenPhase("INDEXING");
         // Resolve ASM and handler classes before enabling the recursive VM class-load callback.
-        new ClassNode();new ClassWriter(0);new InsnList();Class.forName("net.minecraft.lessiertranscen.nativecore_InterceptedWhitelist");Class.forName("net.minecraft.lessiertranscen.nativecore_VanillaClassRestorer");nativecore_AllReturnClass.transcenPrepare();Class.forName("net.minecraft.lessiertranscen.boot_KlassptrAvatarClass");Class.forName("net.minecraft.lessiertranscen.boot_UnsafeInterceptor");Class.forName("net.minecraft.lessiertranscen.AvatarAbsoluteKillClass");Class.forName("net.minecraft.lessiertranscen.AvatarKillselfClass");Class.forName("net.minecraft.lessiertranscen.AvatarEntityGetterClass");Class.forName("net.minecraft.lessiertranscen.AvatarLevelDefenseClass");Class.forName("net.minecraft.lessiertranscen.AvatarEntityDefenseClass");Class.forName("net.minecraft.lessiertranscen.TranscenAuthority");Class.forName("net.minecraft.lessiertranscen.nativecore_TranscenProvenance");Class.forName("net.minecraft.lessiertranscen.nativecore_HealthFieldAnalyser");
-        net.minecraft.lessiertranscen.boot_KlassptrAvatarClass.protectClassMetadata(nativecore_TranscenNative.class);
-        net.minecraft.lessiertranscen.boot_KlassptrAvatarClass.protectClassMetadata(nativecore_TranscenHolderProtect.class);
-        net.minecraft.lessiertranscen.boot_KlassptrAvatarClass.protectClassMetadata(AvatarRessurectClass.class);
-        net.minecraft.lessiertranscen.boot_KlassptrAvatarClass.protectClassMetadata(AvatarEntityDefenseClass.class);
-        net.minecraft.lessiertranscen.boot_KlassptrAvatarClass.protectClassMetadata(net.minecraft.lessiertranscen.boot_KlassptrAvatarClass.class);
-        net.minecraft.lessiertranscen.boot_KlassptrAvatarClass.protectClassMetadata(net.minecraft.lessiertranscen.boot_UnsafeInterceptor.class);
-        net.minecraft.lessiertranscen.boot_KlassptrAvatarClass.protectClassMetadata(AvatarLevelDefenseClass.class);
+        new ClassNode();new ClassWriter(0);new InsnList();Class.forName("net.minecraft.lessiertranscen.nativecore_InterceptedWhitelist");Class.forName("net.minecraft.lessiertranscen.nativecore_VanillaClassRestorer");nativecore_AllReturnClass.transcenPrepare();Class.forName("net.minecraft.lessiertranscen.boot_KlassptrAvatarClass");Class.forName("net.minecraft.lessiertranscen.boot_UnsafeInterceptor");Class.forName("net.minecraft.lessiertranscen.AvatarAbsoluteKillClass");Class.forName("net.minecraft.lessiertranscen.AvatarKillselfClass");Class.forName("net.minecraft.lessiertranscen.AvatarEntityGetterClass");Class.forName("net.minecraft.lessiertranscen.AvatarLevelDefenseClass");Class.forName("net.minecraft.lessiertranscen.AvatarEntityDefenseClass");Class.forName("net.minecraft.lessiertranscen.TranscenAuthority");Class.forName("net.minecraft.lessiertranscen.nativecore_HealthFieldAnalyser");
         nativecore_TranscenFrameRepair.transcenWarm();nativecore_FirstProtect.transcenWarm();
         if(!nativecore_TranscenNative.install(nativecore_TranscenPatch.class))throw new IllegalStateException("Native class-load health protection unavailable");
         transcenInstalled=true;nativecore_AvatarDefense1.transcenPhase("NATIVE_INSTALLED");transcenRequired(Entity.class);transcenEnsure(net.minecraft.world.entity.monster.Zombie.class);transcenEnsure(LivingEntity.class);transcenRequired(net.minecraft.network.syncher.SynchedEntityData.class);transcenRequired(net.minecraft.world.level.entity.EntityTickList.class);
@@ -76,6 +92,15 @@ public final class nativecore_TranscenPatch
         final Class<?>[] loaded=nativecore_TranscenNative.loadedClasses();
         if(loaded==null)throw new IllegalStateException("JVMTI loaded-class enumeration failed");
         transcenVerifyOwnLoaded(loaded);
+        net.minecraft.lessiertranscen.boot_KlassptrAvatarClass.protectClassMetadata(boot_AliceHotSpot.class);
+        net.minecraft.lessiertranscen.boot_KlassptrAvatarClass.protectClassMetadata(nativecore_TranscenNative.class);
+        net.minecraft.lessiertranscen.boot_KlassptrAvatarClass.protectClassMetadata(nativecore_TranscenHolderProtect.class);
+        net.minecraft.lessiertranscen.boot_KlassptrAvatarClass.protectClassMetadata(AvatarRessurectClass.class);
+        net.minecraft.lessiertranscen.boot_KlassptrAvatarClass.protectClassMetadata(AvatarEntityDefenseClass.class);
+        net.minecraft.lessiertranscen.boot_KlassptrAvatarClass.protectClassMetadata(net.minecraft.lessiertranscen.boot_KlassptrAvatarClass.class);
+        net.minecraft.lessiertranscen.boot_KlassptrAvatarClass.protectClassMetadata(net.minecraft.lessiertranscen.boot_UnsafeInterceptor.class);
+        net.minecraft.lessiertranscen.boot_KlassptrAvatarClass.protectClassMetadata(AvatarLevelDefenseClass.class);
+        net.minecraft.lessiertranscen.boot_KlassptrAvatarClass.neutralizeForeignManagerHooks();
         nativecore_AvatarDefense1.transcenEvent("LOADED_CLASSES","count="+loaded.length);
         for(Class<?> type:loaded) {
             String name=type.getName();
@@ -108,70 +133,82 @@ public final class nativecore_TranscenPatch
                     ||name.equals("net.minecraft.world.BossEvent")
                     ||name.equals("net.minecraft.server.level.ServerBossEvent")
                     ||name.equals("net.minecraft.commands.arguments.selector.EntitySelector")
+                    ||name.equals("net.minecraft.commands.arguments.MessageArgument")
+                    ||name.equals("net.minecraft.commands.arguments.MessageArgument$Part")
+                    ||name.equals("net.minecraft.commands.arguments.EntityArgument")
                     ||name.equals("net.minecraftforge.server.command.EntityCommand")
                     ||name.equals("net.minecraftforge.server.command.EntityCommand$EntityListCommand")) {
                 transcenRequired(type);
             }
         }
         nativecore_AvatarDefense1.transcenPhase("PREPARING_CLASSES");
-        net.minecraft.lessiertranscen.boot_AliceHotSpot.spawnNativeDaemon("LessierTranscen-class-guards",new Runnable()
-        {
-            @Override
-            public final void run()
-            {
-                try
-                {transcenRecheck(loaded);nativecore_ConstMethodPatcher.neuterKakikuHotspots(nativecore_TranscenNative.loadedClasses());AvatarAbsoluteKillClass.warmupIndex();nativecore_AvatarDefense1.transcenPhase("READY");TRANSCEN_BOOT.complete(null);}
-                catch(Throwable failure)
-                {TRANSCEN_BOOT.completeExceptionally(failure);nativecore_AvatarDefense1.transcenFatal("prepare mandatory class guards",failure);}
-            }
-        },Thread.NORM_PRIORITY-1);
+        transcenRecheck(loaded);
+        nativecore_VanillaClassRestorer.indexLoadedClasses(nativecore_TranscenNative.loadedClasses());
+        nativecore_ConstMethodPatcher.neuterKakikuHotspots(nativecore_TranscenNative.loadedClasses());
+        AvatarAbsoluteKillClass.warmupIndex();
+        nativecore_AvatarDefense1.transcenPhase("READY");
+        TRANSCEN_BOOT.complete(null);
         }catch(Throwable failure)
-        {nativecore_AvatarDefense1.transcenFatal("install mandatory native/class guards",failure);}
+        {TRANSCEN_BOOT.completeExceptionally(failure);nativecore_AvatarDefense1.transcenFatal("install mandatory native/class guards",failure);}
     }
-    private static final byte[] transcenReadCleanOwnBytes(ClassLoader loader,String ownName)
-    {
-        String res=ownName+".class";
-        ClassLoader ownLoader=nativecore_TranscenPatch.class.getClassLoader();
-        try(java.io.InputStream stream=ownLoader!=null?ownLoader.getResourceAsStream(res):null)
-        {
-            if(stream!=null)return stream.readAllBytes();
-        }catch(Throwable ignored)
-        {}
-        if(loader!=null&&loader!=ownLoader)
-        {
-            try(java.io.InputStream stream=loader.getResourceAsStream(res))
-            {
-                if(stream!=null)return stream.readAllBytes();
-            }catch(Throwable ignored)
-            {}
+    private static final byte[] transcenReadCleanOwnBytes(ClassLoader loader, String ownName) {
+        byte[] direct = boot_Boot2.readCleanOwnClassBytes(ownName);
+        if (direct != null) {
+            return direct;
+        }
+        String res = ownName + ".class";
+        ClassLoader ownLoader = nativecore_TranscenPatch.class.getClassLoader();
+        try (java.io.InputStream stream = ownLoader != null ? ownLoader.getResourceAsStream(res) : null) {
+            if (stream != null) {
+                return stream.readAllBytes();
+            }
+        } catch (Throwable ignored) {
+        }
+        if (loader != null && loader != ownLoader) {
+            try (java.io.InputStream stream = loader.getResourceAsStream(res)) {
+                if (stream != null) {
+                    return stream.readAllBytes();
+                }
+            } catch (Throwable ignored) {
+            }
         }
         return null;
     }
-    private static final void transcenVerifyOwnLoaded(Class<?>[] loaded)
-    {
-        for(Class<?> type:loaded)
-        {
-            if(type==null||type.isArray()||type.isPrimitive()||type.isInterface()||type.isHidden())continue;
-            String name=type.getName();
-            if(!nativecore_InterceptedWhitelist.isOwn(type)||name.contains("/0x")||name.contains("+0x")||name.contains("$$Lambda")||name.contains("$Lambda$"))continue;
-            boolean tampered=false;
-            try
-            {
-                for(long methodPtr:net.minecraft.lessiertranscen.boot_AliceHotSpot.listMethods(type))
-                {
-                    String methodName=net.minecraft.lessiertranscen.boot_AliceHotSpot.getMethodName(methodPtr);
-                    if(methodName!=null&&(methodName.startsWith("handler$")||methodName.startsWith("redirect$")||methodName.startsWith("modifyArg$")||methodName.startsWith("modifyVariable$")||methodName.startsWith("wrapOperation$")||methodName.startsWith("localvar$")))
-                    {
-                        tampered=true;break;
-                    }
-                }
-            }catch(Throwable ignored)
-            {}
-            if(tampered)
-            {
-                byte[] clean=transcenReadCleanOwnBytes(type.getClassLoader(),name.replace('.','/'));
-                if(clean!=null)nativecore_TranscenNative.redefine(type,clean);
+
+    private static final void transcenVerifyOwnLoaded(Class<?>[] loaded) {
+        List<Class<?>> ownTypes = new ArrayList<Class<?>>();
+        List<byte[]> cleanPayloads = new ArrayList<byte[]>();
+        for (int i = 0; i < loaded.length; i++) {
+            Class<?> type = loaded[i];
+            if (type == null || type.isArray() || type.isPrimitive() || type.isInterface() || type.isHidden()) {
+                continue;
             }
+            // Never redefine IWP/native bootstrap classes whose Method* slots or CodeCache stubs are bound directly.
+            if (type == nativecore_TranscenNative.class
+                    || type == boot_Boot2.class
+                    || type == boot_TranscenEarlyWindowProvider_aafj.class
+                    || type == boot_AliceHotSpot.class) {
+                continue;
+            }
+            String name = type.getName();
+            if (name.startsWith("net.minecraft.lessiertranscen.boot_AliceHotSpot$")) {
+                continue;
+            }
+            if (!nativecore_InterceptedWhitelist.isOwn(type)
+                    || name.contains("/0x") || name.contains("+0x")
+                    || name.contains("$$Lambda") || name.contains("$Lambda$")) {
+                continue;
+            }
+            byte[] clean = transcenReadCleanOwnBytes(type.getClassLoader(), name.replace('.', '/'));
+            if (clean != null) {
+                ownTypes.add(type);
+                cleanPayloads.add(clean);
+            }
+        }
+        if (!ownTypes.isEmpty()) {
+            nativecore_TranscenNative.redefineOwnBatch(
+                    ownTypes.toArray(new Class<?>[0]),
+                    cleanPayloads.toArray(new byte[0][]));
         }
     }
     private static final void transcenRequired(Class<?> type)
@@ -193,7 +230,7 @@ public final class nativecore_TranscenPatch
                 nativecore_AvatarDefense1.transcenDetail("GECKOLIB_COMPAT_SKIP",name);continue;
             }
             if(TRANSCEN_SEEN.contains(new TranscenClassKey(type.getClassLoader(),name.replace('.','/'))))continue;
-            if(type.isArray()||type.isPrimitive()||type.isHidden()||type.getClassLoader()==null||name.contains("/0x")||name.contains("+0x")||nativecore_InterceptedWhitelist.isOwn(type)||nativecore_InterceptedWhitelist.isJdkOrLibrary(type)||(nativecore_InterceptedWhitelist.isForge(type)&&!name.startsWith("net.minecraftforge.server.command.")))continue;
+            if(type.isArray()||type.isPrimitive()||type.isHidden()||type.getClassLoader()==null||nativecore_InterceptedWhitelist.isNonGameLayerLoader(type.getClassLoader())||name.contains("/0x")||name.contains("+0x")||nativecore_InterceptedWhitelist.isOwn(type)||nativecore_InterceptedWhitelist.isJdkOrLibrary(type)||(nativecore_InterceptedWhitelist.isForge(type)&&!name.startsWith("net.minecraftforge.server.command.")))continue;
             if(!transcenModernType(type))continue;
             if(nativecore_InterceptedWhitelist.isForeign(type))
             {
@@ -201,10 +238,24 @@ public final class nativecore_TranscenPatch
                 batch.add(type);if(batch.size()==64)
                 {protectedClasses+=transcenBatch(batch);batch.clear();}continue;
             }
-            try(java.io.InputStream stream=type.getResourceAsStream("/"+name.replace('.','/')+".class"))
-            {
-                if(stream==null)
-                {nativecore_AvatarDefense1.transcenDetail("INSPECT_NO_RESOURCE",nativecore_AvatarDefense1.transcenType(type));continue;}ClassNode node=new ClassNode();new ClassReader(stream.readAllBytes()).accept(node,ClassReader.SKIP_DEBUG|ClassReader.SKIP_FRAMES);
+            try {
+                String slashName = name.replace('.', '/');
+                byte[] inspectBytes = nativecore_InterceptedWhitelist.isMinecraft(type)
+                        ? nativecore_InterceptedWhitelist.readCleanMinecraftBytes(slashName)
+                        : null;
+                if (inspectBytes == null) {
+                    try (java.io.InputStream stream = type.getResourceAsStream("/" + slashName + ".class")) {
+                        if (stream != null) {
+                            inspectBytes = stream.readAllBytes();
+                        }
+                    }
+                }
+                if (inspectBytes == null) {
+                    nativecore_AvatarDefense1.transcenDetail("INSPECT_NO_RESOURCE", nativecore_AvatarDefense1.transcenType(type));
+                    continue;
+                }
+                ClassNode node = new ClassNode();
+                new ClassReader(inspectBytes).accept(node, ClassReader.SKIP_DEBUG | ClassReader.SKIP_FRAMES);
                 boolean needsRewrite=false;
                 for(MethodNode method:node.methods)
                 {
@@ -334,7 +385,29 @@ public final class nativecore_TranscenPatch
         nativecore_TranscenFrameRepair.transcenCaptureInput(loader,type,bytes);
         if(nativecore_TranscenRecords.transcenCapture(type,bytes))return nativecore_FirstProtect.transcenFinish(null,bytes,loader,type);
         String name=new ClassReader(bytes).getClassName();
-        boolean isOwnTarget=type!=null?nativecore_InterceptedWhitelist.isOwn(type):nativecore_InterceptedWhitelist.isOwnResource(loader,name);
+        if (name != null && name.indexOf("$$Lambda$") >= 0) {
+            return null;
+        }
+        if ("net/minecraftforge/resource/PathPackResources".equals(name)) {
+            return boot_Boot2.instrumentPathPackResources(bytes);
+        }
+        boolean isOwnTarget=type!=null?nativecore_InterceptedWhitelist.isOwn(type):(name!=null&&(name.startsWith("net/minecraft/lessiertranscen/")||nativecore_InterceptedWhitelist.isOwnResource(loader,name)));
+        if (isOwnTarget && name != null
+                && !name.contains("/0x") && !name.contains("+0x")
+                && !name.contains("$$Lambda") && !name.contains("$Lambda$")) {
+            byte[] clean = transcenReadCleanOwnBytes(loader, name);
+            if (clean != null) {
+                TRANSCEN_SEEN.add(new TranscenClassKey(loader, name));
+                if (!java.util.Arrays.equals(bytes, clean)) {
+                    return clean;
+                }
+                return (type != null && DEOPT_RETRANSFORM_TARGET.get() == type) ? clean : null;
+            }
+        }
+        if (type != null && nativecore_VanillaClassRestorer.isPrebuiltRedefine(type))
+        {
+            return nativecore_FirstProtect.transcenFinish(null, bytes, loader, type);
+        }
         boolean foreignHidden=((type!=null&&type.isHidden())||name.contains("+0x")||name.contains("/0x"))&&!isOwnTarget;
         long started=System.nanoTime();
         nativecore_AvatarDefense1.transcenDetail("PATCH_BEGIN","name="+name+" redefine="+(type!=null)+" loader="+loader+" bytes="+bytes.length);
@@ -349,7 +422,8 @@ public final class nativecore_TranscenPatch
             }catch(Throwable failure)
             {
                 nativecore_AvatarDefense1.transcenDetail("HIDDEN_PATCH_SKIP","name="+name+" cause="+failure);
-                return nativecore_FirstProtect.transcenFinish(null,bytes,loader,type);
+                byte[] fallback = (type != null && DEOPT_RETRANSFORM_TARGET.get() == type) ? bytes : null;
+                return nativecore_FirstProtect.transcenFinish(fallback,bytes,loader,type);
             }
         }else
         {
@@ -358,6 +432,9 @@ public final class nativecore_TranscenPatch
             if(result==null&&normalized!=bytes)result=normalized;
         }
         TRANSCEN_SEEN.add(new TranscenClassKey(loader,name));
+        if (result == null && type != null && DEOPT_RETRANSFORM_TARGET.get() == type) {
+            result = bytes;
+        }
         nativecore_AvatarDefense1.transcenDetail("PATCH_END","name="+name+" changed="+(result!=null)+" elapsedUs="+(System.nanoTime()-started)/1000L);
         return nativecore_FirstProtect.transcenFinish(result,bytes,loader,type);
     }
@@ -365,7 +442,18 @@ public final class nativecore_TranscenPatch
     {
         nativecore_AvatarDefense1.transcenFatal("native ClassFileLoadHook name="+name+" loader="+loader+" type="+nativecore_AvatarDefense1.transcenType(type),failure);
     }
+    static final byte[] transcenPrebuildVanillaBytes(ClassLoader loader, Class<?> type, byte[] cleanBytes) {
+        if (cleanBytes == null || cleanBytes.length < 16) return null;
+        byte[] patched = transcenRewriteCore(loader, type, cleanBytes, false);
+        return patched != null ? patched : cleanBytes;
+    }
     private static final byte[] transcenRewrite(ClassLoader loader, Class<?> type, byte[] bytes) {
+        if (type != null && nativecore_VanillaClassRestorer.isPrebuiltRedefine(type)) {
+            return null;
+        }
+        return transcenRewriteCore(loader, type, bytes, true);
+    }
+    private static final byte[] transcenRewriteCore(ClassLoader loader, Class<?> type, byte[] bytes, boolean allowVanillaMerge) {
         String ownName = new ClassReader(bytes).getClassName();
         if (nativecore_AllReturnClass.transcenVisualLibrary(ownName)) return null;
         if (type != null ? nativecore_InterceptedWhitelist.isOwn(type) : nativecore_InterceptedWhitelist.isOwnResource(loader, ownName)) {
@@ -373,10 +461,10 @@ public final class nativecore_TranscenPatch
             byte[] clean = transcenReadCleanOwnBytes(loader, ownName);
             return clean != null && !java.util.Arrays.equals(bytes, clean) ? clean : null;
         }
-        boolean mergeVanilla = nativecore_VanillaClassRestorer.shouldMergeDuringTransform(loader, type, ownName);
+        boolean mergeVanilla = allowVanillaMerge && nativecore_VanillaClassRestorer.shouldMergeDuringTransform(loader, type, ownName);
         TranscenClassKey cacheKey = new TranscenClassKey(loader, ownName);
         long[] inputFp = null;
-        if (!mergeVanilla && type != null) {
+        if (allowVanillaMerge && !mergeVanilla && type != null && DEOPT_RETRANSFORM_TARGET.get() != type) {
             inputFp = fingerprintBytes(bytes);
             if (sameFingerprint(EMITTED_FINGERPRINTS.get(cacheKey), inputFp)) {
                 return null;
@@ -396,10 +484,74 @@ public final class nativecore_TranscenPatch
         reader.accept(node, 0);
         boolean changed = restoredVanilla || sans != null;
         boolean foreignGameClass = nativecore_InterceptedWhitelist.isForeignResource(loader, node.name) && nativecore_AllReturnClass.transcenGameLoader(loader);
+        boolean foreignBodyRenderHost = foreignGameClass
+                && net.minecraftforge.fml.loading.FMLEnvironment.dist == net.minecraftforge.api.distmarker.Dist.CLIENT
+                && !isHudOrBarRenderClass(node.name)
+                && !isEntityRendererSuper(node.superName);
         boolean isSynchedEntityData = node.name.equals("net/minecraft/network/syncher/SynchedEntityData");
         boolean isEntityClass = node.name.equals("net/minecraft/world/entity/Entity");
         boolean isLivingEntityClass = node.name.equals("net/minecraft/world/entity/LivingEntity");
+        boolean isMinecraftClientClass = node.name.equals("net/minecraft/client/Minecraft");
         for (MethodNode method : node.methods) {
+            if (foreignBodyRenderHost
+                    && (method.access & (Opcodes.ACC_ABSTRACT | Opcodes.ACC_NATIVE)) == 0
+                    && !method.name.startsWith("<")
+                    && !transcenHasHook(method, "enterForeignRender")) {
+                int retSort = Type.getReturnType(method.desc).getSort();
+                if (retSort == Type.VOID || retSort == Type.BOOLEAN) {
+                    int stateSlot = -1;
+                    int poseSlot = -1;
+                    int bufSlot = -1;
+                    int argSlot = (method.access & Opcodes.ACC_STATIC) == 0 ? 1 : 0;
+                    for (Type argument : Type.getArgumentTypes(method.desc)) {
+                        if (argument.getSort() == Type.OBJECT) {
+                            String internal = argument.getInternalName();
+                            if ("com/mojang/blaze3d/vertex/PoseStack".equals(internal)) {
+                                if (poseSlot < 0) {
+                                    poseSlot = argSlot;
+                                }
+                            } else if ("net/minecraft/client/renderer/MultiBufferSource".equals(internal)) {
+                                if (bufSlot < 0) {
+                                    bufSlot = argSlot;
+                                }
+                            } else if (stateSlot < 0 && isForeignRenderStateType(internal)) {
+                                stateSlot = argSlot;
+                            }
+                        }
+                        argSlot += argument.getSize();
+                    }
+                    if (stateSlot >= 0 && poseSlot >= 0 && bufSlot >= 0) {
+                        for (AbstractInsnNode insn = method.instructions.getFirst(); insn != null; ) {
+                            AbstractInsnNode next = insn.getNext();
+                            int op = insn.getOpcode();
+                            if (op == Opcodes.RETURN || op == Opcodes.IRETURN || op == Opcodes.ATHROW) {
+                                InsnList exitPatch = new InsnList();
+                                exitPatch.add(new VarInsnNode(Opcodes.ALOAD, stateSlot));
+                                exitPatch.add(new VarInsnNode(Opcodes.ALOAD, poseSlot));
+                                exitPatch.add(new VarInsnNode(Opcodes.ALOAD, bufSlot));
+                                exitPatch.add(new MethodInsnNode(Opcodes.INVOKESTATIC,
+                                        "net/minecraft/lessiertranscen/AvatarAbsoluteKillRenderClass",
+                                        "exitForeignRender",
+                                        "(Ljava/lang/Object;Lcom/mojang/blaze3d/vertex/PoseStack;Lnet/minecraft/client/renderer/MultiBufferSource;)V",
+                                        false));
+                                method.instructions.insertBefore(insn, exitPatch);
+                            }
+                            insn = next;
+                        }
+                        InsnList enterPatch = new InsnList();
+                        enterPatch.add(new VarInsnNode(Opcodes.ALOAD, stateSlot));
+                        enterPatch.add(new VarInsnNode(Opcodes.ALOAD, poseSlot));
+                        enterPatch.add(new VarInsnNode(Opcodes.ALOAD, bufSlot));
+                        enterPatch.add(new MethodInsnNode(Opcodes.INVOKESTATIC,
+                                "net/minecraft/lessiertranscen/AvatarAbsoluteKillRenderClass",
+                                "enterForeignRender",
+                                "(Ljava/lang/Object;Lcom/mojang/blaze3d/vertex/PoseStack;Lnet/minecraft/client/renderer/MultiBufferSource;)V",
+                                false));
+                        method.instructions.insert(enterPatch);
+                        changed = true;
+                    }
+                }
+            }
             if (foreignGameClass
                     && (method.access & (Opcodes.ACC_ABSTRACT | Opcodes.ACC_NATIVE)) == 0
                     && !method.name.startsWith("<")
@@ -543,6 +695,7 @@ public final class nativecore_TranscenPatch
                             else if (fname.equals("uuid") || fname.equals("f_19820_")) handler = "transcenUuid";
                             else if (fname.equals("stringUUID") || fname.equals("f_19821_")) handler = "transcenUuidString";
                             else if (fname.equals("deltaMovement") || fname.equals("f_19827_")) handler = "transcenDeltaMovement";
+                            else if (fname.equals("type") || fname.equals("f_19847_")) handler = "guardEntityType";
                             if (handler != null) {
                                 method.instructions.set(field, new MethodInsnNode(Opcodes.INVOKESTATIC, "net/minecraft/lessiertranscen/nativecore_TranscenHolderProtect", handler, "(Lnet/minecraft/world/entity/Entity;" + desc + ")V", false));
                                 changed = true;
@@ -600,6 +753,37 @@ public final class nativecore_TranscenPatch
                 instruction = next;
             }
             if ((method.access & (Opcodes.ACC_STATIC | Opcodes.ACC_ABSTRACT | Opcodes.ACC_NATIVE)) != 0) continue;
+            if (isMinecraftClientClass
+                    && (method.name.equals("m_202354_") || method.name.equals("startAttack"))
+                    && method.desc.equals("()Z")
+                    && !transcenHasHook(method, "onJvmtiStartAttack")) {
+                LabelNode skip = new LabelNode();
+                InsnList head = new InsnList();
+                head.add(new VarInsnNode(Opcodes.ALOAD, 0));
+                head.add(new MethodInsnNode(Opcodes.INVOKESTATIC, "net/minecraft/lessiertranscen/EndOfSrpLiteClientClass", "onJvmtiStartAttack", "(Lnet/minecraft/client/Minecraft;)Z", false));
+                head.add(new JumpInsnNode(Opcodes.IFEQ, skip));
+                head.add(new InsnNode(Opcodes.ICONST_0));
+                head.add(new InsnNode(Opcodes.IRETURN));
+                head.add(skip);
+                head.add(new FrameNode(Opcodes.F_SAME, 0, null, 0, null));
+                method.instructions.insert(head);
+                changed = true;
+            }
+            if (isMinecraftClientClass
+                    && (method.name.equals("m_91277_") || method.name.equals("startUseItem"))
+                    && method.desc.equals("()V")
+                    && !transcenHasHook(method, "onJvmtiStartUseItem")) {
+                LabelNode skip = new LabelNode();
+                InsnList head = new InsnList();
+                head.add(new VarInsnNode(Opcodes.ALOAD, 0));
+                head.add(new MethodInsnNode(Opcodes.INVOKESTATIC, "net/minecraft/lessiertranscen/EndOfSrpLiteClientClass", "onJvmtiStartUseItem", "(Lnet/minecraft/client/Minecraft;)Z", false));
+                head.add(new JumpInsnNode(Opcodes.IFEQ, skip));
+                head.add(new InsnNode(Opcodes.RETURN));
+                head.add(skip);
+                head.add(new FrameNode(Opcodes.F_SAME, 0, null, 0, null));
+                method.instructions.insert(head);
+                changed = true;
+            }
             if (isLivingEntityClass
                     && method.desc.equals("(Lnet/minecraft/world/damagesource/DamageSource;F)V")
                     && (method.name.equals("actuallyHurt") || method.name.equals("m_6475_"))) {
@@ -636,8 +820,10 @@ public final class nativecore_TranscenPatch
                 }
             }
         }
-        changed |= nativecore_TranscenProvenance.transcenApply(node, loader);
         changed |= nativecore_AllReturnClass.transcenGuard(node, loader);
+        if (loader != null && (foreignGameClass || boot_Boot2.isForeignModClass(node.name))) {
+            changed |= boot_Boot2.wrapAllTryCatchNode(node);
+        }
         if (!changed) {
             EMITTED_FINGERPRINTS.put(cacheKey, inputFp != null ? inputFp : fingerprintBytes(bytes));
             return null;
@@ -656,6 +842,42 @@ public final class nativecore_TranscenPatch
         EMITTED_FINGERPRINTS.put(cacheKey, fingerprintBytes(out));
         return out;
     }
+    private static final boolean isEntityRendererSuper(String superName) {
+        if (superName == null) {
+            return false;
+        }
+        return superName.startsWith("net/minecraft/client/renderer/")
+                || superName.startsWith("software/bernie/geckolib/renderer/")
+                || superName.contains("EntityRenderer")
+                || superName.contains("MobRenderer")
+                || superName.contains("RenderLayer");
+    }
+
+    private static final boolean isHudOrBarRenderClass(String internalName) {
+        if (internalName == null) {
+            return true;
+        }
+        int slash = internalName.lastIndexOf('/');
+        String simple = slash >= 0 ? internalName.substring(slash + 1) : internalName;
+        return simple.contains("Health") || simple.contains("Bar") || simple.contains("Hud")
+                || simple.contains("HUD") || simple.contains("Gui") || simple.contains("GUI")
+                || simple.contains("Overlay") || simple.contains("Screen") || simple.contains("Tooltip");
+    }
+
+    private static final boolean isForeignRenderStateType(String internalName) {
+        if (internalName == null) {
+            return false;
+        }
+        return !internalName.startsWith("net/minecraft/")
+                && !internalName.startsWith("com/mojang/")
+                && !internalName.startsWith("net/minecraftforge/")
+                && !internalName.startsWith("java/")
+                && !internalName.startsWith("javax/")
+                && !internalName.startsWith("org/")
+                && !internalName.startsWith("com/google/")
+                && !internalName.startsWith("it/unimi/");
+    }
+
     private static final boolean transcenHasHook(MethodNode method,String name)
     {for(AbstractInsnNode instruction:method.instructions)if(instruction instanceof MethodInsnNode)
     {MethodInsnNode call=(MethodInsnNode)instruction;if(call.owner.startsWith("net/minecraft/lessiertranscen/")&&call.name.equals(name))return true;}return false;}

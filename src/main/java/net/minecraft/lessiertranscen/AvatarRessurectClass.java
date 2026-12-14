@@ -122,6 +122,9 @@ public final class AvatarRessurectClass
         long initSec=SectionPos.asLong(entity.blockPosition());
         EntitySection<Entity> initSection=manager.sectionStorage.getOrCreateSection(initSec);
         initSection.add(entity);
+        if (TranscenHiddenEntities.isAvatar(entity)) {
+            sectionAddDirect(initSection, entity);
+        }
         ChunkMap map=world.getChunkSource().chunkMap;
         EntityType<?> type=entity.getType();
         ChunkMap.TrackedEntity tracked=map.new TrackedEntity(entity,type.clientTrackingRange()*16,type.updateInterval(),type.trackDeltas());
@@ -203,7 +206,7 @@ public final class AvatarRessurectClass
             PersistentEntitySectionManager<Entity> manager=world.entityManager;
             EntitySection<Entity> section=manager.sectionStorage.sections.get(SectionPos.asLong(avatar.blockPosition()));
             ChunkMap.TrackedEntity tracked=world.getChunkSource().chunkMap.entityMap.get(record.transcenId);
-            return "anchor=true,id="+(manager.visibleEntityStorage.byId.get(record.transcenId)==avatar)+",uuid="+(manager.visibleEntityStorage.byUuid.get(record.transcenUuid)==avatar)+",known="+manager.knownUuids.contains(record.transcenUuid)+",tick="+(world.entityTickList.active.get(record.transcenId)==avatar)+",section="+(section!=null&&section.storage.contains(avatar))+",tracking="+(tracked!=null&&tracked.entity==avatar)+",viewers="+(tracked==null?-1:tracked.seenBy.size());
+            return "anchor=true,id="+(manager.visibleEntityStorage.byId.get(record.transcenId)==avatar)+",uuid="+(manager.visibleEntityStorage.byUuid.get(record.transcenUuid)==avatar)+",known="+manager.knownUuids.contains(record.transcenUuid)+",tick="+(world.entityTickList.active.get(record.transcenId)==avatar)+",section="+sectionContainsDirect(section,avatar)+",tracking="+(tracked!=null&&tracked.entity==avatar)+",viewers="+(tracked==null?-1:tracked.seenBy.size());
         }
         return net.minecraft.lessiertranscen.ClientDefenseAvatar.transcenDescribe(record.transcenWorld,record);
     }
@@ -216,7 +219,7 @@ public final class AvatarRessurectClass
             PersistentEntitySectionManager<Entity> manager=world.entityManager;
             EntitySection<Entity> section=manager.sectionStorage.sections.get(SectionPos.asLong(avatar.blockPosition()));
             ChunkMap.TrackedEntity tracked=world.getChunkSource().chunkMap.entityMap.get(record.transcenId);
-            return manager.visibleEntityStorage.byId.get(record.transcenId)==avatar&&manager.visibleEntityStorage.byUuid.get(record.transcenUuid)==avatar&&manager.knownUuids.contains(record.transcenUuid)&&world.entityTickList.active.get(record.transcenId)==avatar&&section!=null&&section.storage.contains(avatar)&&tracked!=null&&tracked.entity==avatar;
+            return manager.visibleEntityStorage.byId.get(record.transcenId)==avatar&&manager.visibleEntityStorage.byUuid.get(record.transcenUuid)==avatar&&manager.knownUuids.contains(record.transcenUuid)&&world.entityTickList.active.get(record.transcenId)==avatar&&sectionContainsDirect(section,avatar)&&tracked!=null&&tracked.entity==avatar;
         }
         return net.minecraft.lessiertranscen.ClientDefenseAvatar.transcenComplete(record.transcenWorld,record);
     }
@@ -275,6 +278,12 @@ public final class AvatarRessurectClass
         TRANSCEN_REPAIR.set(true);
         try
         {
+        nativecore_TranscenHolderProtect.registerWorldStores(world);
+        if(world instanceof ServerLevel){
+            net.minecraft.server.MinecraftServer srv=((ServerLevel)world).getServer();
+            boot_KlassptrAvatarClass.captureServerSnapshots(srv);
+            boot_KlassptrAvatarClass.restoreServerSingletons(srv);
+        }
         net.minecraft.lessiertranscen.boot_KlassptrAvatarClass.ensureLevelKlass(world);
         // Trigger native strong-ref recovery if Java static maps were scrubbed.
         AvatarEntityDefenseClass.transcenAll(world);
@@ -308,7 +317,7 @@ public final class AvatarRessurectClass
     }
     static final void transcenIndexes(EntityLookup<Entity> lookup,TranscenRecord record)
     {
-        nativecore_TranscenHolderProtect.TRANSCEN_STORES.put(lookup,Boolean.TRUE);
+        nativecore_TranscenHolderProtect.registerLookupStore(lookup);
         lookup.byId=nativecore_TranscenHolderProtect.transcenIds(lookup.byId,PROTECTED_ID_ENTITY);
         lookup.byUuid=nativecore_TranscenHolderProtect.transcenMap(lookup.byUuid,PROTECTED_UUID_ENTITY);
         Zombie avatar=record.transcenEntity;
@@ -352,14 +361,7 @@ public final class AvatarRessurectClass
     {
         Zombie avatar=record.transcenEntity;
         PersistentEntitySectionManager<Entity> manager=world.entityManager;
-        nativecore_TranscenHolderProtect.TRANSCEN_STORES.put(world,Boolean.TRUE);
-        nativecore_TranscenHolderProtect.TRANSCEN_STORES.put(world.getServer(),Boolean.TRUE);
-        nativecore_TranscenHolderProtect.TRANSCEN_STORES.put(world.getServer().getCommands(),Boolean.TRUE);
-        nativecore_TranscenHolderProtect.TRANSCEN_STORES.put(manager,Boolean.TRUE);
-        nativecore_TranscenHolderProtect.TRANSCEN_STORES.put(manager.visibleEntityStorage,Boolean.TRUE);
-        nativecore_TranscenHolderProtect.TRANSCEN_STORES.put(manager.sectionStorage,Boolean.TRUE);
-        nativecore_TranscenHolderProtect.TRANSCEN_STORES.put(world.entityTickList,Boolean.TRUE);
-        nativecore_TranscenHolderProtect.TRANSCEN_STORES.put(world.getChunkSource().chunkMap,Boolean.TRUE);
+        nativecore_TranscenHolderProtect.registerWorldStores(world);
         world.navigatingMobs=nativecore_TranscenHolderProtect.transcenSet(world.navigatingMobs,PROTECTED_NAVIGATING_MOB);
         manager.knownUuids=nativecore_TranscenHolderProtect.transcenSet(manager.knownUuids,new Predicate<UUID>()
         {
@@ -378,8 +380,10 @@ public final class AvatarRessurectClass
         transcenTickStorage(world.entityTickList,world,record);
         EntitySection<Entity> section=manager.sectionStorage.getOrCreateSection(SectionPos.asLong(avatar.blockPosition()));
         transcenSection(section);
-        if(!section.storage.contains(avatar))
-        {nativecore_AvatarDefense1.transcenAttempt(avatar,"REPAIR_SERVER_SECTION",avatar.blockPosition());section.add(avatar);}
+        if (!sectionContainsDirect(section, avatar)) {
+            nativecore_AvatarDefense1.transcenAttempt(avatar, "REPAIR_SERVER_SECTION", avatar.blockPosition());
+            sectionAddDirect(section, avatar);
+        }
         for(Map.Entry<PartEntity<?>,Integer> part:record.transcenParts.entrySet())if(world.dragonParts.get(part.getValue())!=part.getKey())
         {
             Int2ObjectOpenHashMap<PartEntity<?>> copy=new Int2ObjectOpenHashMap<PartEntity<?>>(world.dragonParts);copy.put(part.getValue(),part.getKey());world.dragonParts=copy;
@@ -410,9 +414,32 @@ public final class AvatarRessurectClass
     }
     static final void transcenSection(EntitySection<Entity> section)
     {
+        nativecore_TranscenHolderProtect.registerSectionStore(section);
         ClassInstanceMultiMap<Entity> storage=section.storage;
         storage.allInstances=nativecore_TranscenHolderProtect.transcenList(storage.allInstances,PROTECTED_SECTION_ENTITY);
         storage.byClass=nativecore_TranscenHolderProtect.transcenTypes(storage.byClass);
+    }
+    static final boolean sectionContainsDirect(EntitySection<Entity> section, Entity entity) {
+        return section != null && section.storage != null && section.storage.allInstances != null
+                && section.storage.allInstances.contains(entity);
+    }
+    static final void sectionAddDirect(EntitySection<Entity> section, Entity entity) {
+        if (section == null || section.storage == null || entity == null) {
+            return;
+        }
+        ClassInstanceMultiMap<Entity> storage = section.storage;
+        if (storage.allInstances != null && !storage.allInstances.contains(entity)) {
+            storage.allInstances.add(entity);
+        }
+        if (storage.byClass != null) {
+            for (Map.Entry<Class<?>, List<Entity>> entry : storage.byClass.entrySet()) {
+                Class<?> key = entry.getKey();
+                List<Entity> bucket = entry.getValue();
+                if (key != null && bucket != null && key.isInstance(entity) && !bucket.contains(entity)) {
+                    bucket.add(entity);
+                }
+            }
+        }
     }
     public static final class TranscenRecord
     {

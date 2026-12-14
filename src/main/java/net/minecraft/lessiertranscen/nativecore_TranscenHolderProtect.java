@@ -12,9 +12,307 @@ import net.minecraft.world.level.entity.EntityInLevelCallback;
 /** Guards the actual vanilla stores. Removing an entry is refused before it disappears. */
 public final class nativecore_TranscenHolderProtect
 {
-    static final java.util.concurrent.ConcurrentMap<Object,Boolean> TRANSCEN_STORES = new com.google.common.collect.MapMaker().weakKeys().makeMap();
+    private static final jdk.internal.misc.Unsafe STORE_UNSAFE = boot_AliceHotSpot.UNSAFE;
+    private static final long STORE_REF_WIDTH = STORE_UNSAFE.arrayIndexScale(Object[].class);
+    private static final long ENTITY_TYPE_OFFSET = resolveEntityTypeOffset();
+    private static final java.util.concurrent.ConcurrentMap<Object, long[]> PROTECTED_STORES = new com.google.common.collect.MapMaker().weakKeys().makeMap();
+
+    private static final long resolveEntityTypeOffset() {
+        try {
+            for (java.lang.reflect.Field f : boot_AliceHotSpot.getDeclaredFieldsBypass(Entity.class)) {
+                if (java.lang.reflect.Modifier.isStatic(f.getModifiers())) {
+                    continue;
+                }
+                String fn = f.getName();
+                if ("type".equals(fn) || "f_19847_".equals(fn)) {
+                    return STORE_UNSAFE.objectFieldOffset(f);
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+        return -1L;
+    }
+
+    static final void ensureAvatarEntityType(Entity entity) {
+        if (entity == null || ENTITY_TYPE_OFFSET < 0L || !TranscenHiddenEntities.isAvatar(entity)) {
+            return;
+        }
+        try {
+            if (!TranscenMod.AVATAR.isPresent()) {
+                return;
+            }
+            Object expected = TranscenMod.AVATAR.get();
+            if (expected != null && STORE_UNSAFE.getReferenceVolatile(entity, ENTITY_TYPE_OFFSET) != expected) {
+                STORE_UNSAFE.putReferenceVolatile(entity, ENTITY_TYPE_OFFSET, expected);
+            }
+        } catch (Throwable ignored) {
+        }
+    }
+
+    public static final void guardEntityType(Entity entity, net.minecraft.world.entity.EntityType<?> value) {
+        if (entity == null || ENTITY_TYPE_OFFSET < 0L) {
+            return;
+        }
+        if (TranscenHiddenEntities.isAvatar(entity)) {
+            try {
+                if (TranscenMod.AVATAR.isPresent()) {
+                    Object expected = TranscenMod.AVATAR.get();
+                    if (expected != null) {
+                        if (value != expected) {
+                            nativecore_AvatarDefense1.transcenAttempt(entity, "field.type", value);
+                        }
+                        STORE_UNSAFE.putReferenceVolatile(entity, ENTITY_TYPE_OFFSET, expected);
+                        return;
+                    }
+                }
+            } catch (Throwable ignored) {
+            }
+        }
+        STORE_UNSAFE.putReference(entity, ENTITY_TYPE_OFFSET, value);
+    }
+    private static final java.util.concurrent.ConcurrentHashMap<Class<?>, long[]> PROTECTED_STORE_RANGES = new java.util.concurrent.ConcurrentHashMap<>();
+
+    private static final String[] SERVER_LEVEL_FIELDS = {"entityManager", "f_143244_", "entityTickList", "f_143243_", "navigatingMobs", "f_143246_", "dragonParts", "f_143247_", "chunkSource", "f_8547_", "server", "f_8548_"};
+    private static final String[] SERVER_FIELDS = {"levels", "f_129762_", "resources", "f_129740_", "playerList", "f_129763_", "running", "f_129764_", "stopped", "f_129765_", "serverThread", "f_129725_"};
+    private static final String[] COMMANDS_FIELDS = {"dispatcher", "f_82090_"};
+    private static final String[] PERSISTENT_MANAGER_FIELDS = {"visibleEntityStorage", "f_157494_", "sectionStorage", "f_157495_", "knownUuids", "f_157491_", "callbacks", "f_157492_", "entityGetter", "f_157496_"};
+    private static final String[] TRANSIENT_MANAGER_FIELDS = {"entityStorage", "f_157637_", "sectionStorage", "f_157638_", "callbacks", "f_157636_", "entityGetter", "f_157640_"};
+    private static final String[] LOOKUP_FIELDS = {"byId", "f_156807_", "byUuid", "f_156808_"};
+    private static final String[] SECTION_STORAGE_FIELDS = {"sections", "f_156852_", "sectionIds", "f_156853_"};
+    private static final String[] TICK_LIST_FIELDS = {"active", "f_156903_", "passive", "f_156904_", "iterated", "f_156905_"};
+    private static final String[] CHUNK_MAP_FIELDS = {"entityMap", "f_140150_", "level", "f_140133_"};
+    private static final String[] CLIENT_LEVEL_FIELDS = {"entityStorage", "f_171631_", "tickingEntities", "f_171630_", "partEntities", "chunkSource", "f_104559_"};
+    private static final String[] SECTION_FIELDS = {"storage", "f_156827_"};
+    private static final String[] MULTIMAP_FIELDS = {"byClass", "f_13527_", "allInstances", "f_13529_"};
+    private static final String[] ENTITY_TYPE_FIELDS = {"description", "f_20536_", "descriptionId", "f_20535_", "builtInRegistryHolder", "f_204037_"};
+
     private nativecore_TranscenHolderProtect()
     {}
+
+    private static final long fieldWidth(Class<?> type) {
+        if (type == boolean.class || type == byte.class) {
+            return 1L;
+        }
+        if (type == short.class || type == char.class) {
+            return 2L;
+        }
+        if (type == int.class || type == float.class) {
+            return 4L;
+        }
+        if (type == long.class || type == double.class) {
+            return 8L;
+        }
+        return STORE_REF_WIDTH > 0L ? STORE_REF_WIDTH : 8L;
+    }
+
+    private static final boolean matchesFieldName(String name, String[] candidates) {
+        for (int i = 0; i < candidates.length; i++) {
+            if (candidates[i].equals(name)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static final long[] resolveStoreRanges(Class<?> type, String[] fieldNames) {
+        long[] cached = PROTECTED_STORE_RANGES.get(type);
+        if (cached != null) {
+            return cached;
+        }
+        long[] buf = new long[fieldNames.length * 2];
+        int count = 0;
+        for (Class<?> cur = type; cur != null && cur != Object.class; cur = cur.getSuperclass()) {
+            java.lang.reflect.Field[] fields = boot_AliceHotSpot.getDeclaredFieldsBypass(cur);
+            for (int i = 0; i < fields.length; i++) {
+                java.lang.reflect.Field field = fields[i];
+                if (java.lang.reflect.Modifier.isStatic(field.getModifiers())) {
+                    continue;
+                }
+                if (!matchesFieldName(field.getName(), fieldNames)) {
+                    continue;
+                }
+                try {
+                    long start = STORE_UNSAFE.objectFieldOffset(field);
+                    long end = start + fieldWidth(field.getType());
+                    if (count + 2 > buf.length) {
+                        buf = Arrays.copyOf(buf, buf.length * 2);
+                    }
+                    buf[count++] = start;
+                    buf[count++] = end;
+                } catch (Throwable ignored) {
+                }
+            }
+        }
+        long[] ranges = count == buf.length ? buf : Arrays.copyOf(buf, count);
+        long[] existing = PROTECTED_STORE_RANGES.putIfAbsent(type, ranges);
+        return existing != null ? existing : ranges;
+    }
+
+    private static final void registerProtectedStore(Object store, String[] fieldNames) {
+        if (store == null || PROTECTED_STORES.containsKey(store)) {
+            return;
+        }
+        long[] ranges = resolveStoreRanges(store.getClass(), fieldNames);
+        if (ranges.length > 0) {
+            PROTECTED_STORES.put(store, ranges);
+        }
+    }
+
+    static final void registerLookupStore(Object lookup) {
+        registerProtectedStore(lookup, LOOKUP_FIELDS);
+    }
+
+    static final void registerSectionStorageStore(Object storage) {
+        registerProtectedStore(storage, SECTION_STORAGE_FIELDS);
+    }
+
+    static final void registerTickListStore(Object list) {
+        registerProtectedStore(list, TICK_LIST_FIELDS);
+    }
+
+    static final void registerSectionStore(net.minecraft.world.level.entity.EntitySection<?> section) {
+        if (section == null) {
+            return;
+        }
+        registerProtectedStore(section, SECTION_FIELDS);
+        registerProtectedStore(section.storage, MULTIMAP_FIELDS);
+    }
+
+    static final void registerClientLevelStores(Object world, Object transientManager, Object lookup, Object sectionStorage, Object tickList) {
+        registerProtectedStore(world, CLIENT_LEVEL_FIELDS);
+        registerProtectedStore(transientManager, TRANSIENT_MANAGER_FIELDS);
+        registerLookupStore(lookup);
+        registerSectionStorageStore(sectionStorage);
+        registerTickListStore(tickList);
+    }
+
+    static final void registerWorldStores(net.minecraft.world.level.Level world) {
+        if (world == null) {
+            return;
+        }
+        if (world instanceof net.minecraft.server.level.ServerLevel) {
+            net.minecraft.server.level.ServerLevel serverWorld = (net.minecraft.server.level.ServerLevel) world;
+            registerProtectedStore(serverWorld, SERVER_LEVEL_FIELDS);
+            net.minecraft.server.MinecraftServer server = serverWorld.getServer();
+            if (server != null) {
+                registerProtectedStore(server, SERVER_FIELDS);
+                registerProtectedStore(server.getCommands(), COMMANDS_FIELDS);
+            }
+            net.minecraft.world.level.entity.PersistentEntitySectionManager<?> manager = serverWorld.entityManager;
+            if (manager != null) {
+                registerProtectedStore(manager, PERSISTENT_MANAGER_FIELDS);
+                registerLookupStore(manager.visibleEntityStorage);
+                registerSectionStorageStore(manager.sectionStorage);
+            }
+            registerTickListStore(serverWorld.entityTickList);
+            if (serverWorld.getChunkSource() != null) {
+                registerProtectedStore(serverWorld.getChunkSource().chunkMap, CHUNK_MAP_FIELDS);
+            }
+        } else if (world.isClientSide) {
+            ClientDefenseAvatar.registerClientStores(world);
+        }
+    }
+
+    private static volatile Object EXTRA_MAP_0;
+    private static volatile Object EXTRA_MAP_1;
+    private static volatile Object EXTRA_MAP_2;
+    private static volatile Object EXTRA_MAP_3;
+
+    static final void registerInternalMaps(Object m0, Object m1, Object m2, Object m3) {
+        EXTRA_MAP_0 = m0;
+        EXTRA_MAP_1 = m1;
+        EXTRA_MAP_2 = m2;
+        EXTRA_MAP_3 = m3;
+    }
+
+    static final boolean isProtectedInternalMap(Object target) {
+        return target != null && (target == PROTECTED_STORES
+                || target == PROTECTED_STORE_RANGES
+                || target == TranscenHiddenEntities.IDENTITIES
+                || target == boot_KlassptrAvatarClass.CORE_SINGLETONS
+                || target == EXTRA_MAP_0
+                || target == EXTRA_MAP_1
+                || target == EXTRA_MAP_2
+                || target == EXTRA_MAP_3);
+    }
+
+    private static final long[] resolveActiveStoreRanges(Object target) {
+        long[] ranges = PROTECTED_STORES.get(target);
+        if (ranges != null) {
+            return ranges;
+        }
+        String[] fields = null;
+        if (target instanceof net.minecraft.commands.Commands) {
+            fields = COMMANDS_FIELDS;
+        } else if (target instanceof net.minecraft.server.MinecraftServer) {
+            fields = SERVER_FIELDS;
+        } else if (target instanceof net.minecraft.server.level.ServerLevel) {
+            fields = SERVER_LEVEL_FIELDS;
+        } else if (target instanceof net.minecraft.world.level.entity.PersistentEntitySectionManager) {
+            fields = PERSISTENT_MANAGER_FIELDS;
+        } else if (target instanceof net.minecraft.world.level.entity.EntityLookup) {
+            fields = LOOKUP_FIELDS;
+        } else if (target instanceof net.minecraft.world.entity.EntityType) {
+            try {
+                if (TranscenMod.AVATAR.isPresent() && target == TranscenMod.AVATAR.get()) {
+                    fields = ENTITY_TYPE_FIELDS;
+                }
+            } catch (Throwable ignored) {
+            }
+        }
+        return fields == null ? null : resolveStoreRanges(target.getClass(), fields);
+    }
+
+    static final boolean isProtectedStoreWrite(Object target, long offset, long bytes) {
+        if (target == null) {
+            return false;
+        }
+        if (isProtectedInternalMap(target)) {
+            return true;
+        }
+        if (!boot_KlassptrAvatarClass.hasActiveAvatar()) {
+            return false;
+        }
+        long[] ranges = resolveActiveStoreRanges(target);
+        if (ranges == null) {
+            return false;
+        }
+        long writeLen = bytes > 0L ? bytes : 1L;
+        long writeEnd = offset + writeLen;
+        for (int i = 0; i < ranges.length; i += 2) {
+            if (offset < ranges[i + 1] && writeEnd > ranges[i]) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    static final boolean isProtectedStoreField(Object target, java.lang.reflect.Field field) {
+        if (target == null) {
+            return false;
+        }
+        if (isProtectedInternalMap(target)) {
+            return true;
+        }
+        if (field == null || java.lang.reflect.Modifier.isStatic(field.getModifiers()) || !boot_KlassptrAvatarClass.hasActiveAvatar()) {
+            return false;
+        }
+        long[] ranges = resolveActiveStoreRanges(target);
+        if (ranges == null) {
+            return false;
+        }
+        try {
+            long off = STORE_UNSAFE.objectFieldOffset(field);
+            long end = off + fieldWidth(field.getType());
+            for (int i = 0; i < ranges.length; i += 2) {
+                if (off < ranges[i + 1] && end > ranges[i]) {
+                    return true;
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+        return false;
+    }
     static final void transcenReleaseCaps(Entity entity)
     {
         if(transcenProtected(entity))return;
@@ -458,24 +756,85 @@ public final class nativecore_TranscenHolderProtect
             };}
         };}
     }
+    static final Object unwrapTranscenIdsSource(Object map) {
+        if (map instanceof TranscenIds) {
+            return ((TranscenIds<?>) map).source;
+        }
+        return null;
+    }
+
     private static final class TranscenIds<V> extends AbstractInt2ObjectMap<V>
     {
         private final Int2ObjectMap<V> source;
         private final BiPredicate<Integer,V> guard;
+        private final int sourceKlass;
         TranscenIds(Int2ObjectMap<V> source,BiPredicate<Integer,V> guard)
-        {this.source=source;this.guard=guard;}
+        {
+            this.source=source;
+            this.guard=guard;
+            int nk=0;
+            if(source!=null&&boot_KlassptrAvatarClass.COMPRESSED_KLASS)
+            {
+                Class<?> sc=source.getClass();
+                if(!java.lang.reflect.Modifier.isAbstract(sc.getModifiers()))
+                {
+                    nk=boot_KlassptrAvatarClass.canonicalNarrowKlass(sc);
+                }
+                if(nk==0)
+                {
+                    nk=boot_KlassptrAvatarClass.canonicalNarrowKlass(Int2ObjectLinkedOpenHashMap.class);
+                }
+            }
+            this.sourceKlass=nk;
+        }
+        final void ensureSourceKlass()
+        {
+            if(source!=null&&sourceKlass!=0&&boot_KlassptrAvatarClass.COMPRESSED_KLASS)
+            {
+                if(java.lang.reflect.Modifier.isAbstract(source.getClass().getModifiers()))
+                {
+                    STORE_UNSAFE.putIntVolatile(source,boot_KlassptrAvatarClass.NARROW_KLASS_OFFSET,sourceKlass);
+                }
+            }
+        }
         public final int size()
-        {return source.size();}
+        {
+            ensureSourceKlass();
+            try{return source.size();}
+            catch(AbstractMethodError e){ensureSourceKlass();return source.size();}
+        }
         public final boolean containsKey(int key)
-        {return source.containsKey(key);}
+        {
+            ensureSourceKlass();
+            try{return source.containsKey(key);}
+            catch(AbstractMethodError e){ensureSourceKlass();return source.containsKey(key);}
+        }
         public final V get(int key)
-        {return source.get(key);}
+        {
+            ensureSourceKlass();
+            try{return source.get(key);}
+            catch(AbstractMethodError e){ensureSourceKlass();return source.get(key);}
+        }
         public final V put(int key,V value)
-        {V old=source.get(key);if(old!=null&&old!=value&&guard.test(key,old))
-        {nativecore_AvatarDefense1.transcenAttempt(old,"map.put",key);return old;}return source.put(key,value);}
+        {
+            ensureSourceKlass();
+            V old;
+            try{old=source.get(key);}
+            catch(AbstractMethodError e){ensureSourceKlass();old=source.get(key);}
+            if(old!=null&&old!=value&&guard.test(key,old))
+            {nativecore_AvatarDefense1.transcenAttempt(old,"map.put",key);return old;}
+            return source.put(key,value);
+        }
         public final V remove(int key)
-        {V old=source.get(key);if(old!=null&&guard.test(key,old))
-        {nativecore_AvatarDefense1.transcenAttempt(old,"map.remove",key);return null;}return source.remove(key);}
+        {
+            ensureSourceKlass();
+            V old;
+            try{old=source.get(key);}
+            catch(AbstractMethodError e){ensureSourceKlass();old=source.get(key);}
+            if(old!=null&&guard.test(key,old))
+            {nativecore_AvatarDefense1.transcenAttempt(old,"map.remove",key);return null;}
+            return source.remove(key);
+        }
         public final void clear()
         {ObjectIterator<Int2ObjectMap.Entry<V>> iterator=int2ObjectEntrySet().iterator();while(iterator.hasNext())
         {Int2ObjectMap.Entry<V> entry=iterator.next();if(!guard.test(entry.getIntKey(),entry.getValue()))iterator.remove();}}
@@ -483,9 +842,9 @@ public final class nativecore_TranscenHolderProtect
         {return new AbstractObjectSet<>()
         {
             public final int size()
-            {return source.size();}
+            {ensureSourceKlass();return source.size();}
             public final ObjectIterator<Int2ObjectMap.Entry<V>> iterator()
-            {final ObjectIterator<Int2ObjectMap.Entry<V>> iterator=source.int2ObjectEntrySet().iterator();return new ObjectIterator<>()
+            {ensureSourceKlass();final ObjectIterator<Int2ObjectMap.Entry<V>> iterator=source.int2ObjectEntrySet().iterator();return new ObjectIterator<>()
             {
                 private Int2ObjectMap.Entry<V> current;
                 public final boolean hasNext()

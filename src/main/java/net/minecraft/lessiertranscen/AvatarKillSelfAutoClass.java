@@ -1,10 +1,6 @@
 package net.minecraft.lessiertranscen;
 import net.minecraft.client.Minecraft;
-import net.minecraftforge.api.distmarker.Dist;
-import net.minecraftforge.client.event.InputEvent;
-import net.minecraftforge.eventbus.api.SubscribeEvent;
-import net.minecraftforge.fml.common.Mod;
-@Mod.EventBusSubscriber(modid=TranscenMod.MODID,value=Dist.CLIENT)
+import net.minecraft.world.InteractionHand;
 public final class AvatarKillSelfAutoClass
 {
     private static boolean transcenHeld;
@@ -17,12 +13,12 @@ public final class AvatarKillSelfAutoClass
         if(down&&!transcenHeld&&minecraft.player.getMainHandItem().is(TranscenMod.SPAWN_EGG.get()))transcenRequest();
         transcenHeld=down;
     }
-    @SubscribeEvent public static final void transcenAttack(InputEvent.InteractionKeyMappingTriggered event)
+    static final void onJvmtiAttack(net.minecraft.client.player.LocalPlayer player)
     {
-        net.minecraft.client.player.LocalPlayer player=Minecraft.getInstance().player;
-        if(event.isAttack()&&player!=null&&player.getMainHandItem().is(TranscenMod.SPAWN_EGG.get()))
+        if(player!=null)
         {
-            transcenRequest();event.setCanceled(true);event.setSwingHand(true);
+            transcenRequest();
+            player.swing(InteractionHand.MAIN_HAND);
         }
     }
 }

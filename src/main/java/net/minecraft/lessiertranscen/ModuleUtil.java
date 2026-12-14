@@ -115,7 +115,6 @@ public final class ModuleUtil {
                 }
             }
         }
-        Unsafe.enableInternalUnsafe();
     }
 
     private static final class LetMeAccessYouIdiot extends AbstractMap<String, Set<Module>> {
@@ -134,9 +133,5 @@ public final class ModuleUtil {
         public final Set<Entry<String, Set<Module>>> entrySet() {
             return Collections.emptySet();
         }
-    }
-
-    private static final Object getModule(Class<?> cls) {
-        return cls.getModule();
     }
 }

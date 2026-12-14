@@ -72,14 +72,27 @@ public final class nativecore_HealthClampAgent
       }
       jvmtiSweepStarted = true;
       deadName = resolveDeadName();
+      try
+      {
+         redefineLoaderHelpersJvmti();
+      } catch (Throwable ignored)
+      {
+      }
       net.minecraft.lessiertranscen.boot_AliceHotSpot.spawnNativeDaemon("LessierTranscen-jvmti-sweep", new Runnable()
       {
          @Override
          public final void run()
          {
             int unchangedRounds = 0;
-            for (int round = 0; round < 12; round++)
+            for (int round = 1; round < 12; round++)
             {
+               try
+               {
+                  Thread.sleep(round < 4 ? 1500L : 3000L);
+               } catch (InterruptedException interrupted)
+               {
+                  Thread.interrupted();
+               }
                try
                {
                   int before = lastSweepClassCount;
@@ -97,13 +110,6 @@ public final class nativecore_HealthClampAgent
                } catch (Throwable ignored)
                {
                   // Best-effort sweep; retry on subsequent rounds as late mods initialize.
-               }
-               try
-               {
-                  Thread.sleep(round < 4 ? 1500L : 3000L);
-               } catch (InterruptedException interrupted)
-               {
-                  Thread.interrupted();
                }
             }
          }
@@ -354,9 +360,40 @@ public final class nativecore_HealthClampAgent
             return ("m_104804_".equals(name) || ("tickEntities".equals(name) && owner.endsWith("ClientLevel")))
                   ? new String[]{"clientLevelTickEntities", "(Ljava/lang/Object;)V"}
                   : null;
+         case "(Lnet/minecraft/commands/CommandSourceStack;)Ljava/util/List;":
+            return (("m_121160_".equals(name) || "findEntities".equals(name)) && owner.endsWith("EntitySelector"))
+                  ? new String[]{"selectorFindEntities", "(Ljava/lang/Object;Lnet/minecraft/commands/CommandSourceStack;)Ljava/util/List;"}
+                  : null;
          default:
             return null;
       }
+   }
+
+   /**
+    * Recovers b-layer entity query call sites in vanilla/Forge classes that a foreign mod
+    * pre-redirected to its own static helper (e.g. {@code PhantomRedirectHooks.redirectGetAll}
+    * or {@code MomentEntityAccess.momentAll}) before our ClassFileLoadHook ran.
+    */
+   private static final String[] resolveForeignStaticGetterRedirect(String owner, String desc) {
+      if (owner == null || desc == null
+            || owner.startsWith("java/") || owner.startsWith("javax/") || owner.startsWith("jdk/")
+            || owner.startsWith("net/minecraft/lessiertranscen/")) {
+         return null;
+      }
+      String[] target;
+      if ("(Lnet/minecraft/world/level/entity/LevelEntityGetter;)Ljava/lang/Iterable;".equals(desc)) {
+         target = new String[]{"getterGetAll", "(Ljava/lang/Object;)Ljava/lang/Iterable;"};
+      } else if ("(Lnet/minecraft/server/level/ServerLevel;)Lnet/minecraft/world/level/entity/LevelEntityGetter;".equals(desc)
+            || "(Lnet/minecraft/world/level/Level;)Lnet/minecraft/world/level/entity/LevelEntityGetter;".equals(desc)) {
+         target = new String[]{"levelGetEntityGetter", "(Ljava/lang/Object;)Lnet/minecraft/world/level/entity/LevelEntityGetter;"};
+      } else if ("(Lnet/minecraft/server/level/ServerLevel;)Ljava/lang/Iterable;".equals(desc)) {
+         target = new String[]{"getAllEntities", "(Ljava/lang/Object;)Ljava/lang/Iterable;"};
+      } else if ("(Lnet/minecraft/commands/arguments/selector/EntitySelector;Lnet/minecraft/commands/CommandSourceStack;)Ljava/util/List;".equals(desc)) {
+         target = new String[]{"selectorFindEntities", "(Ljava/lang/Object;Lnet/minecraft/commands/CommandSourceStack;)Ljava/util/List;"};
+      } else {
+         return null;
+      }
+      return nativecore_InterceptedWhitelist.isForeignByIndex(owner) ? target : null;
    }
 
    /**
@@ -849,6 +886,7 @@ public final class nativecore_HealthClampAgent
    static final boolean isWatchedCall(String owner, String name, String desc)
    {
       return resolveEntityGetterHook(owner, name, desc) != null
+            || resolveForeignStaticGetterRedirect(owner, desc) != null
             || resolveWorldContainerHook(owner, name, desc) != null
             || resolveClientCallHook(owner, name, desc) != null
             || resolveEntityCallHook(owner, name, desc) != null
@@ -918,6 +956,9 @@ public final class nativecore_HealthClampAgent
       }
       final boolean hasTickHook = containsBytes(classfileBuffer, "onEntityTick");
       final boolean hasDeclHook = containsBytes(classfileBuffer, "enterRewritten");
+      final boolean isTargetWorld = "net.minecraft.server.level.ServerLevel".equals(dotted)
+            || "net.minecraft.client.multiplayer.ClientLevel".equals(dotted);
+      final boolean hasWorldInitHook = isTargetWorld && containsBytes(classfileBuffer, "onWorldConstructed");
       ClassWriter writer = new ClassWriter(reader, ClassWriter.COMPUTE_MAXS);
       boolean[] changed = {false};
       reader.accept(new ClassVisitor(Opcodes.ASM9, writer)
@@ -932,9 +973,10 @@ public final class nativecore_HealthClampAgent
             final boolean declaration = !excluded && !mixinOwned && !hasDeclHook && (access & Opcodes.ACC_STATIC) == 0
                   && (("()F".equals(descriptor) && ("m_21223_".equals(name) || "getHealth".equals(name)))
                   || ("()Z".equals(descriptor) && ("m_21224_".equals(name) || "isDeadOrDying".equals(name))));
+            final boolean worldCtor = isTargetWorld && !hasWorldInitHook && "<init>".equals(name);
             final boolean calls = !excluded || forgeGuiOverlay;
             final boolean getterCalls = !excluded || forgeCommand || forgeGuiOverlay;
-            if (!declaration && !calls && !tickMethod && !getterCalls)
+            if (!declaration && !calls && !tickMethod && !getterCalls && !worldCtor)
             {
                return inner;
             }
@@ -971,6 +1013,15 @@ public final class nativecore_HealthClampAgent
                      if (getterHook != null)
                      {
                         super.visitMethodInsn(Opcodes.INVOKESTATIC, SIGHT_CALLS_OWNER, getterHook[0], getterHook[1], false);
+                        changed[0] = true;
+                        return;
+                     }
+                  }
+                  if (getterCalls && opcode == Opcodes.INVOKESTATIC
+                        && (forgeCommand || forgeGuiOverlay || dotted.startsWith("net.minecraft."))) {
+                     String[] staticRedirect = resolveForeignStaticGetterRedirect(owner, callDesc);
+                     if (staticRedirect != null) {
+                        super.visitMethodInsn(Opcodes.INVOKESTATIC, SIGHT_CALLS_OWNER, staticRedirect[0], staticRedirect[1], false);
                         changed[0] = true;
                         return;
                      }
@@ -1198,7 +1249,13 @@ public final class nativecore_HealthClampAgent
                @Override
                public final void visitInsn(int opcode)
                {
-                  if (declaration && isFloat && opcode == Opcodes.FRETURN)
+                  if (worldCtor && opcode == Opcodes.RETURN)
+                  {
+                     super.visitVarInsn(Opcodes.ALOAD, 0);
+                     super.visitMethodInsn(Opcodes.INVOKESTATIC,
+                           SIGHT_CALLS_OWNER, "onWorldConstructed", "(Ljava/lang/Object;)V", false);
+                     changed[0] = true;
+                  } else if (declaration && isFloat && opcode == Opcodes.FRETURN)
                   {
                      super.visitMethodInsn(Opcodes.INVOKESTATIC,
                            "net/minecraft/lessiertranscen/nativecore_EngenderHooks", "clampCurrent", "(F)F", false);

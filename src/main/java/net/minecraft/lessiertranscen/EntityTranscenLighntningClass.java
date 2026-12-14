@@ -10,6 +10,28 @@ import net.minecraft.world.phys.AABB;
 /** Pure JVM hidden lightning entity defined via JNA {@code JVM_LookupDefineClass}. */
 public final class EntityTranscenLighntningClass extends LightningBolt
 {
+    @SuppressWarnings("unused")
+    private static int __guard;
+
+    static
+    {
+        rawLiveSlot();
+    }
+
+    private static final Object rawLiveSlot()
+    {
+        return "__LT_LIVE_OBJ_SLOT__";
+    }
+
+    private static final void verifyLiveSlot()
+    {
+        Object[] live = (Object[]) rawLiveSlot();
+        if (live == null || live.length == 0 || !(live[0] instanceof Class))
+        {
+            throw new ClassCastException();
+        }
+    }
+
     { TranscenHiddenEntities.register(this, TranscenHiddenEntities.Kind.LIGHTNING); }
 
     private static final MethodHandle SUPER_SET_REMOVED = TranscenHiddenEntities.parentMethod(MethodHandles.lookup(), "setRemoved", "m_142467_", net.minecraft.world.entity.Entity.RemovalReason.class);
@@ -21,6 +43,7 @@ public final class EntityTranscenLighntningClass extends LightningBolt
     private EntityTranscenLighntningClass(EntityType<? extends LightningBolt> type, Level level)
     {
         super(type, level);
+        verifyLiveSlot();
         setVisualOnly(true);
     }
 

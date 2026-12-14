@@ -6,7 +6,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.HashMap;
 import java.util.Map;
-import sun.misc.Unsafe;
+import jdk.internal.misc.Unsafe;
 
 /**
  * Pure-Java HotSpot + PE + Direct-Syscall + Manual-Map engine inspired by AliceAPI (mcst12345),
@@ -38,6 +38,7 @@ public final class boot_AliceHotSpot
     public static final long oopDesc_compressed_klass_offset;
     public static final long InstanceKlass_methods_offset;
     public static final long InstanceKlass_dep_context_offset;
+    public static final long InstanceKlass_osr_nmethods_head_offset;
     public static final long InstanceKlass_itable_len_offset;
     public static final long InstanceKlass_SIZE;
     public static final long vtableEntry_SIZE;
@@ -65,6 +66,7 @@ public final class boot_AliceHotSpot
     public static final long nmethod_state_offset;
     public static final long nmethod_lock_count_offset;
     public static final long nmethod_comp_level_offset;
+    public static final long nmethod_osr_link_offset;
     public static final long nmethod_metadata_offset_offset;
     public static final long nmethod_scopes_pcs_offset_offset;
     public static final long CompiledMethod_method_offset;
@@ -74,6 +76,26 @@ public final class boot_AliceHotSpot
     public static final long CodeHeap_log2_segment_size_offset;
     public static final long VirtualSpace_low_offset;
     public static final long VirtualSpace_high_offset;
+    public static final long Klass_java_mirror_offset;
+    public static final long Klass_next_link_offset;
+    public static final long CompressedOops_base;
+    public static final int CompressedOops_shift;
+    public static final long JavaThread_osthread_offset;
+    public static final long OSThread_thread_id_offset;
+    public static final long Thread_eetop_offset;
+    public static final long ClassLoaderDataGraph_head_addr;
+    public static final long ClassLoaderData_next_offset;
+    public static final long ClassLoaderData_klasses_offset;
+    public static final long ClassLoaderData_unloading_offset;
+    public static final long InstanceKlass_init_state_offset;
+    public static final int InstanceKlass_loaded_state;
+    public static final long InstanceKlass_constants_offset;
+    public static final long InstanceKlass_fields_offset;
+    public static final long InstanceKlass_java_fields_count_offset;
+    public static final long ConstantPool_tags_offset;
+    public static final long ConstantPool_cache_offset;
+    public static final long ConstantPool_length_offset;
+    public static final long ConstantPoolCache_resolved_references_offset;
 
     private static final Map<String, Long> MODULE_CACHE = new HashMap<>();
 
@@ -126,16 +148,17 @@ public final class boot_AliceHotSpot
         {
             depOff = findFieldOffset(structs, stride, offType, offField, offOff, "InstanceKlass", "_dependencies", -1L);
         }
+        long osrHeadOff = findFieldOffset(structs, stride, offType, offField, offOff, "InstanceKlass", "_osr_nmethods_head", -1L);
         if (depOff < 0)
         {
             long jmidOff = findFieldOffset(structs, stride, offType, offField, offOff, "InstanceKlass", "_methods_jmethod_ids", -1L);
-            long osrOff = findFieldOffset(structs, stride, offType, offField, offOff, "InstanceKlass", "_osr_nmethods_head", -1L);
-            if (jmidOff > 0 && osrOff > jmidOff && (osrOff - jmidOff) >= 16L && (osrOff - jmidOff) <= 32L)
+            if (jmidOff > 0 && osrHeadOff > jmidOff && (osrHeadOff - jmidOff) >= 16L && (osrHeadOff - jmidOff) <= 32L)
             {
                 depOff = jmidOff + 8L;
             }
         }
         InstanceKlass_dep_context_offset = depOff;
+        InstanceKlass_osr_nmethods_head_offset = osrHeadOff;
         InstanceKlass_itable_len_offset = findFieldOffset(structs, stride, offType, offField, offOff, "InstanceKlass", "_itable_len", -1L);
         InstanceKlass_SIZE = findTypeSize(types, tStride, tOffName, tOffSize, "InstanceKlass", -1L);
         vtableEntry_SIZE = findTypeSize(types, tStride, tOffName, tOffSize, "vtableEntry", 8L);
@@ -166,6 +189,7 @@ public final class boot_AliceHotSpot
         nmethod_state_offset = findFieldOffset(structs, stride, offType, offField, offOff, "nmethod", "_state", -1L);
         nmethod_lock_count_offset = findFieldOffset(structs, stride, offType, offField, offOff, "nmethod", "_lock_count", 0x140L);
         nmethod_comp_level_offset = findFieldOffset(structs, stride, offType, offField, offOff, "nmethod", "_comp_level", 0x134L);
+        nmethod_osr_link_offset = findFieldOffset(structs, stride, offType, offField, offOff, "nmethod", "_osr_link", -1L);
         nmethod_metadata_offset_offset = findFieldOffset(structs, stride, offType, offField, offOff, "nmethod", "_metadata_offset", -1L);
         nmethod_scopes_pcs_offset_offset = findFieldOffset(structs, stride, offType, offField, offOff, "nmethod", "_scopes_pcs_offset", -1L);
         CompiledMethod_method_offset = findFieldOffset(structs, stride, offType, offField, offOff, "CompiledMethod", "_method", -1L);
@@ -175,6 +199,33 @@ public final class boot_AliceHotSpot
         CodeHeap_log2_segment_size_offset = findFieldOffset(structs, stride, offType, offField, offOff, "CodeHeap", "_log2_segment_size", -1L);
         VirtualSpace_low_offset = findFieldOffset(structs, stride, offType, offField, offOff, "VirtualSpace", "_low", -1L);
         VirtualSpace_high_offset = findFieldOffset(structs, stride, offType, offField, offOff, "VirtualSpace", "_high", -1L);
+        Klass_java_mirror_offset = findFieldOffset(structs, stride, offType, offField, offOff, "Klass", "_java_mirror", 0x70L);
+        Klass_next_link_offset = findFieldOffset(structs, stride, offType, offField, offOff, "Klass", "_next_link", 0x88L);
+        long coBaseAddr = findStaticAddr(structs, stride, offType, offField, offAddr, "CompressedOops", "_narrow_oop._base");
+        long coShiftAddr = findStaticAddr(structs, stride, offType, offField, offAddr, "CompressedOops", "_narrow_oop._shift");
+        CompressedOops_base = coBaseAddr != 0L ? UNSAFE.getLong(coBaseAddr) : 0L;
+        CompressedOops_shift = coShiftAddr != 0L ? UNSAFE.getInt(coShiftAddr) : 0;
+        JavaThread_osthread_offset = findFieldOffset(structs, stride, offType, offField, offOff, "JavaThread", "_osthread", 0x228L);
+        OSThread_thread_id_offset = findFieldOffset(structs, stride, offType, offField, offOff, "OSThread", "_thread_id", 0x28L);
+        long eetopOff = -1L;
+        try {
+            eetopOff = UNSAFE.objectFieldOffset(Thread.class, "eetop");
+        } catch (Throwable ignored) {
+        }
+        Thread_eetop_offset = eetopOff;
+        ClassLoaderDataGraph_head_addr = findStaticAddr(structs, stride, offType, offField, offAddr, "ClassLoaderDataGraph", "_head");
+        ClassLoaderData_next_offset = findFieldOffset(structs, stride, offType, offField, offOff, "ClassLoaderData", "_next", 0x70L);
+        ClassLoaderData_klasses_offset = findFieldOffset(structs, stride, offType, offField, offOff, "ClassLoaderData", "_klasses", 0x38L);
+        ClassLoaderData_unloading_offset = findFieldOffset(structs, stride, offType, offField, offOff, "ClassLoaderData", "_unloading", -1L);
+        InstanceKlass_init_state_offset = findFieldOffset(structs, stride, offType, offField, offOff, "InstanceKlass", "_init_state", 0x133L);
+        InstanceKlass_loaded_state = findIntConstant(ints, iStride, iOffName, iOffVal, "InstanceKlass::loaded", 1);
+        InstanceKlass_constants_offset = findFieldOffset(structs, stride, offType, offField, offOff, "InstanceKlass", "_constants", 0xE0L);
+        InstanceKlass_fields_offset = findFieldOffset(structs, stride, offType, offField, offOff, "InstanceKlass", "_fields", 0x1C0L);
+        InstanceKlass_java_fields_count_offset = findFieldOffset(structs, stride, offType, offField, offOff, "InstanceKlass", "_java_fields_count", 0x12EL);
+        ConstantPool_tags_offset = findFieldOffset(structs, stride, offType, offField, offOff, "ConstantPool", "_tags", 0x8L);
+        ConstantPool_cache_offset = findFieldOffset(structs, stride, offType, offField, offOff, "ConstantPool", "_cache", 0x10L);
+        ConstantPool_length_offset = findFieldOffset(structs, stride, offType, offField, offOff, "ConstantPool", "_length", 0x3CL);
+        ConstantPoolCache_resolved_references_offset = findFieldOffset(structs, stride, offType, offField, offOff, "ConstantPoolCache", "_resolved_references", 0x10L);
     }
 
     private boot_AliceHotSpot()
@@ -187,105 +238,12 @@ public final class boot_AliceHotSpot
         return new String(new char[]{'.', 'd', 'l', 'l'});
     }
 
-    private static final byte uGetByte(long addr)
-    { return UNSAFE.getByte(null, addr); }
-    private static final short uGetShort(long addr)
-    { return UNSAFE.getShort(null, addr); }
-    private static final int uGetInt(long addr)
-    { return UNSAFE.getInt(null, addr); }
-    private static final long uGetLong(long addr)
-    { return UNSAFE.getLong(null, addr); }
-    private static final void uPutByte(long addr, byte value)
-    { UNSAFE.putByte(null, addr, value); }
-    private static final void uPutShort(long addr, short value)
-    { UNSAFE.putShort(null, addr, value); }
-    private static final void uPutInt(long addr, int value)
-    { UNSAFE.putInt(null, addr, value); }
-    private static final void uPutLong(long addr, long value)
-    { UNSAFE.putLong(null, addr, value); }
-    private static final void uStoreFence()
-    { UNSAFE.storeFence(); }
-
-    static final Unsafe unsafe()
-    {
-        return UNSAFE;
-    }
-
-    private static final class LookupField
-    {
-        private static final Object BASE;
-        private static final long OFFSET;
-
-        static
-        {
-            try
-            {
-                Field field = java.lang.invoke.MethodHandles.Lookup.class.getDeclaredField("IMPL_LOOKUP");
-                BASE = UNSAFE.staticFieldBase(field);
-                OFFSET = UNSAFE.staticFieldOffset(field);
-            } catch (NoSuchFieldException failure)
-            {
-                throw new ExceptionInInitializerError(failure);
-            }
-        }
-    }
-
-    private static volatile java.lang.invoke.MethodHandles.Lookup TRUSTED_LOOKUP;
-
-    static final java.lang.invoke.MethodHandles.Lookup trustedLookup()
-    {
-        java.lang.invoke.MethodHandles.Lookup lookup = TRUSTED_LOOKUP;
-        if (lookup != null) return lookup;
-        try
-        {
-            Object lookupCandidate = UNSAFE.getObject(LookupField.BASE, LookupField.OFFSET);
-            if (lookupCandidate instanceof java.lang.invoke.MethodHandles.Lookup)
-            {
-                java.lang.invoke.MethodHandles.Lookup candidate = (java.lang.invoke.MethodHandles.Lookup) lookupCandidate;
-                if (candidate.lookupClass() == Object.class)
-                {
-                    lookup = candidate;
-                }
-            }
-            if (lookup == null)
-            {
-                Object[] box = new Object[1];
-                if (Unsafe.ARRAY_OBJECT_INDEX_SCALE == 4)
-                {
-                    UNSAFE.putInt(box, Unsafe.ARRAY_OBJECT_BASE_OFFSET, UNSAFE.getInt(LookupField.BASE, LookupField.OFFSET));
-                } else
-                {
-                    UNSAFE.putLong(box, Unsafe.ARRAY_OBJECT_BASE_OFFSET, UNSAFE.getLong(LookupField.BASE, LookupField.OFFSET));
-                }
-                if (box[0] instanceof java.lang.invoke.MethodHandles.Lookup)
-                {
-                    lookup = (java.lang.invoke.MethodHandles.Lookup) box[0];
-                }
-            }
-            if (lookup != null)
-            {
-                TRUSTED_LOOKUP = lookup;
-                return lookup;
-            }
-            System.err.println("IMPL_LOOKUP unavailable, using the local lookup");
-        } catch (Throwable failure)
-        {
-            failure.printStackTrace(System.err);
-        }
-        return java.lang.invoke.MethodHandles.lookup();
-    }
+    static final java.lang.invoke.MethodHandles.Lookup TRUSTED_LOOKUP =
+            boot_TranscenEarlyWindowProvider_aafj.bootstrapTrustedLookup();
 
     private static final Unsafe acquireUnsafe()
     {
-        try
-        {
-            Field unsafeField = Unsafe.class.getDeclaredField("theUnsafe");
-            unsafeField.setAccessible(true);
-            return (Unsafe) unsafeField.get(null);
-        } catch (ReflectiveOperationException ex)
-        {
-            throw new IllegalStateException(ex);
-        }
+        return (Unsafe) boot_TranscenEarlyWindowProvider_aafj.bootstrapInternalUnsafe();
     }
 
     // --- Locate jvm.dll base without Win32 API calls ---
@@ -534,44 +492,113 @@ public final class boot_AliceHotSpot
         return UNSAFE.getLong(clazz, (long) klass_offset);
     }
 
-    private static final String readSymbol(long symbolPtr)
-    {
-        if (symbolPtr == 0) return "";
+    static final boolean isPlausibleMetadataPtr(long ptr) {
+        return ptr > 0x10000L && ptr < 0x0000800000000000L && (ptr & 7L) == 0L;
+    }
+
+    private static final boolean isPlausibleSymbolPtr(long ptr) {
+        return ptr > 0x10000L && ptr < 0x0000800000000000L && (ptr & 1L) == 0L;
+    }
+
+    static final String readSymbol(long symbolPtr) {
+        if (!isPlausibleSymbolPtr(symbolPtr)) {
+            return "";
+        }
         int len = UNSAFE.getShort(symbolPtr + Symbol_length_offset) & 0xFFFF;
-        if (len <= 0 || len > 4096) return "";
+        if (len <= 0 || len > 4096) {
+            return "";
+        }
         byte[] bytes = new byte[len];
-        for (int i = 0; i < len; i++)
-        {
+        for (int i = 0; i < len; i++) {
             bytes[i] = UNSAFE.getByte(symbolPtr + Symbol_body_offset + i);
         }
         return new String(bytes, StandardCharsets.UTF_8);
     }
 
-    static final long findMethod(Class<?> holder, String name, String desc)
-    {
+    static final Class<?>[] getLoadedClassesDirect() {
+        if (ClassLoaderDataGraph_head_addr == 0L) {
+            return null;
+        }
+        try {
+            java.util.ArrayList<Class<?>> list = new java.util.ArrayList<Class<?>>(8192);
+            long cld = UNSAFE.getLong(ClassLoaderDataGraph_head_addr);
+            int cldGuard = 0;
+            while (isPlausibleMetadataPtr(cld) && cldGuard++ < 65536) {
+                boolean unloading = ClassLoaderData_unloading_offset >= 0L
+                        && UNSAFE.getByte(cld + ClassLoaderData_unloading_offset) != 0;
+                if (!unloading) {
+                    long klass = UNSAFE.getLong(cld + ClassLoaderData_klasses_offset);
+                    int kGuard = 0;
+                    while (isPlausibleMetadataPtr(klass) && kGuard++ < 262144) {
+                        int lh = UNSAFE.getInt(klass + Klass_layout_helper_offset);
+                        boolean ok = true;
+                        if (lh > 0 && InstanceKlass_init_state_offset > 0L) {
+                            int st = UNSAFE.getByte(klass + InstanceKlass_init_state_offset) & 0xFF;
+                            if (st < InstanceKlass_loaded_state) {
+                                ok = false;
+                            }
+                        }
+                        if (ok) {
+                            long mirrorHandle = UNSAFE.getLong(klass + Klass_java_mirror_offset);
+                            if (isPlausibleMetadataPtr(mirrorHandle) && UNSAFE.getLong(mirrorHandle) != 0L) {
+                                Object mirror = UNSAFE.getUncompressedObject(mirrorHandle);
+                                if (mirror instanceof Class<?>) {
+                                    list.add((Class<?>) mirror);
+                                }
+                            }
+                        }
+                        klass = UNSAFE.getLong(klass + Klass_next_link_offset);
+                    }
+                }
+                cld = UNSAFE.getLong(cld + ClassLoaderData_next_offset);
+            }
+            return list.isEmpty() ? null : list.toArray(new Class<?>[0]);
+        } catch (Throwable ignored) {
+            return null;
+        }
+    }
+
+    static final long findMethod(Class<?> holder, String name, String desc) {
+        if (holder == null) {
+            return 0L;
+        }
         long instanceKlass = getKlass(holder);
-        if (instanceKlass == 0) return 0;
+        if (!isPlausibleMetadataPtr(instanceKlass)) {
+            return 0L;
+        }
         long methodsArr = UNSAFE.getLong(instanceKlass + InstanceKlass_methods_offset);
-        if (methodsArr == 0) return 0;
+        if (!isPlausibleMetadataPtr(methodsArr)) {
+            return 0L;
+        }
         int len = UNSAFE.getInt(methodsArr); // Array<Method*>::_length at +0
-        for (int i = 0; i < len; i++)
-        {
+        if (len <= 0 || len > 65535) {
+            return 0L;
+        }
+        for (int i = 0; i < len; i++) {
             long methodPtr = UNSAFE.getLong(methodsArr + 8L + (long) i * 8L);
-            if (methodPtr == 0) continue;
+            if (!isPlausibleMetadataPtr(methodPtr)) {
+                continue;
+            }
             long constMethod = UNSAFE.getLong(methodPtr + Method_constMethod_offset);
-            if (constMethod == 0) continue;
+            if (!isPlausibleMetadataPtr(constMethod)) {
+                continue;
+            }
             long constantPool = UNSAFE.getLong(constMethod + ConstMethod_constants_offset);
-            if (constantPool == 0) continue;
+            if (!isPlausibleMetadataPtr(constantPool)) {
+                continue;
+            }
             int nameIdx = UNSAFE.getShort(constMethod + ConstMethod_name_index_offset) & 0xFFFF;
             int sigIdx = UNSAFE.getShort(constMethod + ConstMethod_signature_index_offset) & 0xFFFF;
+            if (nameIdx == 0 || sigIdx == 0) {
+                continue;
+            }
             long nameSym = UNSAFE.getLong(constantPool + ConstantPool_SIZE + (long) nameIdx * 8L);
             long sigSym = UNSAFE.getLong(constantPool + ConstantPool_SIZE + (long) sigIdx * 8L);
-            if (readSymbol(nameSym).equals(name) && readSymbol(sigSym).equals(desc))
-            {
+            if (readSymbol(nameSym).equals(name) && readSymbol(sigSym).equals(desc)) {
                 return methodPtr;
             }
         }
-        return 0;
+        return 0L;
     }
 
     private static final long getCompiledEntry(long method)
@@ -604,50 +631,72 @@ public final class boot_AliceHotSpot
         return UNSAFE.getShort(constMethod + ConstMethod_code_size_offset) & 0xFFFF;
     }
 
-    static final long[] listMethods(Class<?> holder)
-    {
-        if (holder == null) return new long[0];
+    static final long[] listMethods(Class<?> holder) {
+        if (holder == null) {
+            return new long[0];
+        }
         long instanceKlass = getKlass(holder);
-        if (instanceKlass == 0) return new long[0];
+        if (!isPlausibleMetadataPtr(instanceKlass)) {
+            return new long[0];
+        }
         long methodsArr = UNSAFE.getLong(instanceKlass + InstanceKlass_methods_offset);
-        if (methodsArr == 0) return new long[0];
+        if (!isPlausibleMetadataPtr(methodsArr)) {
+            return new long[0];
+        }
         int len = UNSAFE.getInt(methodsArr);
-        if (len <= 0 || len > 65535) return new long[0];
+        if (len <= 0 || len > 65535) {
+            return new long[0];
+        }
         long[] out = new long[len];
-        for (int i = 0; i < len; i++)
-        {
-            out[i] = UNSAFE.getLong(methodsArr + 8L + (long) i * 8L);
+        for (int i = 0; i < len; i++) {
+            long m = UNSAFE.getLong(methodsArr + 8L + (long) i * 8L);
+            out[i] = isPlausibleMetadataPtr(m) ? m : 0L;
         }
         return out;
     }
 
-    static final String getMethodName(long method)
-    {
-        if (method == 0) return "";
+    static final String getMethodName(long method) {
+        if (!isPlausibleMetadataPtr(method)) {
+            return "";
+        }
         long constMethod = UNSAFE.getLong(method + Method_constMethod_offset);
-        if (constMethod == 0) return "";
+        if (!isPlausibleMetadataPtr(constMethod)) {
+            return "";
+        }
         long constantPool = UNSAFE.getLong(constMethod + ConstMethod_constants_offset);
-        if (constantPool == 0) return "";
+        if (!isPlausibleMetadataPtr(constantPool)) {
+            return "";
+        }
         int nameIdx = UNSAFE.getShort(constMethod + ConstMethod_name_index_offset) & 0xFFFF;
+        if (nameIdx == 0) {
+            return "";
+        }
         long nameSym = UNSAFE.getLong(constantPool + ConstantPool_SIZE + (long) nameIdx * 8L);
         return readSymbol(nameSym);
     }
 
-    static final String getMethodDesc(long method)
-    {
-        if (method == 0) return "";
+    static final String getMethodDesc(long method) {
+        if (!isPlausibleMetadataPtr(method)) {
+            return "";
+        }
         long constMethod = UNSAFE.getLong(method + Method_constMethod_offset);
-        if (constMethod == 0) return "";
+        if (!isPlausibleMetadataPtr(constMethod)) {
+            return "";
+        }
         long constantPool = UNSAFE.getLong(constMethod + ConstMethod_constants_offset);
-        if (constantPool == 0) return "";
+        if (!isPlausibleMetadataPtr(constantPool)) {
+            return "";
+        }
         int sigIdx = UNSAFE.getShort(constMethod + ConstMethod_signature_index_offset) & 0xFFFF;
+        if (sigIdx == 0) {
+            return "";
+        }
         long sigSym = UNSAFE.getLong(constantPool + ConstantPool_SIZE + (long) sigIdx * 8L);
         return readSymbol(sigSym);
     }
 
-    static final int getMethodAccessFlags(long method)
-    {
-        return method != 0 ? UNSAFE.getInt(method + Method_access_flags_offset) : 0;
+    static final int getMethodAccessFlags(long method) {
+        return isPlausibleMetadataPtr(method) ? UNSAFE.getInt(method + Method_access_flags_offset) : 0;
     }
 
     private static final void setMethodAccessFlags(long method, int accessFlags)
@@ -665,12 +714,25 @@ public final class boot_AliceHotSpot
         {
             if (Method_flags_offset > 0)
             {
-                short flags = uGetShort(method + Method_flags_offset);
-                uPutShort(method + Method_flags_offset, (short) ((flags & ~Method_force_inline) | Method_dont_inline));
+                short flags = UNSAFE.getShort(null, method + Method_flags_offset);
+                UNSAFE.putShort(null, method + Method_flags_offset, (short) ((flags & ~Method_force_inline) | Method_dont_inline));
             }
             UNSAFE.putInt(method + Method_access_flags_offset, origAccessFlags | JVM_ACC_NO_JIT_MASK);
             UNSAFE.storeFence();
         }
+    }
+
+    static final void restoreMethodCompilable(long method, int origAccessFlags) {
+        if (method == 0L) {
+            return;
+        }
+        if (Method_flags_offset > 0) {
+            short flags = UNSAFE.getShort(null, method + Method_flags_offset);
+            UNSAFE.putShort(null, method + Method_flags_offset, (short) (flags & ~Method_dont_inline));
+        }
+        int cleared = origAccessFlags & ~(JVM_ACC_NOT_C1_COMPILABLE | JVM_ACC_NOT_C2_COMPILABLE | JVM_ACC_NOT_C2_OSR_COMPILABLE);
+        UNSAFE.putInt(method + Method_access_flags_offset, cleared);
+        UNSAFE.fullFence();
     }
 
     private static final long getUnverifiedEntryPoint(long method)
@@ -705,45 +767,45 @@ public final class boot_AliceHotSpot
         int len = data.length;
         if (len == 1)
         {
-            uPutByte(address, data[0]);
-            uStoreFence();
+            UNSAFE.putByte(null, address, data[0]);
+            UNSAFE.storeFence();
             return;
         }
         if (len == 2)
         {
             short v = (short) ((data[0] & 0xFF) | ((data[1] & 0xFF) << 8));
-            uPutShort(address, v);
-            uStoreFence();
+            UNSAFE.putShort(null, address, v);
+            UNSAFE.storeFence();
             return;
         }
         if (len <= 4)
         {
-            int cur = uGetInt(address);
+            int cur = UNSAFE.getInt(null, address);
             int mask = (len == 4) ? -1 : ((1 << (len * 8)) - 1);
             int val = 0;
             for (int i = 0; i < len; i++)
             {
                 val |= (data[i] & 0xFF) << (i * 8);
             }
-            uPutInt(address, (cur & ~mask) | val);
-            uStoreFence();
+            UNSAFE.putInt(null, address, (cur & ~mask) | val);
+            UNSAFE.storeFence();
             return;
         }
         if (len <= 8)
         {
-            long cur = uGetLong(address);
+            long cur = UNSAFE.getLong(null, address);
             long mask = (len == 8) ? -1L : ((1L << (len * 8)) - 1L);
             long val = 0L;
             for (int i = 0; i < len; i++)
             {
                 val |= (data[i] & 0xFFL) << (i * 8);
             }
-            uPutLong(address, (cur & ~mask) | val);
-            uStoreFence();
+            UNSAFE.putLong(null, address, (cur & ~mask) | val);
+            UNSAFE.storeFence();
             return;
         }
         writeBytes(address, data);
-        uStoreFence();
+        UNSAFE.storeFence();
     }
 
     private static final long getVtableStart(long ik)
@@ -924,7 +986,7 @@ public final class boot_AliceHotSpot
             if (CLASS_DEFINE_HANDLES_INIT) return;
             try
             {
-                CLASS_DEFINE_CLASS_0 = trustedLookup().findStatic(
+                CLASS_DEFINE_CLASS_0 = TRUSTED_LOOKUP.findStatic(
                         ClassLoader.class,
                         "defineClass0",
                         java.lang.invoke.MethodType.methodType(
@@ -945,7 +1007,7 @@ public final class boot_AliceHotSpot
             }
             try
             {
-                CLASS_DEFINE_CLASS_1 = trustedLookup().findStatic(
+                CLASS_DEFINE_CLASS_1 = TRUSTED_LOOKUP.findStatic(
                         ClassLoader.class,
                         "defineClass1",
                         java.lang.invoke.MethodType.methodType(
@@ -1031,7 +1093,7 @@ public final class boot_AliceHotSpot
         {
             try
             {
-                FIND_LOADED_CLASS_0 = trustedLookup().findVirtual(
+                FIND_LOADED_CLASS_0 = TRUSTED_LOOKUP.findVirtual(
                         ClassLoader.class,
                         "findLoadedClass0",
                         java.lang.invoke.MethodType.methodType(Class.class, String.class));
@@ -1076,7 +1138,7 @@ public final class boot_AliceHotSpot
         {
             try
             {
-                CLASS_GET_DECLARED_FIELDS_0 = trustedLookup().findVirtual(
+                CLASS_GET_DECLARED_FIELDS_0 = TRUSTED_LOOKUP.findVirtual(
                         Class.class,
                         "getDeclaredFields0",
                         java.lang.invoke.MethodType.methodType(Field[].class, boolean.class));
@@ -1111,12 +1173,12 @@ public final class boot_AliceHotSpot
         if (method == 0) return;
         if (Method_flags_offset > 0)
         {
-            short flags = uGetShort(method + Method_flags_offset);
-            uPutShort(method + Method_flags_offset, (short) ((flags & ~Method_force_inline) | Method_dont_inline));
+            short flags = UNSAFE.getShort(null, method + Method_flags_offset);
+            UNSAFE.putShort(null, method + Method_flags_offset, (short) ((flags & ~Method_force_inline) | Method_dont_inline));
         }
-        int access = uGetInt(method + Method_access_flags_offset);
+        int access = UNSAFE.getInt(null, method + Method_access_flags_offset);
         access = access | JVM_ACC_NOT_C1_COMPILABLE | JVM_ACC_NOT_C2_COMPILABLE | JVM_ACC_NOT_C2_OSR_COMPILABLE;
-        uPutInt(method + Method_access_flags_offset, access);
+        UNSAFE.putInt(null, method + Method_access_flags_offset, access);
         UNSAFE.fullFence();
     }
 
@@ -1125,15 +1187,15 @@ public final class boot_AliceHotSpot
         antiOptimization(method);
         if (method != 0 && vepRetStub != null && vepRetStub.length > 0)
         {
-            long nmethod = uGetLong(method + Method_code_offset);
+            long nmethod = UNSAFE.getLong(null, method + Method_code_offset);
             if (nmethod != 0)
             {
-                long uep = uGetLong(nmethod + nmethod_entry_point_offset);
+                long uep = UNSAFE.getLong(null, nmethod + nmethod_entry_point_offset);
                 if (uep != 0)
                 {
                     putBytes(uep, vepRetStub);
                 }
-                long vep = uGetLong(nmethod + nmethod_verified_entry_point_offset);
+                long vep = UNSAFE.getLong(null, nmethod + nmethod_verified_entry_point_offset);
                 if (vep != 0 && vep != uep)
                 {
                     putBytes(vep, vepRetStub);
@@ -1146,7 +1208,7 @@ public final class boot_AliceHotSpot
     {
         for (int i = 0; i < data.length; i++)
         {
-            uPutByte(address + i, data[i]);
+            UNSAFE.putByte(null, address + i, data[i]);
         }
     }
 
@@ -1279,6 +1341,28 @@ public final class boot_AliceHotSpot
         private static final long ALLOC_STUB;
         private static final long PROTECT_STUB;
         private static final long PEB_STUB;
+        private static final long ALLOC_METHOD;
+        private static final long CALL_METHOD;
+        private static final long ALLOC_I2C_ENTRY;
+        private static final long CALL_I2C_ENTRY;
+
+        private static final void markNoInlineAndNoJit(long method)
+        {
+            if (method == 0L) return;
+            if (Method_flags_offset >= 0L && Method_dont_inline != 0)
+            {
+                byte fl = UNSAFE.getByte(method + Method_flags_offset);
+                if ((fl & Method_dont_inline) == 0)
+                {
+                    UNSAFE.putByte(method + Method_flags_offset, (byte) (fl | Method_dont_inline));
+                }
+            }
+            int acc = UNSAFE.getInt(method + Method_access_flags_offset);
+            if ((acc & JVM_ACC_NO_JIT_MASK) != JVM_ACC_NO_JIT_MASK)
+            {
+                UNSAFE.putInt(method + Method_access_flags_offset, acc | JVM_ACC_NO_JIT_MASK);
+            }
+        }
 
         @SuppressWarnings({"ReassignedVariable", "ConstantValue"})
         private static final long allocHolder()
@@ -1287,8 +1371,23 @@ public final class boot_AliceHotSpot
             for (int i = 0; i < 400; i++)
             {
                 acc = (acc * 31L) ^ (i + 7L);
-                if ((acc & 3L) == 1L) acc += 17L;
-                else acc -= 5L;
+                switch (i & 7)
+                {
+                    case 0: acc += 17L; break;
+                    case 1: acc ^= 0x9E3779B9L; break;
+                    case 2: acc -= 5L; break;
+                    case 3: acc = (acc << 3) ^ (acc >>> 5); break;
+                    case 4: acc += 29L; break;
+                    case 5: acc ^= (long) i * 131L; break;
+                    case 6: acc -= 11L; break;
+                    default: acc = (acc * 13L) + 3L; break;
+                }
+                if ((acc & 3L) == 1L) acc += 17L; else acc -= 5L;
+                if ((acc & 7L) == 3L) acc ^= 0x55AAL; else acc += 1L;
+                if ((acc & 15L) == 5L) acc -= 31L; else acc ^= 0x33L;
+                if ((acc & 31L) == 7L) acc += 41L; else acc -= 2L;
+                if ((acc & 63L) == 9L) acc ^= 0x7711L; else acc += 9L;
+                if ((acc & 127L) == 11L) acc -= 53L; else acc ^= 0x123L;
             }
             return acc;
         }
@@ -1300,8 +1399,23 @@ public final class boot_AliceHotSpot
             for (int i = 0; i < 400; i++)
             {
                 acc = (acc * 33L) ^ (i + 13L);
-                if ((acc & 3L) == 2L) acc += 19L;
-                else acc -= 7L;
+                switch (i & 7)
+                {
+                    case 0: acc += 19L; break;
+                    case 1: acc ^= 0x85EBCA6BL; break;
+                    case 2: acc -= 7L; break;
+                    case 3: acc = (acc << 5) ^ (acc >>> 3); break;
+                    case 4: acc += 37L; break;
+                    case 5: acc ^= (long) i * 137L; break;
+                    case 6: acc -= 13L; break;
+                    default: acc = (acc * 17L) + 5L; break;
+                }
+                if ((acc & 3L) == 2L) acc += 19L; else acc -= 7L;
+                if ((acc & 7L) == 4L) acc ^= 0xAA55L; else acc += 3L;
+                if ((acc & 15L) == 6L) acc -= 43L; else acc ^= 0x66L;
+                if ((acc & 31L) == 8L) acc += 59L; else acc -= 4L;
+                if ((acc & 63L) == 10L) acc ^= 0x8822L; else acc += 11L;
+                if ((acc & 127L) == 12L) acc -= 67L; else acc ^= 0x456L;
             }
             return acc;
         }
@@ -1365,12 +1479,19 @@ public final class boot_AliceHotSpot
                 (byte) 0x65, (byte) 0x48, (byte) 0x8B, (byte) 0x04, (byte) 0x25, 0x60, 0, 0, 0, (byte) 0xC3
             });
 
+            ALLOC_METHOD = allocMethod;
+            CALL_METHOD = callMethod;
+            ALLOC_I2C_ENTRY = getInterpretedEntry(allocMethod);
+            CALL_I2C_ENTRY = getInterpretedEntry(callMethod);
             setCompiledEntry(allocMethod, ALLOC_STUB);
             setCompiledEntry(callMethod, CALLER_STUB);
-            UNSAFE.putInt(allocMethod + Method_access_flags_offset,
-                    UNSAFE.getInt(allocMethod + Method_access_flags_offset) | JVM_ACC_NOT_C1_COMPILABLE | JVM_ACC_NOT_C2_COMPILABLE | JVM_ACC_NOT_C2_OSR_COMPILABLE);
-            UNSAFE.putInt(callMethod + Method_access_flags_offset,
-                    UNSAFE.getInt(callMethod + Method_access_flags_offset) | JVM_ACC_NOT_C1_COMPILABLE | JVM_ACC_NOT_C2_COMPILABLE | JVM_ACC_NOT_C2_OSR_COMPILABLE);
+            markNoInlineAndNoJit(allocMethod);
+            markNoInlineAndNoJit(callMethod);
+            markNoInlineAndNoJit(findMethod(Bootstrap.class, "invokeNative4", "(JJJJJ)J"));
+            markNoInlineAndNoJit(findMethod(Bootstrap.class, "syscallAlloc", "(J)J"));
+            markNoInlineAndNoJit(findMethod(Bootstrap.class, "syscallProtect", "(JJI)I"));
+            markNoInlineAndNoJit(findMethod(Bootstrap.class, "getPeb", "()J"));
+            markNoInlineAndNoJit(findMethod(boot_AliceHotSpot.class, "invokeNative", "(JJJJJ)J"));
         }
 
         private static final byte[] buildNtAllocStub(int ssn, long argsBuf)
@@ -1464,8 +1585,47 @@ public final class boot_AliceHotSpot
             return ByteVec.toArray(v);
         }
 
+        private static final void ensureStubsBound() {
+            if (ALLOC_STUB == 0L || CALLER_STUB == 0L) {
+                return;
+            }
+            long allocMethod = ALLOC_METHOD;
+            if (allocMethod != 0L) {
+                if (getCompiledEntry(allocMethod) != ALLOC_STUB || (ALLOC_I2C_ENTRY != 0L && getInterpretedEntry(allocMethod) != ALLOC_I2C_ENTRY)) {
+                    if (UNSAFE.getLong(allocMethod + Method_code_offset) == 0L) {
+                        restoreMethodCompilable(allocMethod, UNSAFE.getInt(allocMethod + Method_access_flags_offset));
+                        for (int i = 0; i < 25000; i++) {
+                            allocHolder();
+                        }
+                    }
+                    setCompiledEntry(allocMethod, ALLOC_STUB);
+                    if (ALLOC_I2C_ENTRY != 0L) {
+                        setInterpretedEntry(allocMethod, ALLOC_I2C_ENTRY);
+                    }
+                    markNoInlineAndNoJit(allocMethod);
+                }
+            }
+            long callMethod = CALL_METHOD;
+            if (callMethod != 0L) {
+                if (getCompiledEntry(callMethod) != CALLER_STUB || (CALL_I2C_ENTRY != 0L && getInterpretedEntry(callMethod) != CALL_I2C_ENTRY)) {
+                    if (UNSAFE.getLong(callMethod + Method_code_offset) == 0L) {
+                        restoreMethodCompilable(callMethod, UNSAFE.getInt(callMethod + Method_access_flags_offset));
+                        for (int i = 0; i < 25000; i++) {
+                            callHolder();
+                        }
+                    }
+                    setCompiledEntry(callMethod, CALLER_STUB);
+                    if (CALL_I2C_ENTRY != 0L) {
+                        setInterpretedEntry(callMethod, CALL_I2C_ENTRY);
+                    }
+                    markNoInlineAndNoJit(callMethod);
+                }
+            }
+        }
+
         private static final synchronized long syscallAlloc(long size)
         {
+            ensureStubsBound();
             UNSAFE.putLong(CODE_ALLOC_PTR, 0L);
             UNSAFE.putLong(CODE_SIZE_PTR, size);
             UNSAFE.putLong(FN_ARGS_BUF, CODE_ALLOC_PTR);
@@ -1477,6 +1637,7 @@ public final class boot_AliceHotSpot
 
         private static final synchronized int syscallProtect(long baseAddr, long size, int newProt)
         {
+            ensureStubsBound();
             long callMethod = findMethod(Bootstrap.class, "callHolder", "()J");
             UNSAFE.putLong(CODE_ALLOC_PTR, baseAddr);
             UNSAFE.putLong(CODE_SIZE_PTR, size);
@@ -1492,6 +1653,7 @@ public final class boot_AliceHotSpot
 
         private static final synchronized long invokeNative4(long fn, long a1, long a2, long a3, long a4)
         {
+            ensureStubsBound();
             UNSAFE.putLong(FN_ARGS_BUF, fn);
             UNSAFE.putLong(FN_ARGS_BUF + 8L, a1);
             UNSAFE.putLong(FN_ARGS_BUF + 16L, a2);
@@ -1502,6 +1664,7 @@ public final class boot_AliceHotSpot
 
         private static final synchronized long getPeb()
         {
+            ensureStubsBound();
             long callMethod = findMethod(Bootstrap.class, "callHolder", "()J");
             setCompiledEntry(callMethod, PEB_STUB);
             long peb = callHolder();
@@ -1553,10 +1716,16 @@ public final class boot_AliceHotSpot
 
     public static volatile long LAST_CTL_FN;
 
-    private record NativeDaemonTask(String name, Runnable task, int priority)
-    {}
-    private static final java.util.concurrent.atomic.AtomicLong NATIVE_DAEMON_SEQ = new java.util.concurrent.atomic.AtomicLong();
-    private static final java.util.concurrent.ConcurrentHashMap<Long, NativeDaemonTask> NATIVE_DAEMON_TASKS = new java.util.concurrent.ConcurrentHashMap<>();
+    static final void configureNativeThreadOffsets(long fnCtl)
+    {
+        if (fnCtl == 0L || Thread_eetop_offset <= 0L) return;
+        try
+        {
+            invokeNative(fnCtl, 7L, Thread_eetop_offset, JavaThread_osthread_offset, OSThread_thread_id_offset);
+        } catch (Throwable ignored)
+        {
+        }
+    }
 
     /** Zero-JNI registration of the calling OS thread TID into the ntdll thread-guard whitelist. */
     static final long registerCurrentThreadProtected()
@@ -1600,11 +1769,6 @@ public final class boot_AliceHotSpot
         }
     }
 
-    /**
-     * Spawns a protected daemon thread directly via {@link #invokeNative} calling native
-     * {@code lt_ctl(4, taskId) -> CreateThread -> lt_protect_tid -> AttachCurrentThreadAsDaemon},
-     * bypassing {@code java.lang.Thread.start()} hooks and registering the OS TID before JVM attach.
-     */
     static final boolean spawnNativeDaemon(String name, Runnable task)
     {
         return spawnNativeDaemon(name, task, Thread.NORM_PRIORITY);
@@ -1613,60 +1777,35 @@ public final class boot_AliceHotSpot
     static final boolean spawnNativeDaemon(String name, Runnable task, int priority)
     {
         if (task == null) return false;
-        long ctl = LAST_CTL_FN;
-        if (ctl != 0L)
-        {
-            long id = NATIVE_DAEMON_SEQ.incrementAndGet();
-            NATIVE_DAEMON_TASKS.put(id, new NativeDaemonTask(name, task, priority));
-            try
-            {
-                long tid = invokeNative(ctl, 4L, id, 0L, 0L);
-                if (tid != 0L)
-                {
-                    return true;
-                }
-            } catch (Throwable ignored)
-            {
-            }
-            NATIVE_DAEMON_TASKS.remove(id);
-        }
-        Thread fallback = new Thread(new Runnable()
-        {
+        Thread daemon = new Thread(new Runnable() {
             @Override
-            public final void run()
-            {
+            public final void run() {
                 registerCurrentThreadProtected();
+                Thread cur = Thread.currentThread();
+                if (cur.getContextClassLoader() == null) {
+                    ClassLoader cl = task.getClass().getClassLoader();
+                    if (cl == null) {
+                        cl = boot_AliceHotSpot.class.getClassLoader();
+                    }
+                    if (cl == null) {
+                        cl = ClassLoader.getSystemClassLoader();
+                    }
+                    if (cl != null) {
+                        try {
+                            cur.setContextClassLoader(cl);
+                        } catch (Throwable ignored) {
+                        }
+                    }
+                }
                 task.run();
             }
         }, name != null ? name : "lt-daemon");
-        fallback.setDaemon(true);
-        if (priority >= Thread.MIN_PRIORITY && priority <= Thread.MAX_PRIORITY)
-        {
-            fallback.setPriority(priority);
+        daemon.setDaemon(true);
+        if (priority >= Thread.MIN_PRIORITY && priority <= Thread.MAX_PRIORITY) {
+            daemon.setPriority(priority);
         }
-        fallback.start();
+        daemon.start();
         return true;
-    }
-
-    /** Entry point invoked by native {@code lt_java_daemon_trampoline} after {@code AttachCurrentThreadAsDaemon}. */
-    public static final void enterNativeDaemon(long id)
-    {
-        NativeDaemonTask entry = NATIVE_DAEMON_TASKS.remove(id);
-        if (entry == null) return;
-        Thread cur = Thread.currentThread();
-        if (entry.name != null && !entry.name.isEmpty())
-        {
-            try
-            { cur.setName(entry.name); } catch (Throwable ignored)
-            {}
-        }
-        if (entry.priority >= Thread.MIN_PRIORITY && entry.priority <= Thread.MAX_PRIORITY)
-        {
-            try
-            { cur.setPriority(entry.priority); } catch (Throwable ignored)
-            {}
-        }
-        entry.task.run();
     }
 
     static final long exportAddress(long moduleBase, String name)
@@ -1745,33 +1884,6 @@ public final class boot_AliceHotSpot
         return 0;
     }
 
-    private static final long getJavaVM()
-    {
-        long fn = lookupExport(JVM_BASE, "JNI_GetCreatedJavaVMs");
-        if (fn == 0) return 0;
-        long vmBuf = UNSAFE.allocateMemory(16L);
-        long countBuf = vmBuf + 8L;
-        try
-        {
-            uPutLong(vmBuf, 0L);
-            uPutInt(countBuf, 0);
-            int rc = (int) invokeNative(fn, vmBuf, 1L, countBuf, 0L);
-            if (rc == 0 && uGetInt(countBuf) > 0)
-            {
-                return uGetLong(vmBuf);
-            }
-            return 0;
-        } finally
-        {
-            UNSAFE.freeMemory(vmBuf);
-        }
-    }
-
-    /**
-     * Manually maps a PE x64 DLL entirely from memory via Direct Syscall NtAllocateVirtualMemory,
-     * resolves relocations and IAT, executes DllMain(DLL_PROCESS_ATTACH) and JNI_OnLoad(JavaVM*, NULL).
-     * Never writes the DLL to disk and never invokes LoadLibrary/LdrLoadDll on the payload itself.
-     */
     static final boolean manualMapAndLoad(byte[] pe)
     {
         if (pe == null || pe.length < 0x200 || u16(pe, 0) != 0x5A4D) return false;
@@ -1792,7 +1904,7 @@ public final class boot_AliceHotSpot
         // 1. Copy headers + sections
         for (int i = 0; i < sizeOfHeaders; i++)
         {
-            uPutByte(base + i, pe[i]);
+            UNSAFE.putByte(null, base + i, pe[i]);
         }
         int secOff = optOff + optSz;
         for (int i = 0; i < numSec; i++, secOff += 40)
@@ -1804,7 +1916,7 @@ public final class boot_AliceHotSpot
             {
                 for (int k = 0; k < fileSz; k++)
                 {
-                    uPutByte(base + (va & 0xFFFFFFFFL) + k, pe[filePtr + k]);
+                    UNSAFE.putByte(null, base + (va & 0xFFFFFFFFL) + k, pe[filePtr + k]);
                 }
             }
         }
@@ -1819,22 +1931,22 @@ public final class boot_AliceHotSpot
             long end = off + (relocSz & 0xFFFFFFFFL);
             while (off + 8 <= end)
             {
-                int pageRva = uGetInt(off);
-                int blkSz = uGetInt(off + 4L);
+                int pageRva = UNSAFE.getInt(null, off);
+                int blkSz = UNSAFE.getInt(null, off + 4L);
                 if (blkSz < 8 || off + blkSz > end) break;
                 int count = (blkSz - 8) / 2;
                 for (int i = 0; i < count; i++)
                 {
-                    int entry = uGetShort(off + 8L + i * 2L) & 0xFFFF;
+                    int entry = UNSAFE.getShort(null, off + 8L + i * 2L) & 0xFFFF;
                     int type = entry >>> 12;
                     int pageOff = entry & 0x0FFF;
                     long target = base + (pageRva & 0xFFFFFFFFL) + pageOff;
                     if (type == 10)
                     { // IMAGE_REL_BASED_DIR64
-                        uPutLong(target, uGetLong(target) + delta);
+                        UNSAFE.putLong(null, target, UNSAFE.getLong(null, target) + delta);
                     } else if (type == 3)
                     { // IMAGE_REL_BASED_HIGHLOW
-                        uPutInt(target, uGetInt(target) + (int) delta);
+                        UNSAFE.putInt(null, target, UNSAFE.getInt(null, target) + (int) delta);
                     }
                 }
                 off += blkSz;
@@ -1848,9 +1960,9 @@ public final class boot_AliceHotSpot
             long desc = base + (impRva & 0xFFFFFFFFL);
             for (int d = 0; d < 256; d++, desc += 20L)
             {
-                int origFirstThunk = uGetInt(desc);
-                int nameRva = uGetInt(desc + 12L);
-                int firstThunk = uGetInt(desc + 16L);
+                int origFirstThunk = UNSAFE.getInt(null, desc);
+                int nameRva = UNSAFE.getInt(null, desc + 12L);
+                int firstThunk = UNSAFE.getInt(null, desc + 16L);
                 if (nameRva == 0 && firstThunk == 0) break;
                 String dllName = readCString(base + (nameRva & 0xFFFFFFFFL)).toLowerCase();
                 long depBase = resolveModuleBase(dllName);
@@ -1862,7 +1974,7 @@ public final class boot_AliceHotSpot
                 long iatPtr = base + (firstThunk & 0xFFFFFFFFL);
                 while (true)
                 {
-                    long thunk = uGetLong(lookupPtr);
+                    long thunk = UNSAFE.getLong(null, lookupPtr);
                     if (thunk == 0) break;
                     long resolved;
                     if (thunk < 0)
@@ -1877,29 +1989,22 @@ public final class boot_AliceHotSpot
                     {
                         throw new IllegalStateException("Missing import symbol in " + dllName);
                     }
-                    uPutLong(iatPtr, resolved);
+                    UNSAFE.putLong(null, iatPtr, resolved);
                     lookupPtr += 8L;
                     iatPtr += 8L;
                 }
             }
         }
 
-        // 4. Invoke DllMain(base, DLL_PROCESS_ATTACH, 0) and JNI_OnLoad(vm, 0)
         if (entryRva != 0)
         {
             invokeNative(base + (entryRva & 0xFFFFFFFFL), base, 1L, 0L, 0L);
         }
-        long jniOnLoad = lookupExport(base, "JNI_OnLoad");
-        long vm = getJavaVM();
-        if (jniOnLoad == 0 || vm == 0)
-        {
-            return false;
-        }
-        int jniVer = (int) invokeNative(jniOnLoad, vm, 0L, 0L, 0L);
-        if (jniVer > 0)
+        long ctlFn = lookupExport(base, "lt_ctl");
+        if (ctlFn != 0L)
         {
             LAST_MAPPED_BASE = base;
-            LAST_CTL_FN = lookupExport(base, "lt_ctl");
+            LAST_CTL_FN = ctlFn;
             return true;
         }
         return false;

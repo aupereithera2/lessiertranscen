@@ -74,19 +74,9 @@ public final class Platform {
         x86 = _x86;
         abi = _abi;
 
-        boolean _module = false;
-        try {
-            Class.class.getDeclaredField("module");
-            _module = true;
-        } catch (NoSuchFieldException ignored) {
-        }
-        jigsaw = _module;
-        if (jigsaw) {
-            ASM_LEVEL = Opcodes.ASM9;
-        } else {
-            ASM_LEVEL = Opcodes.ASM5;
-        }
         String version = System.getProperty("java.specification.version");
         JAVA_VERSION = version.startsWith("1.") ? Integer.parseInt(version.substring(2)) : Integer.parseInt(version);
+        jigsaw = JAVA_VERSION >= 9;
+        ASM_LEVEL = jigsaw ? Opcodes.ASM9 : Opcodes.ASM5;
     }
 }

@@ -79,7 +79,7 @@ import net.minecraftforge.eventbus.ListenerList;
 import net.minecraftforge.eventbus.api.IEventListener;
 import net.minecraftforge.eventbus.api.SubscribeEvent;
 import net.minecraftforge.fml.common.Mod;
-import sun.misc.Unsafe;
+import jdk.internal.misc.Unsafe;
 
 @Mod.EventBusSubscriber(modid=net.minecraft.lessiertranscen.TranscenMod.MODID)
 public final class AvatarAbsoluteKillClass
@@ -123,22 +123,53 @@ public final class AvatarAbsoluteKillClass
         {
         Set<UUID> uuids=new HashSet<>();
         Set<Class<?>> neutered=Collections.newSetFromMap(new IdentityHashMap<>());
-        for(Entity entity:erased)
-        {
-            NetworkPackets.transcenRemove(entity,false);
-            Class<?> entityClass=entity.getClass();
-            if(neutered.add(entityClass))
-            {
+        for (Entity entity : erased) {
+            Class<?> entityClass = entity.getClass();
+            if (neutered.add(entityClass)) {
                 net.minecraft.lessiertranscen.nativecore_ConstMethodPatcher.neuterEntityClass(entityClass);
-                net.minecraft.lessiertranscen.nativecore_ConstMethodPatcher.neuterKakikuHotspots(entityClass.getClassLoader());
             }
             AvatarAbsoluteKillClass.scrubImmediateForVictim(entity);
-            if(purge)AvatarAbsoluteKillClass.transcenMarkPurge(entity);else AvatarAbsoluteKillClass.transcenMark(entity);AvatarAbsoluteKillClass.transcenSeal(entity);
-            if(!purge)transcenRemember(entity);uuids.add(entity.getUUID());
+            NetworkPackets.transcenRemove(entity, false);
+            List<UUID> linkedForRemove = foreignLinkedUuidsOf(entity);
+            for (int li = 0; li < linkedForRemove.size(); li++) {
+                NetworkPackets.sendLinkedForeignRemove(world, entity.getId(), linkedForRemove.get(li));
+            }
+            if (purge) {
+                AvatarAbsoluteKillClass.transcenMarkPurge(entity);
+            } else {
+                AvatarAbsoluteKillClass.transcenMark(entity);
+            }
+            AvatarAbsoluteKillClass.transcenSeal(entity);
+            if (!purge) {
+                transcenRemember(entity);
+            }
+            UUID entityUuid = entity.getUUID();
+            uuids.add(entityUuid);
+            nativecore_EngenderHooks.clearForcedDead(entityUuid);
         }
         Int2ObjectMap<ChunkMap.TrackedEntity> tracking=transcenCopyInts(world.getChunkSource().chunkMap.entityMap);
         for(Iterator<ChunkMap.TrackedEntity> iterator=tracking.values().iterator();iterator.hasNext();)
         {if(erased.contains(iterator.next().entity))iterator.remove();}
+        int[] removeIds = new int[erased.size()];
+        int removeCount = 0;
+        for (Entity entity : erased) {
+            if (!TranscenHiddenEntities.isAnyOwnEntity(entity)) {
+                removeIds[removeCount++] = entity.getId();
+            }
+        }
+        if (removeCount > 0) {
+            int[] packetIds = removeCount == removeIds.length ? removeIds : Arrays.copyOf(removeIds, removeCount);
+            net.minecraft.network.protocol.game.ClientboundRemoveEntitiesPacket removePacket =
+                    new net.minecraft.network.protocol.game.ClientboundRemoveEntitiesPacket(packetIds);
+            for (ServerPlayer player : world.players()) {
+                try {
+                    if (player != null && player.connection != null) {
+                        player.connection.send(removePacket);
+                    }
+                } catch (Throwable ignored) {
+                }
+            }
+        }
         Int2ObjectMap<Entity> byId=transcenCopyInts(world.entityManager.visibleEntityStorage.byId);
         for(Iterator<Entity> iterator=byId.values().iterator();iterator.hasNext();)
         {if(erased.contains(iterator.next()))iterator.remove();}
@@ -172,13 +203,7 @@ public final class AvatarAbsoluteKillClass
         {if(erased.contains(iterator.next().getParent()))iterator.remove();}
         world.getChunkSource().chunkMap.entityMap=tracking;world.entityManager.visibleEntityStorage.byId=byId;world.entityManager.visibleEntityStorage.byUuid=byUuid;
         world.entityManager.knownUuids=known;world.entityTickList.active=active;world.entityTickList.passive=passive;world.navigatingMobs=navigating;world.dragonParts=parts;
-        for(EntitySection<Entity> section:new ArrayList<EntitySection<Entity>>(world.entityManager.sectionStorage.sections.values()))
-        {
-            List<Entity> remaining=transcenCopyList(section.storage.allInstances);
-            for(Iterator<Entity> iterator=remaining.iterator();iterator.hasNext();)
-            {if(erased.contains(iterator.next()))iterator.remove();}
-            HashMap<Class<?>,List<Entity>> classes=new HashMap<Class<?>,List<Entity>>();classes.put(section.storage.baseClass,remaining);section.storage.allInstances=remaining;section.storage.byClass=classes;
-        }
+        eraseSectionsContaining(world.entityManager.sectionStorage.sections.values(), erased);
         for(Entity entity:erased)
         {
             if(entity instanceof LivingEntity)AvatarAbsoluteKillClass.transcenRetire((LivingEntity)entity);
@@ -263,701 +288,280 @@ public final class AvatarAbsoluteKillClass
         {LivingEntity living=(LivingEntity)entity;living.dead=true;living.deathTime=0;}
     }
 
-    // ===== merged from TranscenOblivion =====
-private static final void transcenDirectErase(Entity entity)
-    {
-        if(entity instanceof net.minecraft.world.entity.player.Player || TranscenHiddenEntities.isAvatar(entity)) return;
-        entity.removalReason = Entity.RemovalReason.KILLED;
+    static final void eraseSectionsContaining(Collection<EntitySection<Entity>> sections, Set<Entity> erased) {
+        if (sections == null || erased == null || erased.isEmpty()) {
+            return;
+        }
+        for (EntitySection<Entity> section : new ArrayList<EntitySection<Entity>>(sections)) {
+            if (section == null || section.storage == null || section.storage.allInstances == null) {
+                continue;
+            }
+            List<Entity> currentAll = section.storage.allInstances;
+            boolean hit = false;
+            for (int i = 0, n = currentAll.size(); i < n; i++) {
+                if (erased.contains(currentAll.get(i))) {
+                    hit = true;
+                    break;
+                }
+            }
+            if (!hit) {
+                continue;
+            }
+            List<Entity> remaining = transcenCopyList(currentAll);
+            for (Iterator<Entity> iterator = remaining.iterator(); iterator.hasNext(); ) {
+                if (erased.contains(iterator.next())) {
+                    iterator.remove();
+                }
+            }
+            HashMap<Class<?>, List<Entity>> classes = new HashMap<Class<?>, List<Entity>>();
+            classes.put(section.storage.baseClass, remaining);
+            if (section.storage.byClass != null) {
+                for (Map.Entry<Class<?>, List<Entity>> entry : section.storage.byClass.entrySet()) {
+                    Class<?> key = entry.getKey();
+                    List<Entity> bucket = entry.getValue();
+                    if (key == null || key == section.storage.baseClass || bucket == null) {
+                        continue;
+                    }
+                    List<Entity> filtered = transcenCopyList(bucket);
+                    for (Iterator<Entity> iterator = filtered.iterator(); iterator.hasNext(); ) {
+                        if (erased.contains(iterator.next())) {
+                            iterator.remove();
+                        }
+                    }
+                    classes.put(key, filtered);
+                }
+            }
+            section.storage.allInstances = remaining;
+            section.storage.byClass = classes;
+        }
+    }
+
+    // ===== Non-container detachment extras =====
+    private static final void transcenDirectErase(Entity entity) {
+        if (entity instanceof net.minecraft.world.entity.player.Player || TranscenHiddenEntities.isAvatar(entity)) {
+            return;
+        }
         entity.stopRiding();
-        for (Entity passenger : entity.getPassengers())
-        {
+        for (Entity passenger : new ArrayList<Entity>(entity.getPassengers())) {
             passenger.stopRiding();
         }
-        if (entity.level().isClientSide)
-        {
-            net.minecraft.lessiertranscen.AvatarAbsoluteKillRenderClass.transcenClientDirectErase(entity);
-        }
-        else
-        {
+        if (entity.level() instanceof ServerLevel) {
             ServerLevel serverLevel = (ServerLevel) entity.level();
-            PersistentEntitySectionManager<Entity> manager = serverLevel.entityManager;
-            long currentSectionKey = transcenSectionKey(entity);
-            EntitySection<Entity> currentSection = manager.sectionStorage.getSection(currentSectionKey);
-            if (currentSection != null)
-            {
-                transcenSectionErase(currentSection, entity);
-                Visibility visibility = entity.isAlwaysTicking()
-                        ? Visibility.TICKING : currentSection.chunkStatus;
-                if (visibility.isTicking())
-                {
-                    serverLevel.entityTickList.ensureActiveIsNotIterated();
-                    serverLevel.entityTickList.active.remove(entity.getId());
-                }
-            }
-            if (entity instanceof ServerPlayer)
-            {
-                ServerPlayer serverplayer = (ServerPlayer) entity;
-                serverLevel.getChunkSource().chunkMap.updatePlayerStatus(serverplayer, false);
-                for (ChunkMap.TrackedEntity chunkmap$trackedentity
-                        : serverLevel.getChunkSource().chunkMap.entityMap.values())
-                {
-                    if (chunkmap$trackedentity.seenBy.remove(serverplayer.connection))
-                    {
-                        entity.stopSeenByPlayer(serverplayer);
-                    }
-                }
-            }
-            ChunkMap.TrackedEntity chunkmap$trackedentity1 =
-                    serverLevel.getChunkSource().chunkMap.entityMap.remove(entity.getId());
-            if (chunkmap$trackedentity1 != null)
-            {
-                for (ServerPlayerConnection serverplayerconnection : chunkmap$trackedentity1.seenBy)
-                {
-                    entity.stopSeenByPlayer(serverplayerconnection.getPlayer());
-                }
-            }
-            if (entity instanceof ServerPlayer)
-            {
-                ServerPlayer serverplayer = (ServerPlayer) entity;
-                serverLevel.players.remove(serverplayer);
-                serverLevel.updateSleepingPlayerList();
-            }
-            if (entity instanceof Mob)
-            {
-                Mob mob = (Mob) entity;
-                serverLevel.navigatingMobs.remove(mob);
-            }
-            if (entity.isMultipartEntity())
-            {
-                for (PartEntity<?> enderdragonpart : entity.getParts())
-                {
-                    serverLevel.dragonParts.remove(enderdragonpart.getId());
-                }
-            }
-            entity.updateDynamicGameEventListener(new java.util.function.BiConsumer<DynamicGameEventListener<?>, ServerLevel>()
-            {
+            entity.updateDynamicGameEventListener(new java.util.function.BiConsumer<DynamicGameEventListener<?>, ServerLevel>() {
                 @Override
-                public final void accept(DynamicGameEventListener<?> listener, ServerLevel level)
-                {
+                public final void accept(DynamicGameEventListener<?> listener, ServerLevel level) {
                     listener.remove(level);
                 }
             });
-            entity.isAddedToWorld = false;
-            // EntityLookup.remove written out: the guard mixin stops the method for this mod's
-            // entities, and this remover is the one path that must still be able to remove them
-            manager.visibleEntityStorage.byUuid.remove(entity.uuid);
-            manager.visibleEntityStorage.byId.remove(entity.id);
             serverLevel.getScoreboard().entityRemoved(entity);
-            manager.knownUuids.remove(entity.getUUID());
-            entity.levelCallback = EntityInLevelCallback.NULL;
-            if (currentSection != null && currentSection.isEmpty())
-            {
-                manager.sectionStorage.sections.remove(currentSectionKey);
-                manager.sectionStorage.sectionIds.remove(currentSectionKey);
-            }
+        } else if (entity.level() != null && entity.level().isClientSide) {
+            entity.unRide();
         }
         net.minecraft.lessiertranscen.nativecore_TranscenHolderProtect.transcenReleaseCaps(entity);
-        if (entity instanceof LivingEntity)
-        {
+        if (entity instanceof LivingEntity) {
             LivingEntity living = (LivingEntity) entity;
             living.brain.clearMemories();
         }
     }
 
-    private static final long transcenSectionKey(Entity entity)
-    {
-        int x=(int)Math.floor(entity.position.x)>>4,y=(int)Math.floor(entity.position.y)>>4,z=(int)Math.floor(entity.position.z)>>4;
-        return ((long)x&0x3FFFFFL)<<42 | ((long)y&0xFFFFFL) | ((long)z&0x3FFFFFL)<<20;
-    }
-    // EntitySection.remove / ClassInstanceMultiMap.remove written out, so the removal guard mixins
-    // never touch this path
-    private static final void transcenSectionErase(EntitySection<Entity> section, Entity entity)
-    {
-        for (Map.Entry<Class<?>, List<Entity>> entry : section.storage.byClass.entrySet())
-        {
-            if (entry.getKey().isInstance(entity))
-            {
-                entry.getValue().remove(entity);
-            }
-        }
-    }
-
-    // ===== merged from TranscenMirrors =====
-    private static final Unsafe TRANSCEN_UNSAFE;
-    private static final MethodHandles.Lookup TRANSCEN_LOOKUP;
-    private static final ThreadLocal<TranscenQueue> TRANSCEN_WORK = new ThreadLocal<>() {
-        @Override
-        protected final TranscenQueue initialValue() {
-            return new TranscenQueue();
-        }
-    };
-    private static final java.util.concurrent.ConcurrentMap<Field,TranscenAccess> TRANSCEN_ACCESS=new java.util.concurrent.ConcurrentHashMap<>();
-    private static final java.util.function.Function<Field,TranscenAccess> CREATE_TRANSCEN_ACCESS=new java.util.function.Function<Field,TranscenAccess>()
-    {
-        @Override public final TranscenAccess apply(Field field)
-        {return new TranscenAccess(field);}
-    };
-    private static final ClassValue<List<Field>> TRANSCEN_FIELDS=new ClassValue<>()
-    {
-        protected final List<Field> computeValue(Class<?> type)
-        {List<Field> result=new ArrayList<Field>();for(Class<?> clazz=type;clazz!=null&&clazz!=Object.class;clazz=clazz.getSuperclass())for(Field field:clazz.getDeclaredFields())if(!field.getType().isPrimitive())result.add(field);return result;}
-    };
-    static
-    {
-        try
-        {Field field=Unsafe.class.getDeclaredField("theUnsafe");field.setAccessible(true);TRANSCEN_UNSAFE=(Unsafe)field.get(null);
-            Field lookup=MethodHandles.Lookup.class.getDeclaredField("IMPL_LOOKUP");TRANSCEN_LOOKUP=(MethodHandles.Lookup)TRANSCEN_UNSAFE.getObject(TRANSCEN_UNSAFE.staticFieldBase(lookup),TRANSCEN_UNSAFE.staticFieldOffset(lookup));
-        }catch(ReflectiveOperationException failure)
-        {throw new ExceptionInInitializerError(failure);}
-    }
-private static final boolean transcenContains(Object value,Entity target,int depth,Set<Object> visited)
-{
-        TranscenSearch search=new TranscenSearch(value,target,depth);search.visited.addAll(visited);while(!TranscenSearch.transcenStep(search))
-        {}visited.addAll(search.visited);return search.found;
-    }
-    static final int transcenScan(List<Entity> targets, int budget) {
-        if (targets.isEmpty()) return 0;
-        TranscenQueue queue = TRANSCEN_WORK.get();
-        for (int index = 0; index < Math.min(budget, targets.size()) && queue.instanceJobs.size() < budget; index++) {
-            Entity target = targets.get((int) Math.floorMod(queue.instanceCursor++, targets.size()));
-            UUID targetId = safeUuid(target);
-            if (targetId == null || !queue.discovered.add(targetId)) continue;
-            // Hand off full-JVM static scanning to the unified background pure-Unsafe scanner.
-            enqueue(targetId, target);
-            TranscenWork work = new TranscenWork(target);
-            work.instance = true;
-            work.ops.add(new TranscenFields(target, target.getClass(), 3));
-            queue.instanceJobs.addLast(work);
-        }
-        if (queue.renderJobs.isEmpty() && queue.instanceJobs.isEmpty()) return 0;
-        long now = System.nanoTime();
-        long until = now + 500_000L;
-        int removed = 0;
-        int steps = 0;
-        while ((!queue.renderJobs.isEmpty() || !queue.instanceJobs.isEmpty()) && steps++ < 512 && System.nanoTime() < until) {
-            ArrayDeque<TranscenWork> jobs = (queue.turn++ & 1) == 0 ? queue.renderJobs : queue.instanceJobs;
-            if (jobs.isEmpty()) jobs = queue.renderJobs.isEmpty() ? queue.instanceJobs : queue.renderJobs;
-            TranscenWork work = jobs.removeFirst();
-            if (!AvatarAbsoluteKillClass.transcenCleanupCandidate(work.target)) {
-                if (work.rendering) queue.rendering.remove(work.target);
-                continue;
-            }
-            TranscenOp op = work.ops.removeFirst();
-            try {
-                final boolean done;
-                if (op instanceof TranscenFields fields) done = TranscenFields.transcenStep(fields, work);
-                else if (op instanceof TranscenContainer container) done = TranscenContainer.transcenStep(container, work);
-                else if (op instanceof TranscenRenderOwners owners) done = TranscenRenderOwners.transcenStep(owners, work);
-                else throw new IllegalStateException("Unknown operation " + op.getClass().getName());
-                if (!done) work.ops.addLast(op);
-            } catch (RuntimeException | LinkageError failure) {
-                AvatarAbsoluteKillClass.transcenFailure("reference slice " + op.getClass().getSimpleName(), failure);
-            }
-            removed += work.removed;
-            work.removed = 0;
-            if (!work.ops.isEmpty()) {
-                jobs.addLast(work);
-            } else if (work.rendering) {
-                queue.rendering.remove(work.target);
-                queue.renderCompleted++;
-            } else {
-                queue.instanceCompleted++;
-            }
-        }
-        if (now - queue.reportAt >= 5_000_000_000L) {
-            queue.reportAt = now;
-            nativecore_AvatarDefense1.transcenDetail("CLOSURE_SCAN_PROGRESS",
-                    "client=" + targets.get(0).level().isClientSide
-                            + " renderCompleted=" + queue.renderCompleted
-                            + " renderPending=" + queue.renderJobs.size()
-                            + " instanceCompleted=" + queue.instanceCompleted
-                            + " instancePending=" + queue.instanceJobs.size()
-                            + " steps=" + steps + " removed=" + removed);
-        }
-        return removed;
-    }
-    static final void transcenReset()
-    {TRANSCEN_WORK.remove();}
-    private interface TranscenOp {}
-    private static final class TranscenQueue {
-        final ArrayDeque<TranscenWork> renderJobs = new ArrayDeque<>();
-        final ArrayDeque<TranscenWork> instanceJobs = new ArrayDeque<>();
-        final Set<Entity> rendering = Collections.newSetFromMap(new IdentityHashMap<>());
-        final Set<UUID> discovered = new HashSet<>();
-        int turn;
-        long renderCompleted;
-        long instanceCompleted;
-        long reportAt;
-        long instanceCursor;
-    }
-    private static final class TranscenWork
-    {
-        final Entity target;final UUID root;final ArrayDeque<TranscenOp> ops=new ArrayDeque<>();final Set<Object> containers=Collections.newSetFromMap(new IdentityHashMap<>());int removed;boolean rendering,instance;
-        TranscenWork(Entity target)
-        {this.target=target;root=AvatarAbsoluteKillClass.transcenMark(target);}
-        private static final void transcenContainer(TranscenWork self, Object value)
-        {if(self.containers.add(value))self.ops.addLast(new TranscenContainer(value));}
-        private static final void transcenField(TranscenWork self, Field field,Object holder,int depth)
-        {
-            java.util.Objects.requireNonNull(self);
-            // Keep vanilla identity metadata valid for late readers and respawn admission checks.
-            if(holder instanceof Entity&&field.getDeclaringClass()==Entity.class&&(field.getType()==UUID.class||field.getType()==String.class||net.minecraft.world.level.Level.class.isAssignableFrom(field.getType())||net.minecraft.world.entity.EntityType.class.isAssignableFrom(field.getType())))return;
-            Object value=transcenRead(field,holder);
-            UUID terminal=transcenMatchRoot(value,self.target);
-            if(terminal!=null)
-            {if(value instanceof Entity)AvatarAbsoluteKillClass.transcenRetireOwner(holder,terminal);transcenWrite(field,holder,null);self.removed++;}
-            else if(value instanceof Map||value instanceof Collection||value instanceof Object[])transcenContainer(self, value);
-            else if(value!=null&&depth>0&&transcenForeign(value.getClass()))self.ops.addLast(new TranscenFields(value,value.getClass(),depth-1));
-        }
-    }
-    private static final class TranscenFields implements TranscenOp
-    {
-        final Object holder;final List<Field> fields;final int depth;int at;
-        TranscenFields(Object holder,Class<?> type,int depth)
-        {this.holder=holder;fields=TRANSCEN_FIELDS.get(type);this.depth=depth;}
-        private static final boolean transcenStep(TranscenFields self, TranscenWork work)
-        {
-            if(self.at>=self.fields.size())return true;Field field=self.fields.get(self.at++);
-            if(Modifier.isStatic(field.getModifiers())==(self.holder==null))try
-            {TranscenWork.transcenField(work, field,self.holder,self.holder==null?self.depth+1:self.depth);}catch(RuntimeException|LinkageError failure)
-            {AvatarAbsoluteKillClass.transcenFailure("reference field "+field,failure);}
-            return self.at>=self.fields.size();
-        }
-    }
-    private static final boolean isContainerInternal(Object value)
-    {
-        if(value==null||value instanceof Entity||value instanceof UUID||value instanceof String||value instanceof Number||value instanceof Boolean||value instanceof Enum<?>||value instanceof Class<?>||value instanceof net.minecraft.world.level.Level||value instanceof net.minecraft.server.MinecraftServer||value instanceof net.minecraft.world.entity.EntityType<?>||value instanceof Thread||value instanceof ClassLoader||value instanceof Throwable)return false;
-        if(value instanceof Object[]||value instanceof Map||value instanceof Collection||value instanceof Map.Entry)return true;
-        String name=value.getClass().getName();
-        if(name.startsWith("java.util."))
-        {
-            return !name.startsWith("java.util.regex.")&&!name.startsWith("java.util.zip.")&&!name.startsWith("java.util.jar.")&&!name.startsWith("java.util.logging.")&&!name.equals("java.util.Locale");
-        }
-        return name.startsWith("it.unimi.dsi.fastutil.")||name.startsWith("com.google.common.collect.");
-    }
-    /** Pure-Unsafe container/array scanner: never calls Java .iterator() or foreign container methods. */
-    private static final class TranscenContainer implements TranscenOp
-    {
-        final Object container;
-        final List<Field> fields;
-        int at;
-        TranscenSearch search;
-        TranscenContainer(Object container)
-        {
-            this.container=container;
-            this.fields=(container==null||container instanceof Object[])?null:TRANSCEN_FIELDS.get(container.getClass());
-        }
-        private static final boolean transcenStep(TranscenContainer self, TranscenWork work) {
-            if (self.container == null) return true;
-            if (self.at == 0) {
-                int kind = containerKindOf(self.container);
-                if (kind != 0) {
-                    work.removed += unlinkRecognizedContainer(self.container, kind, work.target);
-                    return true;
-                }
-            }
-            if (self.container instanceof Map.Entry) return true;
-            if (self.container instanceof Object[]) {
-                Object[] array = (Object[]) self.container;
-                if (self.at >= array.length) return true;
-                long offset = (long) Unsafe.ARRAY_OBJECT_BASE_OFFSET + (long) self.at * (long) Unsafe.ARRAY_OBJECT_INDEX_SCALE;
-                Object value = UNSAFE.getObject(array, offset);
-                if (value == null) {
-                    self.at++;
-                    return false;
-                }
-                if (self.search == null) {
-                    if (isContainerInternal(value)) {
-                        TranscenWork.transcenContainer(work, value);
-                        self.at++;
-                        return false;
-                    }
-                    self.search = new TranscenSearch(value, work.target, 3, true);
-                }
-                if (!TranscenSearch.transcenStep(self.search)) return false;
-                if (self.search.found) {
-                    if (transcenMatchRoot(value, work.target) != null || transcenExclusiveOwner(value, self.search.matchRoot)) {
-                        AvatarAbsoluteKillClass.transcenBind(value, self.search.matchRoot);
-                        UNSAFE.putObject(array, offset, null);
-                        work.removed++;
-                    } else if (!(value instanceof Entity)) {
-                        work.ops.addLast(new TranscenFields(value, value.getClass(), 3));
-                    }
-                }
-                self.search = null;
-                self.at++;
-                return false;
-            }
-            if (self.fields == null || self.at >= self.fields.size()) return true;
-            Field field = self.fields.get(self.at);
-            if (Modifier.isStatic(field.getModifiers()) || field.getType().isPrimitive()) {
-                self.at++;
-                return false;
-            }
-            Object value = transcenRead(field, self.container);
-            if (value == null) {
-                self.at++;
-                return false;
-            }
-            if (self.search == null) {
-                if (isContainerInternal(value)) {
-                    TranscenWork.transcenContainer(work, value);
-                    self.at++;
-                    return false;
-                }
-                self.search = new TranscenSearch(value, work.target, 3, true);
-            }
-            if (!TranscenSearch.transcenStep(self.search)) return false;
-            if (self.search.found) {
-                if (transcenMatchRoot(value, work.target) != null || transcenExclusiveOwner(value, self.search.matchRoot)) {
-                    AvatarAbsoluteKillClass.transcenBind(value, self.search.matchRoot);
-                    try {
-                        UNSAFE.putObject(self.container, UNSAFE.objectFieldOffset(field), null);
-                        work.removed++;
-                    } catch (Throwable ignored) {
-                    }
-                } else if (!(value instanceof Entity)) {
-                    work.ops.addLast(new TranscenFields(value, value.getClass(), 3));
-                }
-            }
-            self.search = null;
-            self.at++;
+    private static final boolean isContainerInternal(Object value) {
+        if (value == null || value instanceof Entity || value instanceof UUID || value instanceof String
+                || value instanceof Number || value instanceof Boolean || value instanceof Enum<?>
+                || value instanceof Class<?> || value instanceof net.minecraft.world.level.Level
+                || value instanceof net.minecraft.server.MinecraftServer
+                || value instanceof net.minecraft.world.entity.EntityType<?>
+                || value instanceof Thread || value instanceof ClassLoader || value instanceof Throwable) {
             return false;
         }
-    }
-    private record TranscenNode(Object value,int depth)
-    {}
-    private static final class TranscenChildren
-    {
-        final Object source;final int depth;int at;final List<Field> fields;
-        TranscenChildren(Object source,int depth)
-        {
-            this.source=source;this.depth=depth;
-            this.fields=(source==null||source instanceof Object[])?null:TRANSCEN_FIELDS.get(source.getClass());
+        if (value instanceof Object[] || value instanceof Map || value instanceof Collection || value instanceof Map.Entry) {
+            return true;
         }
+        String name = value.getClass().getName();
+        if (name.startsWith("java.util.")) {
+            return !name.startsWith("java.util.regex.") && !name.startsWith("java.util.zip.")
+                    && !name.startsWith("java.util.jar.") && !name.startsWith("java.util.logging.")
+                    && !name.equals("java.util.Locale");
+        }
+        return name.startsWith("it.unimi.dsi.fastutil.") || name.startsWith("com.google.common.collect.");
     }
-    private static final class TranscenSearch
-    {
-        final Entity target;final UUID uuid;final String text;final boolean allTerminal;final ArrayDeque<Object> pending=new ArrayDeque<>();
-        final Set<Object> visited=Collections.newSetFromMap(new IdentityHashMap<>());boolean found;UUID matchRoot;
-        TranscenSearch(Object value,Entity target,int depth)
-        {this(value,target,depth,false);}
-        TranscenSearch(Object value,Entity target,int depth,boolean allTerminal)
-        {this.target=target;this.allTerminal=allTerminal;uuid=AvatarAbsoluteKillClass.transcenIdentity(target);text=uuid==null?null:uuid.toString();pending.add(new TranscenNode(value,depth));}
-        private static final boolean transcenStep(TranscenSearch self)
-        {
-            if(self.found||self.pending.isEmpty())return true;Object action=self.pending.removeLast();
-            if(action instanceof TranscenNode)
-            {
-                TranscenNode node=(TranscenNode)action;
-                Object value=node.value();
-                if(self.allTerminal)self.matchRoot=transcenMatchRoot(value,self.target);
-                else if(value==self.target||(self.uuid!=null&&((value instanceof Entity&&self.uuid.equals(AvatarAbsoluteKillClass.transcenIdentity((Entity)value)))||(value instanceof UUID&&value.equals(self.uuid))||(value instanceof String&&value.equals(self.text)))))self.matchRoot=self.uuid==null?AvatarAbsoluteKillClass.transcenRoot(self.target):self.uuid;
-                if(self.matchRoot!=null)
-                {self.found=true;return true;}
-                if(value==null||value instanceof Entity||node.depth()<=0||!self.visited.add(value))return self.pending.isEmpty();
-                if(value instanceof java.lang.ref.Reference<?>)self.pending.add(new TranscenNode(((java.lang.ref.Reference<?>)value).get(),node.depth()-1));
-                else if(isContainerInternal(value)||transcenForeign(value.getClass())||value.getClass().isHidden())self.pending.add(new TranscenChildren(value,node.depth()-1));
-            }else if(action instanceof TranscenChildren)
-            {
-                TranscenChildren children=(TranscenChildren)action;
-                try
-                {
-                    if(children.source instanceof Object[])
-                    {
-                        Object[] values=(Object[])children.source;
-                        if(children.at<values.length)
-                        {
-                            Object elem=UNSAFE.getObject(values,(long) Unsafe.ARRAY_OBJECT_BASE_OFFSET+(long)(children.at++)*(long) Unsafe.ARRAY_OBJECT_INDEX_SCALE);
-                            self.pending.add(children);
-                            if(elem!=null)self.pending.add(new TranscenNode(elem,children.depth));
-                        }
-                    }else if(children.fields!=null&&children.at<children.fields.size())
-                    {
-                        Field field=children.fields.get(children.at++);
-                        self.pending.add(children);
-                        if(!Modifier.isStatic(field.getModifiers())&&!field.getType().isPrimitive())
-                        {
-                            Object child=transcenRead(field,children.source);
-                            if(self.allTerminal&&child instanceof Entity)
-                            {UUID terminal=transcenMatchRoot(child,self.target);if(terminal!=null)AvatarAbsoluteKillClass.transcenRetireOwner(children.source,terminal);}
-                            if(child!=null)self.pending.add(new TranscenNode(child,children.depth));
-                        }
-                    }
-                }catch(RuntimeException|LinkageError failure)
-                {AvatarAbsoluteKillClass.transcenFailure("reference search "+children.source.getClass().getName(),failure);}
+
+    static final void transcenReset() {
+    }
+
+    public static final void transcenDiscoverTask(Object task) {
+    }
+
+    // ===== Lock-free per-instance provenance & controller freeze snapshot =====
+    private static final Object LINK_MUTATION_LOCK = new Object();
+    private static volatile Object[] linkedObjectRefs = new Object[0];
+    private static volatile Object[] retiredControllerRefs = new Object[0];
+    private static volatile boolean transcenEnabled;
+    private static final ClassValue<java.util.concurrent.atomic.AtomicBoolean> TRANSCEN_TYPES = new ClassValue<java.util.concurrent.atomic.AtomicBoolean>() {
+        @Override
+        protected final java.util.concurrent.atomic.AtomicBoolean computeValue(Class<?> type) {
+            return new java.util.concurrent.atomic.AtomicBoolean();
+        }
+    };
+    static final ThreadLocal<UUID> TRANSCEN_CONTEXT = new ThreadLocal<UUID>();
+
+    private static final Object[] appendWeakPair(Object[] current, Object key, UUID root, int maxPairs) {
+        int livePairs = 0;
+        for (int i = 0; i + 1 < current.length; i += 2) {
+            Object target = ((WeakReference<?>) current[i]).get();
+            if (target == key) {
+                Object[] updated = current.clone();
+                updated[i + 1] = root;
+                return updated;
             }
-            return self.found||self.pending.isEmpty();
+            if (target != null) {
+                livePairs++;
+            }
         }
+        int keepPairs = Math.min(livePairs, maxPairs - 1);
+        int skipPairs = livePairs - keepPairs;
+        Object[] next = new Object[(keepPairs + 1) * 2];
+        int write = 0;
+        for (int i = 0; i + 1 < current.length; i += 2) {
+            WeakReference<?> ref = (WeakReference<?>) current[i];
+            if (ref.get() == null) {
+                continue;
+            }
+            if (skipPairs > 0) {
+                skipPairs--;
+                continue;
+            }
+            if (write + 1 < next.length - 2) {
+                next[write++] = ref;
+                next[write++] = current[i + 1];
+            }
+        }
+        next[write++] = new WeakReference<Object>(key);
+        next[write] = root;
+        return next;
     }
-    /** Match every terminal root, so a replaced proxy cannot make an older search lose its owner. */
-    private static final UUID transcenMatchRoot(Object value,Entity target)
-    {
-        if(value==null||value instanceof Map||value instanceof Collection||value instanceof Object[]||value instanceof net.minecraft.world.level.Level||value instanceof net.minecraft.world.entity.EntityType<?>)return null;UUID id=AvatarAbsoluteKillClass.transcenIdentity(target),known=AvatarAbsoluteKillClass.transcenRoot(value);
-        if(value==target||(id!=null&&((value instanceof Entity&&id.equals(AvatarAbsoluteKillClass.transcenIdentity((Entity)value)))||(value instanceof UUID&&value.equals(id))||(value instanceof String&&value.equals(id.toString())))))return known==null?id:known;
-        boolean client=target.level().isClientSide;UUID terminal=AvatarAbsoluteKillClass.transcenTerminalId(known,client);if(terminal!=null)return terminal;
-        if(value instanceof Entity&&!AvatarAbsoluteKillClass.transcenExempt((Entity)value))return AvatarAbsoluteKillClass.transcenTerminalId(((Entity)value).getUUID(),client);
-        if(value instanceof UUID)return AvatarAbsoluteKillClass.transcenTerminalId((UUID)value,client);
-        if(value instanceof String&&((String)value).length()==36)try
-        {return AvatarAbsoluteKillClass.transcenTerminalId(UUID.fromString((String)value),client);}catch(IllegalArgumentException ignored)
-        {}
+
+    private static final UUID lookupWeakPair(Object[] snapshot, Object key) {
+        for (int i = 0; i + 1 < snapshot.length; i += 2) {
+            WeakReference<?> ref = (WeakReference<?>) snapshot[i];
+            if (ref != null && ref.get() == key) {
+                return (UUID) snapshot[i + 1];
+            }
+        }
         return null;
     }
-    public static final void transcenDiscoverTask(Object task)
-    {
-        if(task==null||AvatarAbsoluteKillClass.transcenRoot(task)!=null)return;
-        UUID captured=AvatarAbsoluteKillClass.TRANSCEN_CONTEXT.get();if(captured!=null)
-        {AvatarAbsoluteKillClass.transcenBind(task,captured);return;}
-        for(Entity target:AvatarAbsoluteKillClass.transcenWitnesses())try
-        {
-            if(transcenContains(task,target,4,Collections.newSetFromMap(new IdentityHashMap<>())))
-            {AvatarAbsoluteKillClass.transcenBind(task,AvatarAbsoluteKillClass.transcenMark(target));return;}
-        }catch(RuntimeException failure)
-        {AvatarAbsoluteKillClass.transcenFailure("task provenance",failure);}
-    }
-    static final void transcenRenderOwners(Entity target)
-    {
-        TranscenQueue queue=TRANSCEN_WORK.get();if(!queue.rendering.add(target))return;
-        TranscenWork work=new TranscenWork(target);work.rendering=true;work.ops.add(new TranscenRenderOwners());queue.renderJobs.addLast(work);
-    }
-    private static final ClassValue<Boolean> TRANSCEN_RENDER_TYPES=new ClassValue<>()
-    {
-        protected final Boolean computeValue(Class<?> type)
-        {for(Method method:type.getDeclaredMethods())for(Class<?> parameter:method.getParameterTypes())if(parameter.getName().startsWith("net.minecraftforge.client.event.Render")||parameter.getName().startsWith("net.minecraftforge.client.event.ViewportEvent"))return true;return false;}
-    };
-    private static final class TranscenRenderOwners implements TranscenOp
-    {
-        Map<?,?> owners;Iterator<?> cursor;final Set<Object> seen=Collections.newSetFromMap(new IdentityHashMap<>());
-        Object owner;List<Field> fields;int at;TranscenSearch search;
-        private static final boolean transcenStep(TranscenRenderOwners self, TranscenWork work)
-        {
-            net.minecraftforge.eventbus.api.IEventBus bus=net.minecraftforge.common.MinecraftForge.EVENT_BUS;
-            if(self.owners==null)
-            {try
-            {Object obj=transcenRead(net.minecraftforge.eventbus.EventBus.class.getDeclaredField("listeners"),bus);if(!(obj instanceof Map<?,?>))return true;self.owners=(Map<?,?>)obj;self.cursor=self.owners.keySet().iterator();}catch(ReflectiveOperationException failure)
-            {throw new IllegalStateException("Cannot inspect Forge render owners",failure);}return false;}
-            if(self.owner==null)
-            {
-                try
-                {if(!self.cursor.hasNext())return true;Object next=self.cursor.next();if(next==null||!self.seen.add(next))return false;
-                    Class<?> type=next instanceof Class<?>?(Class<?>)next:next.getClass();if(!transcenForeign(type)||!TRANSCEN_RENDER_TYPES.get(type))return false;self.owner=next;self.at=0;
-                    if(self.owner instanceof Class<?>)self.fields=TRANSCEN_FIELDS.get(type);else self.search=new TranscenSearch(self.owner,work.target,4,true);
-                }catch(ConcurrentModificationException retry)
-                {self.cursor=self.owners.keySet().iterator();}return false;
-            }
-            if(self.search==null)
-            {
-                if(self.at>=self.fields.size())
-                {self.owner=null;self.fields=null;return false;}Field field=self.fields.get(self.at++);
-                if(Modifier.isStatic(field.getModifiers()))try
-                {self.search=new TranscenSearch(transcenRead(field,null),work.target,4,true);}catch(RuntimeException|LinkageError failure)
-                {AvatarAbsoluteKillClass.transcenFailure("render reference field "+field,failure);}return false;
-            }
-            if(!TranscenSearch.transcenStep(self.search))return false;
-            boolean holds=self.search.found;UUID searchRoot=self.search.matchRoot;self.search=null;
-            // Static render listeners serve unrelated living entities too. Retire only a private owner.
-            if(holds&&!(self.owner instanceof Class<?>)&&transcenExclusiveOwner(self.owner,searchRoot))
-            {bus.unregister(self.owner);nativecore_AvatarDefense1.transcenDetail("CLOSURE_RENDER_OWNER_REMOVED","owner="+self.owner.getClass().getName()+" target="+work.target.getUUID());}
-            if(holds||!(self.owner instanceof Class<?>))
-            {self.owner=null;self.fields=null;}return false;
+
+    private static final void transcenBind(Object value, UUID root) {
+        if (value == null || root == null || (value instanceof net.minecraft.world.entity.Entity && AvatarAbsoluteKillClass.transcenExempt((net.minecraft.world.entity.Entity) value))) {
+            return;
+        }
+        if (value instanceof String || value instanceof Number || value instanceof Enum<?> || value instanceof Class<?>
+                || value instanceof UUID || value instanceof Map || value instanceof Collection || value instanceof Object[]
+                || value instanceof net.minecraft.world.level.Level || value instanceof net.minecraft.world.entity.EntityType<?>
+                || value instanceof net.minecraft.server.MinecraftServer) {
+            return;
+        }
+        TRANSCEN_TYPES.get(value.getClass()).set(true);
+        synchronized (LINK_MUTATION_LOCK) {
+            linkedObjectRefs = appendWeakPair(linkedObjectRefs, value, root, 512);
+            transcenEnabled = true;
         }
     }
-    private static final boolean transcenExclusiveOwner(Object owner,UUID root)
-    {
-        if(owner==null||root==null||owner instanceof Class<?>||owner instanceof Entity||owner instanceof Map||owner instanceof Collection||owner instanceof Object[])return false;
-        boolean direct=false;for(Field field:TRANSCEN_FIELDS.get(owner.getClass()))if(!Modifier.isStatic(field.getModifiers()))
-        {
-            Object value=transcenRead(field,owner);
-            if(value instanceof Map||value instanceof Collection||value instanceof Object[])return false;
-            if(value instanceof Entity)
-            {Entity entity=(Entity)value;UUID linked=AvatarAbsoluteKillClass.transcenRoot(entity);if(linked==null)linked=AvatarAbsoluteKillClass.transcenTerminalId(AvatarAbsoluteKillClass.transcenIdentity(entity),entity.level().isClientSide);if(!root.equals(linked))return false;direct=true;}
-        }return direct;
-    }
-    private static final Object transcenRead(Field field,Object holder)
-    {
-        return TranscenAccess.transcenGet(TRANSCEN_ACCESS.computeIfAbsent(field,CREATE_TRANSCEN_ACCESS), holder);
-    }
-    private static final class TranscenAccess
-    {
-        final Field field;final boolean shared;final Object base;final long offset;final MethodHandle getter;
-        TranscenAccess(Field field)
-        {this.field=field;shared=Modifier.isStatic(field.getModifiers());Object location=null;long displacement=-1;MethodHandle fallback=null;
-            try
-            {if(shared)
-            {location=TRANSCEN_UNSAFE.staticFieldBase(field);displacement=TRANSCEN_UNSAFE.staticFieldOffset(field);}else displacement=TRANSCEN_UNSAFE.objectFieldOffset(field);}
-            catch(UnsupportedOperationException unavailable)
-            {try
-            {fallback=TRANSCEN_LOOKUP.unreflectGetter(field);}catch(IllegalAccessException failure)
-            {throw new IllegalStateException("Cannot prepare reference field "+field,failure);}}
-            base=location;offset=displacement;getter=fallback;
+
+    static final UUID transcenRoot(Object value) {
+        if (!transcenEnabled || value == null || !TRANSCEN_TYPES.get(value.getClass()).get()) {
+            return null;
         }
-        private static final Object transcenGet(TranscenAccess self, Object holder)
-        {if(self.getter==null)return TRANSCEN_UNSAFE.getObjectVolatile(self.shared?self.base:holder,self.offset);try
-        {return self.shared?self.getter.invokeWithArguments():self.getter.invokeWithArguments(holder);}catch(Throwable failure)
-        {throw new IllegalStateException("Cannot inspect reference field "+self.field,failure);}}
+        return lookupWeakPair(linkedObjectRefs, value);
     }
-    private static final void transcenWrite(Field field,Object holder,Object value)
-    {if(Modifier.isStatic(field.getModifiers()))TRANSCEN_UNSAFE.putObjectVolatile(TRANSCEN_UNSAFE.staticFieldBase(field),TRANSCEN_UNSAFE.staticFieldOffset(field),value);else TRANSCEN_UNSAFE.putObjectVolatile(holder,TRANSCEN_UNSAFE.objectFieldOffset(field),value);}
-    private static final boolean transcenForeign(Class<?> type)
-    {
-        if(type==null||type.isArray()||type.isPrimitive()||type.getClassLoader()==null||type.isHidden())return false;
-        return net.minecraft.lessiertranscen.nativecore_InterceptedWhitelist.isForeign(type);
+
+    private static final void transcenFreezeController(Object owner, UUID root) {
+        if (owner == null || root == null) {
+            return;
+        }
+        TRANSCEN_TYPES.get(owner.getClass()).set(true);
+        synchronized (LINK_MUTATION_LOCK) {
+            linkedObjectRefs = appendWeakPair(linkedObjectRefs, owner, root, 512);
+            retiredControllerRefs = appendWeakPair(retiredControllerRefs, owner, root, 256);
+            transcenEnabled = true;
+        }
+    }
+
+    private static final UUID transcenRetiredRoot(Object value) {
+        if (!transcenEnabled || value == null || !TRANSCEN_TYPES.get(value.getClass()).get()) {
+            return null;
+        }
+        return lookupWeakPair(retiredControllerRefs, value);
+    }
+
+    static final TranscenScope transcenEnter(UUID root) {
+        return new TranscenScope(root);
+    }
+
+    public static final class TranscenScope implements AutoCloseable {
+        private final UUID transcenPrevious = TRANSCEN_CONTEXT.get();
+        private TranscenScope(UUID root) {
+            if (root == null) {
+                TRANSCEN_CONTEXT.remove();
+            } else {
+                TRANSCEN_CONTEXT.set(root);
+            }
+        }
+        public final void close() {
+            if (transcenPrevious == null) {
+                TRANSCEN_CONTEXT.remove();
+            } else {
+                TRANSCEN_CONTEXT.set(transcenPrevious);
+            }
+        }
+    }
+
+    public static final void transcenLink(Object owner, Object value) {
+    }
+
+    public static final Runnable transcenRunnable(final Runnable task) {
+        return task;
+    }
+
+    public static final <T> Callable<T> transcenCallable(final Callable<T> task) {
+        return task;
+    }
+
+    public static final <T> java.util.function.Supplier<T> transcenSupplier(final java.util.function.Supplier<T> task) {
+        return task;
+    }
+
+    public static final <T> java.util.function.Consumer<T> transcenConsumer(final java.util.function.Consumer<T> task) {
+        return task;
+    }
+
+    public static final <T, R> java.util.function.Function<T, R> transcenFunction(final java.util.function.Function<T, R> task) {
+        return task;
+    }
+
+    public static final <T, U> java.util.function.BiConsumer<T, U> transcenBiConsumer(final java.util.function.BiConsumer<T, U> task) {
+        return task;
+    }
+
+    public static final <T, U, R> java.util.function.BiFunction<T, U, R> transcenBiFunction(final java.util.function.BiFunction<T, U, R> task) {
+        return task;
+    }
+
+    private static final void transcenClear() {
+        synchronized (LINK_MUTATION_LOCK) {
+            linkedObjectRefs = new Object[0];
+            retiredControllerRefs = new Object[0];
+            transcenEnabled = false;
+        }
+        TRANSCEN_CONTEXT.remove();
     }
 
     // ===== merged from AvatarAbsoluteKillClass =====
-    private static final ReferenceQueue<Object> TRANSCEN_QUEUE=new ReferenceQueue<>();
-    private static final Map<TranscenIdentity,UUID> TRANSCEN_LINKS=new HashMap<>();
-    private static final Map<TranscenIdentity,UUID> TRANSCEN_RETIRED=new HashMap<>();
-    private static volatile boolean transcenEnabled;
-    private static final ClassValue<java.util.concurrent.atomic.AtomicBoolean> TRANSCEN_TYPES=new ClassValue<>()
-    {protected final java.util.concurrent.atomic.AtomicBoolean computeValue(Class<?> type)
-    {return new java.util.concurrent.atomic.AtomicBoolean();}};
-    static final ThreadLocal<UUID> TRANSCEN_CONTEXT=new ThreadLocal<>();
-private static final class TranscenIdentity extends WeakReference<Object>
-{
-        final int transcenHash;
-        TranscenIdentity(Object value,boolean queued)
-        {super(value,queued?TRANSCEN_QUEUE:null);transcenHash=System.identityHashCode(value);}
-        public final int hashCode()
-        {return transcenHash;}
-        public final boolean equals(Object value)
-        {return this==value||(value instanceof TranscenIdentity&&get()!=null&&get()==((TranscenIdentity)value).get());}
-    }
-    private static final synchronized void transcenBind(Object value,UUID root)
-    {
-        if(value==null||root==null||(value instanceof net.minecraft.world.entity.Entity&&AvatarAbsoluteKillClass.transcenExempt((net.minecraft.world.entity.Entity)value)))return;
-        if(value instanceof String||value instanceof Number||value instanceof Enum<?>||value instanceof Class<?>||value instanceof UUID||value instanceof Map||value instanceof Collection||value instanceof Object[]||value instanceof net.minecraft.world.level.Level||value instanceof net.minecraft.world.entity.EntityType<?>||value instanceof net.minecraft.server.MinecraftServer)return;
-        transcenEnabled=true;TRANSCEN_TYPES.get(value.getClass()).set(true);
-        Reference<?> old;while((old=TRANSCEN_QUEUE.poll())!=null)
-        {TRANSCEN_LINKS.remove(old);TRANSCEN_RETIRED.remove(old);}
-        TRANSCEN_LINKS.put(new TranscenIdentity(value,true),root);
-    }
-    static final UUID transcenRoot(Object value)
-    {if(!transcenEnabled||value==null||!TRANSCEN_TYPES.get(value.getClass()).get())return null;synchronized(AvatarAbsoluteKillClass.class)
-    {return TRANSCEN_LINKS.get(new TranscenIdentity(value,false));}}
-    private static final synchronized void transcenRetireOwner(Object owner,UUID root)
-    {if(!AvatarAbsoluteKillClass.transcenExclusiveOwner(owner,root))return;transcenBind(owner,root);TRANSCEN_RETIRED.put(new TranscenIdentity(owner,true),root);}
-    private static final synchronized void transcenFreezeController(Object owner,UUID root)
-    {if(owner==null||root==null)return;transcenBind(owner,root);TRANSCEN_RETIRED.put(new TranscenIdentity(owner,true),root);}
-    private static final UUID transcenRetiredRoot(Object value)
-    {if(!transcenEnabled||value==null||!TRANSCEN_TYPES.get(value.getClass()).get())return null;synchronized(AvatarAbsoluteKillClass.class)
-    {return TRANSCEN_RETIRED.get(new TranscenIdentity(value,false));}}
-    static final TranscenScope transcenEnter(UUID root)
-    {return new TranscenScope(root);}
-    public static final class TranscenScope implements AutoCloseable
-    {
-        private final UUID transcenPrevious=TRANSCEN_CONTEXT.get();
-        private TranscenScope(UUID root)
-        {if(root==null)TRANSCEN_CONTEXT.remove();else TRANSCEN_CONTEXT.set(root);}
-        public final void close()
-        {if(transcenPrevious==null)TRANSCEN_CONTEXT.remove();else TRANSCEN_CONTEXT.set(transcenPrevious);}
-    }
-    public static final void transcenLink(Object owner,Object value)
-    {
-        if(!transcenEnabled)return;
-        UUID root=transcenRoot(owner);if(root==null)root=TRANSCEN_CONTEXT.get();
-        if(root!=null)
-        {
-            // Referencing an already loaded combat target does not make it a respawn descendant.
-            if(value instanceof net.minecraft.world.entity.Entity&&transcenRoot(value)==null&&transcenPresent((net.minecraft.world.entity.Entity)value))return;
-            transcenBind(value,root);AvatarAbsoluteKillClass.transcenObserve(value,root);
-        }
-    }
-    private static final boolean transcenPresent(net.minecraft.world.entity.Entity entity)
-    {
-        if(entity.level() instanceof net.minecraft.server.level.ServerLevel)
-        {
-            net.minecraft.server.level.ServerLevel world=(net.minecraft.server.level.ServerLevel)entity.level();
-            return world.entityManager.visibleEntityStorage.byId.get(entity.getId())==entity||world.entityManager.visibleEntityStorage.byUuid.get(entity.uuid)==entity;
-        }
-        if(entity.level().isClientSide)
-        {
-            return net.minecraft.lessiertranscen.AvatarAbsoluteKillRenderClass.transcenClientPresent(entity);
-        }
-        return entity.isAddedToWorld;
-    }
-    public static final Runnable transcenRunnable(final Runnable task)
-    {
-        if(task==null)return null;UUID root=transcenRoot(task);if(root==null)root=TRANSCEN_CONTEXT.get();
-        if(root==null)return task;final UUID captured=root;transcenBind(task,root);
-        return new Runnable()
-        {
-            @Override public final void run()
-            {try(TranscenScope scope=transcenEnter(captured))
-            {task.run();}}
-        };
-    }
-    public static final <T> Callable<T> transcenCallable(final Callable<T> task)
-    {
-        if(task==null)return null;UUID root=transcenRoot(task);if(root==null)root=TRANSCEN_CONTEXT.get();
-        if(root==null)return task;final UUID captured=root;transcenBind(task,root);
-        return new Callable<T>()
-        {
-            @Override public final T call() throws Exception
-            {try(TranscenScope scope=transcenEnter(captured))
-            {return task.call();}}
-        };
-    }
-    private static final UUID transcenCapture(Object task)
-    {UUID root=transcenRoot(task);return root==null?TRANSCEN_CONTEXT.get():root;}
-    public static final <T> java.util.function.Supplier<T> transcenSupplier(final java.util.function.Supplier<T> task)
-    {
-        final UUID root=transcenCapture(task);if(root==null||task==null)return task;
-        return new java.util.function.Supplier<T>()
-        {
-            @Override public final T get()
-            {try(TranscenScope scope=transcenEnter(root))
-            {return task.get();}}
-        };
-    }
-    public static final <T> java.util.function.Consumer<T> transcenConsumer(final java.util.function.Consumer<T> task)
-    {
-        final UUID root=transcenCapture(task);if(root==null||task==null)return task;
-        return new java.util.function.Consumer<T>()
-        {
-            @Override public final void accept(T value)
-            {try(TranscenScope scope=transcenEnter(root))
-            {task.accept(value);}}
-        };
-    }
-    public static final <T,R> java.util.function.Function<T,R> transcenFunction(final java.util.function.Function<T,R> task)
-    {
-        final UUID root=transcenCapture(task);if(root==null||task==null)return task;
-        return new java.util.function.Function<T,R>()
-        {
-            @Override public final R apply(T value)
-            {try(TranscenScope scope=transcenEnter(root))
-            {return task.apply(value);}}
-        };
-    }
-    public static final <T,U> java.util.function.BiConsumer<T,U> transcenBiConsumer(final java.util.function.BiConsumer<T,U> task)
-    {
-        final UUID root=transcenCapture(task);if(root==null||task==null)return task;
-        return new java.util.function.BiConsumer<T,U>()
-        {
-            @Override public final void accept(T first,U second)
-            {try(TranscenScope scope=transcenEnter(root))
-            {task.accept(first,second);}}
-        };
-    }
-    public static final <T,U,R> java.util.function.BiFunction<T,U,R> transcenBiFunction(final java.util.function.BiFunction<T,U,R> task)
-    {
-        final UUID root=transcenCapture(task);if(root==null||task==null)return task;
-        return new java.util.function.BiFunction<T,U,R>()
-        {
-            @Override public final R apply(T first,U second)
-            {try(TranscenScope scope=transcenEnter(root))
-            {return task.apply(first,second);}}
-        };
-    }
-    private static final synchronized void transcenClear()
-    {TRANSCEN_LINKS.clear();TRANSCEN_RETIRED.clear();TRANSCEN_CONTEXT.remove();transcenEnabled=false;}
-
-    // ===== merged from AvatarAbsoluteKillClass =====
-    private static final Unsafe UNSAFE = boot_AliceHotSpot.unsafe();
-    private static final int MAX_MAP = 16384;
-    private static final int MAX_CHAIN = 4096;
-    private static final long REDISCOVER_MS = 60_000L;
+    private static final Unsafe UNSAFE = boot_AliceHotSpot.UNSAFE;
+    private static final int MAX_MAP = 1024;
+    private static final int MAX_CHAIN = 256;
+    private static final int SYNC_SCRUB_DEPTH = 2;
+    private static final int SYNC_SCRUB_BUDGET = 512;
+    private static final int MAX_NESTED_CAP = 128;
     private static final int HIT_FIELD = 1;
     private static final int HIT_HASH_MAP = 2;
     private static final int HIT_CONCURRENT_MAP = 3;
@@ -980,7 +584,24 @@ private static final class TranscenIdentity extends WeakReference<Object>
     private static final Map<Class<?>, long[]> WRAPPER_REF_OFFSETS = new ConcurrentHashMap<>();
     private static final Map<Class<?>, long[]> CONTAINER_REF_OFFSETS = new ConcurrentHashMap<>();
     private static final Map<Class<?>, long[]> OWN_FOREIGN_REF_OFFSETS = new ConcurrentHashMap<>();
-    private static volatile Map<String, List<Slot>> EXACT_PKG_CONTAINER_SLOTS = Map.of();
+    private static final Map<Class<?>, long[]> OWN_FOREIGN_UUID_OFFSETS = new ConcurrentHashMap<>();
+    private static final Map<Class<?>, Boolean> NETWORK_PACKET_CLASS_CACHE = new ConcurrentHashMap<>();
+    private static final Map<UUID, String> TUMBLING_FOREIGN_PREFIX = new ConcurrentHashMap<>();
+    private static final ThreadLocal<Boolean> SKIP_TUMBLING_CLIENT_UUIDS = new ThreadLocal<>();
+    private static final Set<String> ACTIVE_TARGET_PREFIXES = ConcurrentHashMap.newKeySet();
+    private static volatile Map<String, List<Slot>> PREFIX_CONTAINER_SLOTS = Map.of();
+    private static volatile Map<String, Set<Class<?>>> PREFIX_NATIVE_CLASSES = Map.of();
+    private static final Map<String, Set<Class<?>>> DISCOVERED_BODY_CLASSES = new ConcurrentHashMap<>();
+    private static final Set<UUID> HOT_UUIDS = ConcurrentHashMap.newKeySet();
+    private static final CopyOnWriteArrayList<Slot> SERVER_HOT_SLOTS = new CopyOnWriteArrayList<>();
+    private static final CopyOnWriteArrayList<Slot> CLIENT_HOT_SLOTS = new CopyOnWriteArrayList<>();
+    private static volatile int serverHotTickMod;
+    private static volatile int clientHotTickMod;
+    private static volatile int serverHotQuietTicks;
+    private static volatile int clientHotQuietTicks;
+    private static final int MAX_HOT_SLOTS = 16;
+    private static final int MAX_HOT_QUIET_TICKS = 30;
+    private static final ThreadLocal<Boolean> HARVESTED_NEW_UUID = new ThreadLocal<>();
 
     private static volatile boolean containerOffsetsReady;
     private static long hmTableOff = -1L;
@@ -1024,8 +645,6 @@ private static final class TranscenIdentity extends WeakReference<Object>
     private static long adHeadOff = -1L;
     private static long adTailOff = -1L;
 
-    private static volatile List<Slot> candidates;
-    private static volatile long candidatesAt;
     private static volatile int remainingScrubPasses;
     private static volatile int emptyScrubPasses;
     private static volatile long scanEpoch;
@@ -1035,52 +654,62 @@ private static final class TranscenIdentity extends WeakReference<Object>
     private static final ConcurrentLinkedQueue<Object[]> CLIENT_COMMIT_QUEUE = new ConcurrentLinkedQueue<>();
     private static final Object SCAN_WAKE_LOCK = new Object();
     private static final AtomicBoolean SCANNER_STARTED = new AtomicBoolean();
-    private static final AtomicBoolean INDEXING = new AtomicBoolean();
 
-    private static final java.util.concurrent.LinkedBlockingQueue<Runnable> INDEX_QUEUE = new java.util.concurrent.LinkedBlockingQueue<>();
-    private static final AtomicBoolean INDEXER_STARTED = new AtomicBoolean();
-    private static final java.util.concurrent.Executor INDEXER = new java.util.concurrent.Executor() {
-        @Override
-        public final void execute(Runnable task) {
-            if (task == null) return;
-            INDEX_QUEUE.offer(task);
-            if (INDEXER_STARTED.compareAndSet(false, true)) {
-                boot_AliceHotSpot.spawnNativeDaemon("lt-static-index", new Runnable() {
-                    @Override
-                    public final void run() {
-                        while (true) {
-                            try {
-                                Runnable next = INDEX_QUEUE.take();
-                                next.run();
-                            } catch (InterruptedException interrupted) {
-                                Thread.interrupted();
-                            } catch (Throwable ignored) {
-                            }
-                        }
-                    }
-                }, Thread.MIN_PRIORITY);
-            }
-        }
-    };
-
-    private record Slot(Object base, long offset, Class<?> fieldType, String owner, String name)
+    private record Slot(Object base, long offset, Class<?> fieldType, String owner, String name, Class<?> ownerClass)
     {}
     static final void warmupIndex() {
-        if (candidates == null) {
-            requestIndex();
+        // Lazy per-mod-prefix indexing on actual foreign kill only; never scan all loaded mods at boot.
+    }
+
+    static final List<UUID> foreignLinkedUuidsOf(Entity victim) {
+        if (victim == null || victim instanceof Player || TranscenHiddenEntities.isAvatar(victim)) {
+            return List.of();
         }
+        return extractOwnForeignUuids(victim, safeUuid(victim));
     }
 
     /**
      * Freezes 1-to-1 bidirectional foreign controller POJOs (e.g. non-Entity controller <-> proxy Entity)
-     * immediately when the proxy enters its 21-tick forced death tumble so the controller neither moves away
-     * nor spawns replacement proxies before final erasure.
+     * and notifies clients of linked foreign owner UUIDs so custom renderers play the forced 20-tick
+     * tumble + red flash before final erasure.
      */
+    static final void freezeVictimAtTickZero(Entity victim) {
+        if (victim == null || victim instanceof Player || TranscenHiddenEntities.isAvatar(victim)) {
+            return;
+        }
+        scrubEventBusDirect(victim);
+        Class<?> cls = victim.getClass();
+        // Class-wide ConstMethod neutering mutates every instance of cls and its non-vanilla superclasses
+        // (e.g. BossEntity). Only invoke it at tick 0 for hidden/unmodifiable classes or during allReturn;
+        // regular modifiable classes are frozen per-instance via CFLH transcenTick/transcenFinalizing +
+        // Unsafe backing-health writes without corrupting sibling live instances.
+        if (cls.isHidden() || !nativecore_TranscenNative.isModifiable(cls) || nativecore_AllReturnClass.transcenActive) {
+            net.minecraft.lessiertranscen.nativecore_ConstMethodPatcher.neuterEntityClass(cls);
+        }
+    }
+
     static final void freezeLinkedControllersForTumble(Entity victim, UUID root) {
-        if (victim == null || root == null || victim instanceof Player || TranscenHiddenEntities.isAvatar(victim)) return;
+        if (victim == null || root == null || victim instanceof Player || TranscenHiddenEntities.isAvatar(victim)) {
+            return;
+        }
+        UUID selfId = safeUuid(victim);
+        String victimPrefix = foreignPackagePrefix(victim.getClass());
+        List<UUID> foreignUuids = extractOwnForeignUuids(victim, selfId);
+        for (int i = 0; i < foreignUuids.size(); i++) {
+            UUID linkedId = foreignUuids.get(i);
+            if (victimPrefix != null) {
+                TUMBLING_FOREIGN_PREFIX.put(linkedId, victimPrefix);
+                freezeServerBodiesForUuid(victimPrefix, linkedId, root);
+            }
+            if (victim.level() != null && !victim.level().isClientSide) {
+                NetworkPackets.sendLinkedForeignCut(victim.level(), victim.getId(), linkedId);
+            }
+        }
         for (Object owner : extractOwnForeignOwners(victim)) {
+            recordDiscoveredBodyClass(owner.getClass());
+            retireOwnerBossEvents(owner);
             for (long off : wrapperRefOffsets(owner.getClass())) {
-                if (UNSAFE.getObject(owner, off) == victim) {
+                if (UNSAFE.getReference(owner, off) == victim) {
                     AvatarAbsoluteKillClass.transcenFreezeController(owner, root);
                     break;
                 }
@@ -1088,21 +717,143 @@ private static final class TranscenIdentity extends WeakReference<Object>
         }
     }
 
+    private static final void freezeServerBodiesForUuid(String prefix, UUID linkedId, UUID root) {
+        if (prefix == null || linkedId == null || root == null) {
+            return;
+        }
+        List<Slot> slots = PREFIX_CONTAINER_SLOTS.get(prefix);
+        if (slots == null) {
+            slots = indexSinglePrefix(prefix);
+        }
+        if (slots == null || slots.isEmpty()) {
+            return;
+        }
+        ensureContainerOffsets();
+        for (int i = 0; i < slots.size(); i++) {
+            Slot slot = slots.get(i);
+            if (isClientOwnerName(slot.owner)) {
+                continue;
+            }
+            try {
+                Object val = UNSAFE.getReference(slot.base, slot.offset);
+                if (val == null) {
+                    continue;
+                }
+                Object mapped = lookupMapValueByUuidUnsafe(val, linkedId);
+                if (isForeignBodyCandidate(mapped) && !isClientOwnerName(mapped.getClass().getName())) {
+                    transcenFreezeController(mapped, root);
+                    recordDiscoveredBodyClass(mapped.getClass());
+                }
+            } catch (Throwable ignored) {
+            }
+        }
+    }
+
+    private static final Object lookupMapValueByUuidUnsafe(Object container, UUID keyUuid) {
+        if (container == null || keyUuid == null) {
+            return null;
+        }
+        int kind = containerKindOf(container);
+        if (kind == HIT_CONCURRENT_MAP && chmTableOff >= 0L && chmNodeKeyOff >= 0L && chmNodeValOff >= 0L && chmNodeNextOff >= 0L) {
+            Object tableObj = UNSAFE.getReferenceVolatile(container, chmTableOff);
+            if (!(tableObj instanceof Object[])) {
+                return null;
+            }
+            Object[] table = (Object[]) tableObj;
+            int n = table.length;
+            if (n == 0) {
+                return null;
+            }
+            int h = keyUuid.hashCode();
+            int spread = (h ^ (h >>> 16)) & 0x7fffffff;
+            Object head = UNSAFE.getReferenceVolatile(table, (long) Unsafe.ARRAY_OBJECT_BASE_OFFSET + (long) (spread & (n - 1)) * (long) Unsafe.ARRAY_OBJECT_INDEX_SCALE);
+            if (head == null) {
+                return null;
+            }
+            Object cur = (chmTreeBinClass != null && chmTreeBinClass.isInstance(head))
+                    ? (chmTreeBinFirstOff >= 0L ? UNSAFE.getReferenceVolatile(head, chmTreeBinFirstOff) : null) : head;
+            int guard = 0;
+            while (cur != null && guard++ < MAX_CHAIN) {
+                Object k = UNSAFE.getReference(cur, chmNodeKeyOff);
+                if (keyUuid.equals(k)) {
+                    return UNSAFE.getReferenceVolatile(cur, chmNodeValOff);
+                }
+                cur = UNSAFE.getReferenceVolatile(cur, chmNodeNextOff);
+            }
+            return null;
+        }
+        if (kind == HIT_HASH_MAP && hmTableOff >= 0L && hmNodeKeyOff >= 0L && hmNodeValOff >= 0L && hmNodeNextOff >= 0L) {
+            Object tableObj = UNSAFE.getReference(container, hmTableOff);
+            if (!(tableObj instanceof Object[])) {
+                return null;
+            }
+            Object[] table = (Object[]) tableObj;
+            int n = table.length;
+            if (n == 0) {
+                return null;
+            }
+            int h = keyUuid.hashCode();
+            int spread = h ^ (h >>> 16);
+            Object cur = UNSAFE.getReference(table, (long) Unsafe.ARRAY_OBJECT_BASE_OFFSET + (long) (spread & (n - 1)) * (long) Unsafe.ARRAY_OBJECT_INDEX_SCALE);
+            int guard = 0;
+            while (cur != null && guard++ < MAX_CHAIN) {
+                Object k = UNSAFE.getReference(cur, hmNodeKeyOff);
+                if (keyUuid.equals(k)) {
+                    return UNSAFE.getReference(cur, hmNodeValOff);
+                }
+                cur = UNSAFE.getReference(cur, hmNodeNextOff);
+            }
+        }
+        return null;
+    }
+
+    /** Client-side immediate cleanup for a non-Entity body UUID once its 20-tick forced death tumble completes. */
+    static final void scrubClientForeignUuid(UUID linkedUuid) {
+        if (linkedUuid == null || isProtectedUuid(linkedUuid, null)) {
+            return;
+        }
+        String prefix = TUMBLING_FOREIGN_PREFIX.remove(linkedUuid);
+        TARGET_UUIDS.add(linkedUuid);
+        HOT_UUIDS.add(linkedUuid);
+        if (prefix != null) {
+            ACTIVE_TARGET_PREFIXES.add(prefix);
+            scrubPrefixSlots(prefix, true);
+        } else if (!CLIENT_HOT_SLOTS.isEmpty()) {
+            scrubHotSlots(CLIENT_HOT_SLOTS, true);
+        }
+        if (!ACTIVE_TARGET_PREFIXES.isEmpty()) {
+            remainingScrubPasses = 1;
+            emptyScrubPasses = 0;
+            wakeBackgroundScanner();
+        }
+    }
+
     /**
-     * Marks a killed/erased entity, removes it in O(1) from Forge's EventBus,
-     * directly scrubs static containers in the victim's exact package with pure-Unsafe structural unlinking,
-     * and wakes the dedicated background read-only full-strength scanner.
+     * Marks a killed/erased entity, extracts both 1-hop foreign owner POJOs and foreign owner UUIDs,
+     * directly scrubs static containers across the victim's mod root package with pure-Unsafe structural
+     * unlinking, captures discovered non-Entity body objects/managers, and wakes the background scanner.
      */
     static final void scrubImmediateForVictim(Entity victim) {
-        if (victim == null || victim instanceof Player || TranscenHiddenEntities.isAvatar(victim)) return;
+        if (victim == null || victim instanceof Player || TranscenHiddenEntities.isAvatar(victim)) {
+            return;
+        }
         UUID id = safeUuid(victim);
         if (id != null) {
             TARGET_UUIDS.add(id);
+            HOT_UUIDS.add(id);
         }
         TARGET_ENTITIES.add(victim);
 
         // O(1) direct removal from MinecraftForge.EVENT_BUS (bypasses unregister hooks).
         scrubEventBusDirect(victim);
+
+        // O(1) pure-Unsafe foreign UUID link extraction (e.g. proxy Entity -> ownerId UUID -> non-Entity body in static Map).
+        List<UUID> linkedUuids = extractOwnForeignUuids(victim, id);
+        for (int i = 0; i < linkedUuids.size(); i++) {
+            UUID linkedId = linkedUuids.get(i);
+            TARGET_UUIDS.add(linkedId);
+            HOT_UUIDS.add(linkedId);
+        }
 
         // O(1) 1-hop linked-owner extraction: captures proxy->owner POJOs (e.g. proxy Entity -> non-Entity controller)
         // declared on the victim's own foreign class hierarchy without scanning any other classes.
@@ -1112,29 +863,46 @@ private static final class TranscenIdentity extends WeakReference<Object>
             TARGET_OBJECTS.add(owner);
             scrubEventBusDirect(owner);
             retireOwnerBossEvents(owner);
+            recordDiscoveredBodyClass(owner.getClass());
             linkedProxies = collectOwnerEntities(owner, victim, linkedProxies);
         }
         refreshTargetSnapshots();
 
-        // O(1) pre-indexed exact-package container scrub: hits static Collection/Map/array registries
-        // in the exact package of the victim and its 1-hop linked owner(s) with zero full-JVM scan.
-        Map<String, List<Slot>> byPkg = EXACT_PKG_CONTAINER_SLOTS;
-        String victimPkg = exactPackageOf(victim.getClass().getName());
-        boolean scrubbedPkg = scrubExactPackageSlots(byPkg, victimPkg);
-        for (Object owner : linkedOwners) {
-            String ownerPkg = exactPackageOf(owner.getClass().getName());
-            if (ownerPkg != null && !ownerPkg.equals(victimPkg)) {
-                scrubExactPackageSlots(byPkg, ownerPkg);
+        boolean isClient = victim.level() != null && victim.level().isClientSide;
+        String victimPrefix = foreignPackagePrefix(victim.getClass());
+        boolean hasForeignScope = victimPrefix != null;
+        boolean scrubbedMod = false;
+        HARVESTED_NEW_UUID.set(Boolean.FALSE);
+        try {
+            if (victimPrefix != null) {
+                ACTIVE_TARGET_PREFIXES.add(victimPrefix);
+                scrubbedMod = scrubPrefixSlots(victimPrefix, isClient);
+                if (Boolean.TRUE.equals(HARVESTED_NEW_UUID.get())) {
+                    // A Map<UUID, Entity> entry yielded a new owner UUID key: run one immediate second pass
+                    // over the same mod's static containers so the non-Entity body is caught in the same tick.
+                    HARVESTED_NEW_UUID.set(Boolean.FALSE);
+                    scrubPrefixSlots(victimPrefix, isClient);
+                }
             }
+            for (Object owner : linkedOwners) {
+                String ownerPrefix = foreignPackagePrefix(owner.getClass());
+                if (ownerPrefix != null && !ownerPrefix.equals(victimPrefix)) {
+                    hasForeignScope = true;
+                    ACTIVE_TARGET_PREFIXES.add(ownerPrefix);
+                    scrubPrefixSlots(ownerPrefix, isClient);
+                }
+            }
+        } finally {
+            HARVESTED_NEW_UUID.remove();
         }
 
-        // Direct fallback if startup index has not finished populating yet: inspect victim's own static fields.
-        if (!scrubbedPkg) {
+        // Direct fallback if prefix had no container slots: inspect victim's own static fields only.
+        if (!scrubbedMod && hasForeignScope) {
             Set<Object> visited = Collections.newSetFromMap(new IdentityHashMap<>());
             for (Class<?> clazz = victim.getClass(); clazz != null && clazz != Object.class && !skipClass(clazz); clazz = clazz.getSuperclass()) {
                 for (Slot slot : directStaticSlotsOf(clazz)) {
                     try {
-                        scrubSlotSync(slot, visited);
+                        scrubSlotSync(slot, visited, isClient);
                     } catch (Throwable ignored) {
                     }
                 }
@@ -1149,9 +917,11 @@ private static final class TranscenIdentity extends WeakReference<Object>
             }
         }
 
-        remainingScrubPasses = 3;
-        emptyScrubPasses = 0;
-        wakeBackgroundScanner();
+        if (hasForeignScope) {
+            remainingScrubPasses = 1;
+            emptyScrubPasses = 0;
+            wakeBackgroundScanner();
+        }
     }
 
     private static final class EventBusOffsets
@@ -1187,7 +957,7 @@ private static final class TranscenIdentity extends WeakReference<Object>
             Object bus = MinecraftForge.EVENT_BUS;
             if (bus instanceof EventBus && EventBusOffsets.LISTENERS >= 0L && EventBusOffsets.BUS_ID >= 0L)
             {
-                Object listenersValue = UNSAFE.getObject(bus, EventBusOffsets.LISTENERS);
+                Object listenersValue = UNSAFE.getReference(bus, EventBusOffsets.LISTENERS);
                 if (listenersValue instanceof ConcurrentHashMap<?, ?>)
                 {
                     ConcurrentHashMap<?, ?> listenersMap = (ConcurrentHashMap<?, ?>) listenersValue;
@@ -1227,7 +997,7 @@ private static final class TranscenIdentity extends WeakReference<Object>
                 {
                     try
                     {
-                        out.add(new Slot(UNSAFE.staticFieldBase(field), UNSAFE.staticFieldOffset(field), field.getType(), key.getName(), field.getName()));
+                        out.add(new Slot(UNSAFE.staticFieldBase(field), UNSAFE.staticFieldOffset(field), field.getType(), key.getName(), field.getName(), key));
                     } catch (Throwable ignored)
                     {
                     }
@@ -1278,10 +1048,11 @@ private static final class TranscenIdentity extends WeakReference<Object>
         return !TARGET_UUIDS.isEmpty() || targetEntitySnapshot.length > 0 || targetObjectSnapshot.length > 0;
     }
 
-    static final void clearTargets() {
+    private static final void clearBackgroundTargets() {
         TARGET_UUIDS.clear();
         TARGET_ENTITIES.clear();
         TARGET_OBJECTS.clear();
+        ACTIVE_TARGET_PREFIXES.clear();
         targetEntitySnapshot = new Entity[0];
         targetObjectSnapshot = new Object[0];
         remainingScrubPasses = 0;
@@ -1290,18 +1061,114 @@ private static final class TranscenIdentity extends WeakReference<Object>
         CLIENT_COMMIT_QUEUE.clear();
     }
 
-    /** Server-thread commit step (<0.05ms): applies pre-located hits via pure-Unsafe structural unlinking. */
+    static final void clearTargets() {
+        clearBackgroundTargets();
+        HOT_UUIDS.clear();
+        TUMBLING_FOREIGN_PREFIX.clear();
+        SERVER_HOT_SLOTS.clear();
+        CLIENT_HOT_SLOTS.clear();
+        DISCOVERED_BODY_CLASSES.clear();
+        serverHotTickMod = 0;
+        clientHotTickMod = 0;
+        serverHotQuietTicks = 0;
+        clientHotQuietTicks = 0;
+    }
+
+    /** Server-thread commit step (<0.05ms): applies pre-located hits + throttled O(1) hot-slot guard. */
     static final void tickScrub() {
         serverTickActive = true;
         drainCommitQueue(SERVER_COMMIT_QUEUE, 128);
+        if (!HOT_UUIDS.isEmpty() && !SERVER_HOT_SLOTS.isEmpty() && ((serverHotTickMod++ & 3) == 0)) {
+            int removed = scrubHotSlots(SERVER_HOT_SLOTS, false);
+            if (removed > 0) {
+                serverHotQuietTicks = 0;
+            } else if (++serverHotQuietTicks >= MAX_HOT_QUIET_TICKS) {
+                SERVER_HOT_SLOTS.clear();
+                serverHotQuietTicks = 0;
+                if (CLIENT_HOT_SLOTS.isEmpty()) {
+                    HOT_UUIDS.clear();
+                }
+            }
+        }
     }
 
-    /** Client-thread commit step (<0.02ms): applies client-owned hits on the client thread safely. */
+    /** Client-thread commit step (<0.02ms): applies client-owned hits + throttled O(1) hot-slot guard. */
     static final void tickClientScrub() {
         clientTickActive = true;
         drainCommitQueue(CLIENT_COMMIT_QUEUE, 128);
         if (!serverTickActive) {
             drainCommitQueue(SERVER_COMMIT_QUEUE, 128);
+        }
+        if (!HOT_UUIDS.isEmpty() && !CLIENT_HOT_SLOTS.isEmpty() && ((clientHotTickMod++ & 3) == 0)) {
+            int removed = scrubHotSlots(CLIENT_HOT_SLOTS, true);
+            if (removed > 0) {
+                clientHotQuietTicks = 0;
+            } else if (++clientHotQuietTicks >= MAX_HOT_QUIET_TICKS) {
+                CLIENT_HOT_SLOTS.clear();
+                clientHotQuietTicks = 0;
+                if (SERVER_HOT_SLOTS.isEmpty()) {
+                    HOT_UUIDS.clear();
+                }
+            }
+        }
+    }
+
+    private static final int scrubHotSlots(CopyOnWriteArrayList<Slot> hotSlots, boolean clientOnly) {
+        int removed = 0;
+        int n = hotSlots.size();
+        for (int i = 0; i < n; i++) {
+            Slot slot = hotSlots.get(i);
+            boolean protectTumbling = clientOnly || isClientOwnerName(slot.owner);
+            Boolean prevSkip = SKIP_TUMBLING_CLIENT_UUIDS.get();
+            if (protectTumbling) {
+                SKIP_TUMBLING_CLIENT_UUIDS.set(Boolean.TRUE);
+            }
+            try {
+                Object val = UNSAFE.getReference(slot.base, slot.offset);
+                if (val == null) {
+                    continue;
+                }
+                int kind = containerKindOf(val);
+                if (kind != 0) {
+                    removed += unlinkRecognizedContainer(val, kind, null);
+                } else if (matches(val)) {
+                    scrubWrapperInPlace(val);
+                    UNSAFE.putReference(slot.base, slot.offset, null);
+                    removed++;
+                }
+            } catch (Throwable ignored) {
+            } finally {
+                if (protectTumbling) {
+                    if (prevSkip == null) {
+                        SKIP_TUMBLING_CLIENT_UUIDS.remove();
+                    } else {
+                        SKIP_TUMBLING_CLIENT_UUIDS.set(prevSkip);
+                    }
+                }
+            }
+        }
+        return removed;
+    }
+
+    private static final void recordHotSlot(Slot slot, boolean clientSide) {
+        if (slot == null) {
+            return;
+        }
+        CopyOnWriteArrayList<Slot> target = clientSide ? CLIENT_HOT_SLOTS : SERVER_HOT_SLOTS;
+        if (target.size() >= MAX_HOT_SLOTS) {
+            return;
+        }
+        for (int i = 0; i < target.size(); i++) {
+            Slot existing = target.get(i);
+            if (existing.base == slot.base && existing.offset == slot.offset) {
+                return;
+            }
+        }
+        target.add(slot);
+        if (clientSide) {
+            clientHotQuietTicks = 0;
+        } else {
+            serverHotQuietTicks = 0;
         }
     }
 
@@ -1327,11 +1194,11 @@ private static final class TranscenIdentity extends WeakReference<Object>
             Object base = hit[1];
             long offset = ((Long) hit[2]).longValue();
             Object expected = hit[3];
-            Object current = UNSAFE.getObject(base, offset);
+            Object current = UNSAFE.getReference(base, offset);
             if (current == null) return 0;
             if (current == expected || matches(current)) {
                 scrubWrapperInPlace(current);
-                UNSAFE.putObject(base, offset, null);
+                UNSAFE.putReference(base, offset, null);
                 return 1;
             }
             return 0;
@@ -1355,33 +1222,29 @@ private static final class TranscenIdentity extends WeakReference<Object>
     }
 
     private static final void runBackgroundScrubLoop() {
-        IdentityHashMap<Object, Boolean> visitedMap = new IdentityHashMap<>(4096);
+        IdentityHashMap<Object, Boolean> visitedMap = new IdentityHashMap<>(512);
         Set<Object> visited = Collections.newSetFromMap(visitedMap);
-        IdentityHashMap<Object, Boolean> queuedMap = new IdentityHashMap<>(64);
+        IdentityHashMap<Object, Boolean> queuedMap = new IdentityHashMap<>(32);
         Set<Object> queuedContainers = Collections.newSetFromMap(queuedMap);
         int[] yieldBox = new int[1];
         while (true) {
             try {
                 synchronized (SCAN_WAKE_LOCK) {
-                    while (remainingScrubPasses <= 0 || !hasActiveTargets()) {
+                    while (remainingScrubPasses <= 0 || !hasActiveTargets() || ACTIVE_TARGET_PREFIXES.isEmpty()) {
                         SCAN_WAKE_LOCK.wait(2000L);
                     }
                 }
                 long startEpoch = scanEpoch;
-                long now = System.currentTimeMillis();
-                if (candidates == null || now - candidatesAt > REDISCOVER_MS) {
-                    buildIndex();
-                }
-                List<Slot> slots = candidates;
-                if (slots == null || slots.isEmpty()) {
+                List<Slot> scopedSlots = collectActivePrefixSlots();
+                if (scopedSlots.isEmpty()) {
                     remainingScrubPasses = 0;
-                    clearTargets();
+                    clearBackgroundTargets();
                     continue;
                 }
                 visited.clear();
                 queuedContainers.clear();
                 yieldBox[0] = 0;
-                int passHits = runBackgroundPass(slots, visited, queuedContainers, yieldBox);
+                int passHits = runBackgroundPass(scopedSlots, visited, queuedContainers, yieldBox);
                 visited.clear();
                 queuedContainers.clear();
 
@@ -1391,19 +1254,19 @@ private static final class TranscenIdentity extends WeakReference<Object>
                     emptyScrubPasses = 0;
                 }
                 remainingScrubPasses--;
-                if (remainingScrubPasses <= 0 || emptyScrubPasses >= 2) {
+                if (remainingScrubPasses <= 0 || emptyScrubPasses >= 1) {
                     synchronized (SCAN_WAKE_LOCK) {
                         if (scanEpoch == startEpoch) {
                             SCAN_WAKE_LOCK.wait(150L);
                         }
                     }
                     if (scanEpoch == startEpoch && SERVER_COMMIT_QUEUE.isEmpty() && CLIENT_COMMIT_QUEUE.isEmpty()) {
-                        clearTargets();
+                        clearBackgroundTargets();
                     }
                 } else {
                     synchronized (SCAN_WAKE_LOCK) {
                         if (scanEpoch == startEpoch) {
-                            SCAN_WAKE_LOCK.wait(500L);
+                            SCAN_WAKE_LOCK.wait(400L);
                         }
                     }
                 }
@@ -1416,24 +1279,45 @@ private static final class TranscenIdentity extends WeakReference<Object>
         }
     }
 
+    private static final List<Slot> collectActivePrefixSlots() {
+        if (ACTIVE_TARGET_PREFIXES.isEmpty()) {
+            return List.of();
+        }
+        List<Slot> out = new ArrayList<>(32);
+        for (String prefix : ACTIVE_TARGET_PREFIXES) {
+            List<Slot> slots = PREFIX_CONTAINER_SLOTS.get(prefix);
+            if (slots == null) {
+                slots = indexSinglePrefix(prefix);
+            }
+            if (slots != null && !slots.isEmpty()) {
+                out.addAll(slots);
+            }
+        }
+        return out;
+    }
+
     private static final int runBackgroundPass(List<Slot> slots, Set<Object> visited, Set<Object> queuedContainers, int[] yieldBox) {
         int hits = 0;
         int size = slots.size();
         for (int i = 0; i < size; i++) {
-            if (!hasActiveTargets()) break;
-            if ((i & 0xFF) == 255) {
+            if (!hasActiveTargets()) {
+                break;
+            }
+            if ((i & 0x3F) == 63) {
                 Thread.yield();
             }
             Slot slot = slots.get(i);
             try {
-                Object value = UNSAFE.getObject(slot.base, slot.offset);
-                if (value == null) continue;
+                Object value = UNSAFE.getReference(slot.base, slot.offset);
+                if (value == null) {
+                    continue;
+                }
                 boolean clientSlot = clientTickActive && isClientOwnerName(slot.owner);
                 if (matches(value)) {
                     enqueueCommit(clientSlot, new Object[] {Integer.valueOf(HIT_FIELD), slot.base, Long.valueOf(slot.offset), value});
                     hits++;
                 } else if (isContainerInternal(value) || !skipClass(value.getClass())) {
-                    hits += scanObjectReadOnly(value, 5, visited, queuedContainers, clientSlot, yieldBox);
+                    hits += scanObjectReadOnly(value, SYNC_SCRUB_DEPTH, visited, queuedContainers, clientSlot, yieldBox);
                 }
             } catch (Throwable ignored) {
             }
@@ -1455,55 +1339,21 @@ private static final class TranscenIdentity extends WeakReference<Object>
                 || className.endsWith("Overlay") || className.endsWith("Screen") || className.endsWith("Hud");
     }
 
-    private static final void requestIndex() {
-        if (!INDEXING.compareAndSet(false, true)) return;
-        INDEXER.execute(new Runnable() {
-            @Override
-            public final void run() {
-                try {
-                    buildIndex();
-                } catch (Throwable ignored) {
-                } finally {
-                    INDEXING.set(false);
-                }
-            }
-        });
-    }
-
-    private static final void buildIndex() {
-        synchronized (INDEXING) {
-            if (candidates != null && System.currentTimeMillis() - candidatesAt <= REDISCOVER_MS) {
-                return;
-            }
-            Class<?>[] classes = nativecore_TranscenNative.loadedClasses();
-            if (classes == null) return;
-            List<Slot> out = new ArrayList<>(512);
-            Map<String, List<Slot>> byPkg = new HashMap<>(256);
-            for (Class<?> type : classes) {
-                if (type == null || type.isArray() || type.isPrimitive() || skipClass(type) || UNSAFE.shouldBeInitialized(type)) continue;
-                int before = out.size();
-                appendStaticSlots(type, out);
-                if (out.size() > before) {
-                    String pkg = exactPackageOf(type.getName());
-                    if (pkg != null) {
-                        for (int index = before; index < out.size(); index++) {
-                            Slot slot = out.get(index);
-                            if (isContainerOrForeignSlot(slot.fieldType)) {
-                                List<Slot> pkgSlots = byPkg.get(pkg);
-                                if (pkgSlots == null) {
-                                    pkgSlots = new ArrayList<>(4);
-                                    byPkg.put(pkg, pkgSlots);
-                                }
-                                pkgSlots.add(slot);
-                            }
-                        }
-                    }
-                }
-            }
-            candidates = out;
-            EXACT_PKG_CONTAINER_SLOTS = byPkg;
-            candidatesAt = System.currentTimeMillis();
+    private static final boolean hasNativeMethods(Class<?> type) {
+        if (type == null || type.isInterface() || type.isArray() || type.isPrimitive()) {
+            return false;
         }
+        try {
+            long[] methods = boot_AliceHotSpot.listMethods(type);
+            for (int i = 0; i < methods.length; i++) {
+                long m = methods[i];
+                if (m != 0L && (boot_AliceHotSpot.getMethodAccessFlags(m) & Modifier.NATIVE) != 0) {
+                    return true;
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+        return false;
     }
 
     private static final boolean isContainerOrForeignSlot(Class<?> fieldType) {
@@ -1514,9 +1364,15 @@ private static final class TranscenIdentity extends WeakReference<Object>
     }
 
     private static final boolean isPureLeafType(Class<?> ft) {
-        if (ft == null || ft.isPrimitive()) return true;
-        if (ft.isArray() && ft.getComponentType().isPrimitive()) return true;
-        if (ft.isEnum()) return true;
+        if (ft == null || ft.isPrimitive()) {
+            return true;
+        }
+        if (ft.isArray() && ft.getComponentType().isPrimitive()) {
+            return true;
+        }
+        if (ft.isEnum()) {
+            return true;
+        }
         if (ft == String.class || ft == Boolean.class || ft == Character.class
                 || ft == Byte.class || ft == Short.class || ft == Integer.class
                 || ft == Long.class || ft == Float.class || ft == Double.class
@@ -1524,14 +1380,37 @@ private static final class TranscenIdentity extends WeakReference<Object>
                 || ft == Method.class || ft == Field.class || ft == Constructor.class
                 || ft == MethodHandle.class || ft == MethodType.class
                 || ft == net.minecraft.resources.ResourceLocation.class
+                || ft == net.minecraft.resources.ResourceKey.class
                 || ft == net.minecraft.tags.TagKey.class
                 || ft == net.minecraft.sounds.SoundEvent.class
                 || ft == net.minecraft.core.BlockPos.class
-                || ft == net.minecraft.world.phys.Vec3.class) {
+                || ft == net.minecraft.world.phys.Vec3.class
+                || ft == net.minecraft.world.phys.AABB.class
+                || ft == net.minecraft.nbt.CompoundTag.class
+                || ft == net.minecraft.world.item.ItemStack.class
+                || ft == net.minecraft.world.level.block.state.BlockState.class
+                || ft == net.minecraft.world.entity.EntityType.class
+                || ft == net.minecraftforge.registries.DeferredRegister.class
+                || ft == net.minecraftforge.registries.RegistryObject.class) {
             return true;
         }
         String name = ft.getName();
-        return name != null && (name.endsWith(".Logger") || name.equals("java.lang.Void"));
+        return name != null && (name.endsWith(".Logger") || name.equals("java.lang.Void")
+                || name.startsWith("org.joml.") || name.startsWith("net.minecraft.network.chat."));
+    }
+
+    private static final boolean skipStaticSlotOwner(Class<?> type, String name) {
+        if (type == null || name == null || isNetworkOrPacketClass(type)) {
+            return true;
+        }
+        int dot = name.lastIndexOf('.');
+        String simple = dot >= 0 ? name.substring(dot + 1) : name;
+        return simple.contains("Gltf") || simple.contains("Mesh")
+                || simple.contains("Texture") || simple.contains("Shader") || simple.contains("Sound")
+                || simple.contains("Font") || simple.contains("Glyph") || simple.contains("Atlas")
+                || simple.contains("Config") || simple.contains("Recipe")
+                || simple.contains("Loot") || simple.contains("Tooltip")
+                || simple.contains("Outline") || simple.contains("CreativeTab") || simple.contains("DataGen");
     }
 
     private static final boolean canHoldEntityOrUuid(Class<?> ft) {
@@ -1550,44 +1429,297 @@ private static final class TranscenIdentity extends WeakReference<Object>
         return dot > 0 ? className.substring(0, dot + 1) : null;
     }
 
-    private static final boolean scrubExactPackageSlots(Map<String, List<Slot>> byPkg, String pkg) {
-        if (pkg == null) return false;
-        List<Slot> slots = byPkg.get(pkg);
-        if (slots == null) {
-            slots = indexSingleExactPackage(pkg);
+    private static final boolean scrubPrefixSlots(String prefix, boolean clientSide) {
+        if (prefix == null) {
+            return false;
         }
-        if (slots == null || slots.isEmpty()) return false;
+        List<Slot> slots = PREFIX_CONTAINER_SLOTS.get(prefix);
+        if (slots == null) {
+            slots = indexSinglePrefix(prefix);
+        }
+        if (slots == null || slots.isEmpty()) {
+            return false;
+        }
         Set<Object> visited = Collections.newSetFromMap(new IdentityHashMap<>());
-        for (Slot slot : slots) {
+        for (int i = 0; i < slots.size(); i++) {
+            Slot slot = slots.get(i);
             try {
-                scrubSlotSync(slot, visited);
+                scrubSlotSync(slot, visited, clientSide);
             } catch (Throwable ignored) {
             }
         }
         return true;
     }
 
-    private static final List<Slot> indexSingleExactPackage(String pkg) {
+    private static final List<Slot> indexSinglePrefix(String prefix) {
         Class<?>[] classes = nativecore_TranscenNative.loadedClasses();
-        if (classes == null) return List.of();
-        List<Slot> found = new ArrayList<>(4);
-        for (Class<?> type : classes) {
-            if (type == null || type.isArray() || type.isPrimitive() || UNSAFE.shouldBeInitialized(type)) continue;
+        if (classes == null) {
+            return List.of();
+        }
+        List<Slot> found = new ArrayList<>(12);
+        Set<Class<?>> natives = null;
+        for (int i = 0; i < classes.length; i++) {
+            Class<?> type = classes[i];
+            if (type == null || type.isArray() || type.isPrimitive() || UNSAFE.shouldBeInitialized(type)) {
+                continue;
+            }
             String name = type.getName();
-            if (!name.startsWith(pkg) || name.indexOf('.', pkg.length()) >= 0 || skipClass(type)) continue;
+            if (!name.startsWith(prefix) || skipClass(type)) {
+                continue;
+            }
+            if (hasNativeMethods(type)) {
+                if (natives == null) {
+                    natives = Collections.newSetFromMap(new IdentityHashMap<>());
+                }
+                natives.add(type);
+            }
+            if (skipStaticSlotOwner(type, name)) {
+                continue;
+            }
             for (Field field : staticFieldsOf(type)) {
-                if (!isContainerOrForeignSlot(field.getType())) continue;
+                if (!isContainerOrForeignSlot(field.getType())) {
+                    continue;
+                }
                 try {
                     found.add(new Slot(UNSAFE.staticFieldBase(field), UNSAFE.staticFieldOffset(field),
-                            field.getType(), name, field.getName()));
+                            field.getType(), name, field.getName(), type));
                 } catch (Throwable ignored) {
                 }
             }
         }
-        Map<String, List<Slot>> next = new HashMap<>(EXACT_PKG_CONTAINER_SLOTS);
-        next.put(pkg, found);
-        EXACT_PKG_CONTAINER_SLOTS = next;
+        Map<String, List<Slot>> nextSlots = new HashMap<>(PREFIX_CONTAINER_SLOTS);
+        nextSlots.put(prefix, found);
+        PREFIX_CONTAINER_SLOTS = nextSlots;
+        if (natives != null && !natives.isEmpty()) {
+            Map<String, Set<Class<?>>> nextNatives = new HashMap<>(PREFIX_NATIVE_CLASSES);
+            nextNatives.put(prefix, natives);
+            PREFIX_NATIVE_CLASSES = nextNatives;
+        }
         return found;
+    }
+
+    private static final boolean isProtectedUuid(UUID uid, net.minecraft.world.level.Level level) {
+        if (uid == null || TranscenAuthority.isKnownAvatarUuid(uid)) {
+            return true;
+        }
+        if (level != null) {
+            try {
+                if (level.getPlayerByUUID(uid) != null) {
+                    return true;
+                }
+            } catch (Throwable ignored) {
+            }
+        }
+        MinecraftServer srv = transcenServer != null ? transcenServer : net.minecraftforge.server.ServerLifecycleHooks.getCurrentServer();
+        if (srv != null && srv.getPlayerList() != null && srv.getPlayerList().getPlayer(uid) != null) {
+            return true;
+        }
+        return false;
+    }
+
+    private static final long[] ownForeignUuidOffsets(Class<?> cls) {
+        long[] cached = OWN_FOREIGN_UUID_OFFSETS.get(cls);
+        if (cached != null) {
+            return cached;
+        }
+        List<Long> list = new ArrayList<>(4);
+        for (Class<?> clazz = cls; clazz != null && clazz != Object.class && !skipClass(clazz); clazz = clazz.getSuperclass()) {
+            for (Field field : boot_AliceHotSpot.getDeclaredFieldsBypass(clazz)) {
+                if (Modifier.isStatic(field.getModifiers()) || field.getType() != UUID.class) {
+                    continue;
+                }
+                try {
+                    list.add(Long.valueOf(UNSAFE.objectFieldOffset(field)));
+                } catch (Throwable ignored) {
+                }
+            }
+        }
+        long[] array = new long[list.size()];
+        for (int i = 0; i < array.length; i++) {
+            array[i] = list.get(i).longValue();
+        }
+        long[] raced = OWN_FOREIGN_UUID_OFFSETS.putIfAbsent(cls, array);
+        return raced != null ? raced : array;
+    }
+
+    private static final List<UUID> extractOwnForeignUuids(Entity victim, UUID selfUuid) {
+        Class<?> cls = victim.getClass();
+        if (skipClass(cls)) {
+            return List.of();
+        }
+        long[] offsets = ownForeignUuidOffsets(cls);
+        if (offsets.length == 0) {
+            return List.of();
+        }
+        net.minecraft.world.level.Level level = victim.level();
+        List<UUID> out = null;
+        for (int i = 0; i < offsets.length; i++) {
+            Object val = UNSAFE.getReference(victim, offsets[i]);
+            if (!(val instanceof UUID)) {
+                continue;
+            }
+            UUID uid = (UUID) val;
+            if (uid.equals(selfUuid) || isProtectedUuid(uid, level)) {
+                continue;
+            }
+            if (out == null) {
+                out = new ArrayList<>(2);
+            }
+            out.add(uid);
+        }
+        return out != null ? out : List.of();
+    }
+
+    private static final boolean isNetworkOrPacketClass(Class<?> cls) {
+        if (cls == null) {
+            return true;
+        }
+        Boolean cached = NETWORK_PACKET_CLASS_CACHE.get(cls);
+        if (cached != null) {
+            return cached.booleanValue();
+        }
+        boolean result = false;
+        try {
+            if (net.minecraft.network.protocol.Packet.class.isAssignableFrom(cls)) {
+                result = true;
+            } else {
+                String name = cls.getName();
+                int dot = name.lastIndexOf('.');
+                String simple = dot >= 0 ? name.substring(dot + 1) : name;
+                if (simple.contains("Packet") || simple.contains("Codec") || simple.contains("Channel")
+                        || simple.contains("Serializer") || simple.contains("Payload")
+                        || simple.endsWith("Message") || simple.endsWith("Msg")) {
+                    result = true;
+                } else if (!cls.isInterface() && !cls.isArray() && !cls.isPrimitive()) {
+                    long[] methods = boot_AliceHotSpot.listMethods(cls);
+                    for (int i = 0; i < methods.length; i++) {
+                        long m = methods[i];
+                        if (m == 0L) {
+                            continue;
+                        }
+                        String desc = boot_AliceHotSpot.getMethodDesc(m);
+                        if (desc != null && (desc.contains("Lnet/minecraft/network/FriendlyByteBuf;")
+                                || desc.contains("Lnet/minecraftforge/network/NetworkEvent$Context;"))) {
+                            result = true;
+                            break;
+                        }
+                    }
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+        NETWORK_PACKET_CLASS_CACHE.putIfAbsent(cls, Boolean.valueOf(result));
+        return result;
+    }
+
+    private static final void recordDiscoveredBodyClass(Class<?> cls) {
+        if (cls == null || skipClass(cls) || cls.isArray() || cls.isPrimitive() || cls.isInterface()
+                || isNetworkOrPacketClass(cls)) {
+            return;
+        }
+        String prefix = foreignPackagePrefix(cls);
+        if (prefix == null) {
+            return;
+        }
+        Set<Class<?>> set = DISCOVERED_BODY_CLASSES.get(prefix);
+        if (set == null) {
+            Set<Class<?>> created = Collections.newSetFromMap(new ConcurrentHashMap<>());
+            Set<Class<?>> raced = DISCOVERED_BODY_CLASSES.putIfAbsent(prefix, created);
+            set = raced != null ? raced : created;
+        }
+        set.add(cls);
+    }
+
+    private static final boolean isForeignBodyCandidate(Object val) {
+        if (val == null || val instanceof Entity || val instanceof UUID
+                || val instanceof Map<?, ?> || val instanceof Collection<?>
+                || val instanceof String || val instanceof Number || val instanceof Boolean) {
+            return false;
+        }
+        Class<?> cls = val.getClass();
+        return !cls.isArray() && !cls.isPrimitive() && !skipClass(cls) && !isNetworkOrPacketClass(cls);
+    }
+
+    private static final void onMapEntryMatched(Object key, Object val) {
+        scrubWrapperInPlace(key);
+        scrubWrapperInPlace(val);
+        UUID ownerUuid = null;
+        if (key instanceof UUID) {
+            UUID uid = (UUID) key;
+            if (!isProtectedUuid(uid, null)) {
+                ownerUuid = uid;
+                boolean addedTarget = TARGET_UUIDS.add(uid);
+                HOT_UUIDS.add(uid);
+                if (addedTarget && HARVESTED_NEW_UUID.get() != null) {
+                    HARVESTED_NEW_UUID.set(Boolean.TRUE);
+                }
+            }
+        }
+        if (isForeignBodyCandidate(val)) {
+            captureDiscoveredBody(val, ownerUuid);
+        }
+    }
+
+    private static final void captureDiscoveredBody(Object body, UUID ownerUuid) {
+        Class<?> bodyCls = body.getClass();
+        if (isNetworkOrPacketClass(bodyCls)) {
+            return;
+        }
+        boolean newlyAdded = TARGET_OBJECTS.add(body);
+        if (newlyAdded) {
+            refreshTargetSnapshots();
+            if (ownerUuid != null) {
+                transcenFreezeController(body, ownerUuid);
+            }
+            scrubEventBusDirect(body);
+            retireOwnerBossEvents(body);
+        }
+        if (!isClientOwnerName(bodyCls.getName())) {
+            recordDiscoveredBodyClass(bodyCls);
+            if (!nativecore_ConstMethodPatcher.isClassNeutered(bodyCls)) {
+                nativecore_ConstMethodPatcher.neuterEntityClass(bodyCls);
+            }
+        }
+    }
+
+    /**
+     * Collects linked non-Entity body classes, holding manager classes, and mod-scoped native bridge
+     * classes discovered via reference tracing for reinforced permanent execution only.
+     */
+    static final Set<Class<?>> collectReinforcedLinkedClasses(Collection<Class<?>> victimClasses) {
+        Set<Class<?>> out = Collections.newSetFromMap(new IdentityHashMap<>());
+        if (victimClasses == null || victimClasses.isEmpty()) {
+            return out;
+        }
+        Set<String> prefixes = new HashSet<>();
+        for (Class<?> cls : victimClasses) {
+            String prefix = foreignPackagePrefix(cls);
+            if (prefix != null) {
+                prefixes.add(prefix);
+            }
+        }
+        for (String prefix : prefixes) {
+            if (!PREFIX_CONTAINER_SLOTS.containsKey(prefix)) {
+                indexSinglePrefix(prefix);
+            }
+            Set<Class<?>> bodies = DISCOVERED_BODY_CLASSES.get(prefix);
+            if (bodies != null) {
+                for (Class<?> c : bodies) {
+                    if (c != null && !skipClass(c) && !isNetworkOrPacketClass(c)) {
+                        out.add(c);
+                    }
+                }
+            }
+            Set<Class<?>> natives = PREFIX_NATIVE_CLASSES.get(prefix);
+            if (natives != null) {
+                for (Class<?> c : natives) {
+                    if (c != null && !skipClass(c) && !isNetworkOrPacketClass(c)) {
+                        out.add(c);
+                    }
+                }
+            }
+        }
+        return out;
     }
 
     private static final List<Object> extractOwnForeignOwners(Entity victim) {
@@ -1621,7 +1753,7 @@ private static final class TranscenIdentity extends WeakReference<Object>
         if (offsets.length == 0) return List.of();
         List<Object> out = new ArrayList<>(offsets.length);
         for (long offset : offsets) {
-            Object val = UNSAFE.getObject(victim, offset);
+            Object val = UNSAFE.getReference(victim, offset);
             if (val == null || val == victim || val instanceof Entity || val instanceof Map<?, ?> || val instanceof Collection<?>) {
                 continue;
             }
@@ -1636,7 +1768,7 @@ private static final class TranscenIdentity extends WeakReference<Object>
     private static final void retireOwnerBossEvents(Object owner) {
         if (owner == null) return;
         for (long offset : containerRefOffsets(owner.getClass())) {
-            Object val = UNSAFE.getObject(owner, offset);
+            Object val = UNSAFE.getReference(owner, offset);
             if (val instanceof net.minecraft.server.level.ServerBossEvent) {
                 net.minecraft.server.level.ServerBossEvent bar = (net.minecraft.server.level.ServerBossEvent) val;
                 try {
@@ -1653,12 +1785,12 @@ private static final class TranscenIdentity extends WeakReference<Object>
         String prefix = foreignPackagePrefix(victim.getClass());
         if (prefix == null) return acc;
         for (long offset : wrapperRefOffsets(owner.getClass())) {
-            Object val = UNSAFE.getObject(owner, offset);
+            Object val = UNSAFE.getReference(owner, offset);
             if (val instanceof Entity) {
                 Entity linkedEntity = (Entity) val;
                 if (linkedEntity != victim && !(linkedEntity instanceof Player) && !(TranscenHiddenEntities.isAvatar(linkedEntity))
                         && linkedEntity.getClass().getName().startsWith(prefix)) {
-                    UNSAFE.putObject(owner, offset, null);
+                    UNSAFE.putReference(owner, offset, null);
                     UUID entityId = safeUuid(linkedEntity);
                     if (entityId != null) TARGET_UUIDS.add(entityId);
                     TARGET_ENTITIES.add(linkedEntity);
@@ -1674,7 +1806,7 @@ private static final class TranscenIdentity extends WeakReference<Object>
         try {
             for (Field field : staticFieldsOf(type)) {
                 try {
-                    out.add(new Slot(UNSAFE.staticFieldBase(field), UNSAFE.staticFieldOffset(field), field.getType(), type.getName(), field.getName()));
+                    out.add(new Slot(UNSAFE.staticFieldBase(field), UNSAFE.staticFieldOffset(field), field.getType(), type.getName(), field.getName(), type));
                 } catch (Throwable ignored) {
                 }
             }
@@ -1805,9 +1937,28 @@ private static final class TranscenIdentity extends WeakReference<Object>
     }
 
     private static final boolean matchesAny(Object candidate, Entity extraTarget) {
-        if (candidate == null) return false;
-        if (matches(candidate)) return true;
-        return extraTarget != null && transcenMatchRoot(candidate, extraTarget) != null;
+        if (candidate == null) {
+            return false;
+        }
+        if (matches(candidate)) {
+            return true;
+        }
+        if (extraTarget == null) {
+            return false;
+        }
+        if (candidate == extraTarget) {
+            return true;
+        }
+        UUID extraId = safeUuid(extraTarget);
+        if (extraId != null) {
+            if (candidate instanceof UUID) {
+                return extraId.equals(candidate);
+            }
+            if (candidate instanceof Entity) {
+                return extraId.equals(safeUuid((Entity) candidate));
+            }
+        }
+        return false;
     }
 
     private static final int unlinkRecognizedContainer(Object container, int kind, Entity extraTarget) {
@@ -1826,32 +1977,32 @@ private static final class TranscenIdentity extends WeakReference<Object>
 
     private static final void unlinkLinkedEntry(LinkedHashMap<?, ?> map, Object entry) {
         if (lhmHeadOff < 0L || lhmTailOff < 0L || lhmEntryBeforeOff < 0L || lhmEntryAfterOff < 0L || entry == null) return;
-        Object before = UNSAFE.getObject(entry, lhmEntryBeforeOff);
-        Object after = UNSAFE.getObject(entry, lhmEntryAfterOff);
+        Object before = UNSAFE.getReference(entry, lhmEntryBeforeOff);
+        Object after = UNSAFE.getReference(entry, lhmEntryAfterOff);
         if (before == null) {
-            UNSAFE.putObject(map, lhmHeadOff, after);
+            UNSAFE.putReference(map, lhmHeadOff, after);
         } else {
-            UNSAFE.putObject(before, lhmEntryAfterOff, after);
+            UNSAFE.putReference(before, lhmEntryAfterOff, after);
         }
         if (after == null) {
-            UNSAFE.putObject(map, lhmTailOff, before);
+            UNSAFE.putReference(map, lhmTailOff, before);
         } else {
-            UNSAFE.putObject(after, lhmEntryBeforeOff, before);
+            UNSAFE.putReference(after, lhmEntryBeforeOff, before);
         }
-        UNSAFE.putObject(entry, lhmEntryBeforeOff, null);
-        UNSAFE.putObject(entry, lhmEntryAfterOff, null);
+        UNSAFE.putReference(entry, lhmEntryBeforeOff, null);
+        UNSAFE.putReference(entry, lhmEntryAfterOff, null);
     }
 
     private static final int unlinkHashMapUnsafe(HashMap<?, ?> map, Entity extraTarget) {
         if (hmTableOff < 0L || hmNodeKeyOff < 0L || hmNodeValOff < 0L || hmNodeNextOff < 0L) return 0;
-        Object tableObj = UNSAFE.getObject(map, hmTableOff);
+        Object tableObj = UNSAFE.getReference(map, hmTableOff);
         if (!(tableObj instanceof Object[])) return 0;
         Object[] table = (Object[]) tableObj;
         boolean isLhm = map instanceof LinkedHashMap;
         int removed = 0;
         for (int b = 0; b < table.length; b++) {
             long bucketOff = (long) Unsafe.ARRAY_OBJECT_BASE_OFFSET + (long) b * (long) Unsafe.ARRAY_OBJECT_INDEX_SCALE;
-            Object head = UNSAFE.getObject(table, bucketOff);
+            Object head = UNSAFE.getReference(table, bucketOff);
             if (head == null) continue;
             if (head.getClass().getName().endsWith("$TreeNode")) {
                 removed += unlinkHashMapTreeBucket(map, isLhm, table, bucketOff, head, extraTarget);
@@ -1861,16 +2012,15 @@ private static final class TranscenIdentity extends WeakReference<Object>
             Object cur = head;
             int guard = 0;
             while (cur != null && guard++ < MAX_CHAIN) {
-                Object next = UNSAFE.getObject(cur, hmNodeNextOff);
-                Object key = UNSAFE.getObject(cur, hmNodeKeyOff);
-                Object val = UNSAFE.getObject(cur, hmNodeValOff);
+                Object next = UNSAFE.getReference(cur, hmNodeNextOff);
+                Object key = UNSAFE.getReference(cur, hmNodeKeyOff);
+                Object val = UNSAFE.getReference(cur, hmNodeValOff);
                 if (matchesAny(key, extraTarget) || matchesAny(val, extraTarget)) {
-                    scrubWrapperInPlace(key);
-                    scrubWrapperInPlace(val);
+                    onMapEntryMatched(key, val);
                     if (prev == null) {
-                        UNSAFE.putObject(table, bucketOff, next);
+                        UNSAFE.putReference(table, bucketOff, next);
                     } else {
-                        UNSAFE.putObject(prev, hmNodeNextOff, next);
+                        UNSAFE.putReference(prev, hmNodeNextOff, next);
                     }
                     if (isLhm) {
                         unlinkLinkedEntry((LinkedHashMap<?, ?>) map, cur);
@@ -1897,12 +2047,11 @@ private static final class TranscenIdentity extends WeakReference<Object>
         Object cur = head;
         int guard = 0;
         while (cur != null && guard++ < MAX_CHAIN) {
-            Object next = UNSAFE.getObject(cur, hmNodeNextOff);
-            Object key = UNSAFE.getObject(cur, hmNodeKeyOff);
-            Object val = UNSAFE.getObject(cur, hmNodeValOff);
+            Object next = UNSAFE.getReference(cur, hmNodeNextOff);
+            Object key = UNSAFE.getReference(cur, hmNodeKeyOff);
+            Object val = UNSAFE.getReference(cur, hmNodeValOff);
             if (matchesAny(key, extraTarget) || matchesAny(val, extraTarget)) {
-                scrubWrapperInPlace(key);
-                scrubWrapperInPlace(val);
+                onMapEntryMatched(key, val);
                 if (isLhm) {
                     unlinkLinkedEntry((LinkedHashMap<?, ?>) map, cur);
                 }
@@ -1915,7 +2064,7 @@ private static final class TranscenIdentity extends WeakReference<Object>
         }
         if (removed == 0) return 0;
         if (survivors == null || survivors.isEmpty()) {
-            UNSAFE.putObject(table, bucketOff, null);
+            UNSAFE.putReference(table, bucketOff, null);
             return removed;
         }
         Object newHead = null;
@@ -1926,50 +2075,50 @@ private static final class TranscenIdentity extends WeakReference<Object>
             try {
                 Object fresh = UNSAFE.allocateInstance(allocClass);
                 UNSAFE.putInt(fresh, hmNodeHashOff, UNSAFE.getInt(old, hmNodeHashOff));
-                UNSAFE.putObject(fresh, hmNodeKeyOff, UNSAFE.getObject(old, hmNodeKeyOff));
-                UNSAFE.putObject(fresh, hmNodeValOff, UNSAFE.getObject(old, hmNodeValOff));
-                UNSAFE.putObject(fresh, hmNodeNextOff, null);
+                UNSAFE.putReference(fresh, hmNodeKeyOff, UNSAFE.getReference(old, hmNodeKeyOff));
+                UNSAFE.putReference(fresh, hmNodeValOff, UNSAFE.getReference(old, hmNodeValOff));
+                UNSAFE.putReference(fresh, hmNodeNextOff, null);
                 if (isLhm && lhmHeadOff >= 0L && lhmTailOff >= 0L && lhmEntryBeforeOff >= 0L && lhmEntryAfterOff >= 0L) {
-                    Object before = UNSAFE.getObject(old, lhmEntryBeforeOff);
-                    Object after = UNSAFE.getObject(old, lhmEntryAfterOff);
-                    UNSAFE.putObject(fresh, lhmEntryBeforeOff, before);
-                    UNSAFE.putObject(fresh, lhmEntryAfterOff, after);
+                    Object before = UNSAFE.getReference(old, lhmEntryBeforeOff);
+                    Object after = UNSAFE.getReference(old, lhmEntryAfterOff);
+                    UNSAFE.putReference(fresh, lhmEntryBeforeOff, before);
+                    UNSAFE.putReference(fresh, lhmEntryAfterOff, after);
                     if (before == null) {
-                        UNSAFE.putObject(lhm, lhmHeadOff, fresh);
+                        UNSAFE.putReference(lhm, lhmHeadOff, fresh);
                     } else {
-                        UNSAFE.putObject(before, lhmEntryAfterOff, fresh);
+                        UNSAFE.putReference(before, lhmEntryAfterOff, fresh);
                     }
                     if (after == null) {
-                        UNSAFE.putObject(lhm, lhmTailOff, fresh);
+                        UNSAFE.putReference(lhm, lhmTailOff, fresh);
                     } else {
-                        UNSAFE.putObject(after, lhmEntryBeforeOff, fresh);
+                        UNSAFE.putReference(after, lhmEntryBeforeOff, fresh);
                     }
-                    UNSAFE.putObject(old, lhmEntryBeforeOff, null);
-                    UNSAFE.putObject(old, lhmEntryAfterOff, null);
+                    UNSAFE.putReference(old, lhmEntryBeforeOff, null);
+                    UNSAFE.putReference(old, lhmEntryAfterOff, null);
                 }
                 if (newHead == null) {
                     newHead = fresh;
                 } else {
-                    UNSAFE.putObject(newTail, hmNodeNextOff, fresh);
+                    UNSAFE.putReference(newTail, hmNodeNextOff, fresh);
                 }
                 newTail = fresh;
             } catch (Throwable ignored) {
                 return removed;
             }
         }
-        UNSAFE.putObject(table, bucketOff, newHead);
+        UNSAFE.putReference(table, bucketOff, newHead);
         return removed;
     }
 
     private static final int unlinkConcurrentHashMapUnsafe(ConcurrentHashMap<?, ?> map, Entity extraTarget) {
         if (chmTableOff < 0L || chmNodeHashOff < 0L || chmNodeKeyOff < 0L || chmNodeValOff < 0L || chmNodeNextOff < 0L) return 0;
-        Object tableObj = UNSAFE.getObjectVolatile(map, chmTableOff);
+        Object tableObj = UNSAFE.getReferenceVolatile(map, chmTableOff);
         if (!(tableObj instanceof Object[])) return 0;
         Object[] table = (Object[]) tableObj;
         int removed = 0;
         for (int b = 0; b < table.length; b++) {
             long bucketOff = (long) Unsafe.ARRAY_OBJECT_BASE_OFFSET + (long) b * (long) Unsafe.ARRAY_OBJECT_INDEX_SCALE;
-            Object head = UNSAFE.getObjectVolatile(table, bucketOff);
+            Object head = UNSAFE.getReferenceVolatile(table, bucketOff);
             if (head == null) continue;
             if (chmTreeBinClass != null && chmTreeBinClass.isInstance(head)) {
                 removed += unlinkConcurrentTreeBin(table, bucketOff, head, extraTarget);
@@ -1981,22 +2130,21 @@ private static final class TranscenIdentity extends WeakReference<Object>
             Object cur = head;
             int guard = 0;
             while (cur != null && guard++ < MAX_CHAIN) {
-                Object next = UNSAFE.getObjectVolatile(cur, chmNodeNextOff);
+                Object next = UNSAFE.getReferenceVolatile(cur, chmNodeNextOff);
                 int curHash = UNSAFE.getInt(cur, chmNodeHashOff);
                 if (curHash < 0) {
                     prev = cur;
                     cur = next;
                     continue;
                 }
-                Object key = UNSAFE.getObject(cur, chmNodeKeyOff);
-                Object val = UNSAFE.getObjectVolatile(cur, chmNodeValOff);
+                Object key = UNSAFE.getReference(cur, chmNodeKeyOff);
+                Object val = UNSAFE.getReferenceVolatile(cur, chmNodeValOff);
                 if (matchesAny(key, extraTarget) || matchesAny(val, extraTarget)) {
-                    scrubWrapperInPlace(key);
-                    scrubWrapperInPlace(val);
+                    onMapEntryMatched(key, val);
                     if (prev == null) {
-                        UNSAFE.putObjectVolatile(table, bucketOff, next);
+                        UNSAFE.putReferenceVolatile(table, bucketOff, next);
                     } else {
-                        UNSAFE.putObjectVolatile(prev, chmNodeNextOff, next);
+                        UNSAFE.putReferenceVolatile(prev, chmNodeNextOff, next);
                     }
                     removed++;
                 } else {
@@ -2009,7 +2157,7 @@ private static final class TranscenIdentity extends WeakReference<Object>
             for (int tries = 0; tries < 4; tries++) {
                 long oldCount = UNSAFE.getLongVolatile(map, chmBaseCountOff);
                 long newCount = oldCount >= removed ? oldCount - removed : 0L;
-                if (UNSAFE.compareAndSwapLong(map, chmBaseCountOff, oldCount, newCount)) break;
+                if (UNSAFE.compareAndSetLong(map, chmBaseCountOff, oldCount, newCount)) break;
             }
         }
         return removed;
@@ -2017,17 +2165,16 @@ private static final class TranscenIdentity extends WeakReference<Object>
 
     private static final int unlinkConcurrentTreeBin(Object[] table, long bucketOff, Object treeBin, Entity extraTarget) {
         if (chmTreeBinFirstOff < 0L || chmNodeClass == null) return 0;
-        Object cur = UNSAFE.getObjectVolatile(treeBin, chmTreeBinFirstOff);
+        Object cur = UNSAFE.getReferenceVolatile(treeBin, chmTreeBinFirstOff);
         List<Object> survivors = null;
         int removed = 0;
         int guard = 0;
         while (cur != null && guard++ < MAX_CHAIN) {
-            Object next = UNSAFE.getObjectVolatile(cur, chmNodeNextOff);
-            Object key = UNSAFE.getObject(cur, chmNodeKeyOff);
-            Object val = UNSAFE.getObjectVolatile(cur, chmNodeValOff);
+            Object next = UNSAFE.getReferenceVolatile(cur, chmNodeNextOff);
+            Object key = UNSAFE.getReference(cur, chmNodeKeyOff);
+            Object val = UNSAFE.getReferenceVolatile(cur, chmNodeValOff);
             if (matchesAny(key, extraTarget) || matchesAny(val, extraTarget)) {
-                scrubWrapperInPlace(key);
-                scrubWrapperInPlace(val);
+                onMapEntryMatched(key, val);
                 removed++;
             } else {
                 if (survivors == null) survivors = new ArrayList<>(8);
@@ -2037,7 +2184,7 @@ private static final class TranscenIdentity extends WeakReference<Object>
         }
         if (removed == 0) return 0;
         if (survivors == null || survivors.isEmpty()) {
-            UNSAFE.putObjectVolatile(table, bucketOff, null);
+            UNSAFE.putReferenceVolatile(table, bucketOff, null);
             return removed;
         }
         Object newHead = null;
@@ -2047,45 +2194,44 @@ private static final class TranscenIdentity extends WeakReference<Object>
             try {
                 Object fresh = UNSAFE.allocateInstance(chmNodeClass);
                 UNSAFE.putInt(fresh, chmNodeHashOff, UNSAFE.getInt(old, chmNodeHashOff));
-                UNSAFE.putObject(fresh, chmNodeKeyOff, UNSAFE.getObject(old, chmNodeKeyOff));
-                UNSAFE.putObject(fresh, chmNodeValOff, UNSAFE.getObjectVolatile(old, chmNodeValOff));
-                UNSAFE.putObject(fresh, chmNodeNextOff, null);
+                UNSAFE.putReference(fresh, chmNodeKeyOff, UNSAFE.getReference(old, chmNodeKeyOff));
+                UNSAFE.putReference(fresh, chmNodeValOff, UNSAFE.getReferenceVolatile(old, chmNodeValOff));
+                UNSAFE.putReference(fresh, chmNodeNextOff, null);
                 if (newHead == null) {
                     newHead = fresh;
                 } else {
-                    UNSAFE.putObject(newTail, chmNodeNextOff, fresh);
+                    UNSAFE.putReference(newTail, chmNodeNextOff, fresh);
                 }
                 newTail = fresh;
             } catch (Throwable ignored) {
                 return removed;
             }
         }
-        UNSAFE.putObjectVolatile(table, bucketOff, newHead);
+        UNSAFE.putReferenceVolatile(table, bucketOff, newHead);
         return removed;
     }
 
     private static final int unlinkWeakHashMapUnsafe(WeakHashMap<?, ?> map, Entity extraTarget) {
         if (whmTableOff < 0L || whmEntryValOff < 0L || whmEntryNextOff < 0L || refReferentOff < 0L) return 0;
-        Object tableObj = UNSAFE.getObject(map, whmTableOff);
+        Object tableObj = UNSAFE.getReference(map, whmTableOff);
         if (!(tableObj instanceof Object[])) return 0;
         Object[] table = (Object[]) tableObj;
         int removed = 0;
         for (int b = 0; b < table.length; b++) {
             long bucketOff = (long) Unsafe.ARRAY_OBJECT_BASE_OFFSET + (long) b * (long) Unsafe.ARRAY_OBJECT_INDEX_SCALE;
             Object prev = null;
-            Object cur = UNSAFE.getObject(table, bucketOff);
+            Object cur = UNSAFE.getReference(table, bucketOff);
             int guard = 0;
             while (cur != null && guard++ < MAX_CHAIN) {
-                Object next = UNSAFE.getObject(cur, whmEntryNextOff);
-                Object key = UNSAFE.getObject(cur, refReferentOff);
-                Object val = UNSAFE.getObject(cur, whmEntryValOff);
+                Object next = UNSAFE.getReference(cur, whmEntryNextOff);
+                Object key = UNSAFE.getReference(cur, refReferentOff);
+                Object val = UNSAFE.getReference(cur, whmEntryValOff);
                 if (matchesAny(key, extraTarget) || matchesAny(val, extraTarget)) {
-                    scrubWrapperInPlace(key);
-                    scrubWrapperInPlace(val);
+                    onMapEntryMatched(key, val);
                     if (prev == null) {
-                        UNSAFE.putObject(table, bucketOff, next);
+                        UNSAFE.putReference(table, bucketOff, next);
                     } else {
-                        UNSAFE.putObject(prev, whmEntryNextOff, next);
+                        UNSAFE.putReference(prev, whmEntryNextOff, next);
                     }
                     removed++;
                 } else {
@@ -2103,16 +2249,16 @@ private static final class TranscenIdentity extends WeakReference<Object>
 
     private static final int unlinkIdentityHashMapUnsafe(IdentityHashMap<?, ?> map, Entity extraTarget) {
         if (ihmTableOff < 0L) return 0;
-        Object tableObj = UNSAFE.getObject(map, ihmTableOff);
+        Object tableObj = UNSAFE.getReference(map, ihmTableOff);
         if (!(tableObj instanceof Object[])) return 0;
         Object[] table = (Object[]) tableObj;
         int len = table.length;
         if (len < 2 || (len & 1) != 0) return 0;
         boolean anyHit = false;
         for (int i = 0; i < len; i += 2) {
-            Object k = UNSAFE.getObject(table, (long) Unsafe.ARRAY_OBJECT_BASE_OFFSET + (long) i * (long) Unsafe.ARRAY_OBJECT_INDEX_SCALE);
+            Object k = UNSAFE.getReference(table, (long) Unsafe.ARRAY_OBJECT_BASE_OFFSET + (long) i * (long) Unsafe.ARRAY_OBJECT_INDEX_SCALE);
             if (k == null) continue;
-            Object v = UNSAFE.getObject(table, (long) Unsafe.ARRAY_OBJECT_BASE_OFFSET + (long) (i + 1) * (long) Unsafe.ARRAY_OBJECT_INDEX_SCALE);
+            Object v = UNSAFE.getReference(table, (long) Unsafe.ARRAY_OBJECT_BASE_OFFSET + (long) (i + 1) * (long) Unsafe.ARRAY_OBJECT_INDEX_SCALE);
             if (matchesAny(k, extraTarget) || matchesAny(v, extraTarget)) {
                 anyHit = true;
                 break;
@@ -2125,14 +2271,13 @@ private static final class TranscenIdentity extends WeakReference<Object>
         for (int i = 0; i < len; i += 2) {
             long kOff = (long) Unsafe.ARRAY_OBJECT_BASE_OFFSET + (long) i * (long) Unsafe.ARRAY_OBJECT_INDEX_SCALE;
             long vOff = (long) Unsafe.ARRAY_OBJECT_BASE_OFFSET + (long) (i + 1) * (long) Unsafe.ARRAY_OBJECT_INDEX_SCALE;
-            Object k = UNSAFE.getObject(table, kOff);
+            Object k = UNSAFE.getReference(table, kOff);
             if (k == null) continue;
-            Object v = UNSAFE.getObject(table, vOff);
-            UNSAFE.putObject(table, kOff, null);
-            UNSAFE.putObject(table, vOff, null);
+            Object v = UNSAFE.getReference(table, vOff);
+            UNSAFE.putReference(table, kOff, null);
+            UNSAFE.putReference(table, vOff, null);
             if (matchesAny(k, extraTarget) || matchesAny(v, extraTarget)) {
-                scrubWrapperInPlace(k);
-                scrubWrapperInPlace(v);
+                onMapEntryMatched(k, v);
                 removed++;
             } else {
                 survKeys.add(k);
@@ -2144,11 +2289,11 @@ private static final class TranscenIdentity extends WeakReference<Object>
             Object v = survVals.get(s);
             int h = System.identityHashCode(k);
             int idx = ((h << 1) - (h << 8)) & (len - 1);
-            while (UNSAFE.getObject(table, (long) Unsafe.ARRAY_OBJECT_BASE_OFFSET + (long) idx * (long) Unsafe.ARRAY_OBJECT_INDEX_SCALE) != null) {
+            while (UNSAFE.getReference(table, (long) Unsafe.ARRAY_OBJECT_BASE_OFFSET + (long) idx * (long) Unsafe.ARRAY_OBJECT_INDEX_SCALE) != null) {
                 idx = idx + 2 < len ? idx + 2 : 0;
             }
-            UNSAFE.putObject(table, (long) Unsafe.ARRAY_OBJECT_BASE_OFFSET + (long) idx * (long) Unsafe.ARRAY_OBJECT_INDEX_SCALE, k);
-            UNSAFE.putObject(table, (long) Unsafe.ARRAY_OBJECT_BASE_OFFSET + (long) (idx + 1) * (long) Unsafe.ARRAY_OBJECT_INDEX_SCALE, v);
+            UNSAFE.putReference(table, (long) Unsafe.ARRAY_OBJECT_BASE_OFFSET + (long) idx * (long) Unsafe.ARRAY_OBJECT_INDEX_SCALE, k);
+            UNSAFE.putReference(table, (long) Unsafe.ARRAY_OBJECT_BASE_OFFSET + (long) (idx + 1) * (long) Unsafe.ARRAY_OBJECT_INDEX_SCALE, v);
         }
         if (ihmSizeOff >= 0L) {
             UNSAFE.putInt(map, ihmSizeOff, survKeys.size());
@@ -2158,7 +2303,7 @@ private static final class TranscenIdentity extends WeakReference<Object>
 
     private static final int unlinkArrayListUnsafe(ArrayList<?> list, Entity extraTarget) {
         if (alDataOff < 0L || alSizeOff < 0L) return 0;
-        Object dataObj = UNSAFE.getObject(list, alDataOff);
+        Object dataObj = UNSAFE.getReference(list, alDataOff);
         if (!(dataObj instanceof Object[])) return 0;
         Object[] data = (Object[]) dataObj;
         int sz = UNSAFE.getInt(list, alSizeOff);
@@ -2167,20 +2312,23 @@ private static final class TranscenIdentity extends WeakReference<Object>
         int write = 0;
         int removed = 0;
         for (int read = 0; read < cap; read++) {
-            Object elem = UNSAFE.getObject(data, (long) Unsafe.ARRAY_OBJECT_BASE_OFFSET + (long) read * (long) Unsafe.ARRAY_OBJECT_INDEX_SCALE);
+            Object elem = UNSAFE.getReference(data, (long) Unsafe.ARRAY_OBJECT_BASE_OFFSET + (long) read * (long) Unsafe.ARRAY_OBJECT_INDEX_SCALE);
             if (elem != null && matchesAny(elem, extraTarget)) {
                 scrubWrapperInPlace(elem);
+                if (extraTarget == null && isForeignBodyCandidate(elem)) {
+                    captureDiscoveredBody(elem, null);
+                }
                 removed++;
             } else {
                 if (write != read) {
-                    UNSAFE.putObject(data, (long) Unsafe.ARRAY_OBJECT_BASE_OFFSET + (long) write * (long) Unsafe.ARRAY_OBJECT_INDEX_SCALE, elem);
+                    UNSAFE.putReference(data, (long) Unsafe.ARRAY_OBJECT_BASE_OFFSET + (long) write * (long) Unsafe.ARRAY_OBJECT_INDEX_SCALE, elem);
                 }
                 write++;
             }
         }
         if (removed > 0) {
             for (int i = write; i < cap; i++) {
-                UNSAFE.putObject(data, (long) Unsafe.ARRAY_OBJECT_BASE_OFFSET + (long) i * (long) Unsafe.ARRAY_OBJECT_INDEX_SCALE, null);
+                UNSAFE.putReference(data, (long) Unsafe.ARRAY_OBJECT_BASE_OFFSET + (long) i * (long) Unsafe.ARRAY_OBJECT_INDEX_SCALE, null);
             }
             UNSAFE.putInt(list, alSizeOff, write);
         }
@@ -2189,13 +2337,13 @@ private static final class TranscenIdentity extends WeakReference<Object>
 
     private static final int unlinkCowListUnsafe(CopyOnWriteArrayList<?> list, Entity extraTarget) {
         if (cowArrayOff < 0L) return 0;
-        Object arrObj = UNSAFE.getObjectVolatile(list, cowArrayOff);
+        Object arrObj = UNSAFE.getReferenceVolatile(list, cowArrayOff);
         if (!(arrObj instanceof Object[])) return 0;
         Object[] arr = (Object[]) arrObj;
         if (arr.length == 0) return 0;
         int removed = 0;
         for (int i = 0; i < arr.length; i++) {
-            Object elem = UNSAFE.getObject(arr, (long) Unsafe.ARRAY_OBJECT_BASE_OFFSET + (long) i * (long) Unsafe.ARRAY_OBJECT_INDEX_SCALE);
+            Object elem = UNSAFE.getReference(arr, (long) Unsafe.ARRAY_OBJECT_BASE_OFFSET + (long) i * (long) Unsafe.ARRAY_OBJECT_INDEX_SCALE);
             if (elem != null && matchesAny(elem, extraTarget)) {
                 removed++;
             }
@@ -2204,9 +2352,12 @@ private static final class TranscenIdentity extends WeakReference<Object>
         Object[] next = new Object[arr.length - removed];
         int write = 0;
         for (int i = 0; i < arr.length; i++) {
-            Object elem = UNSAFE.getObject(arr, (long) Unsafe.ARRAY_OBJECT_BASE_OFFSET + (long) i * (long) Unsafe.ARRAY_OBJECT_INDEX_SCALE);
+            Object elem = UNSAFE.getReference(arr, (long) Unsafe.ARRAY_OBJECT_BASE_OFFSET + (long) i * (long) Unsafe.ARRAY_OBJECT_INDEX_SCALE);
             if (elem != null && matchesAny(elem, extraTarget)) {
                 scrubWrapperInPlace(elem);
+                if (extraTarget == null && isForeignBodyCandidate(elem)) {
+                    captureDiscoveredBody(elem, null);
+                }
             } else if (write < next.length) {
                 next[write++] = elem;
             }
@@ -2214,34 +2365,34 @@ private static final class TranscenIdentity extends WeakReference<Object>
         if (write < next.length) {
             next = Arrays.copyOf(next, write);
         }
-        UNSAFE.putObjectVolatile(list, cowArrayOff, next);
+        UNSAFE.putReferenceVolatile(list, cowArrayOff, next);
         return removed;
     }
 
     private static final int unlinkLinkedListUnsafe(LinkedList<?> list, Entity extraTarget) {
         if (llFirstOff < 0L || llLastOff < 0L || llSizeOff < 0L || llNodeItemOff < 0L || llNodeNextOff < 0L || llNodePrevOff < 0L) return 0;
-        Object cur = UNSAFE.getObject(list, llFirstOff);
+        Object cur = UNSAFE.getReference(list, llFirstOff);
         int removed = 0;
         int guard = 0;
         while (cur != null && guard++ < MAX_MAP) {
-            Object next = UNSAFE.getObject(cur, llNodeNextOff);
-            Object item = UNSAFE.getObject(cur, llNodeItemOff);
+            Object next = UNSAFE.getReference(cur, llNodeNextOff);
+            Object item = UNSAFE.getReference(cur, llNodeItemOff);
             if (item != null && matchesAny(item, extraTarget)) {
                 scrubWrapperInPlace(item);
-                Object prev = UNSAFE.getObject(cur, llNodePrevOff);
+                Object prev = UNSAFE.getReference(cur, llNodePrevOff);
                 if (prev == null) {
-                    UNSAFE.putObject(list, llFirstOff, next);
+                    UNSAFE.putReference(list, llFirstOff, next);
                 } else {
-                    UNSAFE.putObject(prev, llNodeNextOff, next);
+                    UNSAFE.putReference(prev, llNodeNextOff, next);
                 }
                 if (next == null) {
-                    UNSAFE.putObject(list, llLastOff, prev);
+                    UNSAFE.putReference(list, llLastOff, prev);
                 } else {
-                    UNSAFE.putObject(next, llNodePrevOff, prev);
+                    UNSAFE.putReference(next, llNodePrevOff, prev);
                 }
-                UNSAFE.putObject(cur, llNodePrevOff, null);
-                UNSAFE.putObject(cur, llNodeNextOff, null);
-                UNSAFE.putObject(cur, llNodeItemOff, null);
+                UNSAFE.putReference(cur, llNodePrevOff, null);
+                UNSAFE.putReference(cur, llNodeNextOff, null);
+                UNSAFE.putReference(cur, llNodeItemOff, null);
                 removed++;
             }
             cur = next;
@@ -2255,7 +2406,7 @@ private static final class TranscenIdentity extends WeakReference<Object>
 
     private static final int unlinkArrayDequeUnsafe(ArrayDeque<?> deque, Entity extraTarget) {
         if (adElemsOff < 0L || adHeadOff < 0L || adTailOff < 0L) return 0;
-        Object elemsObj = UNSAFE.getObject(deque, adElemsOff);
+        Object elemsObj = UNSAFE.getReference(deque, adElemsOff);
         if (!(elemsObj instanceof Object[])) return 0;
         Object[] elems = (Object[]) elemsObj;
         int cap = elems.length;
@@ -2267,7 +2418,7 @@ private static final class TranscenIdentity extends WeakReference<Object>
         int idx = head;
         int steps = 0;
         while (idx != tail && steps++ < cap) {
-            Object elem = UNSAFE.getObject(elems, (long) Unsafe.ARRAY_OBJECT_BASE_OFFSET + (long) idx * (long) Unsafe.ARRAY_OBJECT_INDEX_SCALE);
+            Object elem = UNSAFE.getReference(elems, (long) Unsafe.ARRAY_OBJECT_BASE_OFFSET + (long) idx * (long) Unsafe.ARRAY_OBJECT_INDEX_SCALE);
             if (elem != null && matchesAny(elem, extraTarget)) {
                 anyHit = true;
                 break;
@@ -2281,8 +2432,8 @@ private static final class TranscenIdentity extends WeakReference<Object>
         steps = 0;
         while (idx != tail && steps++ < cap) {
             long off = (long) Unsafe.ARRAY_OBJECT_BASE_OFFSET + (long) idx * (long) Unsafe.ARRAY_OBJECT_INDEX_SCALE;
-            Object elem = UNSAFE.getObject(elems, off);
-            UNSAFE.putObject(elems, off, null);
+            Object elem = UNSAFE.getReference(elems, off);
+            UNSAFE.putReference(elems, off, null);
             if (elem != null && matchesAny(elem, extraTarget)) {
                 scrubWrapperInPlace(elem);
                 removed++;
@@ -2292,7 +2443,7 @@ private static final class TranscenIdentity extends WeakReference<Object>
             idx = idx + 1 < cap ? idx + 1 : 0;
         }
         for (int i = 0; i < survivors.size(); i++) {
-            UNSAFE.putObject(elems, (long) Unsafe.ARRAY_OBJECT_BASE_OFFSET + (long) i * (long) Unsafe.ARRAY_OBJECT_INDEX_SCALE, survivors.get(i));
+            UNSAFE.putReference(elems, (long) Unsafe.ARRAY_OBJECT_BASE_OFFSET + (long) i * (long) Unsafe.ARRAY_OBJECT_INDEX_SCALE, survivors.get(i));
         }
         UNSAFE.putInt(deque, adHeadOff, 0);
         UNSAFE.putInt(deque, adTailOff, survivors.size() < cap ? survivors.size() : 0);
@@ -2316,7 +2467,7 @@ private static final class TranscenIdentity extends WeakReference<Object>
             int cap = Math.min(array.length, MAX_MAP);
             for (int index = 0; index < cap; index++) {
                 long offset = (long) Unsafe.ARRAY_OBJECT_BASE_OFFSET + (long) index * (long) Unsafe.ARRAY_OBJECT_INDEX_SCALE;
-                Object elem = UNSAFE.getObject(array, offset);
+                Object elem = UNSAFE.getReference(array, offset);
                 if (elem == null) continue;
                 if (matches(elem)) {
                     enqueueCommit(clientSlot, new Object[] {Integer.valueOf(HIT_FIELD), array, Long.valueOf(offset), elem});
@@ -2332,7 +2483,7 @@ private static final class TranscenIdentity extends WeakReference<Object>
         long[] offsets = containerRefOffsets(cls);
         for (int index = 0; index < offsets.length; index++) {
             long offset = offsets[index];
-            Object child = UNSAFE.getObject(obj, offset);
+            Object child = UNSAFE.getReference(obj, offset);
             if (child == null) continue;
             if (matches(child)) {
                 if (!isMapEntry) {
@@ -2352,79 +2503,79 @@ private static final class TranscenIdentity extends WeakReference<Object>
         int hits = 0;
         boolean directMatched = false;
         if (kind == HIT_CONCURRENT_MAP && chmTableOff >= 0L && chmNodeKeyOff >= 0L && chmNodeValOff >= 0L && chmNodeNextOff >= 0L) {
-            Object tableObj = UNSAFE.getObjectVolatile(container, chmTableOff);
+            Object tableObj = UNSAFE.getReferenceVolatile(container, chmTableOff);
             if (!(tableObj instanceof Object[])) return 0;
             Object[] table = (Object[]) tableObj;
             int cap = Math.min(table.length, MAX_MAP);
             for (int b = 0; b < cap; b++) {
-                Object head = UNSAFE.getObjectVolatile(table, (long) Unsafe.ARRAY_OBJECT_BASE_OFFSET + (long) b * (long) Unsafe.ARRAY_OBJECT_INDEX_SCALE);
+                Object head = UNSAFE.getReferenceVolatile(table, (long) Unsafe.ARRAY_OBJECT_BASE_OFFSET + (long) b * (long) Unsafe.ARRAY_OBJECT_INDEX_SCALE);
                 if (head == null) continue;
                 Object cur;
                 if (chmTreeBinClass != null && chmTreeBinClass.isInstance(head)) {
-                    cur = chmTreeBinFirstOff >= 0L ? UNSAFE.getObjectVolatile(head, chmTreeBinFirstOff) : null;
+                    cur = chmTreeBinFirstOff >= 0L ? UNSAFE.getReferenceVolatile(head, chmTreeBinFirstOff) : null;
                 } else {
                     if (chmNodeHashOff >= 0L && UNSAFE.getInt(head, chmNodeHashOff) < 0) continue;
                     cur = head;
                 }
                 int guard = 0;
                 while (cur != null && guard++ < MAX_CHAIN) {
-                    Object key = UNSAFE.getObject(cur, chmNodeKeyOff);
-                    Object val = UNSAFE.getObjectVolatile(cur, chmNodeValOff);
+                    Object key = UNSAFE.getReference(cur, chmNodeKeyOff);
+                    Object val = UNSAFE.getReferenceVolatile(cur, chmNodeValOff);
                     if (matches(key) || matches(val)) {
                         directMatched = true;
                     } else if (depth > 0 && val != null && (isContainerInternal(val) || !skipClass(val.getClass()))) {
                         hits += scanObjectReadOnly(val, depth - 1, visited, queuedContainers, clientSlot, yieldBox);
                     }
-                    cur = UNSAFE.getObjectVolatile(cur, chmNodeNextOff);
+                    cur = UNSAFE.getReferenceVolatile(cur, chmNodeNextOff);
                 }
             }
         } else if (kind == HIT_HASH_MAP && hmTableOff >= 0L && hmNodeKeyOff >= 0L && hmNodeValOff >= 0L && hmNodeNextOff >= 0L) {
-            Object tableObj = UNSAFE.getObject(container, hmTableOff);
+            Object tableObj = UNSAFE.getReference(container, hmTableOff);
             if (!(tableObj instanceof Object[])) return 0;
             Object[] table = (Object[]) tableObj;
             int cap = Math.min(table.length, MAX_MAP);
             for (int b = 0; b < cap; b++) {
-                Object cur = UNSAFE.getObject(table, (long) Unsafe.ARRAY_OBJECT_BASE_OFFSET + (long) b * (long) Unsafe.ARRAY_OBJECT_INDEX_SCALE);
+                Object cur = UNSAFE.getReference(table, (long) Unsafe.ARRAY_OBJECT_BASE_OFFSET + (long) b * (long) Unsafe.ARRAY_OBJECT_INDEX_SCALE);
                 int guard = 0;
                 while (cur != null && guard++ < MAX_CHAIN) {
-                    Object key = UNSAFE.getObject(cur, hmNodeKeyOff);
-                    Object val = UNSAFE.getObject(cur, hmNodeValOff);
+                    Object key = UNSAFE.getReference(cur, hmNodeKeyOff);
+                    Object val = UNSAFE.getReference(cur, hmNodeValOff);
                     if (matches(key) || matches(val)) {
                         directMatched = true;
                     } else if (depth > 0 && val != null && (isContainerInternal(val) || !skipClass(val.getClass()))) {
                         hits += scanObjectReadOnly(val, depth - 1, visited, queuedContainers, clientSlot, yieldBox);
                     }
-                    cur = UNSAFE.getObject(cur, hmNodeNextOff);
+                    cur = UNSAFE.getReference(cur, hmNodeNextOff);
                 }
             }
         } else if (kind == HIT_WEAK_MAP && whmTableOff >= 0L && whmEntryValOff >= 0L && whmEntryNextOff >= 0L && refReferentOff >= 0L) {
-            Object tableObj = UNSAFE.getObject(container, whmTableOff);
+            Object tableObj = UNSAFE.getReference(container, whmTableOff);
             if (!(tableObj instanceof Object[])) return 0;
             Object[] table = (Object[]) tableObj;
             int cap = Math.min(table.length, MAX_MAP);
             for (int b = 0; b < cap; b++) {
-                Object cur = UNSAFE.getObject(table, (long) Unsafe.ARRAY_OBJECT_BASE_OFFSET + (long) b * (long) Unsafe.ARRAY_OBJECT_INDEX_SCALE);
+                Object cur = UNSAFE.getReference(table, (long) Unsafe.ARRAY_OBJECT_BASE_OFFSET + (long) b * (long) Unsafe.ARRAY_OBJECT_INDEX_SCALE);
                 int guard = 0;
                 while (cur != null && guard++ < MAX_CHAIN) {
-                    Object key = UNSAFE.getObject(cur, refReferentOff);
-                    Object val = UNSAFE.getObject(cur, whmEntryValOff);
+                    Object key = UNSAFE.getReference(cur, refReferentOff);
+                    Object val = UNSAFE.getReference(cur, whmEntryValOff);
                     if (matches(key) || matches(val)) {
                         directMatched = true;
                     } else if (depth > 0 && val != null && (isContainerInternal(val) || !skipClass(val.getClass()))) {
                         hits += scanObjectReadOnly(val, depth - 1, visited, queuedContainers, clientSlot, yieldBox);
                     }
-                    cur = UNSAFE.getObject(cur, whmEntryNextOff);
+                    cur = UNSAFE.getReference(cur, whmEntryNextOff);
                 }
             }
         } else if (kind == HIT_IDENTITY_MAP && ihmTableOff >= 0L) {
-            Object tableObj = UNSAFE.getObject(container, ihmTableOff);
+            Object tableObj = UNSAFE.getReference(container, ihmTableOff);
             if (!(tableObj instanceof Object[])) return 0;
             Object[] table = (Object[]) tableObj;
             int cap = Math.min(table.length, MAX_MAP * 2);
             for (int i = 0; i + 1 < cap; i += 2) {
-                Object k = UNSAFE.getObject(table, (long) Unsafe.ARRAY_OBJECT_BASE_OFFSET + (long) i * (long) Unsafe.ARRAY_OBJECT_INDEX_SCALE);
+                Object k = UNSAFE.getReference(table, (long) Unsafe.ARRAY_OBJECT_BASE_OFFSET + (long) i * (long) Unsafe.ARRAY_OBJECT_INDEX_SCALE);
                 if (k == null) continue;
-                Object v = UNSAFE.getObject(table, (long) Unsafe.ARRAY_OBJECT_BASE_OFFSET + (long) (i + 1) * (long) Unsafe.ARRAY_OBJECT_INDEX_SCALE);
+                Object v = UNSAFE.getReference(table, (long) Unsafe.ARRAY_OBJECT_BASE_OFFSET + (long) (i + 1) * (long) Unsafe.ARRAY_OBJECT_INDEX_SCALE);
                 if (matches(k) || matches(v)) {
                     directMatched = true;
                 } else if (depth > 0 && v != null && (isContainerInternal(v) || !skipClass(v.getClass()))) {
@@ -2432,13 +2583,13 @@ private static final class TranscenIdentity extends WeakReference<Object>
                 }
             }
         } else if (kind == HIT_ARRAY_LIST && alDataOff >= 0L && alSizeOff >= 0L) {
-            Object dataObj = UNSAFE.getObject(container, alDataOff);
+            Object dataObj = UNSAFE.getReference(container, alDataOff);
             if (!(dataObj instanceof Object[])) return 0;
             Object[] data = (Object[]) dataObj;
             int sz = UNSAFE.getInt(container, alSizeOff);
             int cap = Math.min(Math.min(Math.max(sz, 0), data.length), MAX_MAP);
             for (int i = 0; i < cap; i++) {
-                Object elem = UNSAFE.getObject(data, (long) Unsafe.ARRAY_OBJECT_BASE_OFFSET + (long) i * (long) Unsafe.ARRAY_OBJECT_INDEX_SCALE);
+                Object elem = UNSAFE.getReference(data, (long) Unsafe.ARRAY_OBJECT_BASE_OFFSET + (long) i * (long) Unsafe.ARRAY_OBJECT_INDEX_SCALE);
                 if (elem == null) continue;
                 if (matches(elem)) {
                     directMatched = true;
@@ -2447,12 +2598,12 @@ private static final class TranscenIdentity extends WeakReference<Object>
                 }
             }
         } else if (kind == HIT_COW_LIST && cowArrayOff >= 0L) {
-            Object arrObj = UNSAFE.getObjectVolatile(container, cowArrayOff);
+            Object arrObj = UNSAFE.getReferenceVolatile(container, cowArrayOff);
             if (!(arrObj instanceof Object[])) return 0;
             Object[] arr = (Object[]) arrObj;
             int cap = Math.min(arr.length, MAX_MAP);
             for (int i = 0; i < cap; i++) {
-                Object elem = UNSAFE.getObject(arr, (long) Unsafe.ARRAY_OBJECT_BASE_OFFSET + (long) i * (long) Unsafe.ARRAY_OBJECT_INDEX_SCALE);
+                Object elem = UNSAFE.getReference(arr, (long) Unsafe.ARRAY_OBJECT_BASE_OFFSET + (long) i * (long) Unsafe.ARRAY_OBJECT_INDEX_SCALE);
                 if (elem == null) continue;
                 if (matches(elem)) {
                     directMatched = true;
@@ -2461,10 +2612,10 @@ private static final class TranscenIdentity extends WeakReference<Object>
                 }
             }
         } else if (kind == HIT_LINKED_LIST && llFirstOff >= 0L && llNodeItemOff >= 0L && llNodeNextOff >= 0L) {
-            Object cur = UNSAFE.getObject(container, llFirstOff);
+            Object cur = UNSAFE.getReference(container, llFirstOff);
             int guard = 0;
             while (cur != null && guard++ < MAX_MAP) {
-                Object item = UNSAFE.getObject(cur, llNodeItemOff);
+                Object item = UNSAFE.getReference(cur, llNodeItemOff);
                 if (item != null) {
                     if (matches(item)) {
                         directMatched = true;
@@ -2472,10 +2623,10 @@ private static final class TranscenIdentity extends WeakReference<Object>
                         hits += scanObjectReadOnly(item, depth - 1, visited, queuedContainers, clientSlot, yieldBox);
                     }
                 }
-                cur = UNSAFE.getObject(cur, llNodeNextOff);
+                cur = UNSAFE.getReference(cur, llNodeNextOff);
             }
         } else if (kind == HIT_ARRAY_DEQUE && adElemsOff >= 0L && adHeadOff >= 0L && adTailOff >= 0L) {
-            Object elemsObj = UNSAFE.getObject(container, adElemsOff);
+            Object elemsObj = UNSAFE.getReference(container, adElemsOff);
             if (!(elemsObj instanceof Object[])) return 0;
             Object[] elems = (Object[]) elemsObj;
             int cap = elems.length;
@@ -2486,7 +2637,7 @@ private static final class TranscenIdentity extends WeakReference<Object>
                 int steps = 0;
                 int limit = Math.min(cap, MAX_MAP);
                 while (idx != tail && steps++ < limit) {
-                    Object elem = UNSAFE.getObject(elems, (long) Unsafe.ARRAY_OBJECT_BASE_OFFSET + (long) idx * (long) Unsafe.ARRAY_OBJECT_INDEX_SCALE);
+                    Object elem = UNSAFE.getReference(elems, (long) Unsafe.ARRAY_OBJECT_BASE_OFFSET + (long) idx * (long) Unsafe.ARRAY_OBJECT_INDEX_SCALE);
                     if (elem != null) {
                         if (matches(elem)) {
                             directMatched = true;
@@ -2505,23 +2656,50 @@ private static final class TranscenIdentity extends WeakReference<Object>
         return hits;
     }
 
-    /** Synchronous exact-package pure-Unsafe scrubber used right on kill (structural unlinking, zero .iterator()). */
-    private static final int scrubSlotSync(Slot slot, Set<Object> visited) {
-        Object value = UNSAFE.getObject(slot.base, slot.offset);
-        if (value == null) return 0;
-        if (matches(value)) {
-            scrubWrapperInPlace(value);
-            UNSAFE.putObject(slot.base, slot.offset, null);
-            return 1;
+    /** Synchronous mod-prefix pure-Unsafe scrubber used right on kill (structural unlinking, zero .iterator()). */
+    private static final int scrubSlotSync(Slot slot, Set<Object> visited, boolean clientSide) {
+        Object value = UNSAFE.getReference(slot.base, slot.offset);
+        if (value == null) {
+            return 0;
         }
-        if (isContainerInternal(value) || !skipClass(value.getClass())) {
-            return scrubObjectUnsafe(value, 5, visited, new int[] {0});
+        boolean protectTumbling = isClientOwnerName(slot.owner);
+        Boolean prevSkip = SKIP_TUMBLING_CLIENT_UUIDS.get();
+        if (protectTumbling) {
+            SKIP_TUMBLING_CLIENT_UUIDS.set(Boolean.TRUE);
         }
-        return 0;
+        int removed;
+        try {
+            if (matches(value)) {
+                scrubWrapperInPlace(value);
+                UNSAFE.putReference(slot.base, slot.offset, null);
+                removed = 1;
+            } else if (isContainerInternal(value) || !skipClass(value.getClass())) {
+                removed = scrubObjectUnsafe(value, SYNC_SCRUB_DEPTH, visited, new int[] {0});
+            } else {
+                removed = 0;
+            }
+        } finally {
+            if (protectTumbling) {
+                if (prevSkip == null) {
+                    SKIP_TUMBLING_CLIENT_UUIDS.remove();
+                } else {
+                    SKIP_TUMBLING_CLIENT_UUIDS.set(prevSkip);
+                }
+            }
+        }
+        if (removed > 0) {
+            recordHotSlot(slot, clientSide || isClientOwnerName(slot.owner));
+            if (slot.ownerClass != null && !isClientOwnerName(slot.owner)) {
+                recordDiscoveredBodyClass(slot.ownerClass);
+            }
+        }
+        return removed;
     }
 
     private static final int scrubObjectUnsafe(Object obj, int depth, Set<Object> visited, int[] budget) {
-        if (obj == null || budget[0] >= 4096 || !visited.add(obj)) return 0;
+        if (obj == null || budget[0] >= SYNC_SCRUB_BUDGET || !visited.add(obj)) {
+            return 0;
+        }
         budget[0]++;
         int kind = containerKindOf(obj);
         if (kind != 0) {
@@ -2534,14 +2712,16 @@ private static final class TranscenIdentity extends WeakReference<Object>
         int removed = 0;
         if (obj instanceof Object[]) {
             Object[] array = (Object[]) obj;
-            int cap = Math.min(array.length, MAX_MAP);
-            for (int index = 0; index < cap && budget[0] < 4096; index++) {
+            int cap = Math.min(array.length, MAX_NESTED_CAP);
+            for (int index = 0; index < cap && budget[0] < SYNC_SCRUB_BUDGET; index++) {
                 long offset = (long) Unsafe.ARRAY_OBJECT_BASE_OFFSET + (long) index * (long) Unsafe.ARRAY_OBJECT_INDEX_SCALE;
-                Object elem = UNSAFE.getObject(array, offset);
-                if (elem == null) continue;
+                Object elem = UNSAFE.getReference(array, offset);
+                if (elem == null) {
+                    continue;
+                }
                 if (matches(elem)) {
                     scrubWrapperInPlace(elem);
-                    UNSAFE.putObject(array, offset, null);
+                    UNSAFE.putReference(array, offset, null);
                     removed++;
                 } else if (depth > 0 && (isContainerInternal(elem) || !skipClass(elem.getClass()))) {
                     removed += scrubObjectUnsafe(elem, depth - 1, visited, budget);
@@ -2552,19 +2732,20 @@ private static final class TranscenIdentity extends WeakReference<Object>
         Class<?> cls = obj.getClass();
         boolean isMapEntry = obj instanceof Map.Entry;
         long[] offsets = containerRefOffsets(cls);
-        for (int index = 0; index < offsets.length && budget[0] < 4096; index++) {
+        for (int index = 0; index < offsets.length && budget[0] < SYNC_SCRUB_BUDGET; index++) {
             long offset = offsets[index];
-            Object child = UNSAFE.getObject(obj, offset);
-            if (child == null) continue;
+            Object child = UNSAFE.getReference(obj, offset);
+            if (child == null) {
+                continue;
+            }
             if (matches(child)) {
                 if (!isMapEntry) {
                     scrubWrapperInPlace(child);
-                    UNSAFE.putObject(obj, offset, null);
+                    UNSAFE.putReference(obj, offset, null);
                     removed++;
                 }
             } else if (depth > 0 && (isContainerInternal(child) || !skipClass(child.getClass()))) {
-                int nextDepth = (child.getClass() == cls) ? depth : depth - 1;
-                removed += scrubObjectUnsafe(child, nextDepth, visited, budget);
+                removed += scrubObjectUnsafe(child, depth - 1, visited, budget);
             }
         }
         return removed;
@@ -2574,77 +2755,89 @@ private static final class TranscenIdentity extends WeakReference<Object>
         ensureContainerOffsets();
         int removed = 0;
         if (kind == HIT_CONCURRENT_MAP && chmTableOff >= 0L && chmNodeValOff >= 0L && chmNodeNextOff >= 0L) {
-            Object tableObj = UNSAFE.getObjectVolatile(container, chmTableOff);
-            if (!(tableObj instanceof Object[])) return 0;
+            Object tableObj = UNSAFE.getReferenceVolatile(container, chmTableOff);
+            if (!(tableObj instanceof Object[])) {
+                return 0;
+            }
             Object[] table = (Object[]) tableObj;
-            int cap = Math.min(table.length, MAX_MAP);
-            for (int b = 0; b < cap && budget[0] < 4096; b++) {
-                Object head = UNSAFE.getObjectVolatile(table, (long) Unsafe.ARRAY_OBJECT_BASE_OFFSET + (long) b * (long) Unsafe.ARRAY_OBJECT_INDEX_SCALE);
-                if (head == null) continue;
+            int cap = Math.min(table.length, MAX_NESTED_CAP);
+            for (int b = 0; b < cap && budget[0] < SYNC_SCRUB_BUDGET; b++) {
+                Object head = UNSAFE.getReferenceVolatile(table, (long) Unsafe.ARRAY_OBJECT_BASE_OFFSET + (long) b * (long) Unsafe.ARRAY_OBJECT_INDEX_SCALE);
+                if (head == null) {
+                    continue;
+                }
                 Object cur;
                 if (chmTreeBinClass != null && chmTreeBinClass.isInstance(head)) {
-                    cur = chmTreeBinFirstOff >= 0L ? UNSAFE.getObjectVolatile(head, chmTreeBinFirstOff) : null;
+                    cur = chmTreeBinFirstOff >= 0L ? UNSAFE.getReferenceVolatile(head, chmTreeBinFirstOff) : null;
                 } else {
-                    if (chmNodeHashOff >= 0L && UNSAFE.getInt(head, chmNodeHashOff) < 0) continue;
+                    if (chmNodeHashOff >= 0L && UNSAFE.getInt(head, chmNodeHashOff) < 0) {
+                        continue;
+                    }
                     cur = head;
                 }
                 int guard = 0;
-                while (cur != null && guard++ < MAX_CHAIN && budget[0] < 4096) {
-                    Object val = UNSAFE.getObjectVolatile(cur, chmNodeValOff);
+                while (cur != null && guard++ < MAX_CHAIN && budget[0] < SYNC_SCRUB_BUDGET) {
+                    Object val = UNSAFE.getReferenceVolatile(cur, chmNodeValOff);
                     if (val != null && (isContainerInternal(val) || !skipClass(val.getClass()))) {
                         removed += scrubObjectUnsafe(val, depth, visited, budget);
                     }
-                    cur = UNSAFE.getObjectVolatile(cur, chmNodeNextOff);
+                    cur = UNSAFE.getReferenceVolatile(cur, chmNodeNextOff);
                 }
             }
         } else if (kind == HIT_HASH_MAP && hmTableOff >= 0L && hmNodeValOff >= 0L && hmNodeNextOff >= 0L) {
-            Object tableObj = UNSAFE.getObject(container, hmTableOff);
-            if (!(tableObj instanceof Object[])) return 0;
+            Object tableObj = UNSAFE.getReference(container, hmTableOff);
+            if (!(tableObj instanceof Object[])) {
+                return 0;
+            }
             Object[] table = (Object[]) tableObj;
-            int cap = Math.min(table.length, MAX_MAP);
-            for (int b = 0; b < cap && budget[0] < 4096; b++) {
-                Object cur = UNSAFE.getObject(table, (long) Unsafe.ARRAY_OBJECT_BASE_OFFSET + (long) b * (long) Unsafe.ARRAY_OBJECT_INDEX_SCALE);
+            int cap = Math.min(table.length, MAX_NESTED_CAP);
+            for (int b = 0; b < cap && budget[0] < SYNC_SCRUB_BUDGET; b++) {
+                Object cur = UNSAFE.getReference(table, (long) Unsafe.ARRAY_OBJECT_BASE_OFFSET + (long) b * (long) Unsafe.ARRAY_OBJECT_INDEX_SCALE);
                 int guard = 0;
-                while (cur != null && guard++ < MAX_CHAIN && budget[0] < 4096) {
-                    Object val = UNSAFE.getObject(cur, hmNodeValOff);
+                while (cur != null && guard++ < MAX_CHAIN && budget[0] < SYNC_SCRUB_BUDGET) {
+                    Object val = UNSAFE.getReference(cur, hmNodeValOff);
                     if (val != null && (isContainerInternal(val) || !skipClass(val.getClass()))) {
                         removed += scrubObjectUnsafe(val, depth, visited, budget);
                     }
-                    cur = UNSAFE.getObject(cur, hmNodeNextOff);
+                    cur = UNSAFE.getReference(cur, hmNodeNextOff);
                 }
             }
         } else if (kind == HIT_ARRAY_LIST && alDataOff >= 0L && alSizeOff >= 0L) {
-            Object dataObj = UNSAFE.getObject(container, alDataOff);
-            if (!(dataObj instanceof Object[])) return 0;
+            Object dataObj = UNSAFE.getReference(container, alDataOff);
+            if (!(dataObj instanceof Object[])) {
+                return 0;
+            }
             Object[] data = (Object[]) dataObj;
             int sz = Math.min(Math.max(UNSAFE.getInt(container, alSizeOff), 0), data.length);
-            int cap = Math.min(sz, MAX_MAP);
-            for (int i = 0; i < cap && budget[0] < 4096; i++) {
-                Object elem = UNSAFE.getObject(data, (long) Unsafe.ARRAY_OBJECT_BASE_OFFSET + (long) i * (long) Unsafe.ARRAY_OBJECT_INDEX_SCALE);
+            int cap = Math.min(sz, MAX_NESTED_CAP);
+            for (int i = 0; i < cap && budget[0] < SYNC_SCRUB_BUDGET; i++) {
+                Object elem = UNSAFE.getReference(data, (long) Unsafe.ARRAY_OBJECT_BASE_OFFSET + (long) i * (long) Unsafe.ARRAY_OBJECT_INDEX_SCALE);
                 if (elem != null && (isContainerInternal(elem) || !skipClass(elem.getClass()))) {
                     removed += scrubObjectUnsafe(elem, depth, visited, budget);
                 }
             }
         } else if (kind == HIT_COW_LIST && cowArrayOff >= 0L) {
-            Object arrObj = UNSAFE.getObjectVolatile(container, cowArrayOff);
-            if (!(arrObj instanceof Object[])) return 0;
+            Object arrObj = UNSAFE.getReferenceVolatile(container, cowArrayOff);
+            if (!(arrObj instanceof Object[])) {
+                return 0;
+            }
             Object[] arr = (Object[]) arrObj;
-            int cap = Math.min(arr.length, MAX_MAP);
-            for (int i = 0; i < cap && budget[0] < 4096; i++) {
-                Object elem = UNSAFE.getObject(arr, (long) Unsafe.ARRAY_OBJECT_BASE_OFFSET + (long) i * (long) Unsafe.ARRAY_OBJECT_INDEX_SCALE);
+            int cap = Math.min(arr.length, MAX_NESTED_CAP);
+            for (int i = 0; i < cap && budget[0] < SYNC_SCRUB_BUDGET; i++) {
+                Object elem = UNSAFE.getReference(arr, (long) Unsafe.ARRAY_OBJECT_BASE_OFFSET + (long) i * (long) Unsafe.ARRAY_OBJECT_INDEX_SCALE);
                 if (elem != null && (isContainerInternal(elem) || !skipClass(elem.getClass()))) {
                     removed += scrubObjectUnsafe(elem, depth, visited, budget);
                 }
             }
         } else if (kind == HIT_LINKED_LIST && llFirstOff >= 0L && llNodeItemOff >= 0L && llNodeNextOff >= 0L) {
-            Object cur = UNSAFE.getObject(container, llFirstOff);
+            Object cur = UNSAFE.getReference(container, llFirstOff);
             int guard = 0;
-            while (cur != null && guard++ < MAX_MAP && budget[0] < 4096) {
-                Object item = UNSAFE.getObject(cur, llNodeItemOff);
+            while (cur != null && guard++ < MAX_NESTED_CAP && budget[0] < SYNC_SCRUB_BUDGET) {
+                Object item = UNSAFE.getReference(cur, llNodeItemOff);
                 if (item != null && (isContainerInternal(item) || !skipClass(item.getClass()))) {
                     removed += scrubObjectUnsafe(item, depth, visited, budget);
                 }
-                cur = UNSAFE.getObject(cur, llNodeNextOff);
+                cur = UNSAFE.getReference(cur, llNodeNextOff);
             }
         }
         return removed;
@@ -2673,13 +2866,30 @@ private static final class TranscenIdentity extends WeakReference<Object>
         });
     }
 
+    private static final boolean isActivelyTumblingClientUuid(UUID id) {
+        if (id == null || AvatarAbsoluteDamageClass.TRANSCEN_CLIENT_UUID_START.isEmpty()) {
+            return false;
+        }
+        Long started = AvatarAbsoluteDamageClass.TRANSCEN_CLIENT_UUID_START.get(id);
+        return started != null && (System.currentTimeMillis() - started.longValue()) < 3000L;
+    }
+
+    private static final boolean matchesUuid(UUID id) {
+        if (id == null) {
+            return false;
+        }
+        if (Boolean.TRUE.equals(SKIP_TUMBLING_CLIENT_UUIDS.get()) && isActivelyTumblingClientUuid(id)) {
+            return false;
+        }
+        return TARGET_UUIDS.contains(id) || HOT_UUIDS.contains(id);
+    }
+
     private static final boolean matchesEntityRef(Entity entity) {
         Entity[] snap = targetEntitySnapshot;
         for (int i = 0; i < snap.length; i++) {
             if (snap[i] == entity) return true;
         }
-        UUID id = safeUuid(entity);
-        return id != null && TARGET_UUIDS.contains(id);
+        return matchesUuid(safeUuid(entity));
     }
 
     private static final boolean matches(Object candidate) {
@@ -2689,7 +2899,7 @@ private static final class TranscenIdentity extends WeakReference<Object>
             if (objs[i] == candidate) return true;
         }
         if (candidate instanceof UUID) {
-            return TARGET_UUIDS.contains((UUID) candidate);
+            return matchesUuid((UUID) candidate);
         }
         if (candidate instanceof Entity) {
             return matchesEntityRef((Entity) candidate);
@@ -2704,9 +2914,9 @@ private static final class TranscenIdentity extends WeakReference<Object>
         long[] offsets = wrapperRefOffsets(cls);
         if (offsets.length == 0) return false;
         for (int i = 0; i < offsets.length; i++) {
-            Object fieldVal = UNSAFE.getObject(candidate, offsets[i]);
+            Object fieldVal = UNSAFE.getReference(candidate, offsets[i]);
             if (fieldVal == null) continue;
-            if (fieldVal instanceof UUID && TARGET_UUIDS.contains((UUID) fieldVal)) return true;
+            if (fieldVal instanceof UUID && matchesUuid((UUID) fieldVal)) return true;
             if (fieldVal instanceof Entity && matchesEntityRef((Entity) fieldVal)) return true;
         }
         return false;
@@ -2720,9 +2930,9 @@ private static final class TranscenIdentity extends WeakReference<Object>
         long[] offsets = wrapperRefOffsets(cls);
         for (int i = 0; i < offsets.length; i++) {
             long offset = offsets[i];
-            Object fieldVal = UNSAFE.getObject(candidate, offset);
+            Object fieldVal = UNSAFE.getReference(candidate, offset);
             if (fieldVal instanceof Entity && matchesEntityRef((Entity) fieldVal)) {
-                UNSAFE.putObject(candidate, offset, null);
+                UNSAFE.putReference(candidate, offset, null);
             }
         }
     }
@@ -2768,19 +2978,56 @@ private static final class TranscenIdentity extends WeakReference<Object>
         }
     }
 
-    private static final String foreignPackagePrefix(Class<?> cls)
-    {
-        if (cls == null) return null;
+    private static final boolean isTldSegment(String seg) {
+        return "com".equals(seg) || "net".equals(seg) || "org".equals(seg)
+                || "io".equals(seg) || "me".equals(seg) || "dev".equals(seg)
+                || "cn".equals(seg) || "jp".equals(seg) || "de".equals(seg)
+                || "uk".equals(seg) || "fr".equals(seg) || "ru".equals(seg)
+                || "xyz".equals(seg) || "gg".equals(seg) || "top".equals(seg)
+                || "app".equals(seg) || "pro".equals(seg) || "mc".equals(seg);
+    }
+
+    private static final boolean isGenericSubpackage(String seg) {
+        return "entity".equals(seg) || "entities".equals(seg) || "mob".equals(seg)
+                || "mobs".equals(seg) || "boss".equals(seg) || "bosses".equals(seg)
+                || "content".equals(seg) || "common".equals(seg) || "client".equals(seg)
+                || "server".equals(seg) || "world".equals(seg) || "event".equals(seg)
+                || "events".equals(seg) || "registry".equals(seg) || "util".equals(seg)
+                || "utils".equals(seg) || "api".equals(seg) || "network".equals(seg)
+                || "core".equals(seg) || "coremod".equals(seg) || "mixin".equals(seg)
+                || "item".equals(seg) || "items".equals(seg) || "block".equals(seg)
+                || "blocks".equals(seg);
+    }
+
+    private static final String foreignPackagePrefix(Class<?> cls) {
+        if (cls == null) {
+            return null;
+        }
         String name = cls.getName();
         int slash = name.indexOf('/');
-        if (slash > 0) name = name.substring(0, slash);
-        if (skipClass(cls)) return null;
+        if (slash > 0) {
+            name = name.substring(0, slash);
+        }
+        if (skipClass(cls)) {
+            return null;
+        }
         int d1 = name.indexOf('.');
-        if (d1 <= 0) return null;
+        if (d1 <= 0) {
+            return null;
+        }
         int d2 = name.indexOf('.', d1 + 1);
-        if (d2 <= 0) return name.substring(0, d1 + 1);
+        if (d2 <= 0) {
+            return name.substring(0, d1 + 1);
+        }
         int d3 = name.indexOf('.', d2 + 1);
-        return d3 > 0 ? name.substring(0, d3 + 1) : name.substring(0, d2 + 1);
+        if (d3 > 0) {
+            String seg1 = name.substring(0, d1);
+            String seg3 = name.substring(d2 + 1, d3);
+            if (isTldSegment(seg1) && !isGenericSubpackage(seg3)) {
+                return name.substring(0, d3 + 1);
+            }
+        }
+        return name.substring(0, d2 + 1);
     }
 
     private static final boolean skipClass(Class<?> cls)
@@ -2813,7 +3060,7 @@ private static final class TranscenIdentity extends WeakReference<Object>
             {
                 return new BossAdapter(null, null, null);
             }
-            MethodHandles.Lookup lookup = boot_AliceHotSpot.trustedLookup();
+            MethodHandles.Lookup lookup = boot_AliceHotSpot.TRUSTED_LOOKUP;
             MethodHandle removeAll = null;
             MethodHandle setVisible = null;
             MethodHandle getPlayers = null;
@@ -2868,7 +3115,7 @@ private static final Set<BossEvent> transcenFind(LivingEntity target)
         if (owner == null || !seen.add(owner)) return;
         for (BossSlot slot : TRANSCEN_SLOTS.get(owner.getClass()))
         {
-            Object value = UNSAFE.getObject(owner, slot.offset);
+            Object value = UNSAFE.getReference(owner, slot.offset);
             if (value == null) continue;
             if (value instanceof BossEvent) result.add((BossEvent) value);
             else if (value instanceof Map<?, ?>)
@@ -3012,7 +3259,7 @@ private static final Set<BossEvent> transcenFind(LivingEntity target)
         for (BossSlot slot : TRANSCEN_SLOTS.get(target.getClass()))
         {
             if (!slot.directBar) continue;
-            Object slotValue = UNSAFE.getObject(target, slot.offset);
+            Object slotValue = UNSAFE.getReference(target, slot.offset);
             if (slotValue instanceof BossEvent)
             {
                 BossEvent bar = (BossEvent) slotValue;
@@ -3042,6 +3289,7 @@ private static final Set<BossEvent> transcenFind(LivingEntity target)
     private static final ArrayDeque<String> TRANSCEN_EDGES=new ArrayDeque<>();
     private static MinecraftServer transcenServer;
     private static volatile TranscenLedger transcenLedger;
+    private static volatile long activeReconcileUntilMs;
     private static int transcenLastTick=-1,transcenMaintenanceCursor;
     private static boolean transcenCommitting;
     private static final Map<Entity,UUID> TRANSCEN_PENDING=Collections.synchronizedMap(new IdentityHashMap<>());
@@ -3098,26 +3346,39 @@ static final UUID transcenIdentity(Entity entity)
     }
     static final boolean transcenExempt(Entity value)
     {if(value!=null&&AvatarKillselfClass.transcenAllowed(value))return false;return value==null||value instanceof Player||TranscenHiddenEntities.isAvatar(value)||TranscenHiddenEntities.isAnyOwnEntity(value)||net.minecraft.lessiertranscen.nativecore_InterceptedWhitelist.isOwn(value.getClass())||AvatarAbsoluteDamageClass.transcenIgnored(value);}
-    private static final synchronized TranscenLedger transcenLedger(ServerLevel world)
-    {
-        if(transcenServer!=world.getServer())
-        {
-            transcenServer=world.getServer();TRANSCEN_OBJECTS.clear();TRANSCEN_WITNESSES.clear();TRANSCEN_RECEIPTS.clear();
-            transcenLedger=transcenServer.overworld().getDataStorage().computeIfAbsent(
-                new java.util.function.Function<CompoundTag,TranscenLedger>()
-                {
-                    @Override public final TranscenLedger apply(CompoundTag tag)
-                    {return TranscenLedger.transcenLoad(tag);}
-                },
-                new java.util.function.Supplier<TranscenLedger>()
-                {
-                    @Override public final TranscenLedger get()
-                    {return new TranscenLedger();}
-                },
-                "lessiertranscen_closure");
-            net.minecraft.lessiertranscen.nativecore_AvatarDefense1.transcenEvent("CLOSURE_REPLAY","roots="+transcenLedger.transcenRoots.size());
+    private static final synchronized TranscenLedger transcenLedger(ServerLevel world) {
+        if (transcenServer != world.getServer() || transcenLedger == null) {
+            transcenServer = world.getServer();
+            TRANSCEN_OBJECTS.clear();
+            TRANSCEN_WITNESSES.clear();
+            TRANSCEN_RECEIPTS.clear();
+            transcenLedger = new TranscenLedger();
+            activeReconcileUntilMs = 0L;
         }
         return transcenLedger;
+    }
+    private static final void bumpActiveReconcileWindow() {
+        long until = System.currentTimeMillis() + 15_000L;
+        if (until > activeReconcileUntilMs) {
+            activeReconcileUntilMs = until;
+        }
+    }
+    private static final void trimLedgerIfBounded(TranscenLedger data) {
+        if (data.transcenRoots.size() <= 4096) {
+            return;
+        }
+        long cutoff = System.currentTimeMillis() - 30_000L;
+        for (Iterator<Map.Entry<UUID, TranscenRoot>> it = data.transcenRoots.entrySet().iterator(); it.hasNext(); ) {
+            Map.Entry<UUID, TranscenRoot> entry = it.next();
+            TranscenRoot root = entry.getValue();
+            if (root != null && root.transcenCreated < cutoff) {
+                it.remove();
+                for (UUID u : root.transcenUuids) {
+                    data.transcenIndex.remove(u, entry.getKey());
+                }
+                TRANSCEN_WITNESSES.remove(entry.getKey());
+            }
+        }
     }
     static final UUID transcenMark(Entity entity)
     {
@@ -3131,30 +3392,36 @@ static final UUID transcenIdentity(Entity entity)
         ServerLevel world=(ServerLevel)entity.level();
         UUID identity=transcenIdentity(entity);if(identity==null)throw new IllegalStateException("Entity identity missing before terminal marking");
         TranscenLedger data=transcenLedger(world);UUID existing=TRANSCEN_OBJECTS.get(entity);if(existing!=null)return existing;
+        trimLedgerIfBounded(data);
         UUID inherited=AvatarAbsoluteKillClass.transcenRoot(entity);if(inherited==null)inherited=AvatarAbsoluteKillClass.TRANSCEN_CONTEXT.get();
         UUID id=inherited!=null&&data.transcenRoots.containsKey(inherited)?inherited:identity;
-        TranscenRoot root=data.transcenRoots.computeIfAbsent(id,new java.util.function.Function<UUID,TranscenRoot>()
-        {
-            @Override public final TranscenRoot apply(UUID key)
-            {return new TranscenRoot(entity,admission);}
-        });
+        TranscenRoot root=data.transcenRoots.get(id);
+        if (root == null) {
+            TranscenRoot created = new TranscenRoot(entity, admission);
+            TranscenRoot raced = data.transcenRoots.putIfAbsent(id, created);
+            root = raced != null ? raced : created;
+        }
         root.transcenUuids.add(identity);data.transcenIndex.put(identity,id);
         TRANSCEN_OBJECTS.put(entity,id);AvatarAbsoluteKillClass.transcenBind(entity,id);
-        TRANSCEN_WITNESSES.computeIfAbsent(id,new java.util.function.Function<UUID,List<WeakReference<Entity>>>()
-        {
-            @Override public final List<WeakReference<Entity>> apply(UUID key)
-            {return new java.util.concurrent.CopyOnWriteArrayList<>();}
-        }).add(new WeakReference<>(entity));
-        transcenEdge("mark",id,identity);data.setDirty();return id;
+        List<WeakReference<Entity>> witnessList = TRANSCEN_WITNESSES.get(id);
+        if (witnessList == null) {
+            List<WeakReference<Entity>> createdList = new java.util.concurrent.CopyOnWriteArrayList<WeakReference<Entity>>();
+            List<WeakReference<Entity>> racedList = TRANSCEN_WITNESSES.putIfAbsent(id, createdList);
+            witnessList = racedList != null ? racedList : createdList;
+        }
+        witnessList.add(new WeakReference<Entity>(entity));
+        bumpActiveReconcileWindow();
+        return id;
     }
     private static final void transcenSeal(Entity entity)
     {
         if(transcenExempt(entity)||!(entity.level() instanceof ServerLevel))return;
         ServerLevel world=(ServerLevel)entity.level();
         TRANSCEN_FINISHED.add(entity);
-        UUID root=transcenMark(entity);TranscenRoot record=transcenLedger(world).transcenRoots.get(root);boolean first=record.transcenSealed.add(entity.getUUID());record.transcenTerminal=true;if(!first&&world.getServer().getTickCount()%20!=0)return;
+        UUID root=transcenMark(entity);TranscenRoot record=transcenLedger(world).transcenRoots.get(root);boolean first=record.transcenSealed.add(entity.getUUID());record.transcenTerminal=true;
+        bumpActiveReconcileWindow();
+        if(!first&&world.getServer().getTickCount()%20!=0)return;
         NetworkPackets.transcenSeal(world,root,entity.getUUID(),entity.getId());
-        transcenLedger.setDirty();transcenEdge("seal",root,entity.getUUID());
     }
     private static final void transcenObserve(Object value,UUID root)
     {
@@ -3225,8 +3492,9 @@ static final UUID transcenIdentity(Entity entity)
         // A presentation lease ends permanently at the final purge boundary.
         if(!found.transcenTerminal&&TRANSCEN_OBJECTS.containsKey(entity)&&world.entityManager.visibleEntityStorage.byUuid.get(identity)==entity&&(AvatarAbsoluteDamageClass.transcenPending(entity)||TranscenAnnihilation.transcenDoomed(entity)))return false;
         AvatarAbsoluteKillClass.transcenBind(entity,id);transcenMark(entity);entity.removalReason=Entity.RemovalReason.DISCARDED;entity.canUpdate=false;
+        bumpActiveReconcileWindow();
         if(!transcenCommitting)transcenObserve(entity,id);
-        transcenEdge("reject",id,entity.getUUID());return true;
+        return true;
     }
     private static final List<Entity> transcenWitnesses()
     {
@@ -3260,11 +3528,22 @@ static final UUID transcenIdentity(Entity entity)
     static final void transcenTick(MinecraftServer server)
     {
         if(server==null||server.getTickCount()==transcenLastTick&&server==transcenServer)return;
-        transcenLastTick=server.getTickCount();TranscenLedger data=transcenLedger(server.overworld());if(data.transcenRoots.isEmpty())return;
+        transcenLastTick=server.getTickCount();
+        TranscenLedger data=transcenLedger(server.overworld());
+        if(data.transcenRoots.isEmpty())return;
+        boolean hasPending;
+        synchronized (TRANSCEN_PENDING) {
+            hasPending = !TRANSCEN_PENDING.isEmpty();
+        }
+        if (!hasPending && System.currentTimeMillis() > activeReconcileUntilMs) {
+            return;
+        }
         List<Map.Entry<Entity,UUID>> observed=new ArrayList<Map.Entry<Entity,UUID>>();
-        synchronized(TRANSCEN_PENDING)
-        {Iterator<Map.Entry<Entity,UUID>> iterator=TRANSCEN_PENDING.entrySet().iterator();while(iterator.hasNext()&&observed.size()<64)
-        {Map.Entry<Entity,UUID> entry=iterator.next();observed.add(Map.entry(entry.getKey(),entry.getValue()));iterator.remove();}}
+        if (hasPending) {
+            synchronized(TRANSCEN_PENDING)
+            {Iterator<Map.Entry<Entity,UUID>> iterator=TRANSCEN_PENDING.entrySet().iterator();while(iterator.hasNext()&&observed.size()<64)
+            {Map.Entry<Entity,UUID> entry=iterator.next();observed.add(Map.entry(entry.getKey(),entry.getValue()));iterator.remove();}}
+        }
         Map<ServerLevel,List<Entity>> returned=new HashMap<ServerLevel,List<Entity>>();
         for(Map.Entry<Entity,UUID> entry:observed)
         {
@@ -3305,7 +3584,6 @@ static final UUID transcenIdentity(Entity entity)
                     AvatarAbsoluteKillClass.transcenEraseBatch(world,same);
                 }
             }
-            if(!retired.isEmpty())AvatarAbsoluteKillClass.transcenScan(retired,16);
             if(server.getTickCount()%10==0)for(ServerLevel world:server.getAllLevels())
             {
                 List<Entity> remnants=new ArrayList<Entity>();for(Entity entity:transcenEntities(world))
@@ -3317,7 +3595,6 @@ static final UUID transcenIdentity(Entity entity)
             }
         }finally
         {transcenCommitting=false;}
-        if(server.getTickCount()%100==0)net.minecraft.lessiertranscen.nativecore_AvatarDefense1.transcenDetail("CLOSURE_AUDIT","roots="+data.transcenRoots.size()+" witnesses="+witnesses.size()+" receipts="+TRANSCEN_RECEIPTS.size()+" edges="+TRANSCEN_EDGES.size());
     }
     private static final boolean transcenRetained(ServerLevel world,Entity entity)
     {
@@ -3344,30 +3621,35 @@ static final UUID transcenIdentity(Entity entity)
     {if(TRANSCEN_FAILURES.add(stage))net.minecraft.lessiertranscen.nativecore_AvatarDefense1.logToFile("CLOSURE_INCOMPLETE","stage="+stage,failure);}
     private static final void transcenReset(MinecraftServer server)
     {
-        if(server!=null)
-        {TranscenLedger data=transcenLedger(server.overworld());data.transcenRoots.clear();data.transcenIndex.clear();data.setDirty();}
+        if (transcenLedger != null) {
+            transcenLedger.transcenRoots.clear();
+            transcenLedger.transcenIndex.clear();
+        }
+        activeReconcileUntilMs = 0L;
         TRANSCEN_OBJECTS.clear();TRANSCEN_IDENTITIES.clear();TRANSCEN_WITNESSES.clear();TRANSCEN_RECEIPTS.clear();TRANSCEN_EDGES.clear();TRANSCEN_PENDING.clear();TRANSCEN_FINISHED.clear();TRANSCEN_ERASED.clear();TRANSCEN_SNAPSHOTS.clear();TRANSCEN_EVENTS.clear();BAR_OWNERS.clear();clearTargets();AvatarAbsoluteKillClass.transcenClear();AvatarAbsoluteKillClass.transcenReset();
     }
     static final void transcenStop()
     {transcenReset(null);transcenServer=null;transcenLedger=null;transcenLastTick=-1;}
-    private static final class TranscenRoot
-    {
-        final Set<UUID> transcenUuids=java.util.concurrent.ConcurrentHashMap.newKeySet(),transcenSealed=java.util.concurrent.ConcurrentHashMap.newKeySet();final String transcenType,transcenDimension,transcenFamily,transcenOrigin;final net.minecraft.world.phys.Vec3 transcenPoint;double transcenRadius=2;final long transcenDeadline,transcenCreated;boolean transcenTerminal,transcenAdmission=true;
-        TranscenRoot(Entity entity,boolean admission)
-        {transcenAdmission=admission;transcenType=entity.getType().toString();transcenDimension=entity.level().dimension().location().toString();transcenPoint=entity.position();transcenCreated=System.currentTimeMillis();transcenDeadline=transcenCreated+4000;transcenFamily=AvatarAbsoluteKillClass.transcenFamily(entity);transcenOrigin=AvatarAbsoluteKillClass.transcenOrigin(entity);transcenUuids.add(entity.getUUID());}
-        TranscenRoot(CompoundTag tag)
-        {transcenAdmission=!tag.contains("Admission")||tag.getBoolean("Admission");transcenFamily=tag.getString("Family");transcenOrigin=tag.getString("Origin");transcenCreated=tag.getLong("Created");transcenType=tag.getString("Type");transcenDimension=tag.getString("Dimension");transcenPoint=new net.minecraft.world.phys.Vec3(tag.getDouble("X"),tag.getDouble("Y"),tag.getDouble("Z"));transcenRadius=tag.getDouble("Radius");transcenDeadline=tag.getLong("Deadline");transcenTerminal=tag.getBoolean("Terminal");for(Tag value:tag.getList("Objects",8))transcenUuids.add(UUID.fromString(value.getAsString()));}
-        private static final CompoundTag transcenSave(TranscenRoot self, UUID id)
-        {java.util.Objects.requireNonNull(self);CompoundTag tag=new CompoundTag();tag.putBoolean("Admission",self.transcenAdmission);tag.putString("Family",self.transcenFamily);tag.putString("Origin",self.transcenOrigin);tag.putLong("Created",self.transcenCreated);tag.putUUID("Root",id);tag.putString("Type",self.transcenType);tag.putString("Dimension",self.transcenDimension);tag.putDouble("X",self.transcenPoint.x);tag.putDouble("Y",self.transcenPoint.y);tag.putDouble("Z",self.transcenPoint.z);tag.putDouble("Radius",self.transcenRadius);tag.putLong("Deadline",self.transcenDeadline);tag.putBoolean("Terminal",self.transcenTerminal);ListTag list=new ListTag();for(UUID uuid:self.transcenUuids)list.add(StringTag.valueOf(uuid.toString()));tag.put("Objects",list);return tag;}
+    private static final class TranscenRoot {
+        final Set<UUID> transcenUuids = java.util.concurrent.ConcurrentHashMap.newKeySet();
+        final Set<UUID> transcenSealed = java.util.concurrent.ConcurrentHashMap.newKeySet();
+        final long transcenCreated;
+        volatile boolean transcenTerminal;
+        final boolean transcenAdmission;
+
+        TranscenRoot(Entity entity, boolean admission) {
+            this.transcenAdmission = admission;
+            this.transcenCreated = System.currentTimeMillis();
+            UUID uid = entity.getUUID();
+            if (uid != null) {
+                this.transcenUuids.add(uid);
+            }
+        }
     }
-    public static final class TranscenLedger extends SavedData
-    {
-        private final Map<UUID,TranscenRoot> transcenRoots=new java.util.concurrent.ConcurrentHashMap<>();private final Map<UUID,UUID> transcenIndex=new java.util.concurrent.ConcurrentHashMap<>();
-        private static final TranscenLedger transcenLoad(CompoundTag tag)
-        {TranscenLedger data=new TranscenLedger();for(Tag value:tag.getList("Roots",10))
-        {CompoundTag root=(CompoundTag)value;TranscenRoot record=new TranscenRoot(root);UUID id=root.getUUID("Root");data.transcenRoots.put(id,record);for(UUID uuid:record.transcenUuids)data.transcenIndex.put(uuid,id);}return data;}
-        public final CompoundTag save(CompoundTag tag)
-        {ListTag list=new ListTag();for(Map.Entry<UUID,TranscenRoot> entry:transcenRoots.entrySet())list.add(TranscenRoot.transcenSave(entry.getValue(), entry.getKey()));tag.put("Roots",list);return tag;}
+
+    public static final class TranscenLedger {
+        private final Map<UUID, TranscenRoot> transcenRoots = new java.util.concurrent.ConcurrentHashMap<UUID, TranscenRoot>();
+        private final Map<UUID, UUID> transcenIndex = new java.util.concurrent.ConcurrentHashMap<UUID, UUID>();
     }
 
 }

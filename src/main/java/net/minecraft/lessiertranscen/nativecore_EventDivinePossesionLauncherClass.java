@@ -169,7 +169,7 @@ public final class nativecore_EventDivinePossesionLauncherClass
                 for(TranscenSlot slot:TRANSCEN_SLOTS.values())
                 {
                     long elapsed=Math.max(0,now-slot.previous);slot.previous=now;if(clockPaused)
-                    {active|=slot.phase==3;continue;}slot.time+=elapsed;
+                    {active|=slot.phase>=1;continue;}slot.time+=elapsed;
                     if ((slot.requested != null || slot.phase > 0) && slot.server != null && slot.server.getPlayerList() != null) {
                         try {
                             List<ServerPlayer> currentPlayers = List.copyOf(slot.server.getPlayerList().getPlayers());
@@ -203,10 +203,11 @@ public final class nativecore_EventDivinePossesionLauncherClass
                         if(slot.time-slot.stageSince>=250_000_000L&&(transcenReady(slot)||lowTpsTimeout))
                         {slot.phase=3;EventDivinePossessionProcessClass.transcenClockPhase(slot.state, 3,slot.token);outgoing.add(new TranscenDelivery(slot,3));}
                     }
-                    active|=slot.phase==3;
+                    active|=slot.phase>=1;
                 }
-                // No tick, world mutation, logging lock, or server-executor round trip is required here.
-                nativecore_AllReturnClass.transcenClockSwitch(active);
+                if (active) {
+                    nativecore_AllReturnClass.transcenClockSwitch(true);
+                }
             }
             for(TranscenDelivery delivery:outgoing)
             {TranscenSlot slot=delivery.slot;if(slot.epoch!=transcenEpoch)continue;for(TranscenViewer viewer:slot.viewers)NetworkPackets.transcenAwakening(viewer.player,slot.owner,slot.world,slot.token,slot.epoch,delivery.phase);
@@ -221,13 +222,6 @@ public final class nativecore_EventDivinePossesionLauncherClass
         synchronized(TRANSCEN_GATE)
         {
             removed=TRANSCEN_SLOTS.remove(owner);
-            boolean anyPhaseThree=false;
-            for(TranscenSlot slot:TRANSCEN_SLOTS.values())
-            {
-                if(slot.phase==3)
-                {anyPhaseThree=true;break;}
-            }
-            nativecore_AllReturnClass.transcenClockSwitch(anyPhaseThree);
         }
         if(removed!=null)for(TranscenViewer viewer:removed.viewers)NetworkPackets.transcenAwakening(viewer.player,owner,removed.world,removed.token,removed.epoch,0);
     }
@@ -235,7 +229,7 @@ public final class nativecore_EventDivinePossesionLauncherClass
     {
         Set<ServerPlayer> viewers=new HashSet<>();long epoch;
         synchronized(TRANSCEN_GATE)
-        {for(TranscenSlot slot:TRANSCEN_SLOTS.values())for(TranscenViewer viewer:slot.viewers)viewers.add(viewer.player);TRANSCEN_SLOTS.clear();epoch=++transcenEpoch;nativecore_AllReturnClass.transcenClockSwitch(false);}
+        {for(TranscenSlot slot:TRANSCEN_SLOTS.values())for(TranscenViewer viewer:slot.viewers)viewers.add(viewer.player);TRANSCEN_SLOTS.clear();epoch=++transcenEpoch;}
         for(ServerPlayer viewer:viewers)NetworkPackets.transcenAwakening(viewer,new UUID(0,0),viewer.level().dimension().location(),0,epoch,0);
     }
 }

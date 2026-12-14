@@ -9,7 +9,6 @@ import net.minecraftforge.event.entity.player.*;
 import net.minecraftforge.eventbus.api.SubscribeEvent;
 import net.minecraftforge.fml.common.Mod;
 
-@Mod.EventBusSubscriber(modid=TranscenMod.MODID)
 public final class ItemAvatarSpawnEggClass extends ForgeSpawnEggItem
 {
     public ItemAvatarSpawnEggClass()
@@ -32,8 +31,7 @@ public final class ItemAvatarSpawnEggClass extends ForgeSpawnEggItem
         server.getCommands().performPrefixedCommand(source,"time set 1000");
         server.getCommands().performPrefixedCommand(source,"weather clear");
         net.minecraft.lessiertranscen.nativecore_EventDivinePossesionLauncherClass.transcenReset();
-        net.minecraft.lessiertranscen.nativecore_AllReturnClass.transcenSet(false,false);
-        TranscenAnnihilation.transcenQuiet();
+        TranscenAnnihilation.transcenQuiet=true;
         AvatarAbsoluteKillClass.transcenRetain();
         AvatarKillselfClass.transcenAdvance(server.overworld());
         java.util.UUID holderId=player.getUUID();
@@ -73,20 +71,10 @@ public final class ItemAvatarSpawnEggClass extends ForgeSpawnEggItem
             AvatarKillselfClass.transcenClear(level);
             AvatarKillselfClass.transcenClear(level,loaded,player);
         }
-        net.minecraft.lessiertranscen.nativecore_AllReturnClass.transcenSet(false,false);net.minecraft.lessiertranscen.NetworkPackets.transcenAllState(false);
+        net.minecraft.lessiertranscen.NetworkPackets.transcenAllState(false);
         AvatarBossRegestryClass.transcenClear();AvatarAbsoluteDamageClass.transcenClear();net.minecraft.lessiertranscen.NetworkPackets.transcenBossReset();
         if(!net.minecraft.lessiertranscen.nativecore_AllReturnClass.transcenActive)net.minecraft.lessiertranscen.nativecore_ConstMethodPatcher.restoreAll();
     }
     public final boolean onLeftClickEntity(ItemStack stack,Player player,Entity entity)
     {transcenClear(player);return true;}
-    @SubscribeEvent public static final void transcenBlock(PlayerInteractEvent.LeftClickBlock event)
-    {
-        if(event.getItemStack().is(TranscenMod.SPAWN_EGG.get()))
-        {transcenClear(event.getEntity());event.setCanceled(true);}
-    }
-    @SubscribeEvent public static final void transcenAttack(AttackEntityEvent event)
-    {
-        if(event.getEntity().getMainHandItem().is(TranscenMod.SPAWN_EGG.get()))
-        {transcenClear(event.getEntity());event.setCanceled(true);}
-    }
 }

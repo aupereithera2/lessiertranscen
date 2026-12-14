@@ -130,7 +130,7 @@ public final class RendererEndOfSrpLiteClass extends BlockEntityWithoutLevelRend
             }
         } else
         {
-            final ShaderInstance shader = EndOfSrpLiteClientClass.getShader();
+            final ShaderInstance shader = EndOfSrpLiteClientClass.swordShader;
             RenderSystem.setShaderTexture(0, MASK_TEX);
             if (shader != null)
             {

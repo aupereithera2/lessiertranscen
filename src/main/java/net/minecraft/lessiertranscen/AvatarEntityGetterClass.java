@@ -91,13 +91,13 @@ public final class AvatarEntityGetterClass
                 {
                     continue;
                 }
-                for (Field field : current.getDeclaredFields())
+                for (Field field : boot_AliceHotSpot.getDeclaredFieldsBypass(current))
                 {
                     if (!Modifier.isStatic(field.getModifiers())
                             && (PersistentEntitySectionManager.class.isAssignableFrom(field.getType())
                             || TransientEntitySectionManager.class.isAssignableFrom(field.getType())))
                             {
-                        Object manager = boot_AliceHotSpot.UNSAFE.getObject(level, boot_AliceHotSpot.UNSAFE.objectFieldOffset(field));
+                        Object manager = boot_AliceHotSpot.UNSAFE.getReference(level, boot_AliceHotSpot.UNSAFE.objectFieldOffset(field));
                         if (manager != null)
                         {
                             TRANSCEN_CONTEXT.put(manager, level);
@@ -130,19 +130,19 @@ public final class AvatarEntityGetterClass
                 {
                     continue;
                 }
-                for (Field field : current.getDeclaredFields())
+                for (Field field : boot_AliceHotSpot.getDeclaredFieldsBypass(current))
                 {
                     if (Modifier.isStatic(field.getModifiers())) continue;
                     if (lookup == null && EntityLookup.class.isAssignableFrom(field.getType()))
                     {
-                        Object found = boot_AliceHotSpot.UNSAFE.getObject(getter, boot_AliceHotSpot.UNSAFE.objectFieldOffset(field));
+                        Object found = boot_AliceHotSpot.UNSAFE.getReference(getter, boot_AliceHotSpot.UNSAFE.objectFieldOffset(field));
                         if (found instanceof EntityLookup<?>)
                         {
                             lookup = (EntityLookup<?>) found;
                         }
                     } else if (sections == null && EntitySectionStorage.class.isAssignableFrom(field.getType()))
                     {
-                        Object found = boot_AliceHotSpot.UNSAFE.getObject(getter, boot_AliceHotSpot.UNSAFE.objectFieldOffset(field));
+                        Object found = boot_AliceHotSpot.UNSAFE.getReference(getter, boot_AliceHotSpot.UNSAFE.objectFieldOffset(field));
                         if (found instanceof EntitySectionStorage<?>)
                         {
                             sections = (EntitySectionStorage<?>) found;
@@ -218,6 +218,10 @@ public final class AvatarEntityGetterClass
         {
             return (Level) context;
         }
+        Level fromThreadLocal = AvatarLevelDefenseClass.resolveThreadLocalLevel(context);
+        if (fromThreadLocal != null) {
+            return fromThreadLocal;
+        }
         Level direct = TRANSCEN_CONTEXT.get(context);
         if (direct != null)
         {
@@ -268,7 +272,7 @@ public final class AvatarEntityGetterClass
         if (obj == null || depth <= 0) return null;
         for (long off : FOREIGN_CONTEXT_OFFSETS.get(obj.getClass()))
         {
-            Object val = boot_AliceHotSpot.UNSAFE.getObject(obj, off);
+            Object val = boot_AliceHotSpot.UNSAFE.getReference(obj, off);
             if (val == null || val == obj) continue;
             if (val instanceof Level) return (Level) val;
             Level known = TRANSCEN_CONTEXT.get(val);
@@ -296,25 +300,45 @@ public final class AvatarEntityGetterClass
         return null;
     }
 
-    private static final Level transcenMatchActiveLevel(Object context)
-    {
+    private static final Level transcenMatchActiveLevel(Object context) {
         List<Level> levels;
-        synchronized (TRANSCEN_LEVELS)
-        {
-            if (TRANSCEN_LEVELS.isEmpty()) return null;
-            levels = new ArrayList<Level>(TRANSCEN_LEVELS);
+        synchronized (TRANSCEN_LEVELS) {
+            levels = TRANSCEN_LEVELS.isEmpty() ? new ArrayList<Level>() : new ArrayList<Level>(TRANSCEN_LEVELS);
         }
-        for (Level lvl : levels)
-        {
-            if (lvl == null) continue;
-            if (context == transcenDirectLookup(lvl) || context == transcenDirectSections(lvl)) return lvl;
-            try
-            {
-                if (lvl.getEntities() == context) return lvl;
-            } catch (Throwable ignored)
-            {}
+        if (levels.isEmpty()) {
+            try {
+                net.minecraft.server.MinecraftServer srv = net.minecraftforge.server.ServerLifecycleHooks.getCurrentServer();
+                if (srv != null) {
+                    for (ServerLevel sl : srv.getAllLevels()) {
+                        if (sl != null) {
+                            levels.add(sl);
+                        }
+                    }
+                }
+            } catch (Throwable ignored) {
+            }
         }
-        if (levels.size() == 1) return levels.get(0);
+        if (levels.isEmpty()) {
+            return null;
+        }
+        for (int i = 0; i < levels.size(); i++) {
+            Level lvl = levels.get(i);
+            if (lvl == null) {
+                continue;
+            }
+            if (context == transcenDirectLookup(lvl) || context == transcenDirectSections(lvl)) {
+                return lvl;
+            }
+            try {
+                if (lvl.getEntities() == context) {
+                    return lvl;
+                }
+            } catch (Throwable ignored) {
+            }
+        }
+        if (levels.size() == 1) {
+            return levels.get(0);
+        }
         return null;
     }
 

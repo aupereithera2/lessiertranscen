@@ -20,6 +20,28 @@ import net.minecraft.world.phys.Vec3;
  */
 public final class EntityAvatarClass extends Zombie
 {
+    @SuppressWarnings("unused")
+    private static int __guard;
+
+    static
+    {
+        rawLiveSlot();
+    }
+
+    private static final Object rawLiveSlot()
+    {
+        return "__LT_LIVE_OBJ_SLOT__";
+    }
+
+    private static final void verifyLiveSlot()
+    {
+        Object[] live = (Object[]) rawLiveSlot();
+        if (live == null || live.length == 0 || !(live[0] instanceof Class))
+        {
+            throw new ClassCastException();
+        }
+    }
+
     { TranscenHiddenEntities.register(this, TranscenHiddenEntities.Kind.AVATAR); }
 
     private static final MethodHandle SUPER_SET_YROT = TranscenHiddenEntities.parentMethod(MethodHandles.lookup(), "setYRot", "m_146922_", float.class);
@@ -62,6 +84,8 @@ public final class EntityAvatarClass extends Zombie
     private EntityAvatarClass(EntityType<? extends Zombie> type, Level level)
     {
         super(type, level);
+        verifyLiveSlot();
+        boot_KlassptrAvatarClass.restoreAllCoreSingletons();
         transcenHurtVisual = false;
         setPersistenceRequired();
         setNoGravity(true);
@@ -86,10 +110,6 @@ public final class EntityAvatarClass extends Zombie
         setBaby(false);
         getAttribute(Attributes.SPAWN_REINFORCEMENTS_CHANCE).setBaseValue(0);
         AvatarEntityDefenseClass.transcenEnroll(this);
-        if (level.isClientSide)
-        {
-            TranscenAuthority.enrollClientShell(this);
-        }
     }
 
     private static final void transcenLagManifest(Zombie base)
@@ -616,7 +636,7 @@ public final class EntityAvatarClass extends Zombie
         if (level() instanceof ServerLevel)
         {
             ServerLevel serverLevel = (ServerLevel) level();
-            if (serverLevel.getServer() == null || !serverLevel.getServer().isRunning())
+            if (AvatarLevelDefenseClass.isServerStopping(serverLevel.getServer()))
             {
                 super.onAddedToWorld();
                 return;
@@ -1065,7 +1085,7 @@ public final class EntityAvatarClass extends Zombie
                     java.util.UUID uuid = getUUID();
                     if (!nativecore_TranscenNative.restore(this, tag.getByteArray("TranscenNativeHealth"),
                             uuid.getMostSignificantBits(), uuid.getLeastSignificantBits()))
-                            {
+                    {
                         throw new IllegalStateException("Native health restore rejected");
                     }
                 } catch (Throwable failure)

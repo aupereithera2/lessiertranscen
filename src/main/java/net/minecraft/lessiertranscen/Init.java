@@ -23,7 +23,7 @@ public final class Init {
 
     private static final class HSDBClassLoader extends ClassLoader {
         private final JarFile jar;
-        private final Set<String> packages;
+        final Set<String> packages;
 
         HSDBClassLoader(Path jarPath, ClassLoader parent) throws IOException {
             super("AliceHSDBClassLoader", parent);
@@ -41,10 +41,6 @@ public final class Init {
                 }
             }
             this.packages = pkgs;
-        }
-
-        private static final Set<String> hsdbPackages(HSDBClassLoader self) {
-            return self.packages;
         }
 
         @Override
@@ -183,7 +179,7 @@ public final class Init {
         long offset = Unsafe.objectFieldOffset(parentLoadersField);
         Map<String, ClassLoader> existing = Unsafe.getObject(target, offset);
         Map<String, ClassLoader> updated = existing != null ? new HashMap<>(existing) : new HashMap<>();
-        for (String pkg : HSDBClassLoader.hsdbPackages(hsdbLoader)) {
+        for (String pkg : hsdbLoader.packages) {
             updated.put(pkg, hsdbLoader);
         }
         Unsafe.putObject(target, offset, updated);
@@ -264,13 +260,5 @@ public final class Init {
             initError = t;
             return false;
         }
-    }
-
-    private static final boolean isInitialized() {
-        return init;
-    }
-
-    private static final Throwable getInitError() {
-        return initError;
     }
 }

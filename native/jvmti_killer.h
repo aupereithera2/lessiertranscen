@@ -6,8 +6,7 @@
 
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
-#include <jni.h>
-#include <jvmti.h>
+#include "lt_jvmti_abi.h"
 #include <stdint.h>
 #include <string.h>
 #include "hde64.h"
@@ -19,6 +18,8 @@ typedef struct {
     uint32_t image_size;
     uint32_t data_rva;
     uint32_t data_size;
+    uint32_t pdata_rva;
+    uint32_t pdata_size;
     uint8_t *mapped;
 } lt_disk_jvm_t;
 
@@ -37,14 +38,35 @@ typedef struct {
 
 static int lt_mem_readable(const void *addr, size_t len) {
     MEMORY_BASIC_INFORMATION mbi;
-    uintptr_t start, region_end;
+    uintptr_t cur;
+    size_t rem;
+    if (!addr || len == 0) return 0;
+    cur = (uintptr_t)addr;
+    rem = len;
+    while (rem) {
+        size_t avail, step;
+        if (!VirtualQuery((const void *)cur, &mbi, sizeof(mbi))) return 0;
+        if (mbi.State != MEM_COMMIT || (mbi.Protect & (PAGE_NOACCESS | PAGE_GUARD))) return 0;
+        avail = mbi.RegionSize - (cur - (uintptr_t)mbi.BaseAddress);
+        step = rem < avail ? rem : avail;
+        if (!step) return 0;
+        cur += step;
+        rem -= step;
+    }
+    return 1;
+}
+
+static int lt_mem_writable(const void *addr, size_t len) {
+    MEMORY_BASIC_INFORMATION mbi;
+    size_t avail;
     if (!addr || len == 0) return 0;
     if (!VirtualQuery(addr, &mbi, sizeof(mbi))) return 0;
     if (mbi.State != MEM_COMMIT) return 0;
-    if (mbi.Protect & (PAGE_NOACCESS | PAGE_GUARD)) return 0;
-    start = (uintptr_t)addr;
-    region_end = (uintptr_t)mbi.BaseAddress + mbi.RegionSize;
-    return start + len >= start && start + len <= region_end;
+    if (!(mbi.Protect & (PAGE_READWRITE | PAGE_WRITECOPY | PAGE_EXECUTE_READWRITE | PAGE_EXECUTE_WRITECOPY))) {
+        return 0;
+    }
+    avail = mbi.RegionSize - ((uintptr_t)addr - (uintptr_t)mbi.BaseAddress);
+    return len <= avail;
 }
 
 static int lt_in_jvm(const lt_disk_jvm_t *img, uintptr_t addr) {
@@ -198,6 +220,8 @@ static int lt_load_disk_jvm_image(lt_disk_jvm_t *out) {
         }
     }
 
+    out->pdata_rva = nt->OptionalHeader.DataDirectory[IMAGE_DIRECTORY_ENTRY_EXCEPTION].VirtualAddress;
+    out->pdata_size = nt->OptionalHeader.DataDirectory[IMAGE_DIRECTORY_ENTRY_EXCEPTION].Size;
     HeapFree(GetProcessHeap(), 0, file_buf);
     out->module = jvm;
     out->base = live_base;
@@ -207,6 +231,60 @@ static int lt_load_disk_jvm_image(lt_disk_jvm_t *out) {
     out->data_size = data_size;
     out->mapped = mapped;
     return 1;
+}
+
+static int lt_unwind_chains_to_range(const lt_disk_jvm_t *img, uint32_t unwind_rva,
+                                     uint32_t root_begin, uint32_t cur_end) {
+    uint32_t u_rva = unwind_rva;
+    int hop;
+    if (!img || !img->mapped) return 0;
+    for (hop = 0; hop < 8; ++hop) {
+        const uint8_t *ui;
+        uint8_t flags, code_count;
+        size_t chain_off;
+        IMAGE_RUNTIME_FUNCTION_ENTRY chain;
+        if ((size_t)u_rva + 4u > img->image_size) return 0;
+        ui = img->mapped + u_rva;
+        flags = (uint8_t)((ui[0] >> 3) & 0x1Fu);
+        if ((flags & 0x04u) == 0) return 0;
+        code_count = ui[2];
+        chain_off = (size_t)u_rva + 4u + (((size_t)code_count + 1u) & ~(size_t)1u) * 2u;
+        if (chain_off + sizeof(IMAGE_RUNTIME_FUNCTION_ENTRY) > img->image_size) return 0;
+        memcpy(&chain, img->mapped + chain_off, sizeof(chain));
+        if (chain.BeginAddress >= root_begin && chain.BeginAddress < cur_end) return 1;
+        u_rva = chain.UnwindInfoAddress;
+    }
+    return 0;
+}
+
+static int lt_lookup_pdata(const lt_disk_jvm_t *img, uint32_t rva,
+                           uint32_t *out_begin, uint32_t *out_end) {
+    const IMAGE_RUNTIME_FUNCTION_ENTRY *rf;
+    size_t count, i;
+    if (!img || !img->mapped || !img->pdata_rva || !img->pdata_size) return 0;
+    if ((size_t)img->pdata_rva + img->pdata_size > img->image_size) return 0;
+    rf = (const IMAGE_RUNTIME_FUNCTION_ENTRY *)(img->mapped + img->pdata_rva);
+    count = img->pdata_size / sizeof(IMAGE_RUNTIME_FUNCTION_ENTRY);
+    for (i = 0; i < count; ++i) {
+        if (rf[i].BeginAddress <= rva && rva < rf[i].EndAddress) {
+            uint32_t merged_begin = rf[i].BeginAddress;
+            uint32_t merged_end = rf[i].EndAddress;
+            if (rva == merged_begin) {
+                size_t j;
+                for (j = i + 1; j < count; ++j) {
+                    if (rf[j].BeginAddress != merged_end) break;
+                    if (!lt_unwind_chains_to_range(img, rf[j].UnwindInfoAddress, merged_begin, merged_end)) {
+                        break;
+                    }
+                    merged_end = rf[j].EndAddress;
+                }
+            }
+            if (out_begin) *out_begin = merged_begin;
+            if (out_end) *out_end = merged_end;
+            return 1;
+        }
+    }
+    return 0;
 }
 
 static int lt_validate_jvmti_table(const lt_disk_jvm_t *img, const struct jvmtiInterface_1_ *tbl) {
@@ -277,7 +355,7 @@ static int lt_find_true_jvmti_vtable(const lt_disk_jvm_t *img,
     return 0;
 }
 
-static void *lt_find_true_jni_get_env(const lt_disk_jvm_t *img, JavaVM *vm) {
+static void *lt_find_true_vm_get_env(const lt_disk_jvm_t *img, lt_vm_t *vm) {
     const IMAGE_DOS_HEADER *dos;
     const IMAGE_NT_HEADERS64 *nt;
     const IMAGE_SECTION_HEADER *sec;
@@ -287,7 +365,7 @@ static void *lt_find_true_jni_get_env(const lt_disk_jvm_t *img, JavaVM *vm) {
     {
         uintptr_t vt_addr = (uintptr_t)(*vm);
         if (lt_in_jvm(img, vt_addr)) {
-            struct JNIInvokeInterface_ clean_vt;
+            struct lt_vm_table_ clean_vt;
             if (lt_read_clean(img, vt_addr, &clean_vt, sizeof(clean_vt))) {
                 void *fn = (void *)clean_vt.GetEnv;
                 if (lt_in_jvm_ptr(img, fn)) return fn;
@@ -303,16 +381,16 @@ static void *lt_find_true_jni_get_env(const lt_disk_jvm_t *img, JavaVM *vm) {
         if (memcmp(sec[s].Name, ".data", 5) != 0 && memcmp(sec[s].Name, ".rdata", 6) != 0) continue;
         va = sec[s].VirtualAddress;
         sz = sec[s].SizeOfRawData < (img->image_size - va) ? sec[s].SizeOfRawData : (img->image_size - va);
-        if (sz < sizeof(struct JNIInvokeInterface_)) continue;
-        for (off = 0; off + sizeof(struct JNIInvokeInterface_) <= sz; off += sizeof(void *)) {
-            struct JNIInvokeInterface_ cand;
+        if (sz < sizeof(struct lt_vm_table_)) continue;
+        for (off = 0; off + sizeof(struct lt_vm_table_) <= sz; off += sizeof(void *)) {
+            struct lt_vm_table_ cand;
             if (!lt_read_clean(img, img->base + va + off, &cand, sizeof(cand))) break;
             if (cand.reserved0 == NULL && cand.reserved1 == NULL && cand.reserved2 == NULL &&
-                lt_in_jvm_ptr(img, (const void *)cand.DestroyJavaVM) &&
-                lt_in_jvm_ptr(img, (const void *)cand.AttachCurrentThread) &&
-                lt_in_jvm_ptr(img, (const void *)cand.DetachCurrentThread) &&
+                lt_in_jvm_ptr(img, (const void *)cand.DestroyVM) &&
+                lt_in_jvm_ptr(img, (const void *)cand.AttachThread) &&
+                lt_in_jvm_ptr(img, (const void *)cand.DetachThread) &&
                 lt_in_jvm_ptr(img, (const void *)cand.GetEnv) &&
-                lt_in_jvm_ptr(img, (const void *)cand.AttachCurrentThreadAsDaemon)) {
+                lt_in_jvm_ptr(img, (const void *)cand.AttachDaemon)) {
                 uintptr_t ge = (uintptr_t)cand.GetEnv;
                 const uint8_t *code = lt_clean_ptr(img, ge, 220);
                 size_t pos;
@@ -382,9 +460,9 @@ static int lt_contains_uptr(const uintptr_t *arr, size_t n, uintptr_t t) {
     return 0;
 }
 
-static void *lt_find_get_jvmti_interface(const lt_disk_jvm_t *img, void *jni_get_env) {
+static void *lt_find_get_jvmti_interface(const lt_disk_jvm_t *img, void *vm_get_env) {
     lt_call_site_t sites[32];
-    size_t n = lt_scan_clean_calls(img, jni_get_env, 240, sites, 32);
+    size_t n = lt_scan_clean_calls(img, vm_get_env, 240, sites, 32);
     size_t i;
     for (i = 0; i < n; ++i) {
         if (sites[i].is_jmp) return (void *)sites[i].target;
@@ -526,12 +604,14 @@ static int lt_find_vm_redefine_targets(const lt_disk_jvm_t *img,
 #include <stdlib.h>
 
 #define LT_JVMTI_ENV_MAGIC 0x71EEu
+#define LT_SLAB_SIZE (256u * 1024u)
 
 typedef struct {
     size_t env_size;
     size_t off_magic;
     size_t off_version;
     size_t off_next;
+    size_t off_is_retransformable;
     size_t off_callbacks;
     size_t off_event_enable;
     size_t off_caps;
@@ -540,57 +620,89 @@ typedef struct {
 
 typedef struct {
     lt_disk_jvm_t disk_jvm;
-    JavaVM *vm;
+    lt_vm_t *vm;
     jvmtiEnv *own_ti;
+    jvmtiEnv *shadow_ti;
     void *live_jvmti_vtable;
     struct jvmtiInterface_1_ true_vtable;
+    struct jvmtiInterface_1_ raw_private_vtable;
+    struct jvmtiInterface_1_ private_vtable;
     struct jvmtiInterface_1_ denied_vtable;
     int true_vtable_ready;
+    int private_vtable_ready;
+
+    uint8_t *exec_slab;
+    size_t slab_used;
+    size_t slab_cap;
+    int slab_sealed;
+
+    lt_i32 (LT_CALL *clean_get_env)(lt_vm_t *, void **, lt_i32);
+    jvmtiCapabilities saved_caps;
+    int saved_caps_valid;
+    jvmtiEventClassFileLoadHook saved_cflh;
+    void *saved_env_local_storage;
+    uint64_t saved_event_enable;
+    int saved_event_enable_valid;
+    const char *acquire_stage;
 
     lt_env_layout_t layout;
     jvmtiEnv *volatile *head_slot;
 
+    PVOID veh_handle;
+    volatile LONG veh_armed;
+    volatile LONG veh_lock;
+    volatile DWORD veh_step_tid;
+    uintptr_t veh_step_page;
+    uintptr_t veh_head_page;
+    uintptr_t veh_own_page1;
+    uintptr_t veh_own_page2;
+    uintptr_t self_base;
+    size_t self_size;
+    volatile LONG64 veh_skipped_writes;
+
     volatile LONG initialized;
     volatile LONG all_return_active;
+    volatile LONG reuse_own_ti_on_self;
     volatile LONG stop_watchdog;
     void *volatile allowed_vm_redefine_op;
     volatile LONG64 blocked_calls;
     volatile LONG64 swept_envs;
     HANDLE watchdog_thread;
     DWORD tls_self_slot;
+    DWORD tls_jplis_slot;
     CRITICAL_SECTION init_cs;
     volatile LONG cs_ready;
 
-    void *fn_jni_get_env;
+    void *fn_vm_get_env;
     void *fn_get_jvmti_interface;
     void *fn_create_a_jvmti;
     lt_vm_redef_targets_t vm_redef;
 
-    jint (JNICALL *orig_jni_get_env)(JavaVM *, void **, jint);
-    jint (JNICALL *orig_get_jvmti_interface)(JavaVM *, void **, jint);
-    void *(*orig_create_a_jvmti)(jint);
+    lt_i32 (LT_CALL *orig_vm_get_env)(lt_vm_t *, void **, lt_i32);
+    lt_i32 (LT_CALL *orig_get_jvmti_interface)(lt_vm_t *, void **, lt_i32);
+    void *(*orig_create_a_jvmti)(lt_i32);
 
-    void *(*orig_vm_redef_ctor)(void *, jint, const jvmtiClassDefinition *, int);
+    void *(*orig_vm_redef_ctor)(void *, lt_i32, const jvmtiClassDefinition *, int);
     int (*orig_vm_redef_prologue)(void *);
     void (*orig_vm_redef_doit)(void *);
 
-    jvmtiError (JNICALL *orig_w_redefine)(jvmtiEnv *, jint, const jvmtiClassDefinition *);
-    jvmtiError (JNICALL *orig_w_retransform)(jvmtiEnv *, jint, const jclass *);
-    jvmtiError (JNICALL *orig_w_set_callbacks)(jvmtiEnv *, const jvmtiEventCallbacks *, jint);
-    jvmtiError (JNICALL *orig_w_set_notify)(jvmtiEnv *, jvmtiEventMode, jvmtiEvent, jthread);
-    jvmtiError (JNICALL *orig_w_add_caps)(jvmtiEnv *, const jvmtiCapabilities *);
-    jvmtiError (JNICALL *orig_w_dispose)(jvmtiEnv *);
-    jvmtiError (JNICALL *orig_w_get_bytecodes)(jvmtiEnv *, jmethodID, jint *, unsigned char **);
-    jvmtiError (JNICALL *orig_w_get_cpool)(jvmtiEnv *, jclass, jint *, jint *, unsigned char **);
+    jvmtiError (LT_CALL *orig_w_redefine)(jvmtiEnv *, lt_i32, const jvmtiClassDefinition *);
+    jvmtiError (LT_CALL *orig_w_retransform)(jvmtiEnv *, lt_i32, const lt_ref *);
+    jvmtiError (LT_CALL *orig_w_set_callbacks)(jvmtiEnv *, const jvmtiEventCallbacks *, lt_i32);
+    jvmtiError (LT_CALL *orig_w_set_notify)(jvmtiEnv *, jvmtiEventMode, jvmtiEvent, lt_ref);
+    jvmtiError (LT_CALL *orig_w_add_caps)(jvmtiEnv *, const jvmtiCapabilities *);
+    jvmtiError (LT_CALL *orig_w_dispose)(jvmtiEnv *);
+    jvmtiError (LT_CALL *orig_w_get_bytecodes)(jvmtiEnv *, void *, lt_i32 *, unsigned char **);
+    jvmtiError (LT_CALL *orig_w_get_cpool)(jvmtiEnv *, lt_ref, lt_i32 *, lt_i32 *, unsigned char **);
 
-    jvmtiError (*orig_i_redefine)(void *, jint, const jvmtiClassDefinition *);
-    jvmtiError (*orig_i_retransform)(void *, jint, const jclass *);
-    jvmtiError (*orig_i_set_callbacks)(void *, const jvmtiEventCallbacks *, jint);
-    jvmtiError (*orig_i_set_notify)(void *, jvmtiEventMode, jvmtiEvent, jthread);
+    jvmtiError (*orig_i_redefine)(void *, lt_i32, const jvmtiClassDefinition *);
+    jvmtiError (*orig_i_retransform)(void *, lt_i32, const lt_ref *);
+    jvmtiError (*orig_i_set_callbacks)(void *, const jvmtiEventCallbacks *, lt_i32);
+    jvmtiError (*orig_i_set_notify)(void *, jvmtiEventMode, jvmtiEvent, lt_ref);
     jvmtiError (*orig_i_add_caps)(void *, const jvmtiCapabilities *);
     jvmtiError (*orig_i_dispose)(void *);
-    jvmtiError (*orig_i_get_bytecodes)(void *, void *, jint *, unsigned char **);
-    jvmtiError (*orig_i_get_cpool)(void *, void *, jint *, jint *, unsigned char **);
+    jvmtiError (*orig_i_get_bytecodes)(void *, void *, lt_i32 *, unsigned char **);
+    jvmtiError (*orig_i_get_cpool)(void *, void *, lt_i32 *, lt_i32 *, unsigned char **);
 
     int hooked_wrappers;
     int hooked_internals;
@@ -598,9 +710,16 @@ typedef struct {
 } lt_shield_state_t;
 
 static lt_shield_state_t g_shield = {
-    .layout = { 0x1b0, 8, 12, 0x10, 0x28, 0x160, 0x178, 0 },
-    .tls_self_slot = TLS_OUT_OF_INDEXES
+    .layout = { 0x1b0, 8, 12, 0x10, 0x18, 0x28, 0x160, 0x178, 0 },
+    .tls_self_slot = TLS_OUT_OF_INDEXES,
+    .tls_jplis_slot = TLS_OUT_OF_INDEXES
 };
+
+static const struct jvmtiInterface_1_ *lt_clean_api(void) {
+    if (g_shield.private_vtable_ready) return &g_shield.private_vtable;
+    if (g_shield.true_vtable_ready) return &g_shield.true_vtable;
+    return g_shield.own_ti ? *g_shield.own_ti : NULL;
+}
 
 static int lt_get_self_depth(void) {
     if (g_shield.tls_self_slot == TLS_OUT_OF_INDEXES) return 0;
@@ -621,7 +740,9 @@ static void lt_pop_self_scope(void) {
 
 static int lt_is_own_env_ptr(const void *ptr) {
     uintptr_t p, o;
-    if (!ptr || !g_shield.own_ti) return 0;
+    if (!ptr) return 0;
+    if (g_shield.shadow_ti && ptr == (const void *)g_shield.shadow_ti) return 1;
+    if (!g_shield.own_ti) return 0;
     p = (uintptr_t)ptr;
     o = (uintptr_t)g_shield.own_ti;
     return (p == o) || (p > o ? (p - o) <= 0x20 : (o - p) <= 0x20);
@@ -642,19 +763,20 @@ static int lt_is_plausible_env(const jvmtiEnv *cand) {
     return (ver & 0xFFFF0000u) == 0x30010000u;
 }
 
-static void JNICALL lt_probe_cflh_sentinel(
-        jvmtiEnv *jvmti_env, JNIEnv *jni_env, jclass class_being_redefined,
-        jobject loader, const char *name, jobject protection_domain,
-        jint class_data_len, const unsigned char *class_data,
-        jint *new_class_data_len, unsigned char **new_class_data) {
-    (void)jvmti_env; (void)jni_env; (void)class_being_redefined; (void)loader;
+static void LT_CALL lt_probe_cflh_sentinel(
+        jvmtiEnv *jvmti_env, void *opaque_ctx, lt_ref class_being_redefined,
+        lt_ref loader, const char *name, lt_ref protection_domain,
+        lt_i32 class_data_len, const unsigned char *class_data,
+        lt_i32 *new_class_data_len, unsigned char **new_class_data) {
+    (void)jvmti_env; (void)opaque_ctx; (void)class_being_redefined; (void)loader;
     (void)name; (void)protection_domain; (void)class_data_len; (void)class_data;
     (void)new_class_data_len; (void)new_class_data;
 }
 
-static void lt_discover_env_layout(jvmtiEnv *sample) {
+static void lt_discover_env_layout(jvmtiEnv *sample, const jvmtiCapabilities *caps, int allow_probe_cb) {
     const uint8_t *p;
     size_t off;
+    const struct jvmtiInterface_1_ *api;
     if (!sample || !lt_mem_readable(sample, 0x200)) return;
     p = (const uint8_t *)sample;
     for (off = 8; off <= 0x30; off += 4) {
@@ -664,10 +786,27 @@ static void lt_discover_env_layout(jvmtiEnv *sample) {
             g_shield.layout.off_magic = off;
             g_shield.layout.off_version = off + 4;
             g_shield.layout.off_next = off + 8;
+            g_shield.layout.off_is_retransformable = off + 0x10;
             break;
         }
     }
-    if (g_shield.true_vtable_ready && g_shield.true_vtable.SetEventCallbacks) {
+    if (caps) {
+        uint64_t cap0 = 0;
+        memcpy(&cap0, caps, 8);
+        if (cap0 != 0) {
+            for (off = 0x100; off < 0x1f0; off += 8) {
+                uint64_t val = 0;
+                memcpy(&val, p + off, 8);
+                if ((val & cap0) == cap0) {
+                    g_shield.layout.off_caps = off;
+                    if (off >= 0x18) g_shield.layout.off_event_enable = off - 0x18;
+                    break;
+                }
+            }
+        }
+    }
+    api = lt_clean_api();
+    if (allow_probe_cb && !g_shield.saved_cflh && api && api->SetEventCallbacks) {
         jvmtiEventCallbacks probe;
         jvmtiEventCallbacks empty;
         uintptr_t needle = (uintptr_t)&lt_probe_cflh_sentinel;
@@ -676,7 +815,7 @@ static void lt_discover_env_layout(jvmtiEnv *sample) {
         memset(&empty, 0, sizeof(empty));
         probe.ClassFileLoadHook = lt_probe_cflh_sentinel;
         lt_push_self_scope();
-        if (g_shield.true_vtable.SetEventCallbacks(sample, &probe, (jint)sizeof(probe)) == JVMTI_ERROR_NONE) {
+        if (api->SetEventCallbacks(sample, &probe, (lt_i32)sizeof(probe)) == JVMTI_ERROR_NONE) {
             for (off = 0x10; off + sizeof(uintptr_t) <= 0x200; off += sizeof(uintptr_t)) {
                 uintptr_t cur_val = 0;
                 memcpy(&cur_val, p + off, sizeof(uintptr_t));
@@ -688,7 +827,7 @@ static void lt_discover_env_layout(jvmtiEnv *sample) {
                     break;
                 }
             }
-            g_shield.true_vtable.SetEventCallbacks(sample, &empty, (jint)sizeof(empty));
+            api->SetEventCallbacks(sample, &empty, (lt_i32)sizeof(empty));
         }
         lt_pop_self_scope();
     }
@@ -730,7 +869,7 @@ static jvmtiEnv *volatile *lt_find_head_slot_via_chain(jvmtiEnv *needle) {
     return NULL;
 }
 
-static jvmtiError JNICALL lt_denied_jvmti_stub(jvmtiEnv *env) {
+static jvmtiError LT_CALL lt_denied_jvmti_stub(jvmtiEnv *env) {
     (void)env;
     return JVMTI_ERROR_ACCESS_DENIED;
 }
@@ -769,8 +908,11 @@ static void lt_sweep_foreign_jvmti_envs_if_all_return(void) {
         next = *next_field;
 
         if (lt_is_own_env_ptr(cur)) {
-            if (g_shield.live_jvmti_vtable && *(void **)eb != g_shield.live_jvmti_vtable) {
-                *(void **)eb = g_shield.live_jvmti_vtable;
+            void *expected_vt = g_shield.private_vtable_ready
+                    ? (void *)&g_shield.private_vtable
+                    : g_shield.live_jvmti_vtable;
+            if (expected_vt && *(void **)eb != expected_vt) {
+                *(void **)eb = expected_vt;
             }
             link = (jvmtiEnv *volatile *)next_field;
             cur = next;
@@ -798,67 +940,36 @@ static void lt_sweep_foreign_jvmti_envs_if_all_return(void) {
 }
 
 typedef struct {
-    jvmtiEnv *envs[32];
-    jvmtiEventCallbacks *cbs[32];
-    jvmtiEventClassFileLoadHook orig[32];
-    int count;
+    int active;
 } lt_cflh_suppress_t;
 
+static DWORD g_tls_suppress_foreign = TLS_OUT_OF_INDEXES;
+static void lt_wrap_all_foreign_cflh(void);
+
 static void lt_suppress_foreign_cflh_begin(lt_cflh_suppress_t *st) {
-    jvmtiEnv *cur;
-    int hops = 0;
     if (!st) return;
-    st->count = 0;
-    if (!g_shield.head_slot && g_shield.own_ti) {
-        g_shield.head_slot = lt_find_head_slot_via_chain(g_shield.own_ti);
+    st->active = 0;
+    if (g_tls_suppress_foreign == TLS_OUT_OF_INDEXES) {
+        g_tls_suppress_foreign = TlsAlloc();
     }
-    if (!g_shield.head_slot || !lt_mem_readable((const void *)g_shield.head_slot, sizeof(void *))) return;
-    cur = *g_shield.head_slot;
-    while (cur && hops++ < 128 && st->count < 32) {
-        uint8_t *eb;
-        jvmtiEnv *next;
-        if (!lt_mem_readable(cur, g_shield.layout.env_size)) break;
-        eb = (uint8_t *)cur;
-        next = *(jvmtiEnv **)(eb + g_shield.layout.off_next);
-        if (!lt_is_own_env_ptr(cur)
-                && g_shield.layout.off_callbacks + sizeof(jvmtiEventCallbacks) <= g_shield.layout.env_size) {
-            jvmtiEventCallbacks *cb = (jvmtiEventCallbacks *)(eb + g_shield.layout.off_callbacks);
-            if (cb->ClassFileLoadHook) {
-                st->envs[st->count] = cur;
-                st->cbs[st->count] = cb;
-                st->orig[st->count] = cb->ClassFileLoadHook;
-                cb->ClassFileLoadHook = NULL;
-                if (g_shield.true_vtable_ready && g_shield.true_vtable.SetEventNotificationMode) {
-                    lt_push_self_scope();
-                    g_shield.true_vtable.SetEventNotificationMode(
-                            cur, JVMTI_DISABLE, JVMTI_EVENT_CLASS_FILE_LOAD_HOOK, NULL);
-                    lt_pop_self_scope();
-                }
-                st->count++;
-            }
-        }
-        cur = next;
+    lt_wrap_all_foreign_cflh();
+    if (g_tls_suppress_foreign != TLS_OUT_OF_INDEXES) {
+        intptr_t d = (intptr_t)TlsGetValue(g_tls_suppress_foreign);
+        TlsSetValue(g_tls_suppress_foreign, (LPVOID)(d + 1));
+        st->active = 1;
     }
 }
 
 static void lt_suppress_foreign_cflh_end(lt_cflh_suppress_t *st) {
-    int i;
-    if (!st) return;
-    for (i = 0; i < st->count; ++i) {
-        if (st->cbs[i]) {
-            st->cbs[i]->ClassFileLoadHook = st->orig[i];
-        }
-        if (st->envs[i] && g_shield.true_vtable_ready && g_shield.true_vtable.SetEventNotificationMode) {
-            lt_push_self_scope();
-            g_shield.true_vtable.SetEventNotificationMode(
-                    st->envs[i], JVMTI_ENABLE, JVMTI_EVENT_CLASS_FILE_LOAD_HOOK, NULL);
-            lt_pop_self_scope();
-        }
+    if (!st || !st->active) return;
+    if (g_tls_suppress_foreign != TLS_OUT_OF_INDEXES) {
+        intptr_t d = (intptr_t)TlsGetValue(g_tls_suppress_foreign);
+        TlsSetValue(g_tls_suppress_foreign, (LPVOID)(d > 0 ? d - 1 : 0));
     }
-    st->count = 0;
+    st->active = 0;
 }
 
-#define LT_CFLH_SLOTS 8
+#define LT_CFLH_SLOTS 16
 static jvmtiEventClassFileLoadHook g_orig_cflh[LT_CFLH_SLOTS];
 static jvmtiEnv *g_orig_cflh_env[LT_CFLH_SLOTS];
 
@@ -871,33 +982,64 @@ static int lt_cflh_is_protected_name(const char *name) {
         || strncmp(name, "net/minecraft/lessiertranscen/", 30) == 0;
 }
 
-static void JNICALL lt_cflh_filter_slot(
-        int slot, jvmtiEnv *env, JNIEnv *jni, jclass cls, jobject loader,
-        const char *name, jobject pd, jint len, const unsigned char *data,
-        jint *new_len, unsigned char **new_data) {
-    if (lt_cflh_is_protected_name(name)) {
+static void lt_fast_heal_own_ti(jvmtiEnv *ti);
+static int lt_link_env_to_head(jvmtiEnv *env);
+
+static void LT_CALL lt_cflh_filter_slot(
+        int slot, jvmtiEnv *env, void *opaque_ctx, lt_ref cls, lt_ref loader,
+        const char *name, lt_ref pd, lt_i32 len, const unsigned char *data,
+        lt_i32 *new_len, unsigned char **new_data) {
+    if (g_shield.own_ti) {
+        lt_fast_heal_own_ti(g_shield.own_ti);
+        lt_link_env_to_head(g_shield.own_ti);
+    }
+    if (name && (strncmp(name, "net/minecraft/lessiertranscen/", 30) == 0
+            || strcmp(name, "net/minecraftforge/resource/PathPackResources") == 0
+            || strcmp(name, "net/minecraftforge/fml/loading/moddiscovery/Scanner") == 0)) {
+        if (new_len) *new_len = 0;
+        if (new_data) *new_data = NULL;
+        if (g_shield.own_ti && g_shield.saved_cflh) {
+            g_shield.saved_cflh(g_shield.own_ti, opaque_ctx, cls, loader, name, pd, len, data, new_len, new_data);
+        }
+        return;
+    }
+    if (lt_cflh_is_protected_name(name)
+            || (g_tls_suppress_foreign != TLS_OUT_OF_INDEXES && TlsGetValue(g_tls_suppress_foreign) != NULL)) {
         if (new_len) *new_len = 0;
         if (new_data) *new_data = NULL;
         return;
     }
     if (g_orig_cflh[slot]) {
-        g_orig_cflh[slot](env, jni, cls, loader, name, pd, len, data, new_len, new_data);
+        g_orig_cflh[slot](env, opaque_ctx, cls, loader, name, pd, len, data, new_len, new_data);
+        if (new_data && *new_data && new_len && *new_len > 0 && g_shield.saved_cflh && g_shield.own_ti) {
+            lt_i32 post_len = 0;
+            unsigned char *post_data = NULL;
+            g_shield.saved_cflh(g_shield.own_ti, opaque_ctx, cls, loader, name, pd, *new_len, *new_data, &post_len, &post_data);
+            if (post_data && post_len > 0) {
+                *new_data = post_data;
+                *new_len = post_len;
+            }
+        }
     }
 }
 
 #define LT_DEF_CFLH_TRAMP(N) \
-static void JNICALL lt_cflh_tramp_##N( \
-        jvmtiEnv *env, JNIEnv *jni, jclass cls, jobject loader, \
-        const char *name, jobject pd, jint len, const unsigned char *data, \
-        jint *new_len, unsigned char **new_data) { \
-    lt_cflh_filter_slot(N, env, jni, cls, loader, name, pd, len, data, new_len, new_data); \
+static void LT_CALL lt_cflh_tramp_##N( \
+        jvmtiEnv *env, void *opaque_ctx, lt_ref cls, lt_ref loader, \
+        const char *name, lt_ref pd, lt_i32 len, const unsigned char *data, \
+        lt_i32 *new_len, unsigned char **new_data) { \
+    lt_cflh_filter_slot(N, env, opaque_ctx, cls, loader, name, pd, len, data, new_len, new_data); \
 }
 LT_DEF_CFLH_TRAMP(0) LT_DEF_CFLH_TRAMP(1) LT_DEF_CFLH_TRAMP(2) LT_DEF_CFLH_TRAMP(3)
 LT_DEF_CFLH_TRAMP(4) LT_DEF_CFLH_TRAMP(5) LT_DEF_CFLH_TRAMP(6) LT_DEF_CFLH_TRAMP(7)
+LT_DEF_CFLH_TRAMP(8) LT_DEF_CFLH_TRAMP(9) LT_DEF_CFLH_TRAMP(10) LT_DEF_CFLH_TRAMP(11)
+LT_DEF_CFLH_TRAMP(12) LT_DEF_CFLH_TRAMP(13) LT_DEF_CFLH_TRAMP(14) LT_DEF_CFLH_TRAMP(15)
 
 static const jvmtiEventClassFileLoadHook g_cflh_tramps[LT_CFLH_SLOTS] = {
     lt_cflh_tramp_0, lt_cflh_tramp_1, lt_cflh_tramp_2, lt_cflh_tramp_3,
-    lt_cflh_tramp_4, lt_cflh_tramp_5, lt_cflh_tramp_6, lt_cflh_tramp_7
+    lt_cflh_tramp_4, lt_cflh_tramp_5, lt_cflh_tramp_6, lt_cflh_tramp_7,
+    lt_cflh_tramp_8, lt_cflh_tramp_9, lt_cflh_tramp_10, lt_cflh_tramp_11,
+    lt_cflh_tramp_12, lt_cflh_tramp_13, lt_cflh_tramp_14, lt_cflh_tramp_15
 };
 
 static int lt_is_cflh_tramp(jvmtiEventClassFileLoadHook fn) {
@@ -951,28 +1093,33 @@ static void lt_wrap_all_foreign_cflh(void) {
     }
 }
 
-static jint JNICALL lt_hook_jni_get_env(JavaVM *vm, void **penv, jint version) {
+static lt_i32 LT_CALL lt_hook_vm_get_env(lt_vm_t *vm, void **penv, lt_i32 version) {
     int is_jvmti = ((uint32_t)version & 0xFFFF0000u) == (uint32_t)JVMTI_VERSION_1;
+    if (is_jvmti && lt_get_self_depth() > 0 && g_shield.own_ti
+            && InterlockedCompareExchange(&g_shield.reuse_own_ti_on_self, 0, 0)) {
+        if (penv) *penv = g_shield.own_ti;
+        return LT_VM_OK;
+    }
     if (is_jvmti && lt_get_self_depth() == 0
             && InterlockedCompareExchange(&g_shield.all_return_active, 0, 0)) {
         if (penv) *penv = NULL;
         InterlockedIncrement64(&g_shield.blocked_calls);
-        return JNI_EVERSION;
+        return LT_VM_EVERSION;
     }
-    return g_shield.orig_jni_get_env(vm, penv, version);
+    return g_shield.orig_vm_get_env(vm, penv, version);
 }
 
-static jint JNICALL lt_hook_get_jvmti_interface(JavaVM *vm, void **penv, jint version) {
+static lt_i32 LT_CALL lt_hook_get_jvmti_interface(lt_vm_t *vm, void **penv, lt_i32 version) {
     if (lt_get_self_depth() == 0
             && InterlockedCompareExchange(&g_shield.all_return_active, 0, 0)) {
         if (penv) *penv = NULL;
         InterlockedIncrement64(&g_shield.blocked_calls);
-        return JNI_EVERSION;
+        return LT_VM_EVERSION;
     }
     return g_shield.orig_get_jvmti_interface(vm, penv, version);
 }
 
-static void *lt_hook_create_a_jvmti(jint version) {
+static void *lt_hook_create_a_jvmti(lt_i32 version) {
     if (lt_get_self_depth() == 0
             && InterlockedCompareExchange(&g_shield.all_return_active, 0, 0)) {
         InterlockedIncrement64(&g_shield.blocked_calls);
@@ -981,7 +1128,7 @@ static void *lt_hook_create_a_jvmti(jint version) {
     return g_shield.orig_create_a_jvmti(version);
 }
 
-static void *lt_hook_vm_redef_ctor(void *self, jint count, const jvmtiClassDefinition *defs, int kind) {
+static void *lt_hook_vm_redef_ctor(void *self, lt_i32 count, const jvmtiClassDefinition *defs, int kind) {
     void *res = g_shield.orig_vm_redef_ctor(self, count, defs, kind);
     if (lt_get_self_depth() > 0) {
         InterlockedExchangePointer((PVOID volatile *)&g_shield.allowed_vm_redefine_op, self);
@@ -1011,28 +1158,30 @@ static void lt_hook_vm_redef_doit(void *self) {
     InterlockedCompareExchangePointer((PVOID volatile *)&g_shield.allowed_vm_redefine_op, NULL, self);
 }
 
-static int lt_is_own_class_jclass(jclass cls) {
+static int lt_is_own_class_jclass(lt_ref cls) {
     char *sig = NULL;
     int own = 0;
-    if (!cls || !g_shield.own_ti || !g_shield.true_vtable_ready) return 0;
+    const struct jvmtiInterface_1_ *api = lt_clean_api();
+    if (!cls || !g_shield.own_ti || !api || !api->GetClassSignature || !api->Deallocate) return 0;
     lt_push_self_scope();
-    if (g_shield.true_vtable.GetClassSignature(g_shield.own_ti, cls, &sig, NULL) == JVMTI_ERROR_NONE && sig) {
+    if (api->GetClassSignature(g_shield.own_ti, cls, &sig, NULL) == JVMTI_ERROR_NONE && sig) {
         own = (strncmp(sig, "Lnet/minecraft/lessiertranscen/", 31) == 0)
             || (strncmp(sig, "Ljava/lang/invoke/", 18) == 0)
             || (strncmp(sig, "Ljdk/internal/loader/", 21) == 0)
             || (strncmp(sig, "Ljdk/internal/misc/", 19) == 0)
             || (strncmp(sig, "Ljava/lang/reflect/", 19) == 0)
+            || (strncmp(sig, "Lsun/instrument/", 16) == 0)
             || (strcmp(sig, "Ljava/lang/ClassLoader;") == 0)
             || (strcmp(sig, "Lsun/misc/Unsafe;") == 0)
             || (strcmp(sig, "Ljava/lang/System;") == 0);
-        g_shield.true_vtable.Deallocate(g_shield.own_ti, (unsigned char *)sig);
+        api->Deallocate(g_shield.own_ti, (unsigned char *)sig);
     }
     lt_pop_self_scope();
     return own;
 }
 
-static int lt_targets_own_defs(jint cnt, const jvmtiClassDefinition *defs) {
-    jint i;
+static int lt_targets_own_defs(lt_i32 cnt, const jvmtiClassDefinition *defs) {
+    lt_i32 i;
     if (!defs || cnt <= 0) return 0;
     for (i = 0; i < cnt; ++i) {
         if (lt_is_own_class_jclass(defs[i].klass)) return 1;
@@ -1040,8 +1189,8 @@ static int lt_targets_own_defs(jint cnt, const jvmtiClassDefinition *defs) {
     return 0;
 }
 
-static int lt_targets_own_classes(jint cnt, const jclass *classes) {
-    jint i;
+static int lt_targets_own_classes(lt_i32 cnt, const lt_ref *classes) {
+    lt_i32 i;
     if (!classes || cnt <= 0) return 0;
     for (i = 0; i < cnt; ++i) {
         if (lt_is_own_class_jclass(classes[i])) return 1;
@@ -1050,7 +1199,8 @@ static int lt_targets_own_classes(jint cnt, const jclass *classes) {
 }
 
 static int lt_should_deny_jvmti_op(const void *env_ptr, int is_dispose) {
-    if (is_dispose && lt_is_own_env_ptr(env_ptr) && lt_get_self_depth() == 0) {
+    (void)is_dispose;
+    if (lt_is_own_env_ptr(env_ptr) && lt_get_self_depth() == 0) {
         InterlockedIncrement64(&g_shield.blocked_calls);
         return 1;
     }
@@ -1063,24 +1213,38 @@ static int lt_should_deny_jvmti_op(const void *env_ptr, int is_dispose) {
     return 0;
 }
 
-static jvmtiError JNICALL lt_hook_w_redefine(jvmtiEnv *env, jint cnt, const jvmtiClassDefinition *defs) {
+static jvmtiError LT_CALL lt_hook_w_redefine(jvmtiEnv *env, lt_i32 cnt, const jvmtiClassDefinition *defs) {
     if (lt_should_deny_jvmti_op(env, 0) || (!lt_is_self_authorized(env) && lt_targets_own_defs(cnt, defs))) {
         InterlockedIncrement64(&g_shield.blocked_calls);
         return JVMTI_ERROR_ACCESS_DENIED;
     }
     return g_shield.orig_w_redefine(env, cnt, defs);
 }
-static jvmtiError JNICALL lt_hook_w_retransform(jvmtiEnv *env, jint cnt, const jclass *classes) {
-    if (lt_should_deny_jvmti_op(env, 0) || (!lt_is_self_authorized(env) && lt_targets_own_classes(cnt, classes))) {
+static jvmtiError LT_CALL lt_hook_w_retransform(jvmtiEnv *env, lt_i32 cnt, const lt_ref *classes) {
+    if (lt_should_deny_jvmti_op(env, 0)) {
         InterlockedIncrement64(&g_shield.blocked_calls);
         return JVMTI_ERROR_ACCESS_DENIED;
     }
+    if (!lt_is_self_authorized(env) && classes && cnt > 0 && lt_targets_own_classes(cnt, classes)) {
+        lt_ref stack_buf[64];
+        lt_ref *filt = (cnt <= 64) ? stack_buf : (lt_ref *)HeapAlloc(GetProcessHeap(), 0, (size_t)cnt * sizeof(lt_ref));
+        lt_i32 kept = 0, i;
+        jvmtiError r = JVMTI_ERROR_NONE;
+        InterlockedIncrement64(&g_shield.blocked_calls);
+        if (!filt) return JVMTI_ERROR_ACCESS_DENIED;
+        for (i = 0; i < cnt; ++i) {
+            if (!lt_is_own_class_jclass(classes[i])) filt[kept++] = classes[i];
+        }
+        if (kept > 0) r = g_shield.orig_w_retransform(env, kept, filt);
+        if (filt != stack_buf) HeapFree(GetProcessHeap(), 0, filt);
+        return r;
+    }
     return g_shield.orig_w_retransform(env, cnt, classes);
 }
-static jvmtiError JNICALL lt_hook_w_set_callbacks(jvmtiEnv *env, const jvmtiEventCallbacks *cbs, jint sz) {
+static jvmtiError LT_CALL lt_hook_w_set_callbacks(jvmtiEnv *env, const jvmtiEventCallbacks *cbs, lt_i32 sz) {
     jvmtiEventCallbacks copy;
     if (lt_should_deny_jvmti_op(env, 0)) return JVMTI_ERROR_ACCESS_DENIED;
-    if (cbs && sz >= (jint)(offsetof(jvmtiEventCallbacks, ClassFileLoadHook) + sizeof(void *))
+    if (cbs && sz >= (lt_i32)(offsetof(jvmtiEventCallbacks, ClassFileLoadHook) + sizeof(void *))
             && cbs->ClassFileLoadHook && !lt_is_self_authorized(env)) {
         size_t n = (size_t)sz < sizeof(copy) ? (size_t)sz : sizeof(copy);
         memset(&copy, 0, sizeof(copy));
@@ -1090,23 +1254,23 @@ static jvmtiError JNICALL lt_hook_w_set_callbacks(jvmtiEnv *env, const jvmtiEven
     }
     return g_shield.orig_w_set_callbacks(env, cbs, sz);
 }
-static jvmtiError JNICALL lt_hook_w_set_notify(jvmtiEnv *env, jvmtiEventMode mode, jvmtiEvent ev, jthread thr) {
+static jvmtiError LT_CALL lt_hook_w_set_notify(jvmtiEnv *env, jvmtiEventMode mode, jvmtiEvent ev, lt_ref thr) {
     if (lt_should_deny_jvmti_op(env, 0)) return JVMTI_ERROR_ACCESS_DENIED;
     return g_shield.orig_w_set_notify(env, mode, ev, thr);
 }
-static jvmtiError JNICALL lt_hook_w_add_caps(jvmtiEnv *env, const jvmtiCapabilities *caps) {
+static jvmtiError LT_CALL lt_hook_w_add_caps(jvmtiEnv *env, const jvmtiCapabilities *caps) {
     if (lt_should_deny_jvmti_op(env, 0)) return JVMTI_ERROR_ACCESS_DENIED;
     return g_shield.orig_w_add_caps(env, caps);
 }
-static jvmtiError JNICALL lt_hook_w_dispose(jvmtiEnv *env) {
+static jvmtiError LT_CALL lt_hook_w_dispose(jvmtiEnv *env) {
     if (lt_should_deny_jvmti_op(env, 1)) return JVMTI_ERROR_ACCESS_DENIED;
     return g_shield.orig_w_dispose(env);
 }
-static jvmtiError JNICALL lt_hook_w_get_bytecodes(jvmtiEnv *env, jmethodID m, jint *cnt, unsigned char **bc) {
+static jvmtiError LT_CALL lt_hook_w_get_bytecodes(jvmtiEnv *env, void * m, lt_i32 *cnt, unsigned char **bc) {
     if (lt_should_deny_jvmti_op(env, 0)) return JVMTI_ERROR_ACCESS_DENIED;
     return g_shield.orig_w_get_bytecodes(env, m, cnt, bc);
 }
-static jvmtiError JNICALL lt_hook_w_get_cpool(jvmtiEnv *env, jclass c, jint *cnt, jint *bcnt, unsigned char **cp) {
+static jvmtiError LT_CALL lt_hook_w_get_cpool(jvmtiEnv *env, lt_ref c, lt_i32 *cnt, lt_i32 *bcnt, unsigned char **cp) {
     if (lt_should_deny_jvmti_op(env, 0) || (!lt_is_self_authorized(env) && lt_is_own_class_jclass(c))) {
         InterlockedIncrement64(&g_shield.blocked_calls);
         return JVMTI_ERROR_ACCESS_DENIED;
@@ -1114,24 +1278,38 @@ static jvmtiError JNICALL lt_hook_w_get_cpool(jvmtiEnv *env, jclass c, jint *cnt
     return g_shield.orig_w_get_cpool(env, c, cnt, bcnt, cp);
 }
 
-static jvmtiError lt_hook_i_redefine(void *self, jint cnt, const jvmtiClassDefinition *defs) {
+static jvmtiError lt_hook_i_redefine(void *self, lt_i32 cnt, const jvmtiClassDefinition *defs) {
     if (lt_should_deny_jvmti_op(self, 0) || (!lt_is_self_authorized(self) && lt_targets_own_defs(cnt, defs))) {
         InterlockedIncrement64(&g_shield.blocked_calls);
         return JVMTI_ERROR_ACCESS_DENIED;
     }
     return g_shield.orig_i_redefine(self, cnt, defs);
 }
-static jvmtiError lt_hook_i_retransform(void *self, jint cnt, const jclass *classes) {
-    if (lt_should_deny_jvmti_op(self, 0) || (!lt_is_self_authorized(self) && lt_targets_own_classes(cnt, classes))) {
+static jvmtiError lt_hook_i_retransform(void *self, lt_i32 cnt, const lt_ref *classes) {
+    if (lt_should_deny_jvmti_op(self, 0)) {
         InterlockedIncrement64(&g_shield.blocked_calls);
         return JVMTI_ERROR_ACCESS_DENIED;
     }
+    if (!lt_is_self_authorized(self) && classes && cnt > 0 && lt_targets_own_classes(cnt, classes)) {
+        lt_ref stack_buf[64];
+        lt_ref *filt = (cnt <= 64) ? stack_buf : (lt_ref *)HeapAlloc(GetProcessHeap(), 0, (size_t)cnt * sizeof(lt_ref));
+        lt_i32 kept = 0, i;
+        jvmtiError r = JVMTI_ERROR_NONE;
+        InterlockedIncrement64(&g_shield.blocked_calls);
+        if (!filt) return JVMTI_ERROR_ACCESS_DENIED;
+        for (i = 0; i < cnt; ++i) {
+            if (!lt_is_own_class_jclass(classes[i])) filt[kept++] = classes[i];
+        }
+        if (kept > 0) r = g_shield.orig_i_retransform(self, kept, filt);
+        if (filt != stack_buf) HeapFree(GetProcessHeap(), 0, filt);
+        return r;
+    }
     return g_shield.orig_i_retransform(self, cnt, classes);
 }
-static jvmtiError lt_hook_i_set_callbacks(void *self, const jvmtiEventCallbacks *cbs, jint sz) {
+static jvmtiError lt_hook_i_set_callbacks(void *self, const jvmtiEventCallbacks *cbs, lt_i32 sz) {
     jvmtiEventCallbacks copy;
     if (lt_should_deny_jvmti_op(self, 0)) return JVMTI_ERROR_ACCESS_DENIED;
-    if (cbs && sz >= (jint)(offsetof(jvmtiEventCallbacks, ClassFileLoadHook) + sizeof(void *))
+    if (cbs && sz >= (lt_i32)(offsetof(jvmtiEventCallbacks, ClassFileLoadHook) + sizeof(void *))
             && cbs->ClassFileLoadHook && !lt_is_self_authorized(self)) {
         size_t n = (size_t)sz < sizeof(copy) ? (size_t)sz : sizeof(copy);
         memset(&copy, 0, sizeof(copy));
@@ -1141,7 +1319,7 @@ static jvmtiError lt_hook_i_set_callbacks(void *self, const jvmtiEventCallbacks 
     }
     return g_shield.orig_i_set_callbacks(self, cbs, sz);
 }
-static jvmtiError lt_hook_i_set_notify(void *self, jvmtiEventMode mode, jvmtiEvent ev, jthread thr) {
+static jvmtiError lt_hook_i_set_notify(void *self, jvmtiEventMode mode, jvmtiEvent ev, lt_ref thr) {
     if (lt_should_deny_jvmti_op(self, 0)) return JVMTI_ERROR_ACCESS_DENIED;
     return g_shield.orig_i_set_notify(self, mode, ev, thr);
 }
@@ -1153,31 +1331,1319 @@ static jvmtiError lt_hook_i_dispose(void *self) {
     if (lt_should_deny_jvmti_op(self, 1)) return JVMTI_ERROR_ACCESS_DENIED;
     return g_shield.orig_i_dispose(self);
 }
-static jvmtiError lt_hook_i_get_bytecodes(void *self, void *m, jint *cnt, unsigned char **bc) {
+static jvmtiError lt_hook_i_get_bytecodes(void *self, void *m, lt_i32 *cnt, unsigned char **bc) {
     if (lt_should_deny_jvmti_op(self, 0)) return JVMTI_ERROR_ACCESS_DENIED;
     return g_shield.orig_i_get_bytecodes(self, m, cnt, bc);
 }
-static jvmtiError lt_hook_i_get_cpool(void *self, void *c, jint *cnt, jint *bcnt, unsigned char **cp) {
+static jvmtiError lt_hook_i_get_cpool(void *self, void *c, lt_i32 *cnt, lt_i32 *bcnt, unsigned char **cp) {
     if (lt_should_deny_jvmti_op(self, 0)) return JVMTI_ERROR_ACCESS_DENIED;
     return g_shield.orig_i_get_cpool(self, c, cnt, bcnt, cp);
 }
 
+static int lt_alloc_near_slab(const lt_disk_jvm_t *img) {
+    uintptr_t base, min_addr, max_addr, gran;
+    SYSTEM_INFO si;
+    int dir;
+    if (g_shield.exec_slab) return 1;
+    if (!img || !img->base) return 0;
+    base = img->base;
+    min_addr = base > 0x58000000ULL ? (base - 0x58000000ULL) : 0x10000ULL;
+    max_addr = base + 0x58000000ULL;
+    if (max_addr < base) max_addr = UINTPTR_MAX - LT_SLAB_SIZE;
+    GetSystemInfo(&si);
+    gran = si.dwAllocationGranularity ? (uintptr_t)si.dwAllocationGranularity : 0x10000u;
+
+    for (dir = 0; dir < 2; ++dir) {
+        uintptr_t cur = (base / gran) * gran;
+        while (dir == 0 ? (cur > min_addr + gran) : (cur < max_addr - LT_SLAB_SIZE)) {
+            MEMORY_BASIC_INFORMATION mbi;
+            if (dir == 0) cur -= gran; else cur += gran;
+            if (!VirtualQuery((const void *)cur, &mbi, sizeof(mbi))) {
+                if (dir == 0 && cur > min_addr + 0x100000u) cur -= 0x100000u;
+                else break;
+                continue;
+            }
+            if (mbi.State == MEM_FREE && mbi.RegionSize >= LT_SLAB_SIZE) {
+                uintptr_t try_addr = ((uintptr_t)mbi.BaseAddress + gran - 1u) & ~(gran - 1u);
+                if (try_addr >= (uintptr_t)mbi.BaseAddress &&
+                        try_addr + LT_SLAB_SIZE <= (uintptr_t)mbi.BaseAddress + mbi.RegionSize) {
+                    void *p = VirtualAlloc((void *)try_addr, LT_SLAB_SIZE,
+                            MEM_COMMIT | MEM_RESERVE, PAGE_EXECUTE_READWRITE);
+                    if (p) {
+                        g_shield.exec_slab = (uint8_t *)p;
+                        g_shield.slab_used = 0;
+                        g_shield.slab_cap = LT_SLAB_SIZE;
+                        g_shield.slab_sealed = 0;
+                        return 1;
+                    }
+                }
+            }
+            if (dir == 0) {
+                if ((uintptr_t)mbi.AllocationBase <= min_addr) break;
+                cur = ((uintptr_t)mbi.AllocationBase / gran) * gran;
+            } else {
+                uintptr_t next = ((uintptr_t)mbi.BaseAddress + mbi.RegionSize + gran - 1u) & ~(gran - 1u);
+                if (next <= cur) break;
+                cur = next;
+            }
+        }
+    }
+    return 0;
+}
+
+static void lt_seal_slab_ro(void) {
+    if (g_shield.exec_slab && !g_shield.slab_sealed) {
+        DWORD old_prot = 0;
+        if (VirtualProtect(g_shield.exec_slab, g_shield.slab_cap, PAGE_EXECUTE_READ, &old_prot)) {
+            g_shield.slab_sealed = 1;
+        }
+    }
+}
+
+static void *lt_clone_fn_redirect(const lt_disk_jvm_t *img, void *fn_addr,
+                                  void *redirect_from, void *redirect_to) {
+    uint32_t rva, begin_rva = 0, end_rva = 0, fn_size, pos = 0;
+    size_t aligned;
+    uint8_t *dst;
+    uintptr_t orig_start, orig_end;
+    if (!img || !img->mapped || !lt_in_jvm_ptr(img, fn_addr)) return NULL;
+    if (g_shield.slab_sealed || !lt_alloc_near_slab(img)) return NULL;
+    rva = (uint32_t)((uintptr_t)fn_addr - img->base);
+    if (!lt_lookup_pdata(img, rva, &begin_rva, &end_rva) || begin_rva != rva) return NULL;
+    fn_size = end_rva - begin_rva;
+    if (fn_size == 0 || fn_size > 8192u) return NULL;
+
+    aligned = (g_shield.slab_used + 15u) & ~(size_t)15u;
+    if (aligned + fn_size > g_shield.slab_cap) return NULL;
+
+    dst = g_shield.exec_slab + aligned;
+    orig_start = img->base + begin_rva;
+    orig_end = img->base + end_rva;
+    if (!lt_read_clean(img, orig_start, dst, fn_size)) return NULL;
+
+    while (pos < fn_size) {
+        hde64s hs;
+        unsigned int ilen;
+        uintptr_t orig_next, dst_next;
+        memset(&hs, 0, sizeof(hs));
+        ilen = hde64_disasm(dst + pos, &hs);
+        if (!ilen || pos + ilen > fn_size || (hs.flags & 0x0001F000u) ||
+                hs.p_67 || hs.opcode == 0xC4 || hs.opcode == 0xC5 || hs.opcode == 0x62) {
+            return NULL;
+        }
+        if (hs.opcode == 0xFF && hs.modrm_mod == 3 && hs.modrm_reg == 4) {
+            return NULL;
+        }
+        orig_next = orig_start + pos + ilen;
+        dst_next = (uintptr_t)dst + pos + ilen;
+
+        if ((hs.flags & F_MODRM) && hs.modrm_mod == 0 && hs.modrm_rm == 5) {
+            uint32_t imm_bytes = (hs.flags & F_IMM8) ? 1u
+                               : (hs.flags & F_IMM16) ? 2u
+                               : (hs.flags & F_IMM32) ? 4u
+                               : (hs.flags & F_IMM64) ? 8u : 0u;
+            uint32_t disp_off;
+            int32_t old_disp = 0, d32;
+            uintptr_t target;
+            intptr_t new_disp;
+            if (ilen < imm_bytes + 5u) return NULL;
+            disp_off = ilen - imm_bytes - 4u;
+            memcpy(&old_disp, dst + pos + disp_off, 4);
+            target = orig_next + (intptr_t)old_disp;
+            new_disp = (intptr_t)target - (intptr_t)dst_next;
+            if (new_disp < INT32_MIN || new_disp > INT32_MAX) return NULL;
+            d32 = (int32_t)new_disp;
+            memcpy(dst + pos + disp_off, &d32, 4);
+        } else if (hs.flags & F_RELATIVE) {
+            if (hs.flags & F_IMM8) {
+                uintptr_t target = orig_next + (intptr_t)(int8_t)hs.imm.imm8;
+                if (target < orig_start || target >= orig_end) return NULL;
+            } else if (hs.flags & F_IMM32) {
+                uint32_t rel_off;
+                int32_t old_rel;
+                uintptr_t target;
+                if (ilen < 4u) return NULL;
+                rel_off = ilen - 4u;
+                old_rel = (int32_t)hs.imm.imm32;
+                target = orig_next + (intptr_t)old_rel;
+                if (target < orig_start || target >= orig_end) {
+                    intptr_t new_rel;
+                    int32_t r32;
+                    if (redirect_from && redirect_to && target == (uintptr_t)redirect_from) {
+                        target = (uintptr_t)redirect_to;
+                    }
+                    new_rel = (intptr_t)target - (intptr_t)dst_next;
+                    if (new_rel < INT32_MIN || new_rel > INT32_MAX) return NULL;
+                    r32 = (int32_t)new_rel;
+                    memcpy(dst + pos + rel_off, &r32, 4);
+                }
+            }
+        }
+        pos += ilen;
+    }
+
+    g_shield.slab_used = aligned + fn_size;
+    FlushInstructionCache(GetCurrentProcess(), dst, fn_size);
+    return (void *)dst;
+}
+
+static void *lt_clone_fn(const lt_disk_jvm_t *img, void *fn_addr) {
+    return lt_clone_fn_redirect(img, fn_addr, NULL, NULL);
+}
+
+static void lt_repair_prologue_bytes(void *target, const uint8_t *expected, size_t len) {
+    DWORD old_prot = 0, tmp = 0;
+    if (!target || !expected || !len || !lt_mem_readable(target, len)) return;
+    if (memcmp(target, expected, len) == 0) return;
+    if (VirtualProtect(target, len, PAGE_EXECUTE_READWRITE, &old_prot)) {
+        memcpy(target, expected, len);
+        VirtualProtect(target, len, old_prot, &tmp);
+        FlushInstructionCache(GetCurrentProcess(), target, len);
+    }
+}
+
+static void lt_heal_callees_depth(const lt_disk_jvm_t *img, void *fn_addr, int depth, int max_callees) {
+    uint8_t buf[384];
+    int healed = 0;
+    size_t pos;
+    if (!img || !img->mapped || !fn_addr || !lt_in_jvm_ptr(img, fn_addr) || depth <= 0 || max_callees <= 0) return;
+    if (!lt_read_clean(img, (uintptr_t)fn_addr, buf, sizeof(buf))) return;
+    for (pos = 0; pos < sizeof(buf) && healed < max_callees; ) {
+        hde64s hs;
+        unsigned int ilen;
+        memset(&hs, 0, sizeof(hs));
+        ilen = hde64_disasm(buf + pos, &hs);
+        if (!ilen || pos + ilen > sizeof(buf)) break;
+        if (hs.opcode == 0xC3 || hs.opcode == 0xCC) break;
+        if ((hs.opcode == 0xE8 || hs.opcode == 0xE9) && (hs.flags & F_IMM32)) {
+            uintptr_t callee = (uintptr_t)fn_addr + pos + ilen + (intptr_t)(int32_t)hs.imm.imm32;
+            if (lt_in_jvm(img, callee) && callee != (uintptr_t)fn_addr) {
+                uint8_t clean[16];
+                if (lt_read_clean(img, callee, clean, sizeof(clean))) {
+                    lt_repair_prologue_bytes((void *)callee, clean, sizeof(clean));
+                    if (depth > 1) lt_heal_callees_depth(img, (void *)callee, depth - 1, 3);
+                    healed++;
+                }
+            }
+        }
+        pos += ilen;
+    }
+}
+
+static void lt_heal_direct_callees_from_disk(const lt_disk_jvm_t *img, void *fn_addr, int max_callees) {
+    lt_heal_callees_depth(img, fn_addr, 2, max_callees);
+}
+
+static lt_vm_t *lt_find_real_main_vm(const lt_disk_jvm_t *img) {
+    uintptr_t start, end, region;
+    if (!img || !img->mapped || !img->data_rva || !img->data_size) return NULL;
+    start = img->base + img->data_rva;
+    end = start + img->data_size;
+    for (region = start; region < end; ) {
+        MEMORY_BASIC_INFORMATION mbi;
+        uintptr_t rend;
+        if (!VirtualQuery((const void *)region, &mbi, sizeof(mbi))) break;
+        rend = (uintptr_t)mbi.BaseAddress + mbi.RegionSize;
+        if (rend <= region) break;
+        if (rend > end) rend = end;
+        if (mbi.State == MEM_COMMIT && !(mbi.Protect & (PAGE_NOACCESS | PAGE_GUARD))) {
+            uintptr_t p = (region + sizeof(uintptr_t) - 1) & ~(sizeof(uintptr_t) - 1);
+            for (; p + sizeof(uintptr_t) <= rend; p += sizeof(uintptr_t)) {
+                uintptr_t vt = *(const uintptr_t *)p;
+                struct lt_vm_table_ clean_iface;
+                if (!lt_in_jvm(img, vt)) continue;
+                if (!lt_read_clean(img, vt, &clean_iface, sizeof(clean_iface))) continue;
+                if (clean_iface.reserved0 == NULL && clean_iface.reserved1 == NULL && clean_iface.reserved2 == NULL
+                        && lt_in_jvm_ptr(img, (const void *)clean_iface.DestroyVM)
+                        && lt_in_jvm_ptr(img, (const void *)clean_iface.AttachThread)
+                        && lt_in_jvm_ptr(img, (const void *)clean_iface.DetachThread)
+                        && lt_in_jvm_ptr(img, (const void *)clean_iface.GetEnv)
+                        && lt_in_jvm_ptr(img, (const void *)clean_iface.AttachDaemon)
+                        && (const void *)clean_iface.GetEnv != (const void *)clean_iface.DestroyVM) {
+                    return (lt_vm_t *)p;
+                }
+            }
+        }
+        region = rend;
+    }
+    return NULL;
+}
+
+static int lt_is_valid_real_env(const lt_disk_jvm_t *img, const jvmtiEnv *cand) {
+    const void *vt;
+    uint32_t magic = 0, ver = 0;
+    const uint8_t *b;
+    if (!img || !cand || !lt_mem_readable(cand, 0x1b0)) return 0;
+    vt = *(const void *const *)cand;
+    if (vt != (const void *)&g_shield.private_vtable && !lt_in_jvm_ptr(img, vt)) return 0;
+    b = (const uint8_t *)cand;
+    memcpy(&magic, b + g_shield.layout.off_magic, 4);
+    memcpy(&ver, b + g_shield.layout.off_version, 4);
+    return magic == LT_JVMTI_ENV_MAGIC && (ver & 0xFFFF0000u) == 0x30010000u;
+}
+
+static int lt_probe_live_env(jvmtiEnv *cand, const struct jvmtiInterface_1_ *api) {
+    jvmtiPhase phase = JVMTI_PHASE_DEAD;
+    lt_i32 cls_count = 0;
+    lt_ref *classes = NULL;
+    if (!cand || !api || !api->GetPhase || !api->GetLoadedClasses || !api->Deallocate) return 0;
+    lt_push_self_scope();
+    if (api->GetPhase(cand, &phase) != JVMTI_ERROR_NONE) {
+        lt_pop_self_scope();
+        return 0;
+    }
+    if (phase != JVMTI_PHASE_LIVE && phase != JVMTI_PHASE_ONLOAD &&
+            phase != JVMTI_PHASE_START && phase != JVMTI_PHASE_PRIMORDIAL) {
+        lt_pop_self_scope();
+        return 0;
+    }
+    if (api->GetLoadedClasses(cand, &cls_count, &classes) != JVMTI_ERROR_NONE) {
+        lt_pop_self_scope();
+        return 0;
+    }
+    if (classes) api->Deallocate(cand, (unsigned char *)classes);
+    lt_pop_self_scope();
+    return cls_count > 50;
+}
+
+static int lt_verify_caps_active(jvmtiEnv *env, const struct jvmtiInterface_1_ *api,
+                                 const jvmtiCapabilities *want) {
+    uint64_t w0 = 0, w1 = 0;
+    if (!env || !api || !want) return 1;
+    memcpy(&w0, want, 8);
+    memcpy(&w1, ((const uint8_t *)want) + 8, 8);
+    if (api->GetCapabilities) {
+        jvmtiCapabilities got;
+        uint64_t g0 = 0, g1 = 0;
+        memset(&got, 0, sizeof(got));
+        lt_push_self_scope();
+        if (api->GetCapabilities(env, &got) != JVMTI_ERROR_NONE) {
+            lt_pop_self_scope();
+            return 0;
+        }
+        lt_pop_self_scope();
+        memcpy(&g0, &got, 8);
+        memcpy(&g1, ((const uint8_t *)&got) + 8, 8);
+        if ((g0 & w0) != w0 || (g1 & w1) != w1) return 0;
+    }
+    if (g_shield.layout.valid && lt_mem_readable((const uint8_t *)env + g_shield.layout.off_caps, 16)) {
+        const uint64_t *raw = (const uint64_t *)((const uint8_t *)env + g_shield.layout.off_caps);
+        if ((raw[0] & w0) != w0 || (raw[1] & w1) != w1) return 0;
+    }
+    return 1;
+}
+
+static jvmtiEnv *lt_find_donor_env_in_data(const lt_disk_jvm_t *img, jvmtiEnv *volatile **out_head_slot) {
+    uintptr_t start, end, region;
+    if (out_head_slot) *out_head_slot = NULL;
+    if (!img || !img->mapped || !img->data_rva || !img->data_size) return NULL;
+    start = img->base + img->data_rva;
+    end = start + img->data_size;
+    for (region = start; region < end; ) {
+        MEMORY_BASIC_INFORMATION mbi;
+        uintptr_t rend;
+        if (!VirtualQuery((const void *)region, &mbi, sizeof(mbi))) break;
+        rend = (uintptr_t)mbi.BaseAddress + mbi.RegionSize;
+        if (rend <= region) break;
+        if (rend > end) rend = end;
+        if (mbi.State == MEM_COMMIT && !(mbi.Protect & (PAGE_NOACCESS | PAGE_GUARD))) {
+            uintptr_t p = (region + sizeof(uintptr_t) - 1) & ~(sizeof(uintptr_t) - 1);
+            for (; p + sizeof(uintptr_t) <= rend; p += sizeof(uintptr_t)) {
+                uintptr_t v = *(const uintptr_t *)p;
+                jvmtiEnv *cand;
+                if (v < 0x10000u) continue;
+                cand = (jvmtiEnv *)v;
+                if (lt_is_valid_real_env(img, cand)) {
+                    if (out_head_slot) *out_head_slot = (jvmtiEnv *volatile *)p;
+                    return cand;
+                }
+            }
+        }
+        region = rend;
+    }
+    return NULL;
+}
+
+static void lt_repair_own_env(void);
+
+static void lt_fast_heal_own_ti(jvmtiEnv *ti) {
+    uint8_t *eb;
+    if (!ti || !g_shield.layout.valid || !lt_mem_writable((void *)ti, g_shield.layout.env_size)) return;
+    eb = (uint8_t *)ti;
+    if (g_shield.private_vtable_ready && *(void *const *)eb != (void *)&g_shield.private_vtable) {
+        InterlockedExchangePointer((PVOID volatile *)eb, (PVOID)&g_shield.private_vtable);
+    }
+    if (*(const uint32_t *)(eb + g_shield.layout.off_magic) != LT_JVMTI_ENV_MAGIC) {
+        *(uint32_t *)(eb + g_shield.layout.off_magic) = LT_JVMTI_ENV_MAGIC;
+    }
+    if ((*(const uint32_t *)(eb + g_shield.layout.off_version) & 0xFFFF0000u) != 0x30010000u) {
+        *(uint32_t *)(eb + g_shield.layout.off_version) = JVMTI_VERSION_1_2;
+    }
+    if (eb[g_shield.layout.off_is_retransformable] == 0) {
+        eb[g_shield.layout.off_is_retransformable] = 1;
+    }
+    if (g_shield.saved_caps_valid) {
+        uint64_t c0 = 0, c1 = 0;
+        uint64_t *dst0 = (uint64_t *)(eb + g_shield.layout.off_caps);
+        uint64_t *dst1 = (uint64_t *)(eb + g_shield.layout.off_caps + 8);
+        memcpy(&c0, &g_shield.saved_caps, 8);
+        memcpy(&c1, ((const uint8_t *)&g_shield.saved_caps) + 8, 8);
+        if ((*dst0 & c0) != c0) *dst0 |= c0;
+        if ((*dst1 & c1) != c1) *dst1 |= c1;
+    }
+    if (g_shield.saved_cflh && g_shield.layout.off_callbacks + sizeof(jvmtiEventCallbacks) <= g_shield.layout.env_size) {
+        jvmtiEventCallbacks *cb = (jvmtiEventCallbacks *)(eb + g_shield.layout.off_callbacks);
+        if (cb->ClassFileLoadHook != g_shield.saved_cflh) cb->ClassFileLoadHook = g_shield.saved_cflh;
+    }
+    if (g_shield.saved_event_enable_valid && g_shield.layout.off_event_enable > 0) {
+        uint64_t *ee = (uint64_t *)(eb + g_shield.layout.off_event_enable);
+        if ((*ee & g_shield.saved_event_enable) != g_shield.saved_event_enable) *ee |= g_shield.saved_event_enable;
+    }
+}
+
+static jvmtiEnv *lt_resolve_priv_env(jvmtiEnv *env) {
+    if (g_shield.own_ti && (!env || env == g_shield.shadow_ti)) {
+        env = g_shield.own_ti;
+    }
+    lt_fast_heal_own_ti(env);
+    return env;
+}
+
+static int lt_x64_insn_len(const uint8_t *code, int *out_is_rep_str);
+
+static LONG CALLBACK lt_shadow_ti_veh(PEXCEPTION_POINTERS ep) {
+    if (ep && ep->ExceptionRecord && ep->ContextRecord
+            && ep->ExceptionRecord->ExceptionCode == EXCEPTION_ACCESS_VIOLATION
+            && ep->ExceptionRecord->NumberParameters >= 2
+            && ep->ExceptionRecord->ExceptionInformation[0] == 1
+            && g_shield.shadow_ti != NULL) {
+        uintptr_t fault_addr = (uintptr_t)ep->ExceptionRecord->ExceptionInformation[1];
+        uintptr_t base = (uintptr_t)g_shield.shadow_ti;
+        if (fault_addr >= base && fault_addr < base + 4096) {
+            int is_rep = 0;
+            uintptr_t rip = (uintptr_t)ep->ContextRecord->Rip;
+            int ilen = lt_x64_insn_len((const uint8_t *)rip, &is_rep);
+            if (ilen > 0) {
+                if (is_rep) ep->ContextRecord->Rcx = 0;
+                ep->ContextRecord->Rip = (DWORD64)(rip + (uintptr_t)ilen);
+                return EXCEPTION_CONTINUE_EXECUTION;
+            }
+        }
+    }
+    return EXCEPTION_CONTINUE_SEARCH;
+}
+
+static jvmtiEnv *lt_ensure_shadow_ti(void) {
+    uint8_t *page;
+    DWORD oldp = 0;
+    size_t esz;
+    if (g_shield.shadow_ti) return g_shield.shadow_ti;
+    if (!g_shield.own_ti || !g_shield.private_vtable_ready) return g_shield.own_ti;
+    lt_fast_heal_own_ti(g_shield.own_ti);
+    page = (uint8_t *)VirtualAlloc(NULL, 4096, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
+    if (!page) return g_shield.own_ti;
+    esz = g_shield.layout.env_size ? g_shield.layout.env_size : 0x1b0;
+    if (esz > 2048) esz = 2048;
+    if (lt_mem_readable(g_shield.own_ti, esz)) {
+        memcpy(page, g_shield.own_ti, esz);
+    }
+    *(const struct jvmtiInterface_1_ **)page = &g_shield.private_vtable;
+    *(uint32_t *)(page + g_shield.layout.off_magic) = LT_JVMTI_ENV_MAGIC;
+    *(uint32_t *)(page + g_shield.layout.off_version) = JVMTI_VERSION_1_2;
+    page[g_shield.layout.off_is_retransformable] = 1;
+    g_shield.shadow_ti = (jvmtiEnv *)page;
+    AddVectoredExceptionHandler(1, lt_shadow_ti_veh);
+    VirtualProtect(page, 4096, PAGE_READONLY, &oldp);
+    return g_shield.shadow_ti;
+}
+
+static jvmtiError LT_CALL lt_priv_SetEventNotificationMode(jvmtiEnv *env, jvmtiEventMode mode, jvmtiEvent ev, lt_ref thr) {
+    jvmtiError err;
+    env = lt_resolve_priv_env(env);
+    lt_push_self_scope();
+    err = g_shield.raw_private_vtable.SetEventNotificationMode(env, mode, ev, thr);
+    lt_pop_self_scope();
+    return err;
+}
+static jvmtiError LT_CALL lt_priv_IsModifiableClass(jvmtiEnv *env, lt_ref cls, lt_u8 *out) {
+    env = lt_resolve_priv_env(env);
+    return g_shield.raw_private_vtable.IsModifiableClass(env, cls, out);
+}
+static jvmtiError LT_CALL lt_priv_Allocate(jvmtiEnv *env, lt_i64 sz, unsigned char **out) {
+    env = lt_resolve_priv_env(env);
+    return g_shield.raw_private_vtable.Allocate(env, sz, out);
+}
+static jvmtiError LT_CALL lt_priv_Deallocate(jvmtiEnv *env, unsigned char *mem) {
+    env = lt_resolve_priv_env(env);
+    return g_shield.raw_private_vtable.Deallocate(env, mem);
+}
+static jvmtiError LT_CALL lt_priv_GetClassSignature(jvmtiEnv *env, lt_ref cls, char **sig, char **gen) {
+    env = lt_resolve_priv_env(env);
+    return g_shield.raw_private_vtable.GetClassSignature(env, cls, sig, gen);
+}
+static jvmtiError LT_CALL lt_priv_GetLoadedClasses(jvmtiEnv *env, lt_i32 *cnt, lt_ref **cls) {
+    env = lt_resolve_priv_env(env);
+    return g_shield.raw_private_vtable.GetLoadedClasses(env, cnt, cls);
+}
+static int lt_link_env_to_head(jvmtiEnv *env);
+
+static jvmtiError LT_CALL lt_priv_RedefineClasses(jvmtiEnv *env, lt_i32 cnt, const jvmtiClassDefinition *defs) {
+    jvmtiError err;
+    env = lt_resolve_priv_env(env);
+    lt_link_env_to_head(env);
+    lt_wrap_all_foreign_cflh();
+    lt_push_self_scope();
+    err = g_shield.raw_private_vtable.RedefineClasses(env, cnt, defs);
+    lt_pop_self_scope();
+    return err;
+}
+static jvmtiError LT_CALL lt_priv_GetCapabilities(jvmtiEnv *env, jvmtiCapabilities *caps) {
+    env = lt_resolve_priv_env(env);
+    return g_shield.raw_private_vtable.GetCapabilities(env, caps);
+}
+static jvmtiError LT_CALL lt_priv_GetPotentialCapabilities(jvmtiEnv *env, jvmtiCapabilities *caps) {
+    env = lt_resolve_priv_env(env);
+    return g_shield.raw_private_vtable.GetPotentialCapabilities(env, caps);
+}
+static jvmtiError LT_CALL lt_priv_GetPhase(jvmtiEnv *env, jvmtiPhase *phase_ptr) {
+    env = lt_resolve_priv_env(env);
+    return g_shield.raw_private_vtable.GetPhase(env, phase_ptr);
+}
+static jvmtiError LT_CALL lt_priv_GetThreadLocalStorage(jvmtiEnv *env, lt_ref thr, void **data) {
+    env = lt_resolve_priv_env(env);
+    if (!data) return (jvmtiError)100;
+    if (thr == NULL && g_shield.tls_jplis_slot != TLS_OUT_OF_INDEXES) {
+        *data = TlsGetValue(g_shield.tls_jplis_slot);
+        return JVMTI_ERROR_NONE;
+    }
+    return g_shield.raw_private_vtable.GetThreadLocalStorage(env, thr, data);
+}
+static jvmtiError LT_CALL lt_priv_SetThreadLocalStorage(jvmtiEnv *env, lt_ref thr, const void *data) {
+    env = lt_resolve_priv_env(env);
+    if (thr == NULL && g_shield.tls_jplis_slot != TLS_OUT_OF_INDEXES) {
+        TlsSetValue(g_shield.tls_jplis_slot, (LPVOID)data);
+        return JVMTI_ERROR_NONE;
+    }
+    return g_shield.raw_private_vtable.SetThreadLocalStorage(env, thr, data);
+}
+static jvmtiError LT_CALL lt_priv_SetEventCallbacks(jvmtiEnv *env, const jvmtiEventCallbacks *cbs, lt_i32 sz) {
+    jvmtiError err;
+    env = lt_resolve_priv_env(env);
+    lt_push_self_scope();
+    err = g_shield.raw_private_vtable.SetEventCallbacks(env, cbs, sz);
+    lt_pop_self_scope();
+    return err;
+}
+static jvmtiError LT_CALL lt_priv_AddCapabilities(jvmtiEnv *env, const jvmtiCapabilities *caps) {
+    jvmtiError err;
+    env = lt_resolve_priv_env(env);
+    lt_push_self_scope();
+    err = g_shield.raw_private_vtable.AddCapabilities(env, caps);
+    lt_pop_self_scope();
+    return err;
+}
+static jvmtiError LT_CALL lt_priv_GetEnvironmentLocalStorage(jvmtiEnv *env, void **data) {
+    env = lt_resolve_priv_env(env);
+    if (!data) return (jvmtiError)100;
+    if (g_shield.saved_env_local_storage != NULL) {
+        *data = g_shield.saved_env_local_storage;
+        return JVMTI_ERROR_NONE;
+    }
+    return g_shield.raw_private_vtable.GetEnvironmentLocalStorage(env, data);
+}
+static jvmtiError LT_CALL lt_priv_SetEnvironmentLocalStorage(jvmtiEnv *env, const void *data) {
+    lt_resolve_priv_env(env);
+    g_shield.saved_env_local_storage = (void *)data;
+    return JVMTI_ERROR_NONE;
+}
+static jvmtiError LT_CALL lt_priv_RetransformClasses(jvmtiEnv *env, lt_i32 cnt, const lt_ref *classes) {
+    jvmtiError err;
+    env = lt_resolve_priv_env(env);
+    lt_link_env_to_head(env);
+    lt_wrap_all_foreign_cflh();
+    lt_push_self_scope();
+    err = g_shield.raw_private_vtable.RetransformClasses(env, cnt, classes);
+    lt_pop_self_scope();
+    return err;
+}
+
+static int lt_init_private_vtable(jvmtiEnv *sample_ti) {
+    size_t nslots = sizeof(struct jvmtiInterface_1_) / sizeof(void *);
+    void **priv;
+    size_t i;
+    if (g_shield.private_vtable_ready) return 1;
+    if (!g_shield.true_vtable_ready) {
+        if (g_shield.disk_jvm.mapped &&
+                lt_find_true_jvmti_vtable(&g_shield.disk_jvm, sample_ti,
+                                          &g_shield.true_vtable, &g_shield.live_jvmti_vtable)) {
+            g_shield.true_vtable_ready = 1;
+        } else if (sample_ti && lt_mem_readable(sample_ti, sizeof(void *)) && *sample_ti &&
+                   lt_mem_readable(*sample_ti, sizeof(struct jvmtiInterface_1_))) {
+            g_shield.true_vtable = *(*sample_ti);
+            g_shield.live_jvmti_vtable = (void *)(*sample_ti);
+            g_shield.true_vtable_ready = 1;
+        }
+    }
+    if (!g_shield.true_vtable_ready) return 0;
+    memcpy(&g_shield.raw_private_vtable, &g_shield.true_vtable, sizeof(struct jvmtiInterface_1_));
+    if (g_shield.disk_jvm.mapped && !g_shield.slab_sealed) {
+        uintptr_t sh_helpers[64];
+        size_t n_sh = lt_collect_shared_wrapper_helpers(&g_shield.disk_jvm, &g_shield.true_vtable, sh_helpers, 64);
+        void *w_redef = (void *)g_shield.true_vtable.RedefineClasses;
+        void *w_retrans = (void *)g_shield.true_vtable.RetransformClasses;
+        void *w_loaded = (void *)g_shield.true_vtable.GetLoadedClasses;
+        void *i_redef = w_redef ? lt_find_internal_jvmti_method(&g_shield.disk_jvm, w_redef, sh_helpers, n_sh) : NULL;
+        void *i_retrans = w_retrans ? lt_find_internal_jvmti_method(&g_shield.disk_jvm, w_retrans, sh_helpers, n_sh) : NULL;
+        void *i_loaded = w_loaded ? lt_find_internal_jvmti_method(&g_shield.disk_jvm, w_loaded, sh_helpers, n_sh) : NULL;
+        void *c_i_redef = i_redef ? lt_clone_fn(&g_shield.disk_jvm, i_redef) : NULL;
+        void *c_i_retrans = i_retrans ? lt_clone_fn(&g_shield.disk_jvm, i_retrans) : NULL;
+        void *c_i_loaded = i_loaded ? lt_clone_fn(&g_shield.disk_jvm, i_loaded) : NULL;
+
+        priv = (void **)&g_shield.raw_private_vtable;
+        for (i = 0; i < nslots; ++i) {
+            if (priv[i] && lt_in_jvm_ptr(&g_shield.disk_jvm, priv[i])) {
+                void *cloned = NULL;
+                if (priv[i] == w_redef && c_i_redef) {
+                    cloned = lt_clone_fn_redirect(&g_shield.disk_jvm, priv[i], i_redef, c_i_redef);
+                } else if (priv[i] == w_retrans && c_i_retrans) {
+                    cloned = lt_clone_fn_redirect(&g_shield.disk_jvm, priv[i], i_retrans, c_i_retrans);
+                } else if (priv[i] == w_loaded && c_i_loaded) {
+                    cloned = lt_clone_fn_redirect(&g_shield.disk_jvm, priv[i], i_loaded, c_i_loaded);
+                }
+                if (!cloned) {
+                    cloned = lt_clone_fn(&g_shield.disk_jvm, priv[i]);
+                }
+                if (cloned) priv[i] = cloned;
+            }
+        }
+        if (getenv("LT_DEBUG")) {
+            fprintf(stderr, "[lt-priv] c_redef=%d c_retrans=%d c_loaded=%d\n",
+                    c_i_redef != NULL, c_i_retrans != NULL, c_i_loaded != NULL);
+            fflush(stderr);
+        }
+    }
+    memcpy(&g_shield.private_vtable, &g_shield.raw_private_vtable, sizeof(struct jvmtiInterface_1_));
+    if (g_shield.raw_private_vtable.SetEventNotificationMode) g_shield.private_vtable.SetEventNotificationMode = lt_priv_SetEventNotificationMode;
+    if (g_shield.raw_private_vtable.IsModifiableClass) g_shield.private_vtable.IsModifiableClass = lt_priv_IsModifiableClass;
+    if (g_shield.raw_private_vtable.Allocate) g_shield.private_vtable.Allocate = lt_priv_Allocate;
+    if (g_shield.raw_private_vtable.Deallocate) g_shield.private_vtable.Deallocate = lt_priv_Deallocate;
+    if (g_shield.raw_private_vtable.GetClassSignature) g_shield.private_vtable.GetClassSignature = lt_priv_GetClassSignature;
+    if (g_shield.raw_private_vtable.GetLoadedClasses) g_shield.private_vtable.GetLoadedClasses = lt_priv_GetLoadedClasses;
+    if (g_shield.raw_private_vtable.RedefineClasses) g_shield.private_vtable.RedefineClasses = lt_priv_RedefineClasses;
+    if (g_shield.raw_private_vtable.GetCapabilities) g_shield.private_vtable.GetCapabilities = lt_priv_GetCapabilities;
+    if (g_shield.raw_private_vtable.GetPotentialCapabilities) g_shield.private_vtable.GetPotentialCapabilities = lt_priv_GetPotentialCapabilities;
+    if (g_shield.raw_private_vtable.GetPhase) g_shield.private_vtable.GetPhase = lt_priv_GetPhase;
+    if (g_shield.raw_private_vtable.GetThreadLocalStorage) g_shield.private_vtable.GetThreadLocalStorage = lt_priv_GetThreadLocalStorage;
+    if (g_shield.raw_private_vtable.SetThreadLocalStorage) g_shield.private_vtable.SetThreadLocalStorage = lt_priv_SetThreadLocalStorage;
+    if (g_shield.raw_private_vtable.SetEventCallbacks) g_shield.private_vtable.SetEventCallbacks = lt_priv_SetEventCallbacks;
+    if (g_shield.raw_private_vtable.AddCapabilities) g_shield.private_vtable.AddCapabilities = lt_priv_AddCapabilities;
+    if (g_shield.raw_private_vtable.GetEnvironmentLocalStorage) g_shield.private_vtable.GetEnvironmentLocalStorage = lt_priv_GetEnvironmentLocalStorage;
+    if (g_shield.raw_private_vtable.SetEnvironmentLocalStorage) g_shield.private_vtable.SetEnvironmentLocalStorage = lt_priv_SetEnvironmentLocalStorage;
+    if (g_shield.raw_private_vtable.RetransformClasses) g_shield.private_vtable.RetransformClasses = lt_priv_RetransformClasses;
+    g_shield.private_vtable_ready = 1;
+    return 1;
+}
+
+static int lt_link_env_to_head(jvmtiEnv *env) {
+    int attempt;
+    if (!env || !g_shield.head_slot || !lt_mem_writable((const void *)g_shield.head_slot, sizeof(void *))) return 0;
+    if (!lt_mem_writable((uint8_t *)env + g_shield.layout.off_next, sizeof(void *))) return 0;
+    for (attempt = 0; attempt < 8; ++attempt) {
+        jvmtiEnv *head = (jvmtiEnv *)InterlockedCompareExchangePointer(
+                (PVOID volatile *)g_shield.head_slot, NULL, NULL);
+        jvmtiEnv *scan = head;
+        int already = 0, k;
+        if (head == env) return 0;
+        for (k = 0; k < 128 && scan; ++k) {
+            if (scan == env) { already = 1; break; }
+            if (!lt_is_plausible_env(scan)) break;
+            if (!lt_mem_readable((const uint8_t *)scan + g_shield.layout.off_next, sizeof(void *))) break;
+            scan = *(jvmtiEnv *const *)((const uint8_t *)scan + g_shield.layout.off_next);
+        }
+        if (already) return 0;
+        *(jvmtiEnv **)((uint8_t *)env + g_shield.layout.off_next) = head;
+        if (InterlockedCompareExchangePointer((PVOID volatile *)g_shield.head_slot, env, head) == head) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
+static int lt_modrm_len(const uint8_t *p, int max_len) {
+    uint8_t modrm, mod, rm;
+    int len = 1;
+    if (max_len < 1) return 0;
+    modrm = p[0];
+    mod = (modrm >> 6) & 3;
+    rm = modrm & 7;
+    if (mod != 3 && rm == 4) {
+        uint8_t sib;
+        if (max_len < 2) return 0;
+        sib = p[1];
+        len++;
+        if (mod == 0 && (sib & 7) == 5) {
+            len += 4;
+        }
+    }
+    if (mod == 0 && rm == 5) {
+        len += 4;
+    } else if (mod == 1) {
+        len += 1;
+    } else if (mod == 2) {
+        len += 4;
+    }
+    return (len <= max_len) ? len : 0;
+}
+
+static int lt_x64_insn_len(const uint8_t *code, int *out_is_rep_str) {
+    int i = 0;
+    int has_66 = 0, has_rep = 0, has_rex_w = 0;
+    uint8_t op;
+    if (out_is_rep_str) *out_is_rep_str = 0;
+    if (!code || !lt_mem_readable(code, 15)) return 0;
+    while (i < 6) {
+        uint8_t b = code[i];
+        if (b == 0x66) { has_66 = 1; i++; continue; }
+        if (b == 0xF2 || b == 0xF3) { has_rep = 1; i++; continue; }
+        if (b == 0x67 || b == 0xF0 || b == 0x2E || b == 0x3E || b == 0x26 || b == 0x36 || b == 0x64 || b == 0x65) {
+            i++; continue;
+        }
+        break;
+    }
+    if (i < 10 && (code[i] & 0xF0) == 0x40) {
+        has_rex_w = (code[i] & 0x08) != 0;
+        i++;
+    }
+    if (i >= 14) return 0;
+    op = code[i++];
+    /* REP STOS / MOVS */
+    if (op == 0xAA || op == 0xAB || op == 0xA4 || op == 0xA5) {
+        if (out_is_rep_str && has_rep) *out_is_rep_str = 1;
+        return i;
+    }
+    /* MOV moffs, al/rax */
+    if (op == 0xA2 || op == 0xA3) {
+        return (i + 8 <= 15) ? (i + 8) : 0;
+    }
+    /* 1-byte ModRM writes: MOV, XCHG, ALU, INC/DEC */
+    if (op == 0x88 || op == 0x89 || op == 0x86 || op == 0x87
+            || op == 0x00 || op == 0x01 || op == 0x08 || op == 0x09
+            || op == 0x10 || op == 0x11 || op == 0x18 || op == 0x19
+            || op == 0x20 || op == 0x21 || op == 0x28 || op == 0x29
+            || op == 0x30 || op == 0x31 || op == 0xFE || op == 0xFF
+            || op == 0xD0 || op == 0xD1 || op == 0xD2 || op == 0xD3) {
+        int m = lt_modrm_len(code + i, 15 - i);
+        return m > 0 ? (i + m) : 0;
+    }
+    /* ModRM + imm8: MOV r/m8, imm8; ALU r/m, imm8; shift imm8 */
+    if (op == 0xC6 || op == 0x80 || op == 0x83 || op == 0xC0 || op == 0xC1) {
+        int m = lt_modrm_len(code + i, 15 - i);
+        return (m > 0 && i + m + 1 <= 15) ? (i + m + 1) : 0;
+    }
+    /* ModRM + imm16/imm32: MOV r/m, imm; ALU r/m, imm */
+    if (op == 0xC7 || op == 0x81) {
+        int m = lt_modrm_len(code + i, 15 - i);
+        int imm = (has_66 && !has_rex_w) ? 2 : 4;
+        return (m > 0 && i + m + imm <= 15) ? (i + m + imm) : 0;
+    }
+    /* F6 / F7: NOT/NEG/MUL/DIV (no imm), TEST (imm) */
+    if (op == 0xF6 || op == 0xF7) {
+        int m = lt_modrm_len(code + i, 15 - i);
+        int reg = (code[i] >> 3) & 7;
+        int imm = 0;
+        if (reg == 0 || reg == 1) imm = (op == 0xF6) ? 1 : ((has_66 && !has_rex_w) ? 2 : 4);
+        return (m > 0 && i + m + imm <= 15) ? (i + m + imm) : 0;
+    }
+    /* 2-byte 0x0F opcodes: CMPXCHG, XADD, CMPXCHG8B/16B, SSE stores */
+    if (op == 0x0F && i < 14) {
+        uint8_t op2 = code[i++];
+        if (op2 == 0xB0 || op2 == 0xB1 || op2 == 0xC0 || op2 == 0xC1 || op2 == 0xC7
+                || op2 == 0xAB || op2 == 0xB3 || op2 == 0xBB
+                || op2 == 0x11 || op2 == 0x29 || op2 == 0x2B || op2 == 0x7F
+                || op2 == 0xD6 || op2 == 0xE7 || op2 == 0x13 || op2 == 0x17) {
+            int m = lt_modrm_len(code + i, 15 - i);
+            return m > 0 ? (i + m) : 0;
+        }
+    }
+    return 0;
+}
+
+static void lt_init_self_image_bounds(void) {
+    MEMORY_BASIC_INFORMATION mbi;
+    uintptr_t base;
+    const IMAGE_DOS_HEADER *dos;
+    const IMAGE_NT_HEADERS64 *nt;
+    if (g_shield.self_base != 0) return;
+    if (!VirtualQuery((const void *)&lt_init_self_image_bounds, &mbi, sizeof(mbi))) return;
+    base = (uintptr_t)mbi.AllocationBase;
+    if (!base || !lt_mem_readable((const void *)base, sizeof(IMAGE_DOS_HEADER))) return;
+    dos = (const IMAGE_DOS_HEADER *)base;
+    if (dos->e_magic != IMAGE_DOS_SIGNATURE) return;
+    if (!lt_mem_readable((const void *)(base + (size_t)dos->e_lfanew), sizeof(IMAGE_NT_HEADERS64))) return;
+    nt = (const IMAGE_NT_HEADERS64 *)(base + (size_t)dos->e_lfanew);
+    if (nt->Signature != IMAGE_NT_SIGNATURE) return;
+    g_shield.self_base = base;
+    g_shield.self_size = (size_t)nt->OptionalHeader.SizeOfImage;
+}
+
+static int lt_is_trusted_writer_rip(uintptr_t rip) {
+    if (lt_get_self_depth() > 0) return 1;
+    if (g_shield.self_base && rip >= g_shield.self_base && rip < g_shield.self_base + g_shield.self_size) return 1;
+    if (g_shield.exec_slab && rip >= (uintptr_t)g_shield.exec_slab
+            && rip < (uintptr_t)g_shield.exec_slab + g_shield.slab_cap) return 1;
+    if (g_shield.disk_jvm.mapped && lt_in_jvm_ptr(&g_shield.disk_jvm, (const void *)rip)) return 1;
+    return 0;
+}
+
+static void lt_veh_acquire_lock(void) {
+    while (InterlockedCompareExchange(&g_shield.veh_lock, 1, 0) != 0) {
+        YieldProcessor();
+    }
+}
+
+static void lt_veh_release_lock(void) {
+    InterlockedExchange(&g_shield.veh_lock, 0);
+}
+
+static LONG CALLBACK lt_own_env_veh(PEXCEPTION_POINTERS ep) {
+    DWORD code;
+    if (!ep || !ep->ExceptionRecord || !ep->ContextRecord) return EXCEPTION_CONTINUE_SEARCH;
+    if (!InterlockedCompareExchange(&g_shield.veh_armed, 0, 0)) return EXCEPTION_CONTINUE_SEARCH;
+    code = ep->ExceptionRecord->ExceptionCode;
+    if (code == EXCEPTION_SINGLE_STEP) {
+        if (g_shield.veh_step_tid == GetCurrentThreadId()) {
+            uintptr_t page = g_shield.veh_step_page;
+            DWORD oldp = 0;
+            g_shield.veh_step_page = 0;
+            g_shield.veh_step_tid = 0;
+            if (page != 0) {
+                VirtualProtect((LPVOID)page, 4096, PAGE_READONLY, &oldp);
+            }
+            lt_veh_release_lock();
+            return EXCEPTION_CONTINUE_EXECUTION;
+        }
+        return EXCEPTION_CONTINUE_SEARCH;
+    }
+    if (code == EXCEPTION_ACCESS_VIOLATION
+            && ep->ExceptionRecord->NumberParameters >= 2
+            && ep->ExceptionRecord->ExceptionInformation[0] == 1) {
+        uintptr_t fault_addr = (uintptr_t)ep->ExceptionRecord->ExceptionInformation[1];
+        uintptr_t fault_page = fault_addr & ~(uintptr_t)0xFFFu;
+        if (fault_page != 0 && (fault_page == g_shield.veh_head_page
+                || fault_page == g_shield.veh_own_page1
+                || fault_page == g_shield.veh_own_page2)) {
+            int in_head = (g_shield.head_slot != NULL
+                    && fault_addr >= (uintptr_t)g_shield.head_slot
+                    && fault_addr < (uintptr_t)g_shield.head_slot + sizeof(void *));
+            int in_own = (g_shield.own_ti != NULL && g_shield.layout.valid
+                    && fault_addr >= (uintptr_t)g_shield.own_ti
+                    && fault_addr < (uintptr_t)g_shield.own_ti + g_shield.layout.env_size);
+            uintptr_t rip = (uintptr_t)ep->ContextRecord->Rip;
+            if ((in_head || in_own) && !lt_is_trusted_writer_rip(rip)) {
+                int is_rep = 0;
+                int insn_len = lt_x64_insn_len((const uint8_t *)rip, &is_rep);
+                if (insn_len > 0) {
+                    if (is_rep) {
+                        ep->ContextRecord->Rcx = 0;
+                    }
+                    ep->ContextRecord->Rip = (DWORD64)(rip + (uintptr_t)insn_len);
+                    InterlockedIncrement64(&g_shield.veh_skipped_writes);
+                    return EXCEPTION_CONTINUE_EXECUTION;
+                } else if (getenv("LT_DEBUG")) {
+                    const uint8_t *cb = (const uint8_t *)rip;
+                    fprintf(stderr, "[lt-veh-miss] addr=%p rip=%p op=%02x %02x %02x %02x %02x %02x\n",
+                            (void *)fault_addr, (void *)rip, cb[0], cb[1], cb[2], cb[3], cb[4], cb[5]);
+                    fflush(stderr);
+                }
+            }
+            {
+                DWORD oldp = 0;
+                lt_veh_acquire_lock();
+                VirtualProtect((LPVOID)fault_page, 4096, PAGE_READWRITE, &oldp);
+                g_shield.veh_step_page = fault_page;
+                g_shield.veh_step_tid = GetCurrentThreadId();
+                ep->ContextRecord->EFlags |= 0x100u;
+                return EXCEPTION_CONTINUE_EXECUTION;
+            }
+        }
+    }
+    return EXCEPTION_CONTINUE_SEARCH;
+}
+
+static void lt_apply_veh_pages_ro(void) {
+    DWORD oldp = 0;
+    if (!InterlockedCompareExchange(&g_shield.veh_armed, 0, 0)) return;
+    if (g_shield.veh_head_page) {
+        VirtualProtect((LPVOID)g_shield.veh_head_page, 4096, PAGE_READONLY, &oldp);
+    }
+    if (g_shield.veh_own_page1 && g_shield.veh_own_page1 != g_shield.veh_head_page) {
+        VirtualProtect((LPVOID)g_shield.veh_own_page1, 4096, PAGE_READONLY, &oldp);
+    }
+    if (g_shield.veh_own_page2 && g_shield.veh_own_page2 != g_shield.veh_own_page1
+            && g_shield.veh_own_page2 != g_shield.veh_head_page) {
+        VirtualProtect((LPVOID)g_shield.veh_own_page2, 4096, PAGE_READONLY, &oldp);
+    }
+}
+
+static void lt_arm_own_env_veh(void) {
+    if (!g_shield.own_ti || !g_shield.layout.valid) return;
+    lt_init_self_image_bounds();
+    if (!g_shield.veh_handle) {
+        g_shield.veh_handle = AddVectoredExceptionHandler(1, lt_own_env_veh);
+    }
+    if (!g_shield.veh_handle) return;
+    lt_veh_acquire_lock();
+    /* Protect ONLY head_slot's jvm.dll .data page (NEVER C++ heap pages of own_ti,
+       which breaks ntdll!LdrLoadDll / RtlAllocateHeap with ERROR_NOACCESS 998). */
+    g_shield.veh_head_page = g_shield.head_slot ? ((uintptr_t)g_shield.head_slot & ~(uintptr_t)0xFFFu) : 0;
+    g_shield.veh_own_page1 = 0;
+    g_shield.veh_own_page2 = 0;
+    if (g_shield.veh_head_page) {
+        InterlockedExchange(&g_shield.veh_armed, 1);
+        lt_apply_veh_pages_ro();
+    }
+    lt_veh_release_lock();
+}
+
+static int lt_env_is_linked_ro(jvmtiEnv *env) {
+    jvmtiEnv *scan;
+    int k;
+    if (!env || !g_shield.head_slot || !lt_mem_readable((const void *)g_shield.head_slot, sizeof(void *))) return 1;
+    scan = *g_shield.head_slot;
+    for (k = 0; k < 128 && scan; ++k) {
+        if (scan == env) return 1;
+        if (!lt_is_plausible_env(scan)) break;
+        if (!lt_mem_readable((const uint8_t *)scan + g_shield.layout.off_next, sizeof(void *))) break;
+        scan = *(jvmtiEnv *const *)((const uint8_t *)scan + g_shield.layout.off_next);
+    }
+    return 0;
+}
+
+static void lt_repair_own_env(void) {
+    uint8_t *eb;
+    int need_cflh_enable = 0;
+    int was_armed = InterlockedCompareExchange(&g_shield.veh_armed, 0, 0) != 0;
+    if (!g_shield.own_ti || !g_shield.layout.valid || !lt_mem_readable(g_shield.own_ti, g_shield.layout.env_size)) return;
+    eb = (uint8_t *)g_shield.own_ti;
+
+    /* Read-only pre-check: NEVER unlock PAGE_READONLY unless something actually needs repair! */
+    {
+        void *expected_vt = g_shield.private_vtable_ready
+                ? (void *)&g_shield.private_vtable
+                : g_shield.live_jvmti_vtable;
+        if (expected_vt && *(void *const *)eb != expected_vt) need_cflh_enable |= 1;
+    }
+    {
+        uint32_t magic = *(const uint32_t *)(eb + g_shield.layout.off_magic);
+        uint32_t ver = *(const uint32_t *)(eb + g_shield.layout.off_version);
+        if (magic != LT_JVMTI_ENV_MAGIC || (ver & 0xFFFF0000u) != 0x30010000u) need_cflh_enable |= 2;
+    }
+    if (g_shield.saved_caps_valid) {
+        uint64_t c0 = 0, c1 = 0;
+        uint64_t cur0 = *(const uint64_t *)(eb + g_shield.layout.off_caps);
+        uint64_t cur1 = *(const uint64_t *)(eb + g_shield.layout.off_caps + 8);
+        memcpy(&c0, &g_shield.saved_caps, 8);
+        memcpy(&c1, ((const uint8_t *)&g_shield.saved_caps) + 8, 8);
+        if ((cur0 & c0) != c0 || (cur1 & c1) != c1) need_cflh_enable |= 4;
+    }
+    if (g_shield.saved_cflh
+            && g_shield.layout.off_callbacks + sizeof(jvmtiEventCallbacks) <= g_shield.layout.env_size) {
+        const jvmtiEventCallbacks *cb = (const jvmtiEventCallbacks *)(eb + g_shield.layout.off_callbacks);
+        if (cb->ClassFileLoadHook != g_shield.saved_cflh) need_cflh_enable |= 8;
+    }
+    if (g_shield.saved_event_enable_valid && g_shield.layout.off_event_enable > 0) {
+        uint64_t cur_ee = *(const uint64_t *)(eb + g_shield.layout.off_event_enable);
+        if ((cur_ee & g_shield.saved_event_enable) != g_shield.saved_event_enable) need_cflh_enable |= 16;
+    }
+    if (!lt_env_is_linked_ro(g_shield.own_ti)) need_cflh_enable |= 32;
+
+    if (!need_cflh_enable) {
+        if (was_armed) {
+            MEMORY_BASIC_INFORMATION mbi;
+            if (g_shield.veh_head_page && VirtualQuery((LPCVOID)g_shield.veh_head_page, &mbi, sizeof(mbi))
+                    && (mbi.Protect & 0xFF) != PAGE_READONLY) {
+                lt_veh_acquire_lock();
+                lt_apply_veh_pages_ro();
+                lt_veh_release_lock();
+            }
+        }
+        return;
+    }
+
+    if (was_armed) {
+        DWORD oldp = 0;
+        lt_veh_acquire_lock();
+        if (g_shield.veh_head_page) VirtualProtect((LPVOID)g_shield.veh_head_page, 4096, PAGE_READWRITE, &oldp);
+        if (g_shield.veh_own_page1) VirtualProtect((LPVOID)g_shield.veh_own_page1, 4096, PAGE_READWRITE, &oldp);
+        if (g_shield.veh_own_page2) VirtualProtect((LPVOID)g_shield.veh_own_page2, 4096, PAGE_READWRITE, &oldp);
+    }
+    {
+        void *expected_vt = g_shield.private_vtable_ready
+                ? (void *)&g_shield.private_vtable
+                : g_shield.live_jvmti_vtable;
+        if (expected_vt && *(void **)eb != expected_vt && lt_mem_writable(eb, sizeof(void *))) {
+            InterlockedExchangePointer((PVOID volatile *)eb, expected_vt);
+        }
+    }
+    if (lt_mem_writable(eb + g_shield.layout.off_magic, 8)) {
+        uint32_t *magic = (uint32_t *)(eb + g_shield.layout.off_magic);
+        uint32_t *ver = (uint32_t *)(eb + g_shield.layout.off_version);
+        if (*magic != LT_JVMTI_ENV_MAGIC) *magic = LT_JVMTI_ENV_MAGIC;
+        if ((*ver & 0xFFFF0000u) != 0x30010000u) *ver = JVMTI_VERSION_1_2;
+    }
+    if (lt_mem_writable(eb + g_shield.layout.off_is_retransformable, 1) &&
+            eb[g_shield.layout.off_is_retransformable] == 0) {
+        eb[g_shield.layout.off_is_retransformable] = 1;
+    }
+    if (g_shield.saved_caps_valid && lt_mem_writable(eb + g_shield.layout.off_caps, 16)) {
+        uint64_t c0 = 0, c1 = 0;
+        uint64_t *dst0 = (uint64_t *)(eb + g_shield.layout.off_caps);
+        uint64_t *dst1 = (uint64_t *)(eb + g_shield.layout.off_caps + 8);
+        memcpy(&c0, &g_shield.saved_caps, 8);
+        memcpy(&c1, ((const uint8_t *)&g_shield.saved_caps) + 8, 8);
+        *dst0 |= c0;
+        *dst1 |= c1;
+    }
+    if (g_shield.saved_cflh
+            && g_shield.layout.off_callbacks + sizeof(jvmtiEventCallbacks) <= g_shield.layout.env_size
+            && lt_mem_writable(eb + g_shield.layout.off_callbacks, sizeof(jvmtiEventCallbacks))) {
+        jvmtiEventCallbacks *cb = (jvmtiEventCallbacks *)(eb + g_shield.layout.off_callbacks);
+        cb->ClassFileLoadHook = g_shield.saved_cflh;
+    }
+    if (g_shield.saved_event_enable_valid && g_shield.layout.off_event_enable > 0
+            && lt_mem_writable(eb + g_shield.layout.off_event_enable, 8)) {
+        uint64_t *ee = (uint64_t *)(eb + g_shield.layout.off_event_enable);
+        *ee |= g_shield.saved_event_enable;
+    }
+    lt_link_env_to_head(g_shield.own_ti);
+    if (was_armed) {
+        lt_apply_veh_pages_ro();
+        lt_veh_release_lock();
+    }
+    if (getenv("LT_DEBUG")) {
+        fprintf(stderr, "[lt-repair] mask=%d own_ti=%p head=%p skipped=%lld\n",
+                need_cflh_enable, (void *)g_shield.own_ti,
+                g_shield.head_slot ? (void *)(*g_shield.head_slot) : NULL,
+                (long long)InterlockedCompareExchange64(&g_shield.veh_skipped_writes, 0, 0));
+        fflush(stderr);
+    }
+    if (g_shield.saved_cflh) {
+        const struct jvmtiInterface_1_ *api = lt_clean_api();
+        if (api && api->SetEventNotificationMode) {
+            lt_push_self_scope();
+            if (api->SetEventCallbacks) {
+                jvmtiEventCallbacks cbs;
+                memset(&cbs, 0, sizeof(cbs));
+                cbs.ClassFileLoadHook = g_shield.saved_cflh;
+                api->SetEventCallbacks(g_shield.own_ti, &cbs, sizeof(cbs));
+            }
+            api->SetEventNotificationMode(g_shield.own_ti, JVMTI_ENABLE, JVMTI_EVENT_CLASS_FILE_LOAD_HOOK, NULL);
+            lt_pop_self_scope();
+        }
+    }
+}
+
+static int lt_enforce_capabilities(jvmtiEnv *ti, const jvmtiCapabilities *want_caps) {
+    const struct jvmtiInterface_1_ *api = lt_clean_api();
+    jvmtiCapabilities potential, req;
+    jvmtiError err = JVMTI_ERROR_INTERNAL;
+    if (!ti || !api) return 0;
+
+    memset(&potential, 0, sizeof(potential));
+    memset(&req, 0, sizeof(req));
+
+    if (api->GetPotentialCapabilities) {
+        lt_push_self_scope();
+        api->GetPotentialCapabilities(ti, &potential);
+        lt_pop_self_scope();
+    }
+
+    if (want_caps) {
+        if (potential.can_retransform_classes) {
+            req.can_retransform_classes = want_caps->can_retransform_classes ? 1 : 0;
+            req.can_retransform_any_class = (want_caps->can_retransform_any_class && potential.can_retransform_any_class) ? 1 : 0;
+            req.can_generate_all_class_hook_events = (want_caps->can_generate_all_class_hook_events && potential.can_generate_all_class_hook_events) ? 1 : 0;
+            req.can_redefine_classes = (want_caps->can_redefine_classes && potential.can_redefine_classes) ? 1 : 0;
+            req.can_redefine_any_class = (want_caps->can_redefine_any_class && potential.can_redefine_any_class) ? 1 : 0;
+            req.can_tag_objects = (want_caps->can_tag_objects && potential.can_tag_objects) ? 1 : 0;
+            req.can_get_bytecodes = (want_caps->can_get_bytecodes && potential.can_get_bytecodes) ? 1 : 0;
+        } else {
+            req.can_retransform_classes = 1;
+            req.can_redefine_classes = 1;
+            req.can_tag_objects = 1;
+            req.can_get_bytecodes = 1;
+        }
+    } else {
+        req.can_retransform_classes = 1;
+        req.can_redefine_classes = 1;
+        req.can_tag_objects = 1;
+        req.can_get_bytecodes = 1;
+    }
+
+    if (api->AddCapabilities) {
+        lt_push_self_scope();
+        err = api->AddCapabilities(ti, &req);
+        lt_pop_self_scope();
+    }
+
+    if (err != JVMTI_ERROR_NONE || !lt_verify_caps_active(ti, api, &req)) {
+        if (g_shield.disk_jvm.mapped && g_shield.true_vtable_ready && g_shield.true_vtable.AddCapabilities) {
+            lt_heal_direct_callees_from_disk(&g_shield.disk_jvm, (void *)g_shield.true_vtable.AddCapabilities, 4);
+            if (api->AddCapabilities) {
+                lt_push_self_scope();
+                err = api->AddCapabilities(ti, &req);
+                lt_pop_self_scope();
+            }
+        }
+    }
+
+    if (err != JVMTI_ERROR_NONE || !lt_verify_caps_active(ti, api, &req)) {
+        uint8_t *eb = (uint8_t *)ti;
+        if (lt_mem_writable(eb + g_shield.layout.off_caps, 16)) {
+            uint64_t c0 = 0, c1 = 0;
+            memcpy(&c0, &req, 8);
+            memcpy(&c1, ((const uint8_t *)&req) + 8, 8);
+            *(uint64_t *)(eb + g_shield.layout.off_caps) |= c0;
+            *(uint64_t *)(eb + g_shield.layout.off_caps + 8) |= c1;
+            if (lt_mem_writable(eb + g_shield.layout.off_is_retransformable, 1)) {
+                eb[g_shield.layout.off_is_retransformable] = 1;
+            }
+            err = JVMTI_ERROR_NONE;
+        }
+    }
+
+    g_shield.saved_caps = req;
+    g_shield.saved_caps_valid = 1;
+    lt_discover_env_layout(ti, &req, 0);
+    return err == JVMTI_ERROR_NONE;
+}
+
+static int lt_acquire_jvmti_resilient(lt_vm_t *vm, jvmtiEnv **out_ti, const jvmtiCapabilities *want_caps) {
+    int has_disk = g_shield.disk_jvm.mapped != NULL;
+    lt_vm_t *eff_vm = vm;
+    void *pristine_get_env = NULL;
+    void *deep_get = NULL;
+    void *cloned_deep = NULL;
+    void *cloned_ge = NULL;
+    lt_i32 (LT_CALL *eff_get_env)(lt_vm_t *, void **, lt_i32) = NULL;
+    jvmtiEnv *got_ti = NULL;
+    const char *stage = "stage1-cloned-getenv";
+    int synthesized = 0;
+    lt_i32 st;
+
+    if (!out_ti) return 0;
+
+    if (has_disk && (!eff_vm || !lt_mem_readable(eff_vm, sizeof(void *)) || !lt_in_jvm_ptr(&g_shield.disk_jvm, (const void *)(*eff_vm)))) {
+        lt_vm_t *real_vm = lt_find_real_main_vm(&g_shield.disk_jvm);
+        if (real_vm) {
+            eff_vm = real_vm;
+            g_shield.vm = real_vm;
+        }
+    }
+    if (!eff_vm) return 0;
+
+    pristine_get_env = has_disk ? lt_find_true_vm_get_env(&g_shield.disk_jvm, eff_vm)
+                                : (lt_mem_readable(eff_vm, sizeof(void *)) ? (void *)(*eff_vm)->GetEnv : NULL);
+    g_shield.fn_vm_get_env = pristine_get_env;
+
+    if (has_disk && pristine_get_env) {
+        deep_get = lt_find_get_jvmti_interface(&g_shield.disk_jvm, pristine_get_env);
+        g_shield.fn_get_jvmti_interface = deep_get;
+        if (!g_shield.clean_get_env) {
+            cloned_deep = deep_get ? lt_clone_fn(&g_shield.disk_jvm, deep_get) : NULL;
+            cloned_ge = lt_clone_fn_redirect(&g_shield.disk_jvm, pristine_get_env, deep_get, cloned_deep);
+            if (cloned_ge) {
+                g_shield.clean_get_env = (lt_i32 (LT_CALL *)(lt_vm_t *, void **, lt_i32))cloned_ge;
+            }
+        }
+    }
+
+    eff_get_env = g_shield.clean_get_env ? g_shield.clean_get_env
+                                         : (lt_i32 (LT_CALL *)(lt_vm_t *, void **, lt_i32))pristine_get_env;
+
+    /* Stage 1: Disk-cloned jni_GetEnv -> cloned get_jvmti_interface + live probe */
+    if (eff_get_env) {
+        lt_push_self_scope();
+        st = eff_get_env(eff_vm, (void **)&got_ti, JVMTI_VERSION_1_2);
+        lt_pop_self_scope();
+        if (st == LT_VM_OK && (!has_disk || lt_is_valid_real_env(&g_shield.disk_jvm, got_ti))) {
+            lt_init_private_vtable(got_ti);
+            if (!lt_probe_live_env(got_ti, lt_clean_api())) {
+                got_ti = NULL;
+            }
+        } else {
+            got_ti = NULL;
+        }
+    }
+
+    /* Stage 2: Heal get_jvmti_interface callees from disk and retry */
+    if (!got_ti && has_disk && deep_get && eff_get_env) {
+        lt_heal_direct_callees_from_disk(&g_shield.disk_jvm, deep_get, 6);
+        stage = "stage2-healed-create";
+        lt_push_self_scope();
+        st = eff_get_env(eff_vm, (void **)&got_ti, JVMTI_VERSION_1_2);
+        lt_pop_self_scope();
+        if (st == LT_VM_OK && lt_is_valid_real_env(&g_shield.disk_jvm, got_ti)) {
+            lt_init_private_vtable(got_ti);
+            if (!lt_probe_live_env(got_ti, lt_clean_api())) {
+                got_ti = NULL;
+            }
+        } else {
+            got_ti = NULL;
+        }
+    }
+
+    if (got_ti) {
+        jvmtiEnv *volatile *chain_head;
+        lt_discover_env_layout(got_ti, NULL, 1);
+        chain_head = lt_find_head_slot_via_chain(got_ti);
+        if (chain_head) {
+            g_shield.head_slot = chain_head;
+        } else if (has_disk) {
+            jvmtiEnv *volatile *donor_head = NULL;
+            if (lt_find_donor_env_in_data(&g_shield.disk_jvm, &donor_head) && donor_head) {
+                g_shield.head_slot = donor_head;
+                lt_link_env_to_head(got_ti);
+            }
+        }
+    }
+
+    /* Stage 4: Fallback synthesize clean JvmtiEnv from donor or disk jvmtiInterface_1_ */
+    if (!got_ti && has_disk) {
+        jvmtiEnv *volatile *head_slot = NULL;
+        jvmtiEnv *donor = lt_find_donor_env_in_data(&g_shield.disk_jvm, &head_slot);
+        void *vtable_ptr = NULL;
+        if (donor) {
+            lt_init_private_vtable(donor);
+            if (lt_probe_live_env(donor, lt_clean_api())) {
+                vtable_ptr = *(void *const *)donor;
+                lt_discover_env_layout(donor, NULL, 0);
+            } else {
+                donor = NULL;
+            }
+        }
+        if (!vtable_ptr) {
+            if (lt_find_true_jvmti_vtable(&g_shield.disk_jvm, NULL, &g_shield.true_vtable, &vtable_ptr)) {
+                g_shield.true_vtable_ready = 1;
+                g_shield.live_jvmti_vtable = vtable_ptr;
+                g_shield.layout.env_size = 0x1b0;
+                g_shield.layout.off_magic = 8;
+                g_shield.layout.off_version = 12;
+                g_shield.layout.off_next = 0x10;
+                g_shield.layout.off_is_retransformable = 0x18;
+                g_shield.layout.off_callbacks = 0x28;
+                g_shield.layout.off_event_enable = 0x160;
+                g_shield.layout.off_caps = 0x178;
+                g_shield.layout.valid = 1;
+            }
+        }
+        if (vtable_ptr) {
+            size_t esz = g_shield.layout.env_size ? g_shield.layout.env_size : 0x1b0;
+            uint8_t *synth = (uint8_t *)HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, esz);
+            if (synth) {
+                if (donor) {
+                    size_t off;
+                    uintptr_t d0 = (uintptr_t)donor;
+                    memcpy(synth, donor, esz);
+                    for (off = 8; off + sizeof(uintptr_t) <= esz; off += sizeof(uintptr_t)) {
+                        uintptr_t v = *(const uintptr_t *)(synth + off);
+                        if (v >= d0 && v < d0 + esz) {
+                            *(uintptr_t *)(synth + off) = (uintptr_t)synth + (v - d0);
+                        }
+                    }
+                }
+                *(void **)(synth + 0) = vtable_ptr;
+                *(uint32_t *)(synth + g_shield.layout.off_magic) = LT_JVMTI_ENV_MAGIC;
+                *(uint32_t *)(synth + g_shield.layout.off_version) = JVMTI_VERSION_1_2;
+                *(void **)(synth + g_shield.layout.off_next) = NULL;
+                synth[g_shield.layout.off_is_retransformable] = 1;
+                memset(synth + g_shield.layout.off_callbacks, 0, sizeof(jvmtiEventCallbacks));
+                memset(synth + g_shield.layout.off_event_enable, 0, 24);
+                memset(synth + g_shield.layout.off_caps, 0, 16);
+                if (want_caps) memcpy(synth + g_shield.layout.off_caps, want_caps, sizeof(*want_caps));
+                lt_init_private_vtable((jvmtiEnv *)synth);
+                if (lt_probe_live_env((jvmtiEnv *)synth, lt_clean_api())) {
+                    lt_discover_env_layout((jvmtiEnv *)synth, NULL, 1);
+                    if (head_slot) {
+                        g_shield.head_slot = head_slot;
+                        lt_link_env_to_head((jvmtiEnv *)synth);
+                    }
+                    got_ti = (jvmtiEnv *)synth;
+                    synthesized = 1;
+                    stage = donor ? "stage4-synthesized-donor" : "stage4-synthesized-disk-vtable";
+                } else {
+                    HeapFree(GetProcessHeap(), 0, synth);
+                }
+            }
+        }
+    }
+
+    if (!got_ti) return 0;
+
+    /* Stage 3: Ensure private_vtable and bitwise-verified AddCapabilities */
+    lt_init_private_vtable(got_ti);
+    if (g_shield.private_vtable_ready && lt_mem_writable(got_ti, sizeof(void *))) {
+        InterlockedExchangePointer((PVOID volatile *)got_ti, (PVOID)&g_shield.private_vtable);
+    }
+    g_shield.own_ti = got_ti;
+    *out_ti = got_ti;
+    g_shield.acquire_stage = stage;
+
+    if (want_caps) {
+        if (!synthesized) {
+            lt_enforce_capabilities(got_ti, want_caps);
+        } else {
+            g_shield.saved_caps = *want_caps;
+            g_shield.saved_caps_valid = 1;
+            lt_discover_env_layout(got_ti, want_caps, 0);
+        }
+    }
+    return 1;
+}
+
+typedef LONG (NTAPI *lt_nt_set_timer_res_fn)(ULONG, BOOLEAN, PULONG);
+typedef LONG (NTAPI *lt_nt_delay_exec_fn)(BOOLEAN, PLARGE_INTEGER);
+
 static DWORD WINAPI lt_watchdog_loop(LPVOID arg) {
     int resumeTick = 0;
+    int hotBurst = 0;
+    HMODULE hNt = GetModuleHandleW(L"ntdll.dll");
+    lt_nt_set_timer_res_fn pSetRes = hNt ? (lt_nt_set_timer_res_fn)GetProcAddress(hNt, "NtSetTimerResolution") : NULL;
+    lt_nt_delay_exec_fn pDelay = hNt ? (lt_nt_delay_exec_fn)GetProcAddress(hNt, "NtDelayExecution") : NULL;
+    ULONG curRes = 0;
+    LARGE_INTEGER shortDelay;
+    shortDelay.QuadPart = -1000LL; /* 100us relative -> ~0.5ms with 0.5ms kernel tick */
     (void)arg;
     lt_protect_tid(GetCurrentThreadId());
+    if (pSetRes) {
+        pSetRes(5000u, TRUE, &curRes);
+    }
     while (!InterlockedCompareExchange(&g_shield.stop_watchdog, 0, 0)) {
-        if ((++resumeTick & 3) == 0) {
+        int relinked = 0;
+        if (g_shield.own_ti) {
+            lt_fast_heal_own_ti(g_shield.own_ti);
+            relinked = !lt_env_is_linked_ro(g_shield.own_ti);
+        }
+        lt_repair_own_env();
+        if (relinked) {
+            hotBurst = 64;
+        }
+        if ((++resumeTick & 15) == 0) {
             lt_resume_all_protected_tids();
         }
         if (InterlockedCompareExchange(&g_shield.all_return_active, 0, 0)) {
             lt_sweep_foreign_jvmti_envs_if_all_return();
-            Sleep(15);
+            Sleep(5);
         } else {
-            if ((resumeTick & 15) == 0) {
-                lt_wrap_all_foreign_cflh();
+            lt_wrap_all_foreign_cflh();
+            if (hotBurst > 0) {
+                hotBurst--;
+                SwitchToThread();
+            } else if (pDelay) {
+                pDelay(FALSE, &shortDelay);
+            } else {
+                Sleep(1);
             }
-            Sleep(50);
         }
     }
     return 0;
@@ -1194,7 +2660,61 @@ static int lt_install_hook(void *target, void *detour, void **orig_out) {
     return st == MH_OK || st == MH_ERROR_ENABLED;
 }
 
-static void lt_install_shield(JavaVM *vm, jvmtiEnv **out_ti) {
+static void lt_init_early_jvmti(jvmtiEnv **out_ti) {
+    int disk_ok;
+    if (!InterlockedCompareExchange(&g_shield.cs_ready, 1, 0)) {
+        InitializeCriticalSection(&g_shield.init_cs);
+    } else {
+        while (!InterlockedCompareExchange(&g_shield.cs_ready, 1, 1)) Sleep(1);
+    }
+    EnterCriticalSection(&g_shield.init_cs);
+    if (g_shield.own_ti) {
+        if (out_ti && !*out_ti) *out_ti = g_shield.own_ti;
+        LeaveCriticalSection(&g_shield.init_cs);
+        return;
+    }
+    if (g_shield.tls_self_slot == TLS_OUT_OF_INDEXES) {
+        g_shield.tls_self_slot = TlsAlloc();
+    }
+    if (g_shield.tls_jplis_slot == TLS_OUT_OF_INDEXES) {
+        g_shield.tls_jplis_slot = TlsAlloc();
+    }
+    lt_init_denied_vtable();
+    disk_ok = lt_load_disk_jvm_image(&g_shield.disk_jvm);
+    if (!g_shield.vm && disk_ok) {
+        g_shield.vm = lt_find_real_main_vm(&g_shield.disk_jvm);
+    }
+    if (out_ti && !*out_ti) {
+        jvmtiCapabilities want_caps;
+        memset(&want_caps, 0, sizeof(want_caps));
+        want_caps.can_retransform_classes = 1;
+        want_caps.can_retransform_any_class = 1;
+        want_caps.can_generate_all_class_hook_events = 1;
+        want_caps.can_redefine_classes = 1;
+        want_caps.can_redefine_any_class = 1;
+        want_caps.can_tag_objects = 1;
+        want_caps.can_get_bytecodes = 1;
+        lt_acquire_jvmti_resilient(g_shield.vm, out_ti, &want_caps);
+    }
+    if (!g_shield.private_vtable_ready && g_shield.own_ti) {
+        lt_init_private_vtable(g_shield.own_ti);
+    }
+    if (g_shield.private_vtable_ready && g_shield.own_ti && lt_mem_writable(g_shield.own_ti, sizeof(void *))) {
+        InterlockedExchangePointer((PVOID volatile *)g_shield.own_ti, (PVOID)&g_shield.private_vtable);
+    }
+    lt_seal_slab_ro();
+    if (g_shield.own_ti && !g_shield.head_slot) {
+        g_shield.head_slot = lt_find_head_slot_via_chain(g_shield.own_ti);
+    }
+    if (!g_shield.watchdog_thread) {
+        DWORD wdTid = 0;
+        g_shield.watchdog_thread = CreateThread(NULL, 0, lt_watchdog_loop, NULL, 0, &wdTid);
+        if (wdTid != 0) lt_protect_tid(wdTid);
+    }
+    LeaveCriticalSection(&g_shield.init_cs);
+}
+
+static void lt_install_shield(lt_vm_t *vm, jvmtiEnv **out_ti) {
     int disk_ok;
     void *true_get_env;
     MH_STATUS mh;
@@ -1217,34 +2737,56 @@ static void lt_install_shield(JavaVM *vm, jvmtiEnv **out_ti) {
     if (g_shield.tls_self_slot == TLS_OUT_OF_INDEXES) {
         g_shield.tls_self_slot = TlsAlloc();
     }
+    if (g_shield.tls_jplis_slot == TLS_OUT_OF_INDEXES) {
+        g_shield.tls_jplis_slot = TlsAlloc();
+    }
     g_shield.vm = vm;
     lt_init_denied_vtable();
 
     disk_ok = lt_load_disk_jvm_image(&g_shield.disk_jvm);
-    true_get_env = (disk_ok && vm) ? lt_find_true_jni_get_env(&g_shield.disk_jvm, vm)
-                                   : (vm ? (void *)(*vm)->GetEnv : NULL);
-    g_shield.fn_jni_get_env = true_get_env;
-
-    if (out_ti && !*out_ti && vm && true_get_env) {
-        jint (JNICALL *fn)(JavaVM *, void **, jint) = (jint (JNICALL *)(JavaVM *, void **, jint))true_get_env;
-        lt_push_self_scope();
-        fn(vm, (void **)out_ti, JVMTI_VERSION_1_2);
-        lt_pop_self_scope();
+    if (!g_shield.vm && disk_ok) {
+        g_shield.vm = lt_find_real_main_vm(&g_shield.disk_jvm);
+        vm = g_shield.vm;
     }
-    g_shield.own_ti = out_ti ? *out_ti : NULL;
 
-    if (disk_ok && lt_find_true_jvmti_vtable(&g_shield.disk_jvm, g_shield.own_ti,
-                                             &g_shield.true_vtable, &g_shield.live_jvmti_vtable)) {
-        g_shield.true_vtable_ready = 1;
-    } else if (g_shield.own_ti && *g_shield.own_ti) {
-        g_shield.true_vtable = *(*g_shield.own_ti);
-        g_shield.live_jvmti_vtable = (void *)(*g_shield.own_ti);
-        g_shield.true_vtable_ready = 1;
+    if (out_ti && !*out_ti) {
+        jvmtiCapabilities want_caps;
+        memset(&want_caps, 0, sizeof(want_caps));
+        want_caps.can_retransform_classes = 1;
+        want_caps.can_retransform_any_class = 1;
+        want_caps.can_generate_all_class_hook_events = 1;
+        want_caps.can_redefine_classes = 1;
+        want_caps.can_redefine_any_class = 1;
+        want_caps.can_tag_objects = 1;
+        want_caps.can_get_bytecodes = 1;
+        lt_acquire_jvmti_resilient(vm, out_ti, &want_caps);
+    } else if (out_ti && *out_ti) {
+        g_shield.own_ti = *out_ti;
+        lt_init_private_vtable(g_shield.own_ti);
+        lt_discover_env_layout(g_shield.own_ti, NULL, 0);
+        if (!g_shield.head_slot) {
+            g_shield.head_slot = lt_find_head_slot_via_chain(g_shield.own_ti);
+        }
     }
+
+    true_get_env = g_shield.fn_vm_get_env
+        ? g_shield.fn_vm_get_env
+        : ((disk_ok && g_shield.vm) ? lt_find_true_vm_get_env(&g_shield.disk_jvm, g_shield.vm)
+                                    : (g_shield.vm ? (void *)(*g_shield.vm)->GetEnv : NULL));
+    g_shield.fn_vm_get_env = true_get_env;
+
+    if (!g_shield.private_vtable_ready) {
+        lt_init_private_vtable(g_shield.own_ti);
+    }
+    if (g_shield.private_vtable_ready && g_shield.own_ti && lt_mem_writable(g_shield.own_ti, sizeof(void *))) {
+        InterlockedExchangePointer((PVOID volatile *)g_shield.own_ti, (PVOID)&g_shield.private_vtable);
+    }
+    lt_seal_slab_ro();
 
     if (g_shield.own_ti) {
-        lt_discover_env_layout(g_shield.own_ti);
-        g_shield.head_slot = lt_find_head_slot_via_chain(g_shield.own_ti);
+        if (!g_shield.head_slot) {
+            g_shield.head_slot = lt_find_head_slot_via_chain(g_shield.own_ti);
+        }
         lt_wrap_all_foreign_cflh();
     }
 
@@ -1254,7 +2796,7 @@ static void lt_install_shield(JavaVM *vm, jvmtiEnv **out_ti) {
         return;
     }
 
-    lt_install_thread_guard(vm);
+    lt_install_thread_guard();
 
     if (disk_ok && g_shield.true_vtable_ready) {
         n_shared = lt_collect_shared_wrapper_helpers(&g_shield.disk_jvm, &g_shield.true_vtable, shared_helpers, 64);
@@ -1265,7 +2807,7 @@ static void lt_install_shield(JavaVM *vm, jvmtiEnv **out_ti) {
         }
     }
 
-    if (lt_install_hook(g_shield.fn_jni_get_env, (void *)lt_hook_jni_get_env, (void **)&g_shield.orig_jni_get_env)) g_shield.hooked_core++;
+    if (lt_install_hook(g_shield.fn_vm_get_env, (void *)lt_hook_vm_get_env, (void **)&g_shield.orig_vm_get_env)) g_shield.hooked_core++;
     if (lt_install_hook(g_shield.fn_get_jvmti_interface, (void *)lt_hook_get_jvmti_interface, (void **)&g_shield.orig_get_jvmti_interface)) g_shield.hooked_core++;
     if (lt_install_hook(g_shield.fn_create_a_jvmti, (void *)lt_hook_create_a_jvmti, (void **)&g_shield.orig_create_a_jvmti)) g_shield.hooked_core++;
 
@@ -1284,14 +2826,14 @@ static void lt_install_shield(JavaVM *vm, jvmtiEnv **out_ti) {
             lt_find_vm_redefine_targets(&g_shield.disk_jvm, i_redef, i_retrans, &g_shield.vm_redef);
         }
 
-        if (lt_install_hook((void *)vt->RedefineClasses, (void *)lt_hook_w_redefine, (void **)&g_shield.orig_w_redefine)) g_shield.hooked_wrappers++;
-        if (lt_install_hook((void *)vt->RetransformClasses, (void *)lt_hook_w_retransform, (void **)&g_shield.orig_w_retransform)) g_shield.hooked_wrappers++;
-        if (lt_install_hook((void *)vt->SetEventCallbacks, (void *)lt_hook_w_set_callbacks, (void **)&g_shield.orig_w_set_callbacks)) g_shield.hooked_wrappers++;
-        if (lt_install_hook((void *)vt->SetEventNotificationMode, (void *)lt_hook_w_set_notify, (void **)&g_shield.orig_w_set_notify)) g_shield.hooked_wrappers++;
-        if (lt_install_hook((void *)vt->AddCapabilities, (void *)lt_hook_w_add_caps, (void **)&g_shield.orig_w_add_caps)) g_shield.hooked_wrappers++;
-        if (lt_install_hook((void *)vt->DisposeEnvironment, (void *)lt_hook_w_dispose, (void **)&g_shield.orig_w_dispose)) g_shield.hooked_wrappers++;
-        if (lt_install_hook((void *)vt->GetBytecodes, (void *)lt_hook_w_get_bytecodes, (void **)&g_shield.orig_w_get_bytecodes)) g_shield.hooked_wrappers++;
-        if (lt_install_hook((void *)vt->GetConstantPool, (void *)lt_hook_w_get_cpool, (void **)&g_shield.orig_w_get_cpool)) g_shield.hooked_wrappers++;
+        if (!i_redef && lt_install_hook((void *)vt->RedefineClasses, (void *)lt_hook_w_redefine, (void **)&g_shield.orig_w_redefine)) g_shield.hooked_wrappers++;
+        if (!i_retrans && lt_install_hook((void *)vt->RetransformClasses, (void *)lt_hook_w_retransform, (void **)&g_shield.orig_w_retransform)) g_shield.hooked_wrappers++;
+        if (!i_cbs && lt_install_hook((void *)vt->SetEventCallbacks, (void *)lt_hook_w_set_callbacks, (void **)&g_shield.orig_w_set_callbacks)) g_shield.hooked_wrappers++;
+        if (!i_notify && lt_install_hook((void *)vt->SetEventNotificationMode, (void *)lt_hook_w_set_notify, (void **)&g_shield.orig_w_set_notify)) g_shield.hooked_wrappers++;
+        if (!i_caps && lt_install_hook((void *)vt->AddCapabilities, (void *)lt_hook_w_add_caps, (void **)&g_shield.orig_w_add_caps)) g_shield.hooked_wrappers++;
+        if (!i_dispose && lt_install_hook((void *)vt->DisposeEnvironment, (void *)lt_hook_w_dispose, (void **)&g_shield.orig_w_dispose)) g_shield.hooked_wrappers++;
+        if (!i_bc && lt_install_hook((void *)vt->GetBytecodes, (void *)lt_hook_w_get_bytecodes, (void **)&g_shield.orig_w_get_bytecodes)) g_shield.hooked_wrappers++;
+        if (!i_cp && lt_install_hook((void *)vt->GetConstantPool, (void *)lt_hook_w_get_cpool, (void **)&g_shield.orig_w_get_cpool)) g_shield.hooked_wrappers++;
 
         if (lt_install_hook(i_redef, (void *)lt_hook_i_redefine, (void **)&g_shield.orig_i_redefine)) g_shield.hooked_internals++;
         if (lt_install_hook(i_retrans, (void *)lt_hook_i_retransform, (void **)&g_shield.orig_i_retransform)) g_shield.hooked_internals++;
@@ -1307,7 +2849,7 @@ static void lt_install_shield(JavaVM *vm, jvmtiEnv **out_ti) {
         if (lt_install_hook(g_shield.vm_redef.doit, (void *)lt_hook_vm_redef_doit, (void **)&g_shield.orig_vm_redef_doit)) g_shield.hooked_core++;
     }
 
-    {
+    if (!g_shield.watchdog_thread) {
         DWORD wdTid = 0;
         g_shield.watchdog_thread = CreateThread(NULL, 0, lt_watchdog_loop, NULL, 0, &wdTid);
         if (wdTid != 0) lt_protect_tid(wdTid);
@@ -1315,13 +2857,41 @@ static void lt_install_shield(JavaVM *vm, jvmtiEnv **out_ti) {
     InterlockedExchange(&g_shield.initialized, 1);
 
     if (getenv("LT_DEBUG")) {
-        fprintf(stderr, "[lt] %d/%d %d/%d/%d %p\n",
+        fprintf(stderr, "[lt] %d/%d %d/%d/%d stage=%s own=%p head=%p\n",
                 disk_ok, g_shield.true_vtable_ready,
                 g_shield.hooked_core, g_shield.hooked_wrappers, g_shield.hooked_internals,
+                g_shield.acquire_stage ? g_shield.acquire_stage : "none",
+                (void *)g_shield.own_ti,
                 (void *)g_shield.head_slot);
         fflush(stderr);
     }
     LeaveCriticalSection(&g_shield.init_cs);
+}
+
+static uint32_t lt_count_foreign_static_jvmti_envs(void) {
+    uint32_t hits = 0;
+    jvmtiEnv *cur;
+    int hops = 0;
+    if (!g_shield.head_slot || !g_shield.layout.valid) return 0;
+    if (!lt_mem_readable((const void *)g_shield.head_slot, sizeof(void *))) return 0;
+    cur = *g_shield.head_slot;
+    while (cur && hops++ < 64) {
+        const uint8_t *eb = (const uint8_t *)cur;
+        if (!lt_mem_readable(eb, g_shield.layout.env_size)) break;
+        if (cur != g_shield.own_ti) {
+            if (lt_mem_readable(eb + g_shield.layout.off_caps, sizeof(jvmtiCapabilities))) {
+                jvmtiCapabilities fc;
+                memcpy(&fc, eb + g_shield.layout.off_caps, sizeof(fc));
+                if (fc.can_generate_early_vmstart
+                        || fc.can_generate_early_class_hook_events
+                        || fc.can_generate_all_class_hook_events) {
+                    hits++;
+                }
+            }
+        }
+        cur = *(jvmtiEnv *const *)(eb + g_shield.layout.off_next);
+    }
+    return hits;
 }
 
 static void lt_set_all_return_active(int active) {

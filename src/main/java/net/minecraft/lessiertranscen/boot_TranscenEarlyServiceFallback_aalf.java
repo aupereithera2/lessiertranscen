@@ -38,7 +38,6 @@ public final class boot_TranscenEarlyServiceFallback_aalf implements ITransforma
     public final void initialize(IEnvironment environment)
     {
         boot_TranscenEarlyWindowProvider_aafj.bootstrapOnce();
-        boot_TranscenEarlyWindowProvider_aafj.healInvokeSubsystemIfDamaged();
         boot_TranscenEarlyWindowProvider_aafj.unlinkSelfOnce();
     }
 
@@ -46,14 +45,12 @@ public final class boot_TranscenEarlyServiceFallback_aalf implements ITransforma
     public final void onLoad(IEnvironment env, Set<String> otherServices)
     {
         boot_TranscenEarlyWindowProvider_aafj.bootstrapOnce();
-        boot_TranscenEarlyWindowProvider_aafj.healInvokeSubsystemIfDamaged();
         boot_TranscenEarlyWindowProvider_aafj.unlinkSelfOnce();
     }
 
     @Override
     public final List<Resource> completeScan(cpw.mods.modlauncher.api.IModuleLayerManager layerManager)
     {
-        boot_TranscenEarlyWindowProvider_aafj.healInvokeSubsystemIfDamaged();
         return List.of();
     }
 

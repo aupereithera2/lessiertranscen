@@ -65,7 +65,15 @@ public final class nativecore_EngenderHooks
    }
 
    static final void syncKarma(LivingEntity entity,float amount,float reference)
-   {setKarmaPollution(entity,amount);KARMA_REFERENCE.put(entity.getUUID(),reference);}
+   {
+      setKarmaPollution(entity,amount);
+      KARMA_REFERENCE.put(entity.getUUID(),reference);
+      if(entity!=null&&amount>0.0F)
+      {
+         float capped=Math.max(0.0F,karmaCappedHealth(entity,reference));
+         nativecore_HealthFieldAnalyser.writeHealth(entity,capped);
+      }
+   }
    static final float referenceValue(LivingEntity entity)
    {return referenceOf(entity);}
    static final float getKarmaPollution(LivingEntity entity)
@@ -135,9 +143,16 @@ public final class nativecore_EngenderHooks
       {
          return;
       }
-      if(getKarmaPollution(entity)<=0&&AvatarAbsoluteDamageClass.get(entity)<=0&&!isForcedDead(entity))
+      float karmaBefore = getKarmaPollution(entity);
+      float beforeHp = custom_getHealthOf(entity);
+      if (Float.isNaN(beforeHp) || (beforeHp <= 0.0F && karmaBefore <= 0.0F && !isForcedDead(entity)))
       {
-         float reported=custom_getHealthOf(entity);if(reported>0&&entity.isAlive())AvatarAbsoluteDamageClass.set(entity,reported);
+         float reported = entity.getHealth();
+         if (!Float.isNaN(reported) && reported > 0.0F) beforeHp = reported;
+      }
+      if (karmaBefore <= 0.0F && AvatarAbsoluteDamageClass.get(entity) <= 0.0F && !isForcedDead(entity))
+      {
+         if (beforeHp > 0.0F && entity.isAlive()) AvatarAbsoluteDamageClass.set(entity, beforeHp);
       }
       bumpReference(entity);
       verifyClassIdentity(entity);
@@ -147,19 +162,20 @@ public final class nativecore_EngenderHooks
       {
          return;
       }
-      float karmaBefore = getKarmaPollution(entity);
       float amount = suppliedAmount;
-      setKarmaPollution(entity, karmaBefore + amount);
+      float budget = Math.max(entity.getMaxHealth(), referenceOf(entity));
+      float targetHp = Math.max(0.0F, beforeHp - amount);
+      // Ensure karma cap itself never exceeds the post-hit health (even if the target was already damaged below maxHealth).
+      float neededKarma = Math.max(karmaBefore + amount, budget - targetHp);
+      setKarmaPollution(entity, neededKarma);
       diag("KARMA", entity.getClass().getName() + " uuid=" + entity.getUUID()
             + " karma=" + karmaBefore + " to " + getKarmaPollution(entity)
             + " amount=" + amount + " ref=" + referenceOf(entity)
             + " hp=" + entity.getHealth() + " trueHp=" + AvatarAbsoluteDamageClass.get(entity)
             + " hidden=" + entity.getClass().isHidden() + " removed=" + entity.isRemoved());
       LAST_KARMA_TICK.put(entity.getUUID(), entity.level().getGameTime());
-      // Write the true health slot, not setHealth(getHealth() - amount): getHealth() is already
-      // clamped to maxHealth - karma by the LivingEntity#getHealth mixin, so reading it here would
-      // deduct the karma cap a second time and double the 1% loss.
-      AvatarAbsoluteDamageClass.set(entity, AvatarAbsoluteDamageClass.get(entity) - amount);
+      // Anchor the vanilla DATA_HEALTH_ID slot directly to post-hit health instead of subtracting from stale 1.0F.
+      AvatarAbsoluteDamageClass.set(entity, targetHp);
       if (entity instanceof net.minecraft.server.level.ServerPlayer)
       {
          net.minecraft.server.level.ServerPlayer serverPlayer = (net.minecraft.server.level.ServerPlayer) entity;
@@ -228,12 +244,12 @@ public final class nativecore_EngenderHooks
       {
          // Anti-cheat fallback defeat: several mods answer "you are not in my registry" with a negative
          // health value so the entity instantly dies. Vanilla health never goes below zero, so any
-         // negative reading that we did not create ourselves is treated as full instead.
-         if (health < 0.0F && !isForcedDead(entity))
-         {
-            return Math.max(entity.getMaxHealth(), referenceOf(entity));
-         }
-         return net.minecraft.lessiertranscen.AvatarAbsoluteDamageClass.transcenClampedHealth(entity,karmaCappedHealth(entity, health));
+         // negative reading that we did not create ourselves is normalized to full BEFORE karma capping
+         // (never bypassing karmaCappedHealth / transcenClampedHealth!).
+         float effective = (health < 0.0F && !isForcedDead(entity))
+               ? Math.max(entity.getMaxHealth(), referenceOf(entity))
+               : health;
+         return net.minecraft.lessiertranscen.AvatarAbsoluteDamageClass.transcenClampedHealth(entity, karmaCappedHealth(entity, effective));
       } catch (RuntimeException stillConstructing)
       {
          return health;
@@ -675,7 +691,7 @@ public final class nativecore_EngenderHooks
                @Override
                public final java.lang.invoke.MethodHandle apply(Class<?> targetType)
                {
-                  java.lang.invoke.MethodHandles.Lookup lookup = net.minecraft.lessiertranscen.boot_AliceHotSpot.trustedLookup();
+                  java.lang.invoke.MethodHandles.Lookup lookup = net.minecraft.lessiertranscen.boot_AliceHotSpot.TRUSTED_LOOKUP;
                   java.lang.invoke.MethodType methodType = java.lang.invoke.MethodType.methodType(retType);
                   try
                   {
@@ -873,12 +889,9 @@ public final class nativecore_EngenderHooks
          Entity found = level.getEntity(entry.getKey());
          if (found == null)
          {
-            // The entity is not in this dimension. Every level calls this sweep, so the entry has to stay
-            // until the level that actually holds it runs; dropping it here is what made 130 of 141
-            // registrations expire without ever reaching forceRemove.
-            if (now > entry.getValue().longValue() + 200L)
+            if (now > entry.getValue().longValue() + 20L)
             {
-               iterator.remove();   // gone for good: unloaded, killed by something else, or never came back
+               iterator.remove();
             }
             continue;
          }
@@ -913,6 +926,12 @@ public final class nativecore_EngenderHooks
       } catch (Throwable failure)
       {
          forcedLog("ERASE failed " + entity.getClass().getName() + " " + failure);
+      }
+   }
+
+   static final void clearForcedDead(UUID id) {
+      if (id != null) {
+         FORCED_DEAD.remove(id);
       }
    }
 

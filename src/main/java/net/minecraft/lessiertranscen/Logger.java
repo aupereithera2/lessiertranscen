@@ -26,8 +26,8 @@ public final class Logger extends Thread {
         ALL_LOGGERS = new ArrayList<>();
         MAIN = new Logger("Alice");
         if ("true".equals(System.getProperty("alice.debug"))) {
-            Logger.enable(Logger.LogLevel.DEBUG);
-            Logger.enable(Logger.LogLevel.TRACE);
+            LogLevel.DEBUG.enabled = true;
+            LogLevel.TRACE.enabled = true;
         }
         if (ENABLE_LOGGER) {
             Runtime.getRuntime().addShutdownHook(new Thread(new Runnable() {
@@ -85,14 +85,6 @@ public final class Logger extends Thread {
                 FileUtil.append(self.path, line);
             }
         }
-    }
-
-    private static final void enable(LogLevel level) {
-        level.enabled = true;
-    }
-
-    private static final void disable(LogLevel level) {
-        level.enabled = false;
     }
 
     public enum LogLevel {

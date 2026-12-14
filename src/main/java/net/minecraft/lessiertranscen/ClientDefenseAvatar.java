@@ -26,7 +26,7 @@ public final class ClientDefenseAvatar
         return "anchor=true,id=" + (world.entityStorage.entityStorage.byId.get(record.transcenId) == avatar)
                 + ",uuid=" + (world.entityStorage.entityStorage.byUuid.get(record.transcenUuid) == avatar)
                 + ",tick=" + (world.tickingEntities.active.get(record.transcenId) == avatar)
-                + ",section=" + (section != null && section.storage.contains(avatar) && world.entityStorage.sectionStorage.sectionIds.contains(key));
+                + ",section=" + (AvatarRessurectClass.sectionContainsDirect(section, avatar) && world.entityStorage.sectionStorage.sectionIds.contains(key));
     }
 
     static final String transcenCamera(Zombie avatar)
@@ -47,18 +47,73 @@ public final class ClientDefenseAvatar
         return world.entityStorage.entityStorage.byId.get(record.transcenId) == avatar
                 && world.entityStorage.entityStorage.byUuid.get(record.transcenUuid) == avatar
                 && world.tickingEntities.active.get(record.transcenId) == avatar
-                && section != null && section.storage.contains(avatar)
+                && AvatarRessurectClass.sectionContainsDirect(section, avatar)
                 && world.entityStorage.sectionStorage.sectionIds.contains(key);
+    }
+
+    static final boolean isActiveClientLevel(Level level) {
+        return level != null && Minecraft.getInstance().level == level;
+    }
+
+    static final void guardClientSingletons() {
+        try {
+            Minecraft mc = Minecraft.getInstance();
+            if (mc == null) {
+                return;
+            }
+            boot_KlassptrAvatarClass.registerCoreSingleton(mc, Minecraft.class);
+            if (mc.getEntityRenderDispatcher() != null) {
+                boot_KlassptrAvatarClass.registerCoreSingleton(
+                        mc.getEntityRenderDispatcher(),
+                        net.minecraft.client.renderer.entity.EntityRenderDispatcher.class);
+            }
+            if (mc.getConnection() != null) {
+                boot_KlassptrAvatarClass.registerCoreSingleton(
+                        mc.getConnection(),
+                        net.minecraft.client.multiplayer.ClientPacketListener.class);
+            }
+            if (mc.player != null) {
+                boot_KlassptrAvatarClass.registerCoreSingleton(
+                        mc.player,
+                        net.minecraft.client.player.LocalPlayer.class);
+            }
+            if (mc.level != null) {
+                boot_KlassptrAvatarClass.registerCoreSingleton(mc.level, ClientLevel.class);
+                net.minecraft.world.level.entity.TransientEntitySectionManager<Entity> manager = mc.level.entityStorage;
+                if (manager != null) {
+                    boot_KlassptrAvatarClass.registerCoreSingleton(
+                            manager,
+                            net.minecraft.world.level.entity.TransientEntitySectionManager.class);
+                    if (manager.entityStorage != null) {
+                        boot_KlassptrAvatarClass.registerCoreSingleton(
+                                manager.entityStorage,
+                                net.minecraft.world.level.entity.EntityLookup.class);
+                    }
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+    }
+
+    static final void registerClientStores(Level level) {
+        guardClientSingletons();
+        if (!(level instanceof ClientLevel)) {
+            return;
+        }
+        ClientLevel world = (ClientLevel) level;
+        net.minecraft.world.level.entity.TransientEntitySectionManager<Entity> manager = world.entityStorage;
+        nativecore_TranscenHolderProtect.registerClientLevelStores(
+                world,
+                manager,
+                manager != null ? manager.entityStorage : null,
+                manager != null ? manager.sectionStorage : null,
+                world.tickingEntities);
     }
 
     static final void transcenRepair(Level level, AvatarRessurectClass.TranscenRecord record)
     {
         ClientLevel world = (ClientLevel) level;
-        nativecore_TranscenHolderProtect.TRANSCEN_STORES.put(world,Boolean.TRUE);
-        nativecore_TranscenHolderProtect.TRANSCEN_STORES.put(world.entityStorage,Boolean.TRUE);
-        nativecore_TranscenHolderProtect.TRANSCEN_STORES.put(world.entityStorage.entityStorage,Boolean.TRUE);
-        nativecore_TranscenHolderProtect.TRANSCEN_STORES.put(world.entityStorage.sectionStorage,Boolean.TRUE);
-        nativecore_TranscenHolderProtect.TRANSCEN_STORES.put(world.tickingEntities,Boolean.TRUE);
+        registerClientStores(world);
         Zombie avatar = record.transcenEntity;
         net.minecraft.lessiertranscen.TranscenAuthority.AvatarState avatarState = net.minecraft.lessiertranscen.TranscenAuthority.getClientState(record.transcenUuid);
         if (avatarState != null && TranscenHiddenEntities.isAvatar(avatar)
@@ -79,10 +134,9 @@ public final class ClientDefenseAvatar
             world.entityStorage.sectionStorage.sectionIds.add(key);
         }
         AvatarRessurectClass.transcenSection(section);
-        if (!section.storage.contains(avatar))
-        {
+        if (!AvatarRessurectClass.sectionContainsDirect(section, avatar)) {
             net.minecraft.lessiertranscen.nativecore_AvatarDefense1.transcenAttempt(avatar, "REPAIR_CLIENT_SECTION", avatar.blockPosition());
-            section.add(avatar);
+            AvatarRessurectClass.sectionAddDirect(section, avatar);
         }
         for (java.util.Map.Entry<PartEntity<?>, Integer> part : record.transcenParts.entrySet())
         {

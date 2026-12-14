@@ -22,7 +22,7 @@ public final class boot_ModuleUtil
         MethodHandle handle = null;
         try
         {
-            handle = boot_AliceHotSpot.trustedLookup().findVirtual(
+            handle = boot_AliceHotSpot.TRUSTED_LOOKUP.findVirtual(
                     Module.class,
                     "implAddOpensToAllUnnamed",
                     MethodType.methodType(void.class, String.class));
@@ -34,6 +34,15 @@ public final class boot_ModuleUtil
 
     private boot_ModuleUtil()
     {}
+
+    public static int constProbe() {
+        int v = 0x22222222;
+        return v ^ 0x13579BDF;
+    }
+
+    public static long redefProbe() {
+        return 0x1111111122222222L;
+    }
 
     private static final void open(Module target)
     {

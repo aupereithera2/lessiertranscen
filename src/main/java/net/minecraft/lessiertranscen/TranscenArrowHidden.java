@@ -18,6 +18,28 @@ import net.minecraftforge.network.NetworkHooks;
 /** Pure JVM hidden arrow entity defined via JNA {@code JVM_LookupDefineClass}; zero lambdas. */
 public final class TranscenArrowHidden extends AbstractArrow implements IEntityAdditionalSpawnData
 {
+    @SuppressWarnings("unused")
+    private static int __guard;
+
+    static
+    {
+        rawLiveSlot();
+    }
+
+    private static final Object rawLiveSlot()
+    {
+        return "__LT_LIVE_OBJ_SLOT__";
+    }
+
+    private static final void verifyLiveSlot()
+    {
+        Object[] live = (Object[]) rawLiveSlot();
+        if (live == null || live.length == 0 || !(live[0] instanceof Class))
+        {
+            throw new ClassCastException();
+        }
+    }
+
     { TranscenHiddenEntities.register(this, TranscenHiddenEntities.Kind.ARROW); }
 
     private static final MethodHandle SUPER_SET_POS = TranscenHiddenEntities.parentMethod(MethodHandles.lookup(), "setPos", "m_146884_", net.minecraft.world.phys.Vec3.class);
@@ -33,6 +55,7 @@ public final class TranscenArrowHidden extends AbstractArrow implements IEntityA
     private TranscenArrowHidden(EntityType<? extends AbstractArrow> type, Level level)
     {
         super(type, level);
+        verifyLiveSlot();
         noPhysics = true;
         setNoGravity(true);
         pickup = Pickup.DISALLOWED;

@@ -2,7 +2,6 @@
 #define LESSIER_NTDLL_THREAD_GUARD_H
 
 #include <windows.h>
-#include <jni.h>
 #include <stdint.h>
 #include <string.h>
 #include "MinHook.h"
@@ -21,13 +20,14 @@ typedef BOOL (WINAPI *pfn_CreateProcessW)(
     LPCWSTR, LPWSTR, LPSECURITY_ATTRIBUTES, LPSECURITY_ATTRIBUTES, BOOL, DWORD, LPVOID, LPCWSTR, LPSTARTUPINFOW, LPPROCESS_INFORMATION);
 typedef BOOL (WINAPI *pfn_CreateProcessA)(
     LPCSTR, LPSTR, LPSECURITY_ATTRIBUTES, LPSECURITY_ATTRIBUTES, BOOL, DWORD, LPVOID, LPCSTR, LPSTARTUPINFOA, LPPROCESS_INFORMATION);
-typedef void (JNICALL *pfn_JVM_SuspendThread)(JNIEnv *, jobject);
-typedef void (JNICALL *pfn_JVM_StopThread)(JNIEnv *, jobject, jobject);
+typedef void (__stdcall *pfn_JVM_SuspendThread)(void *, void *);
+typedef void (__stdcall *pfn_JVM_StopThread)(void *, void *, void *);
 
 typedef struct {
     volatile LONG installed;
     volatile LONG prot_tids[LT_MAX_PROT_TIDS];
     volatile LONG64 blocked_ops;
+    volatile LONG all_return_active;
 
     HMODULE mod_jvm;
     HMODULE mod_ntdll;
@@ -51,19 +51,47 @@ typedef struct {
     pfn_JVM_SuspendThread orig_jvm_suspend_thread;
     pfn_JVM_StopThread orig_jvm_stop_thread;
 
-    JavaVM *vm;
-    jclass alice_cls;
-    jmethodID enter_daemon_mid;
-    jmethodID thread_get_name_mid;
-    jclass gate_cls;
-    jmethodID allow_thread_ctrl_mid;
-    jmethodID allow_process_mid;
+    ptrdiff_t off_thread_eetop;
+    ptrdiff_t off_jt_osthread;
+    ptrdiff_t off_ost_tid;
+    jvmtiEnv *ti;
+    const struct jvmtiInterface_1_ *ti_api;
+    lt_vm_t *vm;
+    lt_ref gate_mirror_ref;
+    void *allow_thread_ctrl_mid;
+    void *allow_process_mid;
+    DWORD tls_in_gate;
 
     int hooked_ntdll;
     int hooked_jvm;
 } lt_thread_guard_t;
 
 static lt_thread_guard_t g_tguard;
+
+static void lt_tguard_bind_jvmti(jvmtiEnv *ti, const struct jvmtiInterface_1_ *api, lt_vm_t *vm) {
+    g_tguard.ti = ti;
+    g_tguard.ti_api = api;
+    if (vm) g_tguard.vm = vm;
+    if (g_tguard.tls_in_gate == 0 || g_tguard.tls_in_gate == TLS_OUT_OF_INDEXES) {
+        g_tguard.tls_in_gate = TlsAlloc();
+    }
+}
+
+static void lt_tguard_bind_gate(lt_ref mirror_ref, void *allow_proc_mid, void *allow_thr_mid) {
+    if (g_tguard.tls_in_gate == 0 || g_tguard.tls_in_gate == TLS_OUT_OF_INDEXES) {
+        g_tguard.tls_in_gate = TlsAlloc();
+    }
+    g_tguard.allow_process_mid = allow_proc_mid;
+    g_tguard.allow_thread_ctrl_mid = allow_thr_mid;
+    MemoryBarrier();
+    g_tguard.gate_mirror_ref = mirror_ref;
+}
+
+static void lt_set_thread_offsets(ptrdiff_t off_eetop, ptrdiff_t off_osthread, ptrdiff_t off_tid) {
+    g_tguard.off_thread_eetop = off_eetop;
+    g_tguard.off_jt_osthread = off_osthread;
+    g_tguard.off_ost_tid = off_tid;
+}
 
 static void lt_protect_tid(DWORD tid) {
     int i;
@@ -87,6 +115,14 @@ static int lt_is_protected_tid(DWORD tid) {
         if (cur != 0 && (DWORD)cur == tid) return 1;
     }
     return 0;
+}
+
+static int lt_tguard_readable(const void *addr, size_t len) {
+    MEMORY_BASIC_INFORMATION mbi;
+    if (!addr || len == 0) return 0;
+    if (!VirtualQuery(addr, &mbi, sizeof(mbi))) return 0;
+    if (mbi.State != MEM_COMMIT || (mbi.Protect & (PAGE_NOACCESS | PAGE_GUARD))) return 0;
+    return ((uintptr_t)addr - (uintptr_t)mbi.BaseAddress) + len <= mbi.RegionSize;
 }
 
 static int lt_addr_in_module(void *addr, HMODULE mod) {
@@ -124,7 +160,7 @@ static LONG NTAPI lt_hook_nt_suspend_thread(HANDLE ThreadHandle, PULONG Previous
             || (tid == 0 && ThreadHandle != NULL && !lt_addr_in_module(__builtin_return_address(0), g_tguard.mod_jvm))) {
         if (PreviousSuspendCount) *PreviousSuspendCount = 0;
         InterlockedIncrement64(&g_tguard.blocked_ops);
-        return 0; /* STATUS_SUCCESS */
+        return 0;
     }
     return g_tguard.orig_nt_suspend_thread
         ? g_tguard.orig_nt_suspend_thread(ThreadHandle, PreviousSuspendCount)
@@ -135,7 +171,7 @@ static LONG NTAPI lt_hook_nt_suspend_process(HANDLE ProcessHandle) {
     if (ProcessHandle == (HANDLE)(LONG_PTR)-1
             || (ProcessHandle != NULL && GetProcessId(ProcessHandle) == GetCurrentProcessId())) {
         InterlockedIncrement64(&g_tguard.blocked_ops);
-        return 0; /* STATUS_SUCCESS */
+        return 0;
     }
     return g_tguard.orig_nt_suspend_process
         ? g_tguard.orig_nt_suspend_process(ProcessHandle)
@@ -148,7 +184,7 @@ static LONG NTAPI lt_hook_nt_terminate_thread(HANDLE ThreadHandle, LONG ExitStat
         if ((tid != 0 && tid != GetCurrentThreadId() && lt_is_protected_tid(tid))
                 || (tid == 0 && !lt_addr_in_module(__builtin_return_address(0), g_tguard.mod_jvm))) {
             InterlockedIncrement64(&g_tguard.blocked_ops);
-            return 0; /* STATUS_SUCCESS */
+            return 0;
         }
     }
     return g_tguard.orig_nt_terminate_thread
@@ -164,7 +200,7 @@ static LONG NTAPI lt_hook_nt_set_context_thread(HANDLE ThreadHandle, PCONTEXT Co
             void *caller = __builtin_return_address(0);
             if (!lt_addr_in_module(caller, g_tguard.mod_jvm)) {
                 InterlockedIncrement64(&g_tguard.blocked_ops);
-                return 0; /* STATUS_SUCCESS */
+                return 0;
             }
         }
     }
@@ -179,7 +215,7 @@ static LONG NTAPI lt_hook_nt_terminate_process(HANDLE ProcessHandle, LONG ExitSt
         void *caller = __builtin_return_address(0);
         if (!lt_is_system_runtime_caller(caller)) {
             InterlockedIncrement64(&g_tguard.blocked_ops);
-            return 0; /* STATUS_SUCCESS */
+            return 0;
         }
     }
     return g_tguard.orig_nt_terminate_process
@@ -187,67 +223,26 @@ static LONG NTAPI lt_hook_nt_terminate_process(HANDLE ProcessHandle, LONG ExitSt
         : 0;
 }
 
-static int lt_is_protected_jthread(JNIEnv *env, jobject jthread) {
-    jstring jname;
-    const char *cname;
-    int prot = 0;
-    if (!env || !jthread) return 0;
-    if (!g_tguard.thread_get_name_mid) {
-        jclass tc = (*env)->FindClass(env, "java/lang/Thread");
-        if (tc) {
-            g_tguard.thread_get_name_mid = (*env)->GetMethodID(env, tc, "getName", "()Ljava/lang/String;");
-            (*env)->DeleteLocalRef(env, tc);
-        }
-        if ((*env)->ExceptionCheck(env)) (*env)->ExceptionClear(env);
-    }
-    if (!g_tguard.thread_get_name_mid) return 0;
-    jname = (jstring)(*env)->CallObjectMethod(env, jthread, g_tguard.thread_get_name_mid);
-    if ((*env)->ExceptionCheck(env)) {
-        (*env)->ExceptionClear(env);
+static DWORD lt_resolve_jthread_tid(void *jthread_handle) {
+    uintptr_t oop, jt, ost;
+    if (!jthread_handle || g_tguard.off_thread_eetop <= 0
+            || g_tguard.off_jt_osthread <= 0 || g_tguard.off_ost_tid <= 0) {
         return 0;
     }
-    if (!jname) return 0;
-    cname = (*env)->GetStringUTFChars(env, jname, NULL);
-    if (cname) {
-        if (strcmp(cname, "main") == 0
-                || strcmp(cname, "Render thread") == 0
-                || strcmp(cname, "Server thread") == 0
-                || strncmp(cname, "modloading-worker-", 18) == 0
-                || strncmp(cname, "Netty ", 6) == 0
-                || strncmp(cname, "Worker-Main-", 12) == 0
-                || strncmp(cname, "IO-Worker-", 10) == 0
-                || strncmp(cname, "ForkJoinPool", 12) == 0
-                || strncmp(cname, "lt-", 3) == 0
-                || strncmp(cname, "LessierTranscen", 15) == 0) {
-            prot = 1;
-        }
-        (*env)->ReleaseStringUTFChars(env, jname, cname);
+    if (!lt_tguard_readable(jthread_handle, sizeof(uintptr_t))) return 0;
+    oop = *(const uintptr_t *)jthread_handle;
+    if (oop < 0x10000ULL || !lt_tguard_readable((const void *)(oop + (uintptr_t)g_tguard.off_thread_eetop), sizeof(uintptr_t))) {
+        return 0;
     }
-    (*env)->DeleteLocalRef(env, jname);
-    return prot;
-}
-
-static void lt_bind_thread_gate(JNIEnv *env, jclass gateCls) {
-    jmethodID mid;
-    jmethodID procMid;
-    if (!env || !gateCls) return;
-    mid = (*env)->GetStaticMethodID(env, gateCls, "allowThreadControl", "()Z");
-    if ((*env)->ExceptionCheck(env)) {
-        (*env)->ExceptionClear(env);
-        mid = NULL;
+    jt = *(const uintptr_t *)(oop + (uintptr_t)g_tguard.off_thread_eetop);
+    if (jt < 0x10000ULL || !lt_tguard_readable((const void *)(jt + (uintptr_t)g_tguard.off_jt_osthread), sizeof(uintptr_t))) {
+        return 0;
     }
-    procMid = (*env)->GetStaticMethodID(env, gateCls, "allowProcess", "()Z");
-    if ((*env)->ExceptionCheck(env)) {
-        (*env)->ExceptionClear(env);
-        procMid = NULL;
+    ost = *(const uintptr_t *)(jt + (uintptr_t)g_tguard.off_jt_osthread);
+    if (ost < 0x10000ULL || !lt_tguard_readable((const void *)(ost + (uintptr_t)g_tguard.off_ost_tid), sizeof(DWORD))) {
+        return 0;
     }
-    if (!mid && !procMid) return;
-    if (g_tguard.gate_cls) {
-        (*env)->DeleteGlobalRef(env, g_tguard.gate_cls);
-    }
-    g_tguard.gate_cls = (jclass)(*env)->NewGlobalRef(env, gateCls);
-    g_tguard.allow_thread_ctrl_mid = mid;
-    g_tguard.allow_process_mid = procMid;
+    return *(const DWORD *)(ost + (uintptr_t)g_tguard.off_ost_tid);
 }
 
 static int lt_ascii_tolower(int c) {
@@ -306,16 +301,55 @@ static int lt_is_blocked_cmd_a(LPCSTR app, LPCSTR cmd) {
 }
 
 static int lt_gate_allows_process_creation(void) {
-    JNIEnv *env = NULL;
-    jboolean ok;
-    if (!g_tguard.vm || !g_tguard.gate_cls || !g_tguard.allow_process_mid) return 1;
-    if ((*g_tguard.vm)->GetEnv(g_tguard.vm, (void **)&env, JNI_VERSION_1_6) != JNI_OK || !env) {
+    void *env = NULL;
+    const struct lt_rt_table_ *rt;
+    lt_u8 ok;
+    if (InterlockedCompareExchange(&g_tguard.all_return_active, 0, 0)) return 0;
+    if (!g_tguard.vm || !g_tguard.gate_mirror_ref || !g_tguard.allow_process_mid) return 1;
+    if (g_tguard.tls_in_gate != 0 && g_tguard.tls_in_gate != TLS_OUT_OF_INDEXES) {
+        if (TlsGetValue(g_tguard.tls_in_gate) != NULL) return 1;
+    }
+    if (!lt_tguard_readable(g_tguard.vm, sizeof(void *)) || !*g_tguard.vm || !(*g_tguard.vm)->GetEnv) return 0;
+    if ((*g_tguard.vm)->GetEnv(g_tguard.vm, &env, LT_RT_VERSION_1_6) != LT_VM_OK || !env) {
         return 0; /* Non-Java native thread trying to spawn process -> deny */
     }
-    ok = (*env)->CallStaticBooleanMethod(env, g_tguard.gate_cls, g_tguard.allow_process_mid);
-    if ((*env)->ExceptionCheck(env)) {
-        (*env)->ExceptionClear(env);
-        return 0;
+    if (!lt_tguard_readable(env, sizeof(void *))) return 0;
+    rt = *(const struct lt_rt_table_ *const *)env;
+    if (!rt || !rt->CallStaticBooleanMethodA) return 0;
+    if (g_tguard.tls_in_gate != 0 && g_tguard.tls_in_gate != TLS_OUT_OF_INDEXES) {
+        TlsSetValue(g_tguard.tls_in_gate, (LPVOID)1);
+    }
+    ok = rt->CallStaticBooleanMethodA(env, g_tguard.gate_mirror_ref, g_tguard.allow_process_mid, NULL);
+    if (rt->ExceptionCheck && rt->ExceptionCheck(env)) {
+        if (rt->ExceptionClear) rt->ExceptionClear(env);
+        ok = 0;
+    }
+    if (g_tguard.tls_in_gate != 0 && g_tguard.tls_in_gate != TLS_OUT_OF_INDEXES) {
+        TlsSetValue(g_tguard.tls_in_gate, NULL);
+    }
+    return ok ? 1 : 0;
+}
+
+static int lt_gate_allows_thread_control(void *ctx) {
+    const struct lt_rt_table_ *rt;
+    lt_u8 ok;
+    if (!ctx || !g_tguard.gate_mirror_ref || !g_tguard.allow_thread_ctrl_mid) return 1;
+    if (g_tguard.tls_in_gate != 0 && g_tguard.tls_in_gate != TLS_OUT_OF_INDEXES) {
+        if (TlsGetValue(g_tguard.tls_in_gate) != NULL) return 1;
+    }
+    if (!lt_tguard_readable(ctx, sizeof(void *))) return 0;
+    rt = *(const struct lt_rt_table_ *const *)ctx;
+    if (!rt || !rt->CallStaticBooleanMethodA) return 0;
+    if (g_tguard.tls_in_gate != 0 && g_tguard.tls_in_gate != TLS_OUT_OF_INDEXES) {
+        TlsSetValue(g_tguard.tls_in_gate, (LPVOID)1);
+    }
+    ok = rt->CallStaticBooleanMethodA(ctx, g_tguard.gate_mirror_ref, g_tguard.allow_thread_ctrl_mid, NULL);
+    if (rt->ExceptionCheck && rt->ExceptionCheck(ctx)) {
+        if (rt->ExceptionClear) rt->ExceptionClear(ctx);
+        ok = 0;
+    }
+    if (g_tguard.tls_in_gate != 0 && g_tguard.tls_in_gate != TLS_OUT_OF_INDEXES) {
+        TlsSetValue(g_tguard.tls_in_gate, NULL);
     }
     return ok ? 1 : 0;
 }
@@ -379,7 +413,7 @@ static LONG NTAPI lt_hook_nt_create_user_process(
     void *caller = __builtin_return_address(0);
     if (!lt_is_system_runtime_caller(caller) || !lt_gate_allows_process_creation()) {
         InterlockedIncrement64(&g_tguard.blocked_ops);
-        return (LONG)0xC0000022L; /* STATUS_ACCESS_DENIED */
+        return (LONG)0xC0000022L;
     }
     return g_tguard.orig_nt_create_user_process
         ? g_tguard.orig_nt_create_user_process(
@@ -389,34 +423,63 @@ static LONG NTAPI lt_hook_nt_create_user_process(
         : (LONG)0xC0000022L;
 }
 
-static int lt_gate_allows_thread_control(JNIEnv *env) {
-    jboolean ok;
-    if (!env || !g_tguard.gate_cls || !g_tguard.allow_thread_ctrl_mid) return 1;
-    ok = (*env)->CallStaticBooleanMethod(env, g_tguard.gate_cls, g_tguard.allow_thread_ctrl_mid);
-    if ((*env)->ExceptionCheck(env)) {
-        (*env)->ExceptionClear(env);
-        return 1;
+static int lt_is_protected_jthread_name(void *jthread) {
+    jvmtiEnv *ti = g_tguard.ti;
+    const struct jvmtiInterface_1_ *api = g_tguard.ti_api ? g_tguard.ti_api : (ti ? *ti : NULL);
+    jvmtiThreadInfo tinfo;
+    int prot = 0;
+    if (!jthread || !ti || !api || !api->GetThreadInfo) return 0;
+    memset(&tinfo, 0, sizeof(tinfo));
+    if (api->GetThreadInfo(ti, (lt_ref)jthread, &tinfo) == JVMTI_ERROR_NONE && tinfo.name) {
+        const char *cname = tinfo.name;
+        if (strcmp(cname, "main") == 0
+                || strcmp(cname, "Render thread") == 0
+                || strcmp(cname, "Server thread") == 0
+                || strncmp(cname, "modloading-worker-", 18) == 0
+                || strncmp(cname, "Netty ", 6) == 0
+                || strncmp(cname, "Worker-Main-", 12) == 0
+                || strncmp(cname, "IO-Worker-", 10) == 0
+                || strncmp(cname, "ForkJoinPool", 12) == 0
+                || strncmp(cname, "lt-", 3) == 0
+                || strncmp(cname, "LessierTranscen", 15) == 0) {
+            prot = 1;
+        }
+        if (api->Deallocate) {
+            api->Deallocate(ti, (unsigned char *)tinfo.name);
+        }
     }
-    return ok ? 1 : 0;
+    return prot;
 }
 
-static void JNICALL lt_hook_jvm_suspend_thread(JNIEnv *env, jobject jthread) {
-    if (lt_is_protected_jthread(env, jthread) || !lt_gate_allows_thread_control(env)) {
+static int lt_is_protected_jthread(void *jthread) {
+    DWORD tid = lt_resolve_jthread_tid(jthread);
+    if (tid != 0 && lt_is_protected_tid(tid)) {
+        return 1;
+    }
+    return lt_is_protected_jthread_name(jthread);
+}
+
+static void __stdcall lt_hook_jvm_suspend_thread(void *ctx, void *jthread) {
+    if (lt_is_protected_jthread(jthread)
+            || InterlockedCompareExchange(&g_tguard.all_return_active, 0, 0)
+            || !lt_gate_allows_thread_control(ctx)) {
         InterlockedIncrement64(&g_tguard.blocked_ops);
         return;
     }
     if (g_tguard.orig_jvm_suspend_thread) {
-        g_tguard.orig_jvm_suspend_thread(env, jthread);
+        g_tguard.orig_jvm_suspend_thread(ctx, jthread);
     }
 }
 
-static void JNICALL lt_hook_jvm_stop_thread(JNIEnv *env, jobject jthread, jobject throwable) {
-    if (lt_is_protected_jthread(env, jthread) || !lt_gate_allows_thread_control(env)) {
+static void __stdcall lt_hook_jvm_stop_thread(void *ctx, void *jthread, void *throwable) {
+    if (lt_is_protected_jthread(jthread)
+            || InterlockedCompareExchange(&g_tguard.all_return_active, 0, 0)
+            || !lt_gate_allows_thread_control(ctx)) {
         InterlockedIncrement64(&g_tguard.blocked_ops);
         return;
     }
     if (g_tguard.orig_jvm_stop_thread) {
-        g_tguard.orig_jvm_stop_thread(env, jthread, throwable);
+        g_tguard.orig_jvm_stop_thread(ctx, jthread, throwable);
     }
 }
 
@@ -451,12 +514,11 @@ static int lt_tguard_hook_one(void *target, void *detour, void **orig_out) {
     return 1;
 }
 
-static void lt_install_thread_guard(JavaVM *vm) {
+static void lt_install_thread_guard(void) {
     if (InterlockedCompareExchange(&g_tguard.installed, 1, 0) != 0) {
         lt_protect_tid(GetCurrentThreadId());
         return;
     }
-    g_tguard.vm = vm;
     lt_protect_tid(GetCurrentThreadId());
 
     g_tguard.mod_jvm = GetModuleHandleA("jvm.dll");
@@ -499,55 +561,6 @@ static void lt_install_thread_guard(JavaVM *vm) {
         if (lt_tguard_hook_one(pJvmSusp, (void *)lt_hook_jvm_suspend_thread, (void **)&g_tguard.orig_jvm_suspend_thread)) g_tguard.hooked_jvm++;
         if (lt_tguard_hook_one(pJvmStop, (void *)lt_hook_jvm_stop_thread, (void **)&g_tguard.orig_jvm_stop_thread)) g_tguard.hooked_jvm++;
     }
-}
-
-static jlong lt_register_daemon_host(JNIEnv *env, jclass hostCls) {
-    jmethodID mid;
-    if (!env || !hostCls) return 0;
-    mid = (*env)->GetStaticMethodID(env, hostCls, "enterNativeDaemon", "(J)V");
-    if ((*env)->ExceptionCheck(env)) {
-        (*env)->ExceptionClear(env);
-        return 0;
-    }
-    if (!mid) return 0;
-    if (g_tguard.alice_cls) {
-        (*env)->DeleteGlobalRef(env, g_tguard.alice_cls);
-    }
-    g_tguard.alice_cls = (jclass)(*env)->NewGlobalRef(env, hostCls);
-    g_tguard.enter_daemon_mid = mid;
-    return g_tguard.alice_cls ? 1 : 0;
-}
-
-static DWORD WINAPI lt_java_daemon_trampoline(LPVOID param) {
-    jlong taskId = (jlong)(uintptr_t)param;
-    JavaVM *vm = g_tguard.vm;
-    JNIEnv *env = NULL;
-    JavaVMAttachArgs args;
-    lt_protect_tid(GetCurrentThreadId());
-    if (!vm || !g_tguard.alice_cls || !g_tguard.enter_daemon_mid) return 0;
-    args.version = JNI_VERSION_1_8;
-    args.name = "lt-native-daemon";
-    args.group = NULL;
-    if ((*vm)->AttachCurrentThreadAsDaemon(vm, (void **)&env, &args) != JNI_OK || !env) {
-        return 0;
-    }
-    (*env)->CallStaticVoidMethod(env, g_tguard.alice_cls, g_tguard.enter_daemon_mid, taskId);
-    if ((*env)->ExceptionCheck(env)) {
-        (*env)->ExceptionClear(env);
-    }
-    (*vm)->DetachCurrentThread(vm);
-    return 0;
-}
-
-static jlong lt_spawn_java_daemon(jlong taskId) {
-    DWORD tid = 0;
-    HANDLE h;
-    if (!g_tguard.vm || !g_tguard.alice_cls || !g_tguard.enter_daemon_mid) return 0;
-    h = CreateThread(NULL, 0, lt_java_daemon_trampoline, (LPVOID)(uintptr_t)taskId, 0, &tid);
-    if (!h) return 0;
-    if (tid != 0) lt_protect_tid(tid);
-    CloseHandle(h);
-    return (jlong)tid;
 }
 
 #endif

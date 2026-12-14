@@ -59,6 +59,11 @@ public final class nativecore_TranscenFrameRepair
         {boolean ok=nativecore_TranscenNative.retransformBatch(types);if(!ok)transcenDump();return ok;}finally
         {transcenClearCapture();}
     }
+    static final boolean transcenBatchQuiet(Class<?>[] types)
+    {
+        transcenPrepare();
+        return nativecore_TranscenNative.retransformBatch(types);
+    }
     static final void transcenCaptureInput(ClassLoader loader,Class<?> type,byte[] bytes)
     {
         if(type!=null&&!type.isArray()&&!type.isPrimitive())

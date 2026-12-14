@@ -1,6 +1,6 @@
 package net.minecraft.lessiertranscen;
 
-import sun.misc.Unsafe;
+import jdk.internal.misc.Unsafe;
 
 import java.lang.invoke.CallSite;
 import java.lang.invoke.MethodHandle;
@@ -17,7 +17,7 @@ import java.util.Collection;
  */
 public final class nativecore_MethodDecompiler
 {
-    private static final Unsafe UNSAFE = boot_AliceHotSpot.unsafe();
+    private static final Unsafe UNSAFE = boot_AliceHotSpot.UNSAFE;
 
     private static volatile long _marked_for_deoptimization_offset = boot_AliceHotSpot.CompiledMethod_mark_for_deopt_offset;
     private static volatile boolean markOffsetProbed;
@@ -39,6 +39,9 @@ public final class nativecore_MethodDecompiler
     private static final Object DEOPT_SITE_CONTEXT;
     private static final long DEOPT_TRIGGER_METHOD;
     private static volatile int deoptSequence = 2;
+    private static volatile boolean triggerDeoptExhausted;
+    private static int triggerDeoptFailures;
+    private static int deoptSuccessCount;
 
     static
     {
@@ -50,7 +53,7 @@ public final class nativecore_MethodDecompiler
         long vmdepOff = -1L;
         try
         {
-            MethodHandles.Lookup lk = boot_AliceHotSpot.trustedLookup();
+            MethodHandles.Lookup lk = boot_AliceHotSpot.TRUSTED_LOOKUP;
             mhn = Class.forName("java.lang.invoke.MethodHandleNatives");
             setTarget = lk.findStatic(mhn, "setCallSiteTargetNormal",
                     MethodType.methodType(void.class, CallSite.class, MethodHandle.class));
@@ -87,7 +90,7 @@ public final class nativecore_MethodDecompiler
         try {
             for (Field f : boot_AliceHotSpot.getDeclaredFieldsBypass(CallSite.class)) {
                 if ("context".equals(f.getName())) {
-                    siteCtx = UNSAFE.getObject(DEOPT_SITE, UNSAFE.objectFieldOffset(f));
+                    siteCtx = UNSAFE.getReference(DEOPT_SITE, UNSAFE.objectFieldOffset(f));
                     break;
                 }
             }
@@ -142,17 +145,24 @@ public final class nativecore_MethodDecompiler
             if (probePtr == 0L) return -1L;
             int sink = 0;
             long nm = 0L;
-            for (int r = 0; r < 40; r++) {
+            long deadline = System.nanoTime() + 15_000_000L;
+            for (int r = 0; r < 24 && System.nanoTime() < deadline; r++) {
                 for (int i = 0; i < 4000; i++) {
                     sink += probeDeoptCall();
                 }
                 nm = UNSAFE.getLong(probePtr + boot_AliceHotSpot.Method_code_offset);
-                if (nm != 0L && UNSAFE.getInt(nm + _comp_level_offset) == 4) break;
+                if (nm != 0L && UNSAFE.getInt(nm + _comp_level_offset) == 4) {
+                    break;
+                }
                 Thread.yield();
             }
-            if (sink == Integer.MIN_VALUE || nm == 0L || UNSAFE.getInt(nm + _comp_level_offset) != 4) return -1L;
+            if (sink == Integer.MIN_VALUE || nm == 0L || UNSAFE.getInt(nm + _comp_level_offset) != 4) {
+                return -1L;
+            }
             long scanStart = methodOff - 16L;
-            if (scanStart < 64L) scanStart = 64L;
+            if (scanStart < 64L) {
+                scanStart = 64L;
+            }
             int span = (int) (methodOff - scanStart);
             byte[] before = new byte[span];
             for (int i = 0; i < span; i++) {
@@ -202,7 +212,7 @@ public final class nativecore_MethodDecompiler
             {
                 if ("context".equals(f.getName()))
                 {
-                    ctx = UNSAFE.getObject(mcs, UNSAFE.objectFieldOffset(f));
+                    ctx = UNSAFE.getReference(mcs, UNSAFE.objectFieldOffset(f));
                     break;
                 }
             }
@@ -264,50 +274,84 @@ public final class nativecore_MethodDecompiler
         UNSAFE.fullFence();
     }
 
+    static final boolean hasCompiledCode(long method) {
+        return method != 0L
+                && boot_AliceHotSpot.Method_code_offset > 0L
+                && UNSAFE.getLong(method + boot_AliceHotSpot.Method_code_offset) != 0L;
+    }
+
     private static final boolean isDeoptTriggerCompiled() {
-        if (DEOPT_TRIGGER_METHOD == 0L || boot_AliceHotSpot.Method_code_offset <= 0L || _comp_level_offset <= 0L) return false;
+        if (DEOPT_TRIGGER_METHOD == 0L || boot_AliceHotSpot.Method_code_offset <= 0L || _comp_level_offset <= 0L) {
+            return false;
+        }
         long nm = UNSAFE.getLong(DEOPT_TRIGGER_METHOD + boot_AliceHotSpot.Method_code_offset);
         return nm != 0L && UNSAFE.getInt(nm + _comp_level_offset) == 4;
     }
 
-    private static final void prepareDeoptTrigger() {
-        if (setCallSiteTargetNormal == null || ensureMarkedForDeoptOffset() <= 0L) return;
+    private static final boolean prepareDeoptTrigger() {
+        if (triggerDeoptExhausted || setCallSiteTargetNormal == null || ensureMarkedForDeoptOffset() <= 0L) {
+            return false;
+        }
         synchronized (DEOPT_SITE) {
             try {
-                if (!isDeoptTriggerCompiled()) {
-                    if (DEOPT_TRIGGER_METHOD != 0L && boot_AliceHotSpot.Method_method_data_offset > 0L
-                            && (deoptSequence & 7) == 0) {
-                        UNSAFE.putLong(DEOPT_TRIGGER_METHOD + boot_AliceHotSpot.Method_method_data_offset, 0L);
+                if (isDeoptTriggerCompiled()) {
+                    return true;
+                }
+                if (DEOPT_TRIGGER_METHOD != 0L) {
+                    int curAcc = boot_AliceHotSpot.getMethodAccessFlags(DEOPT_TRIGGER_METHOD);
+                    boot_AliceHotSpot.restoreMethodCompilable(DEOPT_TRIGGER_METHOD, curAcc);
+                }
+                int sink = 0;
+                long budgetNs = deoptSuccessCount == 0 ? 25_000_000L : 8_000_000L;
+                int maxRounds = deoptSuccessCount == 0 ? 64 : 16;
+                long deadline = System.nanoTime() + budgetNs;
+                for (int round = 0; round < maxRounds && System.nanoTime() < deadline; round++) {
+                    for (int i = 0; i < 2000; i++) {
+                        sink += deoptTriggerCall();
                     }
-                    int sink = 0;
-                    for (int round = 0; round < 50; round++) {
-                        for (int i = 0; i < 4000; i++) {
-                            sink += deoptTriggerCall();
-                        }
-                        if (isDeoptTriggerCompiled()) {
-                            break;
-                        }
-                        Thread.yield();
+                    if (isDeoptTriggerCompiled()) {
+                        triggerDeoptFailures = 0;
+                        return true;
                     }
-                    if (sink == Integer.MIN_VALUE) {
-                        deoptSequence++;
+                    Thread.yield();
+                }
+                if (sink == Integer.MIN_VALUE) {
+                    deoptSequence++;
+                }
+                boolean compiled = isDeoptTriggerCompiled();
+                if (compiled) {
+                    triggerDeoptFailures = 0;
+                } else {
+                    triggerDeoptFailures++;
+                    if (deoptSuccessCount > 0 || triggerDeoptFailures >= 3) {
+                        triggerDeoptExhausted = true;
                     }
                 }
+                return compiled;
             } catch (Throwable ignored) {
+                return false;
             }
         }
     }
 
-    private static final void flushDeoptSafepoint() {
-        if (setCallSiteTargetNormal == null || ensureMarkedForDeoptOffset() <= 0L) return;
+    private static final boolean flushDeoptSafepoint() {
+        if (setCallSiteTargetNormal == null || ensureMarkedForDeoptOffset() <= 0L) {
+            return false;
+        }
         synchronized (DEOPT_SITE) {
             try {
-                if (!isDeoptTriggerCompiled()) {
-                    prepareDeoptTrigger();
+                if (!isDeoptTriggerCompiled() && !prepareDeoptTrigger()) {
+                    return false;
                 }
                 int next = ++deoptSequence;
                 setCallSiteTargetNormal.invoke(DEOPT_SITE, MethodHandles.constant(int.class, next));
+                boolean ok = DEOPT_TRIGGER_METHOD == 0L || !hasCompiledCode(DEOPT_TRIGGER_METHOD);
+                if (ok) {
+                    deoptSuccessCount++;
+                }
+                return ok;
             } catch (Throwable ignored) {
+                return false;
             }
         }
     }
@@ -339,7 +383,6 @@ public final class nativecore_MethodDecompiler
     }
 
     private static final void tryDecompile(long method, long holderKlass) {
-        prepareDeoptTrigger();
         if (markMethodAndKlassOnly(method, holderKlass)) {
             flushDeoptSafepoint();
         }
@@ -364,34 +407,52 @@ public final class nativecore_MethodDecompiler
                 }
             }
         }
+        if (boot_AliceHotSpot.InstanceKlass_osr_nmethods_head_offset > 0L) {
+            long osrNm = UNSAFE.getLong(ik + boot_AliceHotSpot.InstanceKlass_osr_nmethods_head_offset);
+            int guard = 0;
+            while (osrNm != 0L && guard++ < 64) {
+                lockNMethod(osrNm);
+                mark4deoptimization(osrNm);
+                unlockNMethod(osrNm);
+                marked = true;
+                if (boot_AliceHotSpot.nmethod_osr_link_offset <= 0L) {
+                    break;
+                }
+                osrNm = UNSAFE.getLong(osrNm + boot_AliceHotSpot.nmethod_osr_link_offset);
+            }
+        }
         marked |= markMethodAndKlassOnly(firstMethod, ik);
         return marked;
     }
 
     static final boolean tryDecompile(Class<?> targetClass) {
-        prepareDeoptTrigger();
-        if (!markClassOnly(targetClass)) return false;
-        flushDeoptSafepoint();
-        return true;
+        if (!markClassOnly(targetClass)) {
+            return false;
+        }
+        return flushDeoptSafepoint();
     }
 
     static final boolean tryDecompileHierarchy(Class<?> cls, Class<?> safeSuper, boolean force) {
-        if (cls == null) return false;
-        prepareDeoptTrigger();
+        if (cls == null) {
+            return false;
+        }
         boolean any = false;
         for (Class<?> cur = cls; cur != null && cur != Object.class; cur = cur.getSuperclass()) {
             any |= markClassOnly(cur);
-            if (cur == safeSuper) break;
+            if (cur == safeSuper) {
+                break;
+            }
         }
         if (any) {
-            flushDeoptSafepoint();
+            return flushDeoptSafepoint();
         }
-        return any;
+        return false;
     }
 
     static final boolean tryDecompileClassesBatch(Collection<Class<?>> classes, boolean force) {
-        if (classes == null || classes.isEmpty()) return false;
-        prepareDeoptTrigger();
+        if (classes == null || classes.isEmpty()) {
+            return false;
+        }
         boolean any = false;
         for (Class<?> cls : classes) {
             if (cls != null) {
@@ -399,9 +460,9 @@ public final class nativecore_MethodDecompiler
             }
         }
         if (any) {
-            flushDeoptSafepoint();
+            return flushDeoptSafepoint();
         }
-        return any;
+        return false;
     }
 
     static final void resetClass(Class<?> targetClass)

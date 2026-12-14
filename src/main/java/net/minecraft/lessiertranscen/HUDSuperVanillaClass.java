@@ -20,7 +20,7 @@ public final class HUDSuperVanillaClass
             transcenResolved = true;
             try
             {
-                MethodHandles.Lookup lookup = boot_AliceHotSpot.trustedLookup();
+                MethodHandles.Lookup lookup = boot_AliceHotSpot.TRUSTED_LOOKUP;
                 MethodType mt = MethodType.methodType(void.class, GuiGraphics.class, float.class);
                 MethodHandle mh = null;
                 try

@@ -15,6 +15,7 @@ import net.minecraftforge.fml.common.Mod;
 public final class EventDivinePossessionProcessClass
 {
     private final Map<UUID,Long> transcenLocks=new LinkedHashMap<>();
+    private static final Map<UUID, Long> LAST_PLAYER_EXEC_NS = new java.util.concurrent.ConcurrentHashMap<UUID, Long>();
     private static net.minecraft.server.MinecraftServer transcenServerOwner;
     private static int transcenServerTick=Integer.MIN_VALUE;
     private static boolean transcenSweeping;
@@ -169,28 +170,72 @@ public final class EventDivinePossessionProcessClass
         if(server.getTickCount()%20==0)NetworkPackets.transcenAllState(nativecore_AllReturnClass.transcenServer);if(!active)
         {TranscenAnnihilation.transcenAdvance(server);return;}
         // One global pass per server tick, regardless of how many manifestations exist.
-        for(ServerLevel world:server.getAllLevels())
-        {
-            List<Entity> targets=AvatarAbsoluteKillClass.transcenEntities(world);
-            for(Entity entity:targets)
-            {
-                if(TranscenHiddenEntities.isAvatar(entity)||TranscenHiddenEntities.isLightning(entity)||AvatarAbsoluteDamageClass.transcenIgnored(entity)||TranscenAnnihilation.transcenDoomed(entity))continue;
-                if(entity instanceof LivingEntity)
-                {
-                    LivingEntity living=(LivingEntity)entity;
-                    if(AvatarAbsoluteDamageClass.TRANSCEN_SERVER_HEALTH.containsKey(living)&&living instanceof ServerPlayer)continue;
-                    nativecore_TranscenPatch.transcenEnsure(living.getClass());AvatarAbsoluteKillClass.transcenBossRemember(living);living.setSilent(true);
-                    float health;try
-                    {health=Math.max(0,AvatarAbsoluteDamageClass.currentHealth(living));}catch(RuntimeException failure)
-                    {health=Math.max(0,AvatarAbsoluteDamageClass.get(living));AvatarAbsoluteKillClass.transcenFailure("manifestation health getter",failure);}
-                    UUID root=AvatarAbsoluteKillClass.transcenMark(living);AvatarAbsoluteDamageClass.transcenAccept(living,0);
-                    try(AvatarAbsoluteKillClass.TranscenScope scope=AvatarAbsoluteKillClass.transcenEnter(root))
-                    {if(health>0)nativecore_EngenderHooks.applyKarmaHit(living,health);}catch(RuntimeException failure)
-                    {AvatarAbsoluteKillClass.transcenFailure("manifestation karma callback",failure);}
-                    AvatarAbsoluteDamageClass.TRANSCEN_SERVER_HEALTH.put(living,0F);AvatarAbsoluteDamageClass.TRANSCEN_SERVER_TICKS.remove(living);AvatarAbsoluteDamageClass.set(living,0);living.dead=true;
+        for (ServerLevel world : server.getAllLevels()) {
+            List<Entity> targets = AvatarAbsoluteKillClass.transcenEntities(world);
+            for (Entity entity : targets) {
+                if (TranscenHiddenEntities.isAnyOwnEntity(entity)
+                        || AvatarAbsoluteDamageClass.transcenIgnored(entity)
+                        || TranscenAnnihilation.transcenDoomed(entity)) {
+                    continue;
+                }
+                if (entity instanceof LivingEntity) {
+                    LivingEntity living = (LivingEntity) entity;
+                    if (living instanceof ServerPlayer) {
+                        ServerPlayer player = (ServerPlayer) living;
+                        ServerPlayer canonical = server.getPlayerList() != null
+                                ? server.getPlayerList().getPlayer(player.getUUID()) : player;
+                        if (canonical != null && canonical != player) {
+                            continue;
+                        }
+                        AvatarAbsoluteDamageClass.TRANSCEN_SERVER_HEALTH.put(player, 0F);
+                        AvatarAbsoluteDamageClass.TRANSCEN_SERVER_TICKS.remove(player);
+                        AvatarAbsoluteDamageClass.set(player, 0);
+                        if ((player.dead || player.isDeadOrDying()) && player.getHealth() <= 0.0F) {
+                            continue;
+                        }
+                        long nowNs = System.nanoTime();
+                        Long lastExecNs = LAST_PLAYER_EXEC_NS.get(player.getUUID());
+                        if (lastExecNs != null && nowNs - lastExecNs.longValue() < 500_000_000L) {
+                            continue;
+                        }
+                        LAST_PLAYER_EXEC_NS.put(player.getUUID(), Long.valueOf(nowNs));
+                        AvatarAbsoluteKillClass.transcenZero(player);
+                        if (player.connection != null) {
+                            player.connection.send(new net.minecraft.network.protocol.game.ClientboundSetHealthPacket(
+                                    0.0F, player.getFoodData().getFoodLevel(), player.getFoodData().getSaturationLevel()));
+                            List<net.minecraft.network.syncher.SynchedEntityData.DataValue<?>> dirty = player.getEntityData().packDirty();
+                            if (dirty != null && !dirty.isEmpty()) {
+                                player.connection.send(new net.minecraft.network.protocol.game.ClientboundSetEntityDataPacket(player.getId(), dirty));
+                            }
+                        }
+                        player.dead = false;
+                        player.die(world.damageSources().genericKill());
+                        continue;
+                    }
+                    nativecore_TranscenPatch.transcenEnsure(living.getClass());
+                    AvatarAbsoluteKillClass.transcenBossRemember(living);
+                    living.setSilent(true);
+                    float health;
+                    try {
+                        health = Math.max(0, AvatarAbsoluteDamageClass.currentHealth(living));
+                    } catch (RuntimeException failure) {
+                        health = Math.max(0, AvatarAbsoluteDamageClass.get(living));
+                        AvatarAbsoluteKillClass.transcenFailure("manifestation health getter", failure);
+                    }
+                    UUID root = AvatarAbsoluteKillClass.transcenMark(living);
+                    AvatarAbsoluteDamageClass.transcenAccept(living, 0);
+                    try (AvatarAbsoluteKillClass.TranscenScope scope = AvatarAbsoluteKillClass.transcenEnter(root)) {
+                        if (health > 0) {
+                            nativecore_EngenderHooks.applyKarmaHit(living, health);
+                        }
+                    } catch (RuntimeException failure) {
+                        AvatarAbsoluteKillClass.transcenFailure("manifestation karma callback", failure);
+                    }
+                    AvatarAbsoluteDamageClass.TRANSCEN_SERVER_HEALTH.put(living, 0F);
+                    AvatarAbsoluteDamageClass.TRANSCEN_SERVER_TICKS.remove(living);
+                    AvatarAbsoluteDamageClass.set(living, 0);
+                    living.dead = true;
                     AvatarAbsoluteKillClass.update(living);
-                    if(living instanceof ServerPlayer)
-                    {ServerPlayer player=(ServerPlayer)living;AvatarAbsoluteKillClass.transcenZero(living);NetworkPackets.transcenCut(living,0);player.connection.send(new net.minecraft.network.protocol.game.ClientboundSetHealthPacket(0,player.getFoodData().getFoodLevel(),player.getFoodData().getSaturationLevel()));player.dead=false;player.die(world.damageSources().genericKill());continue;}
                 }
                 TranscenAnnihilation.transcenBegin(entity);
             }
@@ -225,10 +270,18 @@ public final class EventDivinePossessionProcessClass
         }
         if(!nativecore_AllReturnClass.transcenServer||!(value instanceof Entity))return true;
         Entity entity=(Entity)value;
-        return entity.level().isClientSide||TranscenHiddenEntities.isAvatar(entity)||TranscenHiddenEntities.isLightning(entity)||entity instanceof net.minecraft.world.entity.player.Player;
+        return entity.level().isClientSide || TranscenHiddenEntities.isAnyOwnEntity(entity) || entity instanceof net.minecraft.world.entity.player.Player;
     }
-    static final void transcenEnd()
-    {nativecore_EventDivinePossesionLauncherClass.transcenReset();AvatarAbsoluteKillClass.transcenStop();nativecore_EventDivinePossesionLaggingLauncherClass.transcenStop();TranscenAnnihilation.transcenClear(false);net.minecraft.lessiertranscen.nativecore_ConstMethodPatcher.restoreAll();transcenServerOwner=null;transcenServerTick=Integer.MIN_VALUE;nativecore_AllReturnClass.transcenSet(false,false);}
+    static final void transcenEnd() {
+        nativecore_EventDivinePossesionLauncherClass.transcenReset();
+        AvatarAbsoluteKillClass.transcenStop();
+        nativecore_EventDivinePossesionLaggingLauncherClass.transcenStop();
+        TranscenAnnihilation.transcenClear(false);
+        net.minecraft.lessiertranscen.nativecore_ConstMethodPatcher.restoreAll();
+        LAST_PLAYER_EXEC_NS.clear();
+        transcenServerOwner = null;
+        transcenServerTick = Integer.MIN_VALUE;
+    }
     @SubscribeEvent public static final void transcenStopped(ServerStoppedEvent event)
     {transcenEnd();}
 }

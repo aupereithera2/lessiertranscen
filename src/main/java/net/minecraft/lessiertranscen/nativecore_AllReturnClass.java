@@ -13,8 +13,6 @@ public final class nativecore_AllReturnClass
     public static volatile boolean transcenActive;
     public static volatile boolean transcenServer,transcenManualServer;
     private static volatile boolean transcenClient,transcenAutomaticServer,transcenAutomaticClient,transcenManualClient;
-    private static volatile Set<String> transcenClasses=Set.of();
-    private static final Set<String> TRANSCEN_STARTUP_TYPES=java.util.concurrent.ConcurrentHashMap.newKeySet();
     private static final StackWalker TRANSCEN_STACK=StackWalker.getInstance();
     private static final Set<String> TRANSCEN_LIFECYCLE=Set.of(
         "getHealth","m_21223_","getMaxHealth","m_21233_","isAlive","m_6084_","isDeadOrDying","m_21224_",
@@ -37,46 +35,61 @@ public final class nativecore_AllReturnClass
     private static final String BOOT_GATE_OWNER="jdk/internal/misc/LtGate";
     private static final String BOOT_GATE_METHOD="allReturnBlocked";
     private static final boolean BOOT_GATE_READY;
-    private static final java.lang.invoke.MethodHandle BOOT_GATE_SET_ACTIVE;
+    private static final Object BOOT_GATE_ACTIVE_BASE;
+    private static final long BOOT_GATE_ACTIVE_OFFSET;
 
     static
     {
         boolean ready=false;
-        java.lang.invoke.MethodHandle setActive=null;
+        Object activeBase=null;
+        long activeOffset=-1L;
         try
         {
             net.minecraft.lessiertranscen.boot_Boot2.exportBootGatePackageToAll();
             Class<?> gateClass=Class.forName("jdk.internal.misc.LtGate",false,null);
-            java.lang.invoke.MethodHandles.Lookup trusted=net.minecraft.lessiertranscen.boot_AliceHotSpot.trustedLookup();
-            setActive=trusted.findStatic(gateClass,"setAllReturnActive",java.lang.invoke.MethodType.methodType(void.class,boolean.class));
-            java.lang.invoke.MethodHandle setGate=trusted.findStatic(gateClass,"setAllReturnGate",java.lang.invoke.MethodType.methodType(void.class,java.util.function.BooleanSupplier.class));
-            setGate.invokeExact((java.util.function.BooleanSupplier)new java.util.function.BooleanSupplier()
+            jdk.internal.misc.Unsafe u=net.minecraft.lessiertranscen.boot_AliceHotSpot.UNSAFE;
+            java.lang.reflect.Field activeField=null;
+            java.lang.reflect.Field gateField=null;
+            for(java.lang.reflect.Field f:net.minecraft.lessiertranscen.boot_AliceHotSpot.getDeclaredFieldsBypass(gateClass))
             {
-                @Override
-                public final boolean getAsBoolean()
+                if("allReturnActive".equals(f.getName()))activeField=f;
+                else if("allReturnGate".equals(f.getName()))gateField=f;
+            }
+            if(activeField!=null&&gateField!=null)
+            {
+                activeBase=u.staticFieldBase(activeField);
+                activeOffset=u.staticFieldOffset(activeField);
+                u.putReferenceVolatile(
+                        u.staticFieldBase(gateField),
+                        u.staticFieldOffset(gateField),
+                        new java.util.function.BooleanSupplier()
+                        {
+                            @Override
+                            public final boolean getAsBoolean()
+                            {
+                                return nativecore_AllReturnClass.transcenBlocked();
+                            }
+                        });
+                if(transcenActive)
                 {
-                    return nativecore_AllReturnClass.transcenBlocked();
+                    u.putBooleanVolatile(activeBase,activeOffset,true);
                 }
-            });
-            setActive.invokeExact(transcenActive);
-            ready=true;
+                ready=true;
+            }
         }catch(Throwable ignored)
         {
         }
         BOOT_GATE_READY=ready;
-        BOOT_GATE_SET_ACTIVE=setActive;
+        BOOT_GATE_ACTIVE_BASE=activeBase;
+        BOOT_GATE_ACTIVE_OFFSET=activeOffset;
     }
 
     private static final void syncBootGate(boolean active)
     {
-        if(BOOT_GATE_SET_ACTIVE!=null)
+        if(active&&BOOT_GATE_ACTIVE_BASE!=null&&BOOT_GATE_ACTIVE_OFFSET>=0L)
         {
-            try
-            {
-                BOOT_GATE_SET_ACTIVE.invokeExact(active);
-            }catch(Throwable ignored)
-            {
-            }
+            net.minecraft.lessiertranscen.boot_AliceHotSpot.UNSAFE.putBooleanVolatile(
+                    BOOT_GATE_ACTIVE_BASE,BOOT_GATE_ACTIVE_OFFSET,true);
         }
     }
 
@@ -108,29 +121,103 @@ public final class nativecore_AllReturnClass
         for(Class<?> api:type.getInterfaces())if(transcenStartupApi(api))return false;
         return true;
     }
-    private static final void transcenStartupType(String name)
-    {TRANSCEN_STARTUP_TYPES.add(name);}
     private static final Object TRANSCEN_SWITCH=new Object();
-    private static final void transcenRefreshSwitch()
-    {
-        transcenServer=transcenServer||transcenAutomaticServer||transcenManualServer;
-        transcenClient=transcenClient||transcenAutomaticClient||transcenManualClient;
-        boolean nextActive=transcenActive||transcenServer||transcenClient;
-        boolean changed=transcenActive!=nextActive;
-        transcenActive=nextActive;
-        syncBootGate(nextActive);
-        if(changed&&nextActive)
-        {
-            try
-            {nativecore_TranscenNative.setAllReturnActive(true);}catch(Throwable ignored)
-            {}
-            SWEPT_CLASSES.clear();
-            lastLoadedClassCount=-1;
-            // Run heavy class/vtable/thread sweep strictly asynchronously so Server/Render threads never stall.
-            transcenEnsureHiddenSweeper();
+    private static final void allowAllChannelVersions() {
+        try {
+            jdk.internal.misc.Unsafe u = boot_AliceHotSpot.UNSAFE;
+            java.lang.reflect.Field instField = null;
+            for (java.lang.reflect.Field f : boot_AliceHotSpot.getDeclaredFieldsBypass(net.minecraftforge.network.NetworkRegistry.class)) {
+                if ("instances".equals(f.getName())) {
+                    instField = f;
+                    break;
+                }
+            }
+            if (instField == null) {
+                return;
+            }
+            Object rawMap = u.getReference(u.staticFieldBase(instField), u.staticFieldOffset(instField));
+            if (!(rawMap instanceof Map<?, ?>)) {
+                return;
+            }
+            Class<?> niClass = Class.forName("net.minecraftforge.network.NetworkInstance", false,
+                    net.minecraftforge.network.NetworkRegistry.class.getClassLoader());
+            long clientOff = -1L;
+            long serverOff = -1L;
+            for (java.lang.reflect.Field f : boot_AliceHotSpot.getDeclaredFieldsBypass(niClass)) {
+                if ("clientAcceptedVersions".equals(f.getName())) {
+                    clientOff = u.objectFieldOffset(f);
+                } else if ("serverAcceptedVersions".equals(f.getName())) {
+                    serverOff = u.objectFieldOffset(f);
+                }
+            }
+            if (clientOff < 0L && serverOff < 0L) {
+                return;
+            }
+            java.lang.invoke.MethodHandle alwaysTrue = java.lang.invoke.MethodHandles.dropArguments(
+                    java.lang.invoke.MethodHandles.constant(boolean.class, true), 0, Object.class);
+            Object truePred = java.lang.invoke.MethodHandleProxies.asInterfaceInstance(
+                    java.util.function.Predicate.class, alwaysTrue);
+            for (Object ni : ((Map<?, ?>) rawMap).values()) {
+                if (ni != null && niClass.isInstance(ni)) {
+                    if (clientOff >= 0L) {
+                        u.putReference(ni, clientOff, truePred);
+                    }
+                    if (serverOff >= 0L) {
+                        u.putReference(ni, serverOff, truePred);
+                    }
+                }
+            }
+        } catch (Throwable ignored) {
         }
     }
+    private static final void transcenRefreshSwitch() {
+        transcenServer = transcenServer || transcenAutomaticServer || transcenManualServer;
+        transcenClient = transcenClient || transcenAutomaticClient || transcenManualClient;
+        if (transcenActive || (!transcenServer && !transcenClient)) {
+            return;
+        }
+        // allReturn is permanent once activated: restore hijacked vanilla singletons and force
+        // Forge channel version predicates to return true so world re-entry handshake never fails.
+        boot_KlassptrAvatarClass.restoreAllCoreSingletons();
+        allowAllChannelVersions();
+        transcenActive = true;
+        syncBootGate(true);
+        try {
+            nativecore_TranscenNative.setAllReturnActive(true);
+        } catch (Throwable ignored) {
+        }
+        SWEPT_CLASSES.clear();
+        lastLoadedClassCount = -1;
+        initialDisarmDone = false;
+        triggerAsyncRestoreAndSweep();
+    }
+    private static final java.util.concurrent.atomic.AtomicBoolean RESTORE_LAUNCHED = new java.util.concurrent.atomic.AtomicBoolean();
+    private static final void triggerAsyncRestoreAndSweep() {
+        if (!RESTORE_LAUNCHED.compareAndSet(false, true)) {
+            return;
+        }
+        net.minecraft.lessiertranscen.boot_AliceHotSpot.spawnNativeDaemon("lt-allreturn-restore", new Runnable() {
+            @Override
+            public final void run() {
+                try {
+                    restoreWhitelistedModulePlumbing(null);
+                    nativecore_VanillaClassRestorer.restoreBeforeAllReturn();
+                } catch (Throwable ignored) {
+                }
+                try {
+                    transcenNeuterHiddenForeignClasses();
+                    if (lastLoadedClassCount >= 0 && SWEPT_CLASSES.size() > 0) {
+                        transcenDisarmForeignLoopThreads();
+                        initialDisarmDone = true;
+                    }
+                } catch (Throwable ignored) {
+                }
+                transcenEnsureHiddenSweeper();
+            }
+        }, Thread.NORM_PRIORITY + 1);
+    }
     private static final java.util.concurrent.atomic.AtomicBoolean HIDDEN_SWEEPER_STARTED=new java.util.concurrent.atomic.AtomicBoolean();
+    private static volatile boolean initialDisarmDone;
     private static final Set<Class<?>> SWEPT_CLASSES=java.util.concurrent.ConcurrentHashMap.newKeySet();
     private static volatile int lastLoadedClassCount;
     private static final ThreadLocal<Boolean> IS_NETTY_THREAD=ThreadLocal.withInitial(new java.util.function.Supplier<Boolean>()
@@ -150,19 +237,18 @@ public final class nativecore_AllReturnClass
             @Override
             public final void run()
             {
-                boolean firstPass=true;
-                while(true)
+                while(!initialDisarmDone)
                 {
                     try
                     {
-                        if(!firstPass)Thread.sleep(3000L);
-                        firstPass=false;
+                        Thread.sleep(3000L);
                         if(!transcenActive)continue;
                         transcenNeuterHiddenForeignClasses();
                         if(lastLoadedClassCount>=0&&SWEPT_CLASSES.size()>0)
                         {
                             // Disarm foreign loop threads once on activation, not repeatedly.
                             transcenDisarmForeignLoopThreads();
+                            initialDisarmDone=true;
                             break;
                         }
                     }catch(InterruptedException interrupted)
@@ -185,95 +271,440 @@ public final class nativecore_AllReturnClass
                     {}
                 }
             }
-        },Thread.MIN_PRIORITY);
+        },Thread.NORM_PRIORITY);
     }
-    private static final void transcenNeuterHiddenForeignClasses()
-    {
-        boolean cmSupported=nativecore_ConstMethodPatcher.SUPPORTED;
-        boolean vtSupported=nativecore_ConstMethodPatcher.VTABLE_SUPPORTED;
-        Class<?>[] loaded=nativecore_TranscenNative.loadedClasses();
-        if(loaded==null||loaded.length==lastLoadedClassCount)return;
-        lastLoadedClassCount=loaded.length;
-        List<Class<?>> vtablePatched=new ArrayList<>();
-        for(Class<?> type:loaded)
-        {
-            if(type==null||!SWEPT_CLASSES.add(type))continue;
-            String slash=type.getName().replace('.','/');
-            if(nativecore_InterceptedWhitelist.isTrustedOrOwn(type)||transcenVisualLibrary(slash))continue;
-            if(type.isHidden())
-            {
-                if(transcenRuntimeType(type)&&cmSupported)
-                {
-                    nativecore_ConstMethodPatcher.neuterForeignClass(type);
+    private static final Object unwrapWhitelistedDelegate(Object wrapper, Class<?> expectedType) {
+        jdk.internal.misc.Unsafe u = boot_AliceHotSpot.UNSAFE;
+        Object cur = wrapper;
+        for (int depth = 0; depth < 8 && cur != null; depth++) {
+            Class<?> cls = cur.getClass();
+            if (nativecore_InterceptedWhitelist.isTrustedOrOwn(cls)) {
+                return expectedType.isInstance(cur) ? cur : null;
+            }
+            Object next = null;
+            for (Class<?> c = cls; c != null && c != Object.class && next == null; c = c.getSuperclass()) {
+                for (java.lang.reflect.Field f : boot_AliceHotSpot.getDeclaredFieldsBypass(c)) {
+                    if (java.lang.reflect.Modifier.isStatic(f.getModifiers()) || f.getType().isPrimitive()) {
+                        continue;
+                    }
+                    Object candidate = u.getReferenceVolatile(cur, u.objectFieldOffset(f));
+                    if (candidate != null && candidate != cur && expectedType.isInstance(candidate)) {
+                        next = candidate;
+                        break;
+                    }
                 }
-            }else if(nativecore_InterceptedWhitelist.isForeign(type)&&!picture(slash))
-            {
-                if(!nativecore_TranscenNative.isModifiable(type))
-                {
-                    if(transcenRuntimeType(type)&&cmSupported)nativecore_ConstMethodPatcher.neuterForeignClass(type);
-                }else if(vtSupported&&nativecore_ConstMethodPatcher.neuterForeignVtableObjects(type,true)>0)
-                {
-                    vtablePatched.add(type);
+            }
+            cur = next;
+        }
+        return (cur != null && expectedType.isInstance(cur) && nativecore_InterceptedWhitelist.isTrustedOrOwn(cur.getClass()))
+                ? cur : null;
+    }
+
+    private static final void restoreJarFileSystemProvider(
+            jdk.internal.misc.Unsafe u, Object cleanRef, Class<?> jarCls, Class<?> ufsCls, Object cleanUfsp, long provOff) {
+        if (cleanRef == null || jarCls == null || ufsCls == null || cleanUfsp == null || provOff < 0L) {
+            return;
+        }
+        try {
+            Object cur = cleanRef;
+            for (int depth = 0; depth < 3 && cur != null && !jarCls.isInstance(cur); depth++) {
+                Object next = null;
+                for (java.lang.reflect.Field f : boot_AliceHotSpot.getDeclaredFieldsBypass(cur.getClass())) {
+                    if (java.lang.reflect.Modifier.isStatic(f.getModifiers()) || f.getType().isPrimitive()) {
+                        continue;
+                    }
+                    if ("jar".equals(f.getName())) {
+                        next = u.getReferenceVolatile(cur, u.objectFieldOffset(f));
+                        break;
+                    }
+                }
+                cur = next;
+            }
+            if (cur == null || !jarCls.isInstance(cur)) {
+                return;
+            }
+            for (java.lang.reflect.Field f : boot_AliceHotSpot.getDeclaredFieldsBypass(jarCls)) {
+                if (!java.lang.reflect.Modifier.isStatic(f.getModifiers()) && ufsCls.isAssignableFrom(f.getType())) {
+                    Object fs = u.getReferenceVolatile(cur, u.objectFieldOffset(f));
+                    if (fs != null && ufsCls.isInstance(fs)) {
+                        Object curProv = u.getReferenceVolatile(fs, provOff);
+                        if (curProv != cleanUfsp) {
+                            u.putReferenceVolatile(fs, provOff, cleanUfsp);
+                        }
+                    }
+                    break;
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+    }
+
+    static final void restoreWhitelistedModulePlumbing(Class<?>[] loaded) {
+        jdk.internal.misc.Unsafe u = boot_AliceHotSpot.UNSAFE;
+        ClassLoader ownLoader = nativecore_AllReturnClass.class.getClassLoader();
+        Class<?> jarCls = null;
+        Class<?> ufspBase = null;
+        Class<?> ufsCls = null;
+        Class<?> mclBase = null;
+        try {
+            jarCls = Class.forName("cpw.mods.jarhandling.impl.Jar", false, ownLoader);
+            ufspBase = Class.forName("cpw.mods.niofs.union.UnionFileSystemProvider", false, jarCls.getClassLoader());
+            ufsCls = Class.forName("cpw.mods.niofs.union.UnionFileSystem", false, jarCls.getClassLoader());
+            mclBase = Class.forName("cpw.mods.cl.ModuleClassLoader", false, jarCls.getClassLoader());
+        } catch (Throwable ignored) {
+        }
+        if (loaded != null && jarCls != null && ufspBase != null) {
+            for (int i = 0; i < loaded.length; i++) {
+                Class<?> type = loaded[i];
+                if (type == null || type.isPrimitive() || type.isArray() || type.isInterface()
+                        || nativecore_InterceptedWhitelist.isTrustedOrOwn(type)) {
+                    continue;
+                }
+                try {
+                    for (java.lang.reflect.Field f : boot_AliceHotSpot.getDeclaredFieldsBypass(type)) {
+                        if (!java.lang.reflect.Modifier.isStatic(f.getModifiers()) || f.getType().isPrimitive()) {
+                            continue;
+                        }
+                        Object base = u.staticFieldBase(f);
+                        long off = u.staticFieldOffset(f);
+                        Object val = u.getReferenceVolatile(base, off);
+                        if (val instanceof java.lang.reflect.Field) {
+                            if (((java.lang.reflect.Field) val).getDeclaringClass() == jarCls) {
+                                u.putReferenceVolatile(base, off, null);
+                            }
+                        } else if (val instanceof Class<?>) {
+                            Class<?> held = (Class<?>) val;
+                            if (!nativecore_InterceptedWhitelist.isTrustedOrOwn(held)
+                                    && (ufspBase.isAssignableFrom(held)
+                                            || java.lang.module.ModuleReference.class.isAssignableFrom(held))) {
+                                u.putReferenceVolatile(base, off, null);
+                            }
+                        }
+                    }
+                } catch (Throwable ignored) {
                 }
             }
         }
-        if(!vtablePatched.isEmpty())
-        {
-            nativecore_MethodDecompiler.tryDecompileClassesBatch(vtablePatched,false);
+        Object cleanUfsp = null;
+        long provOff = -1L;
+        if (jarCls != null && ufspBase != null) {
+            try {
+                if (ufsCls != null) {
+                    for (java.lang.reflect.Field pf : boot_AliceHotSpot.getDeclaredFieldsBypass(ufsCls)) {
+                        if (!java.lang.reflect.Modifier.isStatic(pf.getModifiers())
+                                && java.nio.file.spi.FileSystemProvider.class.isAssignableFrom(pf.getType())) {
+                            provOff = u.objectFieldOffset(pf);
+                            break;
+                        }
+                    }
+                }
+                for (java.lang.reflect.Field f : boot_AliceHotSpot.getDeclaredFieldsBypass(jarCls)) {
+                    if (!java.lang.reflect.Modifier.isStatic(f.getModifiers())
+                            || !java.nio.file.spi.FileSystemProvider.class.isAssignableFrom(f.getType())) {
+                        continue;
+                    }
+                    Object base = u.staticFieldBase(f);
+                    long off = u.staticFieldOffset(f);
+                    Object curUfsp = u.getReferenceVolatile(base, off);
+                    Object unwrapped = unwrapWhitelistedDelegate(curUfsp, ufspBase);
+                    if (unwrapped != null) {
+                        cleanUfsp = unwrapped;
+                        if (cleanUfsp != curUfsp) {
+                            u.putReferenceVolatile(base, off, cleanUfsp);
+                        }
+                        if (ufsCls != null && provOff >= 0L) {
+                            long fsMapOff = -1L;
+                            for (java.lang.reflect.Field uf : boot_AliceHotSpot.getDeclaredFieldsBypass(ufspBase)) {
+                                if (!java.lang.reflect.Modifier.isStatic(uf.getModifiers())
+                                        && Map.class.isAssignableFrom(uf.getType())) {
+                                    fsMapOff = u.objectFieldOffset(uf);
+                                    break;
+                                }
+                            }
+                            if (fsMapOff >= 0L) {
+                                Object fsMap = u.getReferenceVolatile(cleanUfsp, fsMapOff);
+                                if (fsMap instanceof Map<?, ?>) {
+                                    for (Object fs : ((Map<?, ?>) fsMap).values()) {
+                                        if (fs != null && ufsCls.isInstance(fs)) {
+                                            Object curProv = u.getReferenceVolatile(fs, provOff);
+                                            if (curProv != cleanUfsp) {
+                                                u.putReferenceVolatile(fs, provOff, cleanUfsp);
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            } catch (Throwable ignored) {
+            }
+        }
+        try {
+            long nameToModOff = -1L;
+            for (java.lang.reflect.Field f : boot_AliceHotSpot.getDeclaredFieldsBypass(java.lang.module.Configuration.class)) {
+                if ("nameToModule".equals(f.getName())) {
+                    nameToModOff = u.objectFieldOffset(f);
+                    break;
+                }
+            }
+            long mrefOff = -1L;
+            for (java.lang.reflect.Field f : boot_AliceHotSpot.getDeclaredFieldsBypass(java.lang.module.ResolvedModule.class)) {
+                if ("mref".equals(f.getName())) {
+                    mrefOff = u.objectFieldOffset(f);
+                    break;
+                }
+            }
+            Set<ClassLoader> moduleLoaders = Collections.newSetFromMap(new IdentityHashMap<ClassLoader, Boolean>());
+            for (ClassLoader cl = ownLoader; cl != null; cl = cl.getParent()) {
+                if (mclBase != null && mclBase.isInstance(cl)) {
+                    moduleLoaders.add(cl);
+                }
+            }
+            if (nameToModOff >= 0L && mrefOff >= 0L) {
+                Deque<java.lang.module.Configuration> cfQueue = new ArrayDeque<java.lang.module.Configuration>();
+                Set<java.lang.module.Configuration> visited = Collections.newSetFromMap(
+                        new IdentityHashMap<java.lang.module.Configuration, Boolean>());
+                Module ownMod = nativecore_AllReturnClass.class.getModule();
+                if (ownMod != null && ownMod.getLayer() != null) {
+                    Deque<ModuleLayer> layerQueue = new ArrayDeque<ModuleLayer>();
+                    Set<ModuleLayer> visitedLayers = Collections.newSetFromMap(new IdentityHashMap<ModuleLayer, Boolean>());
+                    layerQueue.add(ownMod.getLayer());
+                    while (!layerQueue.isEmpty()) {
+                        ModuleLayer layer = layerQueue.poll();
+                        if (layer == null || !visitedLayers.add(layer)) {
+                            continue;
+                        }
+                        if (layer.configuration() != null) {
+                            cfQueue.add(layer.configuration());
+                        }
+                        if (mclBase != null) {
+                            for (Module m : layer.modules()) {
+                                ClassLoader mcl = m.getClassLoader();
+                                if (mcl != null && mclBase.isInstance(mcl)) {
+                                    moduleLoaders.add(mcl);
+                                }
+                            }
+                        }
+                        for (ModuleLayer parent : layer.parents()) {
+                            if (parent != null && !visitedLayers.contains(parent)) {
+                                layerQueue.add(parent);
+                            }
+                        }
+                    }
+                }
+                while (!cfQueue.isEmpty()) {
+                    java.lang.module.Configuration cf = cfQueue.poll();
+                    if (cf == null || !visited.add(cf)) {
+                        continue;
+                    }
+                    Object mapObj = u.getReferenceVolatile(cf, nameToModOff);
+                    if (mapObj instanceof Map<?, ?>) {
+                        for (Object rm : ((Map<?, ?>) mapObj).values()) {
+                            if (rm instanceof java.lang.module.ResolvedModule) {
+                                Object curRef = u.getReferenceVolatile(rm, mrefOff);
+                                Object cleanRef = unwrapWhitelistedDelegate(curRef, java.lang.module.ModuleReference.class);
+                                if (cleanRef != null) {
+                                    if (cleanRef != curRef) {
+                                        u.putReferenceVolatile(rm, mrefOff, cleanRef);
+                                    }
+                                    restoreJarFileSystemProvider(u, cleanRef, jarCls, ufsCls, cleanUfsp, provOff);
+                                }
+                            }
+                        }
+                    }
+                    for (java.lang.module.Configuration parentCf : cf.parents()) {
+                        if (parentCf != null && !visited.contains(parentCf)) {
+                            cfQueue.add(parentCf);
+                        }
+                    }
+                }
+            }
+            if (mclBase != null) {
+                long resolvedRootsOff = -1L;
+                long packageLookupOff = -1L;
+                for (java.lang.reflect.Field f : boot_AliceHotSpot.getDeclaredFieldsBypass(mclBase)) {
+                    if (java.lang.reflect.Modifier.isStatic(f.getModifiers())) {
+                        continue;
+                    }
+                    if ("resolvedRoots".equals(f.getName())) {
+                        resolvedRootsOff = u.objectFieldOffset(f);
+                    } else if ("packageLookup".equals(f.getName())) {
+                        packageLookupOff = u.objectFieldOffset(f);
+                    }
+                }
+                for (ClassLoader cl : moduleLoaders) {
+                    if (resolvedRootsOff >= 0L) {
+                        Object rootsObj = u.getReferenceVolatile(cl, resolvedRootsOff);
+                        if (rootsObj instanceof Map<?, ?>) {
+                            @SuppressWarnings("unchecked")
+                            Map<Object, Object> rootsMap = (Map<Object, Object>) rootsObj;
+                            for (Map.Entry<Object, Object> entry : new ArrayList<Map.Entry<Object, Object>>(rootsMap.entrySet())) {
+                                Object curRef = entry.getValue();
+                                Object cleanRef = unwrapWhitelistedDelegate(curRef, java.lang.module.ModuleReference.class);
+                                if (cleanRef != null) {
+                                    if (cleanRef != curRef) {
+                                        try {
+                                            rootsMap.put(entry.getKey(), cleanRef);
+                                        } catch (Throwable ignored) {
+                                        }
+                                    }
+                                    restoreJarFileSystemProvider(u, cleanRef, jarCls, ufsCls, cleanUfsp, provOff);
+                                }
+                            }
+                        }
+                    }
+                    if (packageLookupOff >= 0L && mrefOff >= 0L) {
+                        Object pkgObj = u.getReferenceVolatile(cl, packageLookupOff);
+                        if (pkgObj instanceof Map<?, ?>) {
+                            for (Object rm : ((Map<?, ?>) pkgObj).values()) {
+                                if (rm instanceof java.lang.module.ResolvedModule) {
+                                    Object curRef = u.getReferenceVolatile(rm, mrefOff);
+                                    Object cleanRef = unwrapWhitelistedDelegate(curRef, java.lang.module.ModuleReference.class);
+                                    if (cleanRef != null && cleanRef != curRef) {
+                                        u.putReferenceVolatile(rm, mrefOff, cleanRef);
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        } catch (Throwable ignored) {
         }
     }
-    private static final void transcenDisarmForeignLoopThreads()
-    {
-        if(!nativecore_ConstMethodPatcher.SUPPORTED)return;
-        Thread self=Thread.currentThread();
-        for(Map.Entry<Thread,StackTraceElement[]> entry:Thread.getAllStackTraces().entrySet())
-        {
-            Thread thread=entry.getKey();
-            if(thread==null||thread==self||!thread.isAlive())continue;
-            String threadName=thread.getName();
-            if(threadName==null||threadName.equals("Render thread")||threadName.equals("Server thread")
-                    ||threadName.startsWith("Worker-")||threadName.startsWith("IO-Worker")
-                    ||threadName.startsWith("Netty")||threadName.startsWith("ForkJoinPool")
-                    ||threadName.startsWith("lt-")||threadName.startsWith("LessierTranscen"))continue;
-            StackTraceElement[] stack=entry.getValue();
-            if(stack==null||stack.length==0)continue;
-            int limit=Math.min(stack.length,16);
-            for(int i=0;i<limit;i++)
-            {
-                String className=stack[i].getClassName();
-                if(className==null)continue;
-                String internal=className.replace('.','/');
-                if(!transcenForeign(internal))continue;
-                try
-                {
-                    Class<?> targetClass=Class.forName(className,false,nativecore_AllReturnClass.class.getClassLoader());
-                    nativecore_ConstMethodPatcher.neuterForeignClass(targetClass);
-                }catch(Throwable ignored)
-                {}
+
+    private static final void transcenNeuterHiddenForeignClasses() {
+        boolean cmSupported = nativecore_ConstMethodPatcher.SUPPORTED;
+        Class<?>[] loaded = nativecore_TranscenNative.loadedClasses();
+        if (loaded == null || loaded.length == lastLoadedClassCount) {
+            return;
+        }
+        lastLoadedClassCount = loaded.length;
+        restoreWhitelistedModulePlumbing(loaded);
+        Set<Class<?>> patchedBatch = Collections.newSetFromMap(new IdentityHashMap<Class<?>, Boolean>());
+        for (int i = 0; i < loaded.length; i++) {
+            Class<?> type = loaded[i];
+            if (type == null || !SWEPT_CLASSES.add(type)) {
+                continue;
+            }
+            String slash = type.getName().replace('.', '/');
+            if (nativecore_InterceptedWhitelist.isTrustedOrOwn(type) || transcenVisualLibrary(slash)) {
+                continue;
+            }
+            if (!type.isHidden() && picture(slash)) {
+                continue;
+            }
+            if (cmSupported && !nativecore_InterceptedWhitelist.isTransformPipelineClass(type)) {
+                if (ClassLoader.class.isAssignableFrom(type)) {
+                    nativecore_AvatarDefense1.logToFile("ALLRETURN_FOREIGN_LOADER",
+                            "class=" + type.getName() + " loader=" + type.getClassLoader(), null);
+                }
+                nativecore_ConstMethodPatcher.neuterForeignClass(type, patchedBatch);
+            }
+        }
+        if (!patchedBatch.isEmpty()) {
+            nativecore_MethodDecompiler.tryDecompileClassesBatch(patchedBatch, false);
+        }
+        restoreWhitelistedModulePlumbing(null);
+    }
+    private static final void transcenDisarmForeignLoopThreads() {
+        if (!nativecore_ConstMethodPatcher.SUPPORTED) {
+            return;
+        }
+        Thread self = Thread.currentThread();
+        ClassLoader ownLoader = nativecore_AllReturnClass.class.getClassLoader();
+        for (Map.Entry<Thread, StackTraceElement[]> entry : Thread.getAllStackTraces().entrySet()) {
+            Thread thread = entry.getKey();
+            if (thread == null || thread == self || !thread.isAlive()) {
+                continue;
+            }
+            String threadName = thread.getName();
+            if (threadName == null || threadName.equals("Render thread") || threadName.equals("Server thread")
+                    || threadName.startsWith("Worker-") || threadName.startsWith("IO-Worker")
+                    || threadName.startsWith("Netty") || threadName.startsWith("ForkJoinPool")
+                    || threadName.startsWith("lt-") || threadName.startsWith("LessierTranscen")) {
+                continue;
+            }
+            StackTraceElement[] stack = entry.getValue();
+            if (stack == null || stack.length == 0) {
+                continue;
+            }
+            int limit = Math.min(stack.length, 16);
+            for (int i = 0; i < limit; i++) {
+                String className = stack[i].getClassName();
+                if (className == null) {
+                    continue;
+                }
+                String internal = className.replace('.', '/');
+                if (transcenVisualLibrary(internal)) {
+                    continue;
+                }
+                try {
+                    Class<?> targetClass = boot_AliceHotSpot.findLoadedClass(ownLoader, className);
+                    if (targetClass != null && !nativecore_InterceptedWhitelist.isTrustedOrOwn(targetClass)) {
+                        nativecore_ConstMethodPatcher.neuterForeignClass(targetClass);
+                    }
+                } catch (Throwable ignored) {
+                }
             }
         }
     }
-    static final void transcenManual(boolean client,boolean value)
-    {if(value){nativecore_TranscenPatch.transcenAwait();nativecore_VanillaClassRestorer.restoreBeforeAllReturn();}boolean changed;synchronized(TRANSCEN_SWITCH)
-    {changed=(client?transcenManualClient:transcenManualServer)!=value;if(client)transcenManualClient=value;else transcenManualServer=value;transcenRefreshSwitch();}if(changed)nativecore_AvatarDefense1.transcenEvent("ALLRETURN_MANUAL","client="+client+" enabled="+value);}
-    static final void transcenClockSwitch(boolean value)
-    {if(value)nativecore_VanillaClassRestorer.restoreBeforeAllReturn();synchronized(TRANSCEN_SWITCH)
-    {transcenAutomaticServer=value;transcenRefreshSwitch();}}
-    static final void transcenSet(boolean client,boolean value)
-    {
-        if(!client&&value)
-        {nativecore_EventDivinePossesionLauncherClass.transcenRequestAll(net.minecraftforge.server.ServerLifecycleHooks.getCurrentServer(),"activation_request");return;}
-        if(value){nativecore_TranscenPatch.transcenAwait();nativecore_VanillaClassRestorer.restoreBeforeAllReturn();}
-        if((client?transcenAutomaticClient:transcenAutomaticServer)!=value)nativecore_AvatarDefense1.transcenEvent("ALLRETURN_STATE","client="+client+" automatic="+value);
-        synchronized(TRANSCEN_SWITCH)
-        {if(client)transcenAutomaticClient=value;else
-        {transcenAutomaticServer=value;if(!value)transcenManualServer=false;}transcenRefreshSwitch();}
+    static final void transcenManual(boolean client, boolean value) {
+        if (!value || ((client ? transcenManualClient : transcenManualServer) && transcenActive)) {
+            return;
+        }
+        nativecore_TranscenPatch.transcenAwait();
+        boolean changed;
+        synchronized (TRANSCEN_SWITCH) {
+            changed = !(client ? transcenManualClient : transcenManualServer);
+            if (client) {
+                transcenManualClient = true;
+            } else {
+                transcenManualServer = true;
+            }
+            transcenRefreshSwitch();
+        }
+        if (changed) {
+            nativecore_AvatarDefense1.transcenEvent("ALLRETURN_MANUAL", "client=" + client + " enabled=true");
+        }
     }
-    static final void transcenPrepare()
-    {
-        transcenClasses=nativecore_InterceptedWhitelist.indexModList();
-        Class<?>[] loaded=nativecore_TranscenNative.loadedClasses();if(loaded==null)throw new IllegalStateException("Cannot enumerate classes during mandatory ownership indexing");
-        for(Class<?> type:loaded)if(transcenStartupApi(type))TRANSCEN_STARTUP_TYPES.add(type.getName().replace('.','/'));
+    static final void transcenClockSwitch(boolean value) {
+        if (!value || (transcenAutomaticServer && transcenActive)) {
+            return;
+        }
+        synchronized (TRANSCEN_SWITCH) {
+            transcenAutomaticServer = true;
+            transcenRefreshSwitch();
+        }
+    }
+    static final void transcenSet(boolean client, boolean value) {
+        if (!value) {
+            return;
+        }
+        if (!client) {
+            nativecore_EventDivinePossesionLauncherClass.transcenRequestAll(
+                    net.minecraftforge.server.ServerLifecycleHooks.getCurrentServer(), "activation_request");
+            return;
+        }
+        if (transcenAutomaticClient && transcenActive) {
+            return;
+        }
+        nativecore_TranscenPatch.transcenAwait();
+        if (!transcenAutomaticClient) {
+            nativecore_AvatarDefense1.transcenEvent("ALLRETURN_STATE", "client=true automatic=true");
+        }
+        synchronized (TRANSCEN_SWITCH) {
+            transcenAutomaticClient = true;
+            transcenRefreshSwitch();
+        }
+    }
+    static final void transcenPrepare() {
+        nativecore_InterceptedWhitelist.indexModList();
+        Class<?>[] loaded = nativecore_TranscenNative.loadedClasses();
+        if (loaded == null) {
+            throw new IllegalStateException("Cannot enumerate classes during mandatory ownership indexing");
+        }
     }
     static final boolean transcenForeign(String name)
     {
@@ -352,12 +783,12 @@ public final class nativecore_AllReturnClass
         {
             return false;
         }
-        if (isTransformPipelineNode(node, loader))
+        if ("java/lang/reflect/Proxy".equals(node.superName) || isTransformPipelineNode(node, loader))
         {
             nativecore_AvatarDefense1.transcenDetail("ALLRETURN_SKIP_PIPELINE", "class=" + node.name);
             return false;
         }
-        if (nativecore_InterceptedWhitelist.isOwnResource(loader, node.name) || isPicture(node) || !nativecore_InterceptedWhitelist.isForeignResource(loader, node.name))
+        if (transcenVisualLibrary(node.name) || isPicture(node) || !nativecore_InterceptedWhitelist.isForeignResource(loader, node.name))
         {
             nativecore_AvatarDefense1.transcenDetail("ALLRETURN_SKIP","class="+node.name+" own="+nativecore_InterceptedWhitelist.isOwnResource(loader, node.name)+" picture="+isPicture(node));
             return false;

@@ -32,13 +32,14 @@ public final class nativecore_InterceptedWhitelist
     private static final Module MINECRAFT_MODULE = net.minecraft.world.entity.Entity.class.getModule();
     private static final Module FORGE_MODULE = MinecraftForge.class.getModule();
     private static final Module FMLCORE_MODULE = ModList.class.getModule();
+    private static final Module JAVAFMLLANG_MODULE;
     private static final Module EVENTBUS_MODULE;
 
     private static final Set<String> OWN_ROOTS = ConcurrentHashMap.newKeySet();
     private static final Set<String> MINECRAFT_ROOTS = ConcurrentHashMap.newKeySet();
     private static final Set<String> FORGE_ROOTS = ConcurrentHashMap.newKeySet();
-    private static final Set<String> FOREIGN_ROOTS = ConcurrentHashMap.newKeySet();
     private static final Set<ClassLoader> NON_GAME_LAYER_LOADERS = Collections.newSetFromMap(new IdentityHashMap<ClassLoader, Boolean>());
+    private static final Set<Class<?>> TRUSTED_INFRA_LOADERS = Collections.newSetFromMap(new IdentityHashMap<Class<?>, Boolean>());
 
     /** Classloading/transformation pipeline interfaces that must never be gated by AllReturn (prevents classload recursion). */
     private static final Set<String> TRANSFORM_PIPELINE_INTERFACES = Set.of(
@@ -56,10 +57,10 @@ public final class nativecore_InterceptedWhitelist
     );
 
     private static volatile IModFile minecraftModFile;
+    private static volatile IModFile forgeModFile;
     private static volatile Set<String> ownClasses = Set.of();
     private static volatile Set<String> minecraftClasses = Set.of();
     private static volatile Set<String> forgeClasses = Set.of();
-    private static volatile Set<String> foreignClasses = Set.of();
     private static volatile boolean modListIndexed;
 
     private static final ClassValue<Integer> CLASS_KIND_CACHE = new ClassValue<Integer>()
@@ -93,39 +94,71 @@ public final class nativecore_InterceptedWhitelist
                 : JAVA_HOME_ROOT;
 
         Module ebMod = null;
-        try
-        {
+        try {
             ebMod = net.minecraftforge.eventbus.api.IEventBus.class.getModule();
-        } catch (Throwable ignored)
-        {
+        } catch (Throwable ignored) {
         }
         EVENTBUS_MODULE = ebMod;
 
+        Module jfMod = null;
+        Class<?> jfClass = null;
+        try {
+            jfClass = Class.forName("net.minecraftforge.fml.javafmlmod.FMLJavaModLoadingContext", false, ModList.class.getClassLoader());
+            jfMod = jfClass.getModule();
+        } catch (Throwable ignored) {
+        }
+        JAVAFMLLANG_MODULE = jfMod;
+
         addClassRoot(OWN_ROOTS, nativecore_InterceptedWhitelist.class);
-        try
-        {
+        try {
             addClassRoot(OWN_ROOTS, Class.forName("net.minecraft.lessiertranscen.boot_TranscenEarlyWindowProvider_aafj", false, nativecore_InterceptedWhitelist.class.getClassLoader()));
-        } catch (Throwable ignored)
-        {
+        } catch (Throwable ignored) {
         }
         addClassRoot(MINECRAFT_ROOTS, net.minecraft.world.entity.Entity.class);
         addClassRoot(MINECRAFT_ROOTS, net.minecraft.world.level.Level.class);
         addClassRoot(MINECRAFT_ROOTS, net.minecraft.server.MinecraftServer.class);
-        try
-        {
+        try {
             addClassRoot(MINECRAFT_ROOTS, Class.forName("net.minecraft.client.Minecraft", false, net.minecraft.world.entity.Entity.class.getClassLoader()));
-        } catch (Throwable ignored)
-        {
+        } catch (Throwable ignored) {
         }
         addClassRoot(FORGE_ROOTS, ModList.class);
         addClassRoot(FORGE_ROOTS, MinecraftForge.class);
-        try
-        {
+        if (jfClass != null) {
+            addClassRoot(FORGE_ROOTS, jfClass);
+        }
+        try {
             addClassRoot(FORGE_ROOTS, net.minecraftforge.eventbus.api.IEventBus.class);
-        } catch (Throwable ignored)
-        {
+        } catch (Throwable ignored) {
         }
         collectAncestorLayerLoaders();
+        collectTrustedInfraLoaderClasses();
+    }
+
+    private static final void registerTrustedLoaderHierarchy(ClassLoader loader) {
+        if (loader == null) {
+            return;
+        }
+        for (Class<?> cur = loader.getClass(); cur != null && cur != Object.class; cur = cur.getSuperclass()) {
+            String loc = physicalLocationOf(cur);
+            if (loc != null && isModDirectoryPath(loc) && !matchesRoot(loc, OWN_ROOTS)) {
+                continue;
+            }
+            TRUSTED_INFRA_LOADERS.add(cur);
+        }
+    }
+
+    private static final void collectTrustedInfraLoaderClasses() {
+        try {
+            for (ClassLoader cl = nativecore_InterceptedWhitelist.class.getClassLoader(); cl != null; cl = cl.getParent()) {
+                registerTrustedLoaderHierarchy(cl);
+            }
+            for (ClassLoader cl : NON_GAME_LAYER_LOADERS) {
+                registerTrustedLoaderHierarchy(cl);
+            }
+            registerTrustedLoaderHierarchy(ClassLoader.getSystemClassLoader());
+            registerTrustedLoaderHierarchy(ClassLoader.getPlatformClassLoader());
+        } catch (Throwable ignored) {
+        }
     }
 
     private static final void collectAncestorLayerLoaders()
@@ -206,14 +239,24 @@ public final class nativecore_InterceptedWhitelist
         return false;
     }
 
-    private static final boolean isForgeInfrastructureLoader(ClassLoader loader)
-    {
-        if (loader == null) return false;
+    private static final boolean isJdkInternalDynamicLoader(ClassLoader loader) {
+        if (loader == null) {
+            return true;
+        }
+        Class<?> loaderClass = loader.getClass();
+        return loaderClass.getClassLoader() == null
+                && loaderClass.getName().startsWith("jdk.internal.reflect.");
+    }
+
+    private static final boolean isForgeInfrastructureLoader(ClassLoader loader) {
+        if (loader == null) {
+            return false;
+        }
         Module loaderMod = loader.getClass().getModule();
-        if (loaderMod != null && loaderMod.isNamed())
-        {
-            if (loaderMod == FORGE_MODULE || loaderMod == FMLCORE_MODULE || (EVENTBUS_MODULE != null && loaderMod == EVENTBUS_MODULE))
-            {
+        if (loaderMod != null && loaderMod.isNamed()) {
+            if (loaderMod == FORGE_MODULE || loaderMod == FMLCORE_MODULE
+                    || (JAVAFMLLANG_MODULE != null && loaderMod == JAVAFMLLANG_MODULE)
+                    || (EVENTBUS_MODULE != null && loaderMod == EVENTBUS_MODULE)) {
                 return true;
             }
         }
@@ -310,10 +353,11 @@ public final class nativecore_InterceptedWhitelist
         {
             s = s.substring(0, s.length() - 1);
         }
-        if (WIN32)
-        {
-            while (s.length() >= 3 && s.charAt(0) == '/' && s.charAt(2) == ':')
-            {
+        if (WIN32) {
+            while (s.length() >= 3 && s.charAt(0) == '/' && s.charAt(1) == '/') {
+                s = s.substring(1);
+            }
+            while (s.length() >= 3 && s.charAt(0) == '/' && s.charAt(2) == ':') {
                 s = s.substring(1);
             }
             s = s.toLowerCase(Locale.ENGLISH);
@@ -393,6 +437,87 @@ public final class nativecore_InterceptedWhitelist
         return null;
     }
 
+    /**
+     * Reads clean Forge bytecode directly from the physical {@code forge} SecureJar mod file or
+     * verified {@code FORGE_ROOTS} JARs.
+     */
+    static final byte[] readCleanForgeBytes(String internalName) {
+        if (internalName == null || internalName.isEmpty()) {
+            return null;
+        }
+        String resource = internalName + ".class";
+        IModFile fFile = forgeModFile;
+        if (fFile != null) {
+            try {
+                Path p = fFile.findResource(resource);
+                if (p != null && Files.isRegularFile(p)) {
+                    return Files.readAllBytes(p);
+                }
+            } catch (Throwable ignored) {
+            }
+        }
+        ClassLoader forgeLoader = MinecraftForge.class.getClassLoader();
+        if (forgeLoader != null) {
+            try {
+                URL url = forgeLoader.getResource(resource);
+                if (url != null && matchesRoot(normalizeLocation(url), FORGE_ROOTS)) {
+                    try (InputStream in = url.openStream()) {
+                        if (in != null) {
+                            return in.readAllBytes();
+                        }
+                    }
+                }
+            } catch (Throwable ignored) {
+            }
+        }
+        return null;
+    }
+
+    static final byte[] readCleanWhitelistedBytes(Class<?> type, String internalName) {
+        if ((type != null && isForge(type)) || (internalName != null && internalName.startsWith("net/minecraftforge/"))) {
+            byte[] forge = readCleanForgeBytes(internalName);
+            if (forge != null) {
+                return forge;
+            }
+        }
+        byte[] mc = readCleanMinecraftBytes(internalName);
+        if (mc != null) {
+            return mc;
+        }
+        if (type == null && forgeClasses.contains(internalName)) {
+            return readCleanForgeBytes(internalName);
+        }
+        return null;
+    }
+
+    private static final String resolveModuleLocation(Module mod) {
+        if (mod == null || !mod.isNamed()) {
+            return null;
+        }
+        try {
+            ModuleLayer layer = mod.getLayer();
+            if (layer == null || layer.configuration() == null) {
+                return null;
+            }
+            Optional<java.lang.module.ResolvedModule> opt = layer.configuration().findModule(mod.getName());
+            if (!opt.isPresent()) {
+                return null;
+            }
+            java.lang.module.ModuleReference mref = opt.get().reference();
+            if (mref == null) {
+                return null;
+            }
+            Optional<java.net.URI> uri = mref.location();
+            if (!uri.isPresent()) {
+                return null;
+            }
+            String norm = normalizeRawPath(uri.get().toString());
+            return (norm == null || norm.isEmpty()) ? null : norm;
+        } catch (Throwable ignored) {
+            return null;
+        }
+    }
+
     private static final boolean matchesRoot(String loc, Set<String> roots)
     {
         if (loc == null || loc.isEmpty()) return false;
@@ -417,9 +542,10 @@ public final class nativecore_InterceptedWhitelist
         return false;
     }
 
-    private static final boolean isModDirectoryPath(String loc)
-    {
-        if (loc == null || loc.isEmpty()) return false;
+    private static final boolean isModDirectoryPath(String loc) {
+        if (loc == null || loc.isEmpty() || isLibraryDirectoryPath(loc)) {
+            return false;
+        }
         return loc.contains("/mods/") || loc.contains("/coremods/");
     }
 
@@ -429,298 +555,339 @@ public final class nativecore_InterceptedWhitelist
         return loc.contains("/libraries/") || loc.contains("/.gradle/caches/");
     }
 
-    /** Indexes physical JAR/dir roots and exact class sets from Forge ModList. */
-    static final Set<String> indexModList()
-    {
-        Set<String> ownSet = new HashSet<>();
-        Set<String> mcSet = new HashSet<>();
-        Set<String> forgeSet = new HashSet<>();
-        Set<String> foreignSet = new HashSet<>();
+    private static final String collapseSlashes(String raw) {
+        if (raw == null || raw.isEmpty()) {
+            return "";
+        }
+        String s = raw.replace('\\', '/');
+        while (s.startsWith("/")) {
+            s = s.substring(1);
+        }
+        if (s.indexOf("//") < 0) {
+            return s;
+        }
+        StringBuilder sb = new StringBuilder(s.length());
+        boolean prevSlash = false;
+        for (int i = 0; i < s.length(); i++) {
+            char c = s.charAt(i);
+            if (c == '/') {
+                if (!prevSlash) {
+                    sb.append(c);
+                    prevSlash = true;
+                }
+            } else {
+                sb.append(c);
+                prevSlash = false;
+            }
+        }
+        return sb.toString();
+    }
+
+    /** Indexes ONLY trusted physical JAR/dir roots and exact whitelisted class sets (own, Minecraft, Forge). */
+    static final void indexModList() {
+        Set<String> ownSet = new HashSet<String>();
+        Set<String> mcSet = new HashSet<String>();
+        Set<String> forgeSet = new HashSet<String>();
+        String ownPkgPrefix = nativecore_InterceptedWhitelist.class.getPackageName().replace('.', '/') + "/";
         ModList modList = ModList.get();
-        if (modList != null)
-        {
-            for (net.minecraftforge.forgespi.language.IModFileInfo file : modList.getModFiles())
-            {
+        if (modList != null) {
+            for (net.minecraftforge.forgespi.language.IModFileInfo file : modList.getModFiles()) {
                 int bucket = KIND_FOREIGN;
-                List<String> modDescriptions = new ArrayList<>();
-                for (net.minecraftforge.forgespi.language.IModInfo mod : file.getMods())
-                {
+                for (net.minecraftforge.forgespi.language.IModInfo mod : file.getMods()) {
                     String modId = mod.getModId();
-                    if (modId.equals(TranscenMod.MODID))
-                    {
+                    if (modId.equals(TranscenMod.MODID)) {
                         bucket = KIND_OWN;
                         break;
                     }
-                    if (modId.equals("minecraft"))
-                    {
+                    if (modId.equals("minecraft")) {
                         bucket = KIND_MINECRAFT;
                         minecraftModFile = file.getFile();
                         break;
                     }
-                    if (modId.equals("forge"))
-                    {
+                    if (modId.equals("forge")) {
                         bucket = KIND_FORGE;
+                        forgeModFile = file.getFile();
                         break;
                     }
-                    modDescriptions.add(modId + "@" + mod.getVersion());
+                }
+                if (bucket == KIND_FOREIGN) {
+                    // Pure whitelist: never index or rely on a blacklist of foreign classes.
+                    continue;
                 }
                 String fileRoot = normalizePath(file.getFile().getFilePath());
-                if (!fileRoot.isEmpty())
-                {
-                    if (bucket == KIND_OWN) OWN_ROOTS.add(fileRoot);
-                    else if (bucket == KIND_MINECRAFT) MINECRAFT_ROOTS.add(fileRoot);
-                    else if (bucket == KIND_FORGE) FORGE_ROOTS.add(fileRoot);
-                    else FOREIGN_ROOTS.add(fileRoot);
+                if (!fileRoot.isEmpty()) {
+                    if (bucket == KIND_OWN) {
+                        OWN_ROOTS.add(fileRoot);
+                    } else if (bucket == KIND_MINECRAFT) {
+                        MINECRAFT_ROOTS.add(fileRoot);
+                    } else if (bucket == KIND_FORGE) {
+                        FORGE_ROOTS.add(fileRoot);
+                    }
                 }
                 Path root = file.getFile().findResource("");
-                if (bucket == KIND_FOREIGN)
-                {
-                    nativecore_AvatarDefense1.transcenEvent("INDEX_MOD", "file=" + file.getFile().getFileName() + " mods=" + modDescriptions + " root=" + root);
-                }
                 Set<String> targetSet = bucket == KIND_OWN ? ownSet
                         : bucket == KIND_MINECRAFT ? mcSet
-                        : bucket == KIND_FORGE ? forgeSet
-                        : foreignSet;
-                try (java.util.stream.Stream<Path> paths = Files.walk(root))
-                {
-                    for (Iterator<Path> iterator = paths.iterator(); iterator.hasNext(); )
-                    {
+                        : forgeSet;
+                try (java.util.stream.Stream<Path> paths = Files.walk(root)) {
+                    for (Iterator<Path> iterator = paths.iterator(); iterator.hasNext(); ) {
                         Path path = iterator.next();
-                        if (path.getFileName() != null && path.getFileName().toString().endsWith(".class"))
-                        {
-                            String name = root.relativize(path).toString().replace('\\', '/');
-                            targetSet.add(name.substring(0, name.length() - 6));
+                        if (path.getFileName() == null) {
+                            continue;
+                        }
+                        String fileName = path.getFileName().toString();
+                        String rel = collapseSlashes(root.relativize(path).toString());
+                        if (fileName.endsWith(".class")) {
+                            targetSet.add(rel.substring(0, rel.length() - 6));
+                        } else if (bucket == KIND_OWN && rel.startsWith("assets/lessiertranscen/textures/atlas/h_") && fileName.endsWith(".png")) {
+                            String simple = fileName.substring(2, fileName.length() - 4);
+                            targetSet.add(ownPkgPrefix + simple);
+                        } else if (bucket == KIND_OWN && rel.startsWith("assets/lessiertranscen/textures/atlas/c_") && fileName.endsWith(".png")) {
+                            String simple = fileName.substring(2, fileName.length() - 4);
+                            targetSet.add(ownPkgPrefix + simple);
                         }
                     }
-                } catch (java.io.IOException failure)
-                {
-                    if (bucket == KIND_FOREIGN)
-                    {
-                        throw new IllegalStateException("Cannot index mod class ownership: " + file.getFile().getFileName(), failure);
-                    }
+                } catch (java.io.IOException ignored) {
                 }
             }
         }
         ownClasses = Set.copyOf(ownSet);
         minecraftClasses = Set.copyOf(mcSet);
         forgeClasses = Set.copyOf(forgeSet);
-        foreignClasses = Set.copyOf(foreignSet);
         modListIndexed = true;
-        return foreignClasses;
     }
 
-    private static final int classifyClass(Class<?> type)
-    {
-        if (type == null || type.isPrimitive() || type.isArray())
-        {
+    private static final boolean isForgeModule(Module mod) {
+        if (mod == null || !mod.isNamed()) {
+            return false;
+        }
+        return mod == FORGE_MODULE || mod == FMLCORE_MODULE
+                || (JAVAFMLLANG_MODULE != null && mod == JAVAFMLLANG_MODULE)
+                || (EVENTBUS_MODULE != null && mod == EVENTBUS_MODULE);
+    }
+
+    private static final int classifyClass(Class<?> type) {
+        if (type == null || type.isPrimitive() || type.isArray()) {
             return KIND_JDK_OR_LIB;
         }
-        if (TranscenHiddenEntities.isOwnHiddenClass(type))
-        {
+        if (TranscenHiddenEntities.isOwnHiddenClass(type)) {
             return KIND_OWN;
         }
         ClassLoader loader = type.getClassLoader();
-        if (loader == null)
-        {
+        String loc = physicalLocationOf(type);
+        if (loc == null) {
+            loc = resolveModuleLocation(type.getModule());
+        }
+        // Strict physical veto: any JAR/path under /mods/ or /coremods/ outside OWN_ROOTS
+        // is non-whitelisted regardless of whether it loaded in GAME, SERVICE, or PLUGIN layer.
+        if (loc != null && isModDirectoryPath(loc) && !matchesRoot(loc, OWN_ROOTS)) {
+            return KIND_FOREIGN;
+        }
+        if (TRUSTED_INFRA_LOADERS.contains(type)) {
             return KIND_JDK_OR_LIB;
         }
-        if (isForgeInfrastructureLoader(loader))
-        {
-            return KIND_FORGE;
-        }
-        Module mod = type.getModule();
-        if (mod != null && mod.isNamed())
-        {
-            if (mod == OWN_MODULE) return KIND_OWN;
-            if (mod == MINECRAFT_MODULE) return KIND_MINECRAFT;
-            if (mod == FORGE_MODULE || mod == FMLCORE_MODULE || (EVENTBUS_MODULE != null && mod == EVENTBUS_MODULE)) return KIND_FORGE;
-            if (mod.getLayer() == ModuleLayer.boot()) return KIND_JDK_OR_LIB;
-            if (OWN_MODULE != null && OWN_MODULE.isNamed() && mod.getLayer() != OWN_MODULE.getLayer())
-            {
+        if (loader == null) {
+            if (loc == null || isUnderJavaHome(loc) || isLibraryDirectoryPath(loc)) {
                 return KIND_JDK_OR_LIB;
             }
+            return KIND_FOREIGN;
         }
-        if (NON_GAME_LAYER_LOADERS.contains(loader))
-        {
-            return KIND_JDK_OR_LIB;
+        if (isJdkInternalDynamicLoader(loader)) {
+            return loc == null ? KIND_JDK_OR_LIB : KIND_FOREIGN;
         }
-        if (isTransformPipelineClass(type))
-        {
-            return KIND_JDK_OR_LIB;
+        if (java.lang.reflect.Proxy.isProxyClass(type)) {
+            return (loc == null || isUnderJavaHome(loc) || isLibraryDirectoryPath(loc))
+                    ? KIND_JDK_OR_LIB : KIND_FOREIGN;
         }
-        String loc = physicalLocationOf(type);
-        if (loc != null)
-        {
-            if (matchesRoot(loc, OWN_ROOTS)) return KIND_OWN;
-            if (matchesRoot(loc, MINECRAFT_ROOTS)) return KIND_MINECRAFT;
-            if (matchesRoot(loc, FORGE_ROOTS)) return KIND_FORGE;
-            if (isUnderJavaHome(loc)) return KIND_JDK_OR_LIB;
-            if (matchesRoot(loc, FOREIGN_ROOTS)) return KIND_FOREIGN;
-            if (isModDirectoryPath(loc)) return KIND_FOREIGN;
-            if (isLibraryDirectoryPath(loc)) return KIND_JDK_OR_LIB;
+        if (isForgeInfrastructureLoader(loader)) {
+            return (loc == null || matchesRoot(loc, FORGE_ROOTS)) ? KIND_FORGE : KIND_FOREIGN;
         }
-        String internal = type.getName().replace('.', '/');
-        if (ownClasses.contains(internal)) return KIND_OWN;
-        if (minecraftClasses.contains(internal)) return KIND_MINECRAFT;
-        if (forgeClasses.contains(internal)) return KIND_FORGE;
-        if (foreignClasses.contains(internal)) return KIND_FOREIGN;
-
-        if (loader == ClassLoader.getPlatformClassLoader() || loader == ClassLoader.getSystemClassLoader())
-        {
-            return KIND_JDK_OR_LIB;
+        Module mod = type.getModule();
+        // Every whitelist bucket requires BOTH physical root AND module/loader verification.
+        if (loc != null) {
+            if (matchesRoot(loc, OWN_ROOTS)) {
+                boolean ownModOk = (mod == OWN_MODULE)
+                        || (mod != null && mod.isNamed() && OWN_MODULE != null && mod.getLayer() != OWN_MODULE.getLayer())
+                        || (mod == null || !mod.isNamed());
+                return ownModOk ? KIND_OWN : KIND_FOREIGN;
+            }
+            if (matchesRoot(loc, MINECRAFT_ROOTS)) {
+                return (mod == MINECRAFT_MODULE) ? KIND_MINECRAFT : KIND_FOREIGN;
+            }
+            if (matchesRoot(loc, FORGE_ROOTS)) {
+                return isForgeModule(mod) ? KIND_FORGE : KIND_FOREIGN;
+            }
+            if (isUnderJavaHome(loc)) {
+                boolean jdkModOk = (mod != null && mod.isNamed() && mod.getLayer() == ModuleLayer.boot())
+                        || loader == ClassLoader.getPlatformClassLoader()
+                        || loader == ClassLoader.getSystemClassLoader();
+                return jdkModOk ? KIND_JDK_OR_LIB : KIND_FOREIGN;
+            }
+            if (isLibraryDirectoryPath(loc)) {
+                boolean libLoaderOk = NON_GAME_LAYER_LOADERS.contains(loader)
+                        || loader == ClassLoader.getPlatformClassLoader()
+                        || loader == ClassLoader.getSystemClassLoader()
+                        || (mod != null && mod.isNamed());
+                return libLoaderOk ? KIND_JDK_OR_LIB : KIND_FOREIGN;
+            }
+            return KIND_FOREIGN;
         }
-        if (mod != null && mod.isNamed() && OWN_MODULE != null && mod.getLayer() != OWN_MODULE.getLayer())
-        {
-            return KIND_JDK_OR_LIB;
+        if (type.isHidden() || type.isSynthetic()) {
+            try {
+                Class<?> nestHost = type.getNestHost();
+                if (nestHost != null && nestHost != type) {
+                    return classifyClass(nestHost);
+                }
+            } catch (Throwable ignored) {
+            }
         }
         return KIND_FOREIGN;
     }
 
-    static final boolean isOwn(Class<?> type)
-    {
+    static final boolean isOwn(Class<?> type) {
         return type != null && kindOf(type) == KIND_OWN;
     }
 
-    static final boolean isMinecraft(Class<?> type)
-    {
+    static final boolean isMinecraft(Class<?> type) {
         return type != null && kindOf(type) == KIND_MINECRAFT;
     }
 
-    static final boolean isForge(Class<?> type)
-    {
+    static final boolean isForge(Class<?> type) {
         return type != null && kindOf(type) == KIND_FORGE;
     }
 
-    static final boolean isJdkOrLibrary(Class<?> type)
-    {
+    static final boolean isJdkOrLibrary(Class<?> type) {
         return type == null || kindOf(type) == KIND_JDK_OR_LIB;
     }
 
-    /** True for our own mod, real Minecraft, real Forge, and JDK/runtime libraries (physical-path verified). */
-    static final boolean isTrustedOrOwn(Class<?> type)
-    {
-        if (type == null || type.isPrimitive() || type.isArray()) return true;
+    /** True ONLY for positively whitelisted classes (own mod, real Minecraft, real Forge, or JDK/non-game libraries). */
+    static final boolean isTrustedOrOwn(Class<?> type) {
+        if (type == null || type.isPrimitive() || type.isArray()) {
+            return true;
+        }
         int kind = kindOf(type);
         return kind == KIND_OWN || kind == KIND_MINECRAFT || kind == KIND_FORGE || kind == KIND_JDK_OR_LIB;
     }
 
-    /** True if and only if this class physically comes from a foreign mod (regardless of package name). */
-    static final boolean isForeign(Class<?> type)
-    {
-        return type != null && !type.isPrimitive() && !type.isArray()
-                && kindOf(type) == KIND_FOREIGN;
+    /** Pure whitelist negation: anything not positively proven whitelisted is foreign. */
+    static final boolean isForeign(Class<?> type) {
+        return type != null && !type.isPrimitive() && !type.isArray() && !isTrustedOrOwn(type);
     }
 
     /** Physical resource check before a Class object exists (during CFLH/ASM). */
-    static final boolean isOwnResource(ClassLoader loader, String internalName)
-    {
-        if (internalName == null) return false;
-        if (ownClasses.contains(internalName)) return true;
-        if (loader != null)
-        {
-            try
-            {
-                URL url = loader.getResource(internalName + ".class");
-                if (url != null && matchesRoot(normalizeLocation(url), OWN_ROOTS))
-                {
-                    return true;
-                }
-            } catch (Throwable ignored)
-            {
-            }
+    static final boolean isOwnResource(ClassLoader loader, String internalName) {
+        if (internalName == null) {
+            return false;
         }
-        return false;
-    }
-
-    /** Physical resource check before a Class object exists (during CFLH/ASM). */
-    static final boolean isTrustedResource(ClassLoader loader, String internalName)
-    {
-        if (internalName == null) return true;
-        if (ownClasses.contains(internalName) || minecraftClasses.contains(internalName) || forgeClasses.contains(internalName))
-        {
+        String norm = collapseSlashes(internalName);
+        if (nativecore_HiddenClassLoder.isDefiningOwnHidden(norm) || ownClasses.contains(norm)) {
             return true;
         }
-        if (loader == null || isForgeInfrastructureLoader(loader)) return true;
-        try
-        {
-            URL url = loader.getResource(internalName + ".class");
-            if (url != null)
-            {
-                String loc = normalizeLocation(url);
-                if (matchesRoot(loc, OWN_ROOTS) || matchesRoot(loc, MINECRAFT_ROOTS) || matchesRoot(loc, FORGE_ROOTS) || isUnderJavaHome(loc))
-                {
+        if (loader != null) {
+            try {
+                URL url = loader.getResource(norm + ".class");
+                if (url != null && matchesRoot(normalizeLocation(url), OWN_ROOTS)) {
                     return true;
                 }
-                if (matchesRoot(loc, FOREIGN_ROOTS) || isModDirectoryPath(loc))
-                {
-                    return false;
-                }
-                if (isLibraryDirectoryPath(loc))
-                {
-                    return true;
-                }
+            } catch (Throwable ignored) {
             }
-        } catch (Throwable ignored)
-        {
         }
         return false;
     }
 
-    /** Physical resource check for foreign mod class during CFLH/ASM (zero package-prefix bypass). */
-    static final boolean isForeignResource(ClassLoader loader, String internalName)
-    {
-        if (internalName == null) return false;
-        if (isNonGameLayerLoader(loader) || isForgeInfrastructureLoader(loader)) return false;
-        if (ownClasses.contains(internalName) || minecraftClasses.contains(internalName) || forgeClasses.contains(internalName))
-        {
-            return false;
+    /**
+     * Positive physical whitelist check before a Class object exists (during CFLH/ASM).
+     * If a class cannot be positively proven to originate from a trusted root/loader, returns {@code false}.
+     */
+    static final boolean isTrustedResource(ClassLoader loader, String internalName) {
+        if (internalName == null) {
+            return true;
         }
-        if (loader != null)
-        {
-            try
-            {
-                URL url = loader.getResource(internalName + ".class");
-                if (url != null)
-                {
-                    String loc = normalizeLocation(url);
-                    if (matchesRoot(loc, OWN_ROOTS) || matchesRoot(loc, MINECRAFT_ROOTS) || matchesRoot(loc, FORGE_ROOTS) || isUnderJavaHome(loc))
-                    {
-                        return false;
-                    }
-                    if (matchesRoot(loc, FOREIGN_ROOTS) || isModDirectoryPath(loc))
-                    {
-                        return true;
-                    }
-                    if (isLibraryDirectoryPath(loc))
-                    {
-                        return false;
-                    }
+        String norm = collapseSlashes(internalName);
+        int lambdaIdx = norm.indexOf("$$Lambda$");
+        if (lambdaIdx > 0) {
+            return isTrustedResource(loader, norm.substring(0, lambdaIdx));
+        }
+        if (nativecore_HiddenClassLoder.isDefiningOwnHidden(norm)) {
+            return true;
+        }
+        if (loader == null || isJdkInternalDynamicLoader(loader) || isForgeInfrastructureLoader(loader)) {
+            return true;
+        }
+        try {
+            URL url = loader.getResource(norm + ".class");
+            if (url != null) {
+                String loc = normalizeLocation(url);
+                if (isModDirectoryPath(loc) && !matchesRoot(loc, OWN_ROOTS)) {
+                    return false;
                 }
-            } catch (Throwable ignored)
-            {
+                if (matchesRoot(loc, OWN_ROOTS)) {
+                    return !modListIndexed || ownClasses.contains(norm);
+                }
+                if (matchesRoot(loc, MINECRAFT_ROOTS)) {
+                    return !modListIndexed || minecraftClasses.contains(norm);
+                }
+                if (matchesRoot(loc, FORGE_ROOTS)) {
+                    return isLibraryDirectoryPath(loc) || !modListIndexed || forgeClasses.contains(norm);
+                }
+                if (isUnderJavaHome(loc) || isLibraryDirectoryPath(loc)) {
+                    return true;
+                }
+                return false;
             }
+        } catch (Throwable ignored) {
         }
-        return foreignClasses.contains(internalName);
+        return ownClasses.contains(norm);
     }
 
-    /** Exact ModList physical-JAR membership check when only an internal name is available. */
-    static final boolean isForeignByIndex(String internalName)
-    {
-        if (internalName == null) return false;
-        if (ownClasses.contains(internalName) || minecraftClasses.contains(internalName) || forgeClasses.contains(internalName))
-        {
+    /** Pure whitelist negation for CFLH/ASM: any resource not positively proven trusted is foreign. */
+    static final boolean isForeignResource(ClassLoader loader, String internalName) {
+        return internalName != null && !isTrustedResource(loader, internalName);
+    }
+
+    /** Pure whitelist negation when only an internal name is available. */
+    static final boolean isForeignByIndex(String internalName) {
+        if (internalName == null) {
             return false;
         }
-        return foreignClasses.contains(internalName);
+        String norm = collapseSlashes(internalName);
+        if (ownClasses.contains(norm) || minecraftClasses.contains(norm) || forgeClasses.contains(norm)) {
+            return false;
+        }
+        return !isTrustedResource(nativecore_InterceptedWhitelist.class.getClassLoader(), norm);
     }
 
-    /** For testing or dynamic registration of additional known physical roots. */
-    private static final void registerForeignRoot(String normalizedPath)
-    {
-        String norm = normalizeRawPath(normalizedPath);
-        if (!norm.isEmpty())
-        {
-            FOREIGN_ROOTS.add(norm);
+    /**
+     * Pure whitelist check for ConstantPool references: returns {@code true} ONLY when the referenced
+     * class physically exists on the classpath/module path outside every whitelisted root (so missing
+     * optional compile-only dependencies never trigger false positives).
+     */
+    static final boolean isExistingForeignResource(ClassLoader loader, String internalName) {
+        if (internalName == null || internalName.isEmpty() || loader == null) {
+            return false;
+        }
+        String norm = collapseSlashes(internalName);
+        if (ownClasses.contains(norm) || minecraftClasses.contains(norm) || forgeClasses.contains(norm)) {
+            return false;
+        }
+        try {
+            URL url = loader.getResource(norm + ".class");
+            if (url == null) {
+                return false;
+            }
+            String loc = normalizeLocation(url);
+            if (loc == null || loc.isEmpty()) {
+                return false;
+            }
+            if (isModDirectoryPath(loc) && !matchesRoot(loc, OWN_ROOTS)) {
+                return true;
+            }
+            if (matchesRoot(loc, OWN_ROOTS) || matchesRoot(loc, MINECRAFT_ROOTS)
+                    || matchesRoot(loc, FORGE_ROOTS) || isUnderJavaHome(loc) || isLibraryDirectoryPath(loc)) {
+                return false;
+            }
+            return true;
+        } catch (Throwable ignored) {
+            return false;
         }
     }
 }

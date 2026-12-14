@@ -1046,6 +1046,24 @@ public final class NetworkPackets
         transcenSend(entity, 0, health, 0);
     }
 
+    static final void sendLinkedForeignCut(Level level, int entityId, UUID linkedUuid) {
+        if (level == null || level.isClientSide || linkedUuid == null) {
+            return;
+        }
+        transcenInit();
+        TRANSCEN_WIRE.send(PacketDistributor.DIMENSION.with(dimensionSupplier(level)),
+                new TranscenMessage(0, entityId, linkedUuid, 0.0F, 0.0F));
+    }
+
+    static final void sendLinkedForeignRemove(Level level, int entityId, UUID linkedUuid) {
+        if (level == null || level.isClientSide || linkedUuid == null) {
+            return;
+        }
+        transcenInit();
+        TRANSCEN_WIRE.send(PacketDistributor.DIMENSION.with(dimensionSupplier(level)),
+                new TranscenMessage(1, entityId, linkedUuid, 0.0F, 0.0F));
+    }
+
     static final void transcenRemove(Entity entity, boolean arrow)
     {
         transcenSend(entity, arrow ? 2 : 1, 0, 0);

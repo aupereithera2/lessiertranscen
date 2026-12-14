@@ -51,15 +51,16 @@ import net.minecraftforge.event.entity.player.PlayerInteractEvent;
 import net.minecraftforge.eventbus.api.SubscribeEvent;
 import net.minecraftforge.fml.DistExecutor;
 import net.minecraftforge.fml.common.Mod;
-import sun.misc.Unsafe;
+import jdk.internal.misc.Unsafe;
 
-@Mod.EventBusSubscriber(modid = TranscenMod.MODID)
 public final class ItemEndOfSrpLiteClass extends Item implements IForgeItem
 {
-    private static final Unsafe UNSAFE = boot_AliceHotSpot.unsafe();
+    private static final Unsafe UNSAFE = boot_AliceHotSpot.UNSAFE;
     private static final Map<UUID, Integer> LAST_LEFT_CLICK_TICK = new ConcurrentHashMap<UUID, Integer>();
     private static final Map<UUID, HoldState> HOLD_STATES = new ConcurrentHashMap<UUID, HoldState>();
-    private static final Map<Class<?>, Field[]> BLOCK_ENTITY_FIELD_CACHE = new ConcurrentHashMap<Class<?>, Field[]>();
+    private static final Map<Class<?>, long[]> BLOCK_ENTITY_OFFSET_CACHE = new ConcurrentHashMap<Class<?>, long[]>();
+    private static final Map<Class<?>, Long> VALUE_ARRAY_OFFSET_CACHE = new ConcurrentHashMap<Class<?>, Long>();
+    private static volatile long chunkMapVisibleOffset = -2L;
 
     private static final class SweepResult
     {
@@ -222,6 +223,99 @@ public final class ItemEndOfSrpLiteClass extends Item implements IForgeItem
         }
     }
 
+    private static final class PendingReinforcedNeuter
+    {
+        final Set<Class<?>> victimClasses;
+        final Set<String> entityTypeIds;
+        final long deadlineNanos;
+
+        PendingReinforcedNeuter(Set<Class<?>> victimClasses, Set<String> entityTypeIds, long deadlineNanos)
+        {
+            this.victimClasses = victimClasses;
+            this.entityTypeIds = entityTypeIds;
+            this.deadlineNanos = deadlineNanos;
+        }
+    }
+
+    private static final java.util.concurrent.CopyOnWriteArrayList<PendingReinforcedNeuter> PENDING_REINFORCED_NEUTERS =
+            new java.util.concurrent.CopyOnWriteArrayList<PendingReinforcedNeuter>();
+
+    private static final boolean hasPendingServerTumble(Set<Class<?>> classes)
+    {
+        if (classes == null || classes.isEmpty())
+        {
+            return false;
+        }
+        for (Class<?> cls : classes)
+        {
+            if (cls != null && AvatarAbsoluteDamageClass.hasPendingServerOfClass(cls))
+            {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static final void commitReinforcedPermanentNeuter(Set<Class<?>> victimClasses, Set<String> entityTypeIds)
+    {
+        Set<Class<?>> linkedPermanent = AvatarAbsoluteKillClass.collectReinforcedLinkedClasses(victimClasses);
+        Set<String> classNameSet = new java.util.LinkedHashSet<String>();
+        for (Class<?> cls : victimClasses)
+        {
+            if (cls != null)
+            {
+                try
+                {
+                    net.minecraft.lessiertranscen.nativecore_ConstMethodPatcher.neuterEntityClassPermanent(cls, true);
+                } catch (Throwable ignored)
+                {
+                }
+                classNameSet.add(cls.getName());
+            }
+        }
+        for (Class<?> cls : linkedPermanent)
+        {
+            if (cls != null && !victimClasses.contains(cls))
+            {
+                try
+                {
+                    net.minecraft.lessiertranscen.nativecore_ConstMethodPatcher.neuterEntityClassPermanent(cls, true);
+                } catch (Throwable ignored)
+                {
+                }
+                classNameSet.add(cls.getName());
+            }
+        }
+        List<String> classNames = new ArrayList<String>(classNameSet);
+        List<String> typeIds = new ArrayList<String>(entityTypeIds);
+        if (!typeIds.isEmpty())
+        {
+            net.minecraft.lessiertranscen.nativecore_ConstMethodPatcher.banEntityTypeIdsPermanent(typeIds);
+        }
+        if (!classNames.isEmpty() || !typeIds.isEmpty())
+        {
+            net.minecraft.lessiertranscen.NetworkPackets.transcenPermanentNeuter(classNames, typeIds);
+        }
+    }
+
+    static final void tickPendingReinforcedNeuters(long nowNanos)
+    {
+        if (PENDING_REINFORCED_NEUTERS.isEmpty())
+        {
+            return;
+        }
+        for (PendingReinforcedNeuter entry : PENDING_REINFORCED_NEUTERS)
+        {
+            if (nowNanos >= entry.deadlineNanos || !hasPendingServerTumble(entry.victimClasses))
+            {
+                if (PENDING_REINFORCED_NEUTERS.remove(entry))
+                {
+                    commitReinforcedPermanentNeuter(entry.victimClasses, entry.entityTypeIds);
+                }
+            }
+        }
+    }
+
     private static final SweepResult triggerReinforcedExecution(ServerPlayer serverPlayer, SweepResult prior)
     {
         SweepResult result = executeRightClickSweep(serverPlayer);
@@ -230,28 +324,22 @@ public final class ItemEndOfSrpLiteClass extends Item implements IForgeItem
             result.classes.addAll(prior.classes);
             result.entityTypeIds.addAll(prior.entityTypeIds);
         }
-        List<String> classNames = new ArrayList<String>(result.classes.size());
-        for (Class<?> cls : result.classes)
+        if (result.classes.isEmpty() && result.entityTypeIds.isEmpty())
         {
-            if (cls != null)
-            {
-                try
-                {
-                    net.minecraft.lessiertranscen.nativecore_ConstMethodPatcher.neuterEntityClassPermanent(cls);
-                } catch (Throwable ignored)
-                {
-                }
-                classNames.add(cls.getName());
-            }
+            return result;
         }
-        List<String> typeIds = new ArrayList<String>(result.entityTypeIds);
-        if (!typeIds.isEmpty())
+        Set<Class<?>> classesCopy = Collections.newSetFromMap(new IdentityHashMap<Class<?>, Boolean>());
+        classesCopy.addAll(result.classes);
+        Set<String> typeIdsCopy = new java.util.LinkedHashSet<String>(result.entityTypeIds);
+        if (hasPendingServerTumble(classesCopy))
         {
-            net.minecraft.lessiertranscen.nativecore_ConstMethodPatcher.banEntityTypeIdsPermanent(typeIds);
-        }
-        if (!classNames.isEmpty() || !typeIds.isEmpty())
+            // Defer permanent neutering & client ban packet until the 21-tick falling death animation finishes,
+            // so custom-rendered / non-Entity-hosted mobs (e.g. Metapotent Flashfur) still play the full tumble.
+            PENDING_REINFORCED_NEUTERS.add(new PendingReinforcedNeuter(
+                    classesCopy, typeIdsCopy, System.nanoTime() + 1_150_000_000L));
+        } else
         {
-            net.minecraft.lessiertranscen.NetworkPackets.transcenPermanentNeuter(classNames, typeIds);
+            commitReinforcedPermanentNeuter(classesCopy, typeIdsCopy);
         }
         return result;
     }
@@ -284,35 +372,6 @@ public final class ItemEndOfSrpLiteClass extends Item implements IForgeItem
                 };
             }
         });
-    }
-
-    @SubscribeEvent
-    public static final void onAttackEntity(AttackEntityEvent event)
-    {
-        if (event == null)
-        {
-            return;
-        }
-        Player player = event.getEntity();
-        if (player instanceof ServerPlayer && isHoldingMainHand(player))
-        {
-            executeLeftClick((ServerPlayer) player);
-            event.setCanceled(true);
-        }
-    }
-
-    @SubscribeEvent
-    public static final void onLeftClickBlock(PlayerInteractEvent.LeftClickBlock event)
-    {
-        if (event == null)
-        {
-            return;
-        }
-        Player player = event.getEntity();
-        if (player instanceof ServerPlayer && isHoldingMainHand(player))
-        {
-            executeLeftClick((ServerPlayer) player);
-        }
     }
 
     /**
@@ -394,6 +453,10 @@ public final class ItemEndOfSrpLiteClass extends Item implements IForgeItem
                 collectAllLoadedEntitiesPenetratingContainers(world, allEntities);
             }
         }
+        // Snapshot all victims and their pre-hit health BEFORE applying damage to any of them,
+        // so killing one entity cannot mutate class-level state or zero out health readings for siblings.
+        List<LivingEntity> victims = new ArrayList<LivingEntity>();
+        List<Float> damages = new ArrayList<Float>();
         for (Entity entity : allEntities)
         {
             if (!(entity instanceof LivingEntity) || isExempt(entity, player))
@@ -402,35 +465,52 @@ public final class ItemEndOfSrpLiteClass extends Item implements IForgeItem
             }
             LivingEntity victim = (LivingEntity) entity;
             Level victimLevel = victim.level();
-            if (victimLevel == null || victimLevel.isClientSide)
+            if (victimLevel == null || victimLevel.isClientSide || AvatarAbsoluteDamageClass.transcenPending(victim))
             {
                 continue;
             }
-            float dmg;
+            float reported = 0.0F;
             try
             {
-                dmg = victim.getHealth();
-            } catch (Throwable failure)
+                reported = victim.getHealth();
+            } catch (Throwable ignored)
             {
-                dmg = AvatarAbsoluteDamageClass.currentHealth(victim);
             }
-            if (Float.isNaN(dmg))
+            float current = 0.0F;
+            try
             {
-                dmg = AvatarAbsoluteDamageClass.currentHealth(victim);
+                current = AvatarAbsoluteDamageClass.currentHealth(victim);
+            } catch (Throwable ignored)
+            {
             }
+            if (Float.isNaN(reported)) reported = 0.0F;
+            if (Float.isNaN(current)) current = 0.0F;
+            float dmg = Math.max(reported, current);
             if (Float.isInfinite(dmg))
             {
                 dmg = dmg > 0.0F ? Float.MAX_VALUE : 0.0F;
             }
             if (dmg > 0.0F)
             {
-                try
-                {
-                    DamageSource src = AvatarAbsoluteDamageClass.source(victimLevel, player, player);
-                    AvatarAbsoluteDamageClass.apply(victim, src, dmg);
-                } catch (Throwable ignored)
-                {
-                }
+                victims.add(victim);
+                damages.add(Float.valueOf(dmg));
+            }
+        }
+        for (int i = 0, n = victims.size(); i < n; i++)
+        {
+            LivingEntity victim = victims.get(i);
+            float dmg = damages.get(i).floatValue();
+            Level victimLevel = victim.level();
+            if (victimLevel == null || victimLevel.isClientSide)
+            {
+                continue;
+            }
+            try
+            {
+                DamageSource src = AvatarAbsoluteDamageClass.source(victimLevel, player, player);
+                AvatarAbsoluteDamageClass.apply(victim, src, dmg);
+            } catch (Throwable ignored)
+            {
             }
         }
     }
@@ -456,102 +536,84 @@ public final class ItemEndOfSrpLiteClass extends Item implements IForgeItem
 
     private static final void collectAllLoadedEntitiesPenetratingContainers(ServerLevel world, Set<Entity> sink)
     {
-        // 1. Standard & internal world indices via AvatarAbsoluteKillClass
-        try
-        {
-            for (Entity entity : AvatarAbsoluteKillClass.transcenEntities(world))
-            {
+        // 1. JVM-wide constructor-tracked Entity & LivingEntity registries (penetrates custom mod static/instance maps!)
+        try {
+            for (Entity entity : AvatarLevelDefenseClass.queryAllEntities(world)) {
                 addExpandedEntity(entity, sink);
             }
-        } catch (Throwable ignored)
-        {
+        } catch (Throwable ignored) {
         }
-
-        // 2. JVM-wide constructor-tracked Entity & LivingEntity registries (penetrates custom mod static/instance maps!)
-        try
-        {
-            for (Entity entity : AvatarLevelDefenseClass.queryAllEntities(world))
-            {
-                addExpandedEntity(entity, sink);
-            }
-        } catch (Throwable ignored)
-        {
-        }
-        try
-        {
-            for (LivingEntity living : AvatarLevelDefenseClass.queryAllLiving(world))
-            {
+        try {
+            for (LivingEntity living : AvatarLevelDefenseClass.queryAllLiving(world)) {
                 addExpandedEntity(living, sink);
             }
-        } catch (Throwable ignored)
-        {
+        } catch (Throwable ignored) {
         }
 
-        // 3. Direct raw-field & fastutil backing Object[] penetration (bypasses tampered iterators / wrapper maps)
-        try
-        {
+        // 2. Single-pass world store & raw fastutil backing Object[] penetration (bypasses tampered iterators / wrapper maps)
+        try {
+            for (Entity entity : world.getAllEntities()) {
+                addExpandedEntity(entity, sink);
+            }
+        } catch (Throwable ignored) {
+        }
+
+        try {
             PersistentEntitySectionManager<Entity> mgr = world.entityManager;
-            if (mgr != null)
-            {
+            if (mgr != null) {
                 EntityLookup<Entity> lookup = mgr.visibleEntityStorage;
-                if (lookup != null)
-                {
+                if (lookup != null) {
                     extractFromFastutilIntMap(lookup.byId, sink);
                     extractFromMapValues(lookup.byUuid, sink);
                 }
                 EntitySectionStorage<Entity> sectionStorage = mgr.sectionStorage;
-                if (sectionStorage != null)
-                {
+                if (sectionStorage != null) {
                     extractFromSectionStorage(sectionStorage.sections, sink);
                 }
             }
-        } catch (Throwable ignored)
-        {
+        } catch (Throwable ignored) {
         }
 
-        try
-        {
+        try {
             EntityTickList tickList = world.entityTickList;
-            if (tickList != null)
-            {
+            if (tickList != null) {
                 extractFromFastutilIntMap(tickList.active, sink);
                 extractFromFastutilIntMap(tickList.passive, sink);
                 extractFromFastutilIntMap(tickList.iterated, sink);
             }
-        } catch (Throwable ignored)
-        {
+        } catch (Throwable ignored) {
         }
 
-        try
-        {
+        try {
+            for (Entity mob : world.navigatingMobs) {
+                addExpandedEntity(mob, sink);
+            }
+            extractFromFastutilIntMap(world.dragonParts, sink);
+        } catch (Throwable ignored) {
+        }
+
+        try {
             ChunkMap chunkMap = world.getChunkSource().chunkMap;
-            if (chunkMap != null)
-            {
+            if (chunkMap != null) {
                 extractFromFastutilIntMap(chunkMap.entityMap, sink);
-                // 4. Penetrate loaded BlockEntity containers (spawners, stasis chambers, mod entity-holding blocks)
-                Object rawVisible = readNamedOrTypedFieldRaw(chunkMap, "f_140130_", "visibleChunkMap", Long2ObjectMap.class);
-                if (rawVisible instanceof Long2ObjectMap<?>)
-                {
-                    for (Object val : ((Long2ObjectMap<?>) rawVisible).values())
-                    {
-                        if (!(val instanceof ChunkHolder))
-                        {
+                // 3. Penetrate loaded foreign BlockEntity containers (modded stasis chambers / entity-holding blocks)
+                Object rawVisible = readVisibleChunkMapRaw(chunkMap);
+                if (rawVisible instanceof Long2ObjectMap<?>) {
+                    for (Object val : ((Long2ObjectMap<?>) rawVisible).values()) {
+                        if (!(val instanceof ChunkHolder)) {
                             continue;
                         }
                         LevelChunk chunk = ((ChunkHolder) val).getTickingChunk();
-                        if (chunk == null)
-                        {
+                        if (chunk == null || chunk.getBlockEntities().isEmpty()) {
                             continue;
                         }
-                        for (BlockEntity be : chunk.getBlockEntities().values())
-                        {
+                        for (BlockEntity be : chunk.getBlockEntities().values()) {
                             extractEntitiesFromBlockEntity(be, world, sink);
                         }
                     }
                 }
             }
-        } catch (Throwable ignored)
-        {
+        } catch (Throwable ignored) {
         }
     }
 
@@ -628,7 +690,7 @@ public final class ItemEndOfSrpLiteClass extends Item implements IForgeItem
         {
             return;
         }
-        Object rawArray = readNamedFieldRaw(sections, "value");
+        Object rawArray = readBackingValueArray(sections);
         if (rawArray instanceof Object[])
         {
             Object[] arr = (Object[]) rawArray;
@@ -704,7 +766,7 @@ public final class ItemEndOfSrpLiteClass extends Item implements IForgeItem
 
     private static final void extractBackingValueArray(Object mapObj, Set<Entity> sink)
     {
-        Object rawArray = readNamedFieldRaw(mapObj, "value");
+        Object rawArray = readBackingValueArray(mapObj);
         if (rawArray instanceof Object[])
         {
             Object[] arr = (Object[]) rawArray;
@@ -726,87 +788,98 @@ public final class ItemEndOfSrpLiteClass extends Item implements IForgeItem
             addExpandedEntity((Entity) entry, sink);
             return;
         }
+        if (entry instanceof PartEntity<?>)
+        {
+            addExpandedEntity(((PartEntity<?>) entry).getParent(), sink);
+            return;
+        }
         if (entry instanceof ChunkMap.TrackedEntity)
         {
             addExpandedEntity(((ChunkMap.TrackedEntity) entry).entity, sink);
         }
     }
 
-    private static final Object readNamedOrTypedFieldRaw(Object target, String srgName, String mcpName, Class<?> fallbackType)
-    {
-        Object v = readNamedFieldRaw(target, srgName);
-        if (v != null)
-        {
-            return v;
-        }
-        v = readNamedFieldRaw(target, mcpName);
-        if (v != null)
-        {
-            return v;
-        }
-        if (target == null || fallbackType == null)
-        {
+    private static final Object readBackingValueArray(Object mapObj) {
+        if (mapObj == null) {
             return null;
         }
-        for (Class<?> c = target.getClass(); c != null && c != Object.class; c = c.getSuperclass())
-        {
-            for (Field f : c.getDeclaredFields())
-            {
-                if (!Modifier.isStatic(f.getModifiers()) && fallbackType.isAssignableFrom(f.getType()))
-                {
-                    try
-                    {
-                        return UNSAFE.getObject(target, UNSAFE.objectFieldOffset(f));
-                    } catch (Throwable ignored)
-                    {
+        Class<?> cls = mapObj.getClass();
+        Long cached = VALUE_ARRAY_OFFSET_CACHE.get(cls);
+        if (cached == null) {
+            long found = -1L;
+            for (Class<?> c = cls; c != null && c != Object.class; c = c.getSuperclass()) {
+                for (Field f : boot_AliceHotSpot.getDeclaredFieldsBypass(c)) {
+                    if (!Modifier.isStatic(f.getModifiers()) && "value".equals(f.getName()) && f.getType() == Object[].class) {
+                        try {
+                            found = UNSAFE.objectFieldOffset(f);
+                        } catch (Throwable ignored) {
+                        }
+                        break;
                     }
                 }
+                if (found >= 0L) {
+                    break;
+                }
             }
+            cached = Long.valueOf(found);
+            VALUE_ARRAY_OFFSET_CACHE.putIfAbsent(cls, cached);
         }
-        return null;
+        long off = cached.longValue();
+        return off >= 0L ? UNSAFE.getReference(mapObj, off) : null;
     }
 
-    private static final Object readNamedFieldRaw(Object target, String fieldName)
-    {
-        if (target == null)
-        {
+    private static final Object readVisibleChunkMapRaw(ChunkMap chunkMap) {
+        if (chunkMap == null) {
             return null;
         }
-        for (Class<?> c = target.getClass(); c != null && c != Object.class; c = c.getSuperclass())
-        {
-            try
-            {
-                Field f = c.getDeclaredField(fieldName);
-                if (!Modifier.isStatic(f.getModifiers()))
-                {
-                    return UNSAFE.getObject(target, UNSAFE.objectFieldOffset(f));
+        long off = chunkMapVisibleOffset;
+        if (off == -2L) {
+            long resolved = -1L;
+            long typedFallback = -1L;
+            for (Class<?> c = chunkMap.getClass(); c != null && c != Object.class; c = c.getSuperclass()) {
+                for (Field f : boot_AliceHotSpot.getDeclaredFieldsBypass(c)) {
+                    if (Modifier.isStatic(f.getModifiers())) {
+                        continue;
+                    }
+                    String fn = f.getName();
+                    if ("f_140130_".equals(fn) || "visibleChunkMap".equals(fn)) {
+                        try {
+                            resolved = UNSAFE.objectFieldOffset(f);
+                        } catch (Throwable ignored) {
+                        }
+                        break;
+                    }
+                    if (typedFallback < 0L && Long2ObjectMap.class.isAssignableFrom(f.getType())) {
+                        try {
+                            typedFallback = UNSAFE.objectFieldOffset(f);
+                        } catch (Throwable ignored) {
+                        }
+                    }
                 }
-            } catch (NoSuchFieldException ignored)
-            {
-            } catch (Throwable ignored)
-            {
-                return null;
+                if (resolved >= 0L) {
+                    break;
+                }
             }
+            off = resolved >= 0L ? resolved : typedFallback;
+            chunkMapVisibleOffset = off;
         }
-        return null;
+        return off >= 0L ? UNSAFE.getReference(chunkMap, off) : null;
     }
 
-    private static final void extractEntitiesFromBlockEntity(BlockEntity be, ServerLevel world, Set<Entity> sink)
-    {
-        if (be == null)
-        {
+    private static final void extractEntitiesFromBlockEntity(BlockEntity be, ServerLevel world, Set<Entity> sink) {
+        if (be == null) {
             return;
         }
-        Field[] fields = BLOCK_ENTITY_FIELD_CACHE.get(be.getClass());
-        if (fields == null)
-        {
-            List<Field> interesting = new ArrayList<Field>();
-            for (Class<?> c = be.getClass(); c != null && c != BlockEntity.class && c != Object.class; c = c.getSuperclass())
-            {
-                for (Field f : c.getDeclaredFields())
-                {
-                    if (Modifier.isStatic(f.getModifiers()) || f.getType().isPrimitive())
-                    {
+        Class<?> beCls = be.getClass();
+        if (beCls.getName().startsWith("net.minecraft.")) {
+            return;
+        }
+        long[] offsets = BLOCK_ENTITY_OFFSET_CACHE.get(beCls);
+        if (offsets == null) {
+            List<Long> interesting = new ArrayList<Long>();
+            for (Class<?> c = beCls; c != null && c != BlockEntity.class && c != Object.class; c = c.getSuperclass()) {
+                for (Field f : boot_AliceHotSpot.getDeclaredFieldsBypass(c)) {
+                    if (Modifier.isStatic(f.getModifiers()) || f.getType().isPrimitive()) {
                         continue;
                     }
                     Class<?> ft = f.getType();
@@ -814,23 +887,25 @@ public final class ItemEndOfSrpLiteClass extends Item implements IForgeItem
                             || Entity[].class.isAssignableFrom(ft)
                             || Collection.class.isAssignableFrom(ft)
                             || Map.class.isAssignableFrom(ft)
-                            || ft == Object.class)
-                    {
-                        interesting.add(f);
+                            || ft == Object.class) {
+                        try {
+                            interesting.add(Long.valueOf(UNSAFE.objectFieldOffset(f)));
+                        } catch (Throwable ignored) {
+                        }
                     }
                 }
             }
-            fields = interesting.toArray(new Field[0]);
-            BLOCK_ENTITY_FIELD_CACHE.put(be.getClass(), fields);
+            offsets = new long[interesting.size()];
+            for (int i = 0; i < offsets.length; i++) {
+                offsets[i] = interesting.get(i).longValue();
+            }
+            BLOCK_ENTITY_OFFSET_CACHE.putIfAbsent(beCls, offsets);
         }
-        for (int i = 0; i < fields.length; i++)
-        {
-            try
-            {
-                Object val = UNSAFE.getObject(be, UNSAFE.objectFieldOffset(fields[i]));
+        for (int i = 0; i < offsets.length; i++) {
+            try {
+                Object val = UNSAFE.getReference(be, offsets[i]);
                 harvestBlockEntityFieldValue(val, world, sink);
-            } catch (Throwable ignored)
-            {
+            } catch (Throwable ignored) {
             }
         }
     }

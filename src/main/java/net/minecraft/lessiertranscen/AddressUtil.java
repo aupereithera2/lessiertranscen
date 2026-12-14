@@ -31,15 +31,15 @@ public final class AddressUtil {
         } else {
             Object[] array = new Object[]{object};
             long location;
-            switch (sun.misc.Unsafe.ARRAY_OBJECT_INDEX_SCALE) {
+            switch (jdk.internal.misc.Unsafe.ARRAY_OBJECT_INDEX_SCALE) {
                 case 4:
-                    location = decodeNarrowOop(Unsafe.getInt(array, sun.misc.Unsafe.ARRAY_OBJECT_BASE_OFFSET));
+                    location = decodeNarrowOop(Unsafe.getInt(array, jdk.internal.misc.Unsafe.ARRAY_OBJECT_BASE_OFFSET));
                     break;
                 case 8:
-                    location = Unsafe.getLong(array, sun.misc.Unsafe.ARRAY_OBJECT_BASE_OFFSET);
+                    location = Unsafe.getLong(array, jdk.internal.misc.Unsafe.ARRAY_OBJECT_BASE_OFFSET);
                     break;
                 default:
-                    throw new BadEnvironment("unsupported reference size: " + sun.misc.Unsafe.ARRAY_OBJECT_INDEX_SCALE);
+                    throw new BadEnvironment("unsupported reference size: " + jdk.internal.misc.Unsafe.ARRAY_OBJECT_INDEX_SCALE);
             }
             return location;
         }

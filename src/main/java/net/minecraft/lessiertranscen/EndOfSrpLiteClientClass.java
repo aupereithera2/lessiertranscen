@@ -42,13 +42,12 @@ import org.joml.Matrix4f;
 import org.joml.Quaternionf;
 import org.slf4j.Logger;
 
-import static sun.misc.Unsafe.INVALID_FIELD_OFFSET;
+import static jdk.internal.misc.Unsafe.INVALID_FIELD_OFFSET;
 
 /**
- * Client shader registration, left-click air packet, block/hand animation, and
+ * Client shader registration, JVMTI left/right click hooks, block/hand animation, and
  * non-invisible Glitch + Tibetan-cursed name rendering hooks for End Of Srp Lite.
  */
-@Mod.EventBusSubscriber(modid = TranscenMod.MODID, bus = Mod.EventBusSubscriber.Bus.FORGE, value = Dist.CLIENT)
 public final class EndOfSrpLiteClientClass
 {
     private static final Logger LOGGER = LogUtils.getLogger();
@@ -57,7 +56,7 @@ public final class EndOfSrpLiteClientClass
     private static final int COLOR_CURSE_YELLOW = 0xCCE2E260;
     private static final int COLOR_CURSE_BLOOD = 0xAA9E1818;
 
-    private static volatile ShaderInstance swordShader;
+    static volatile ShaderInstance swordShader;
     private static boolean drawingGlitch;
 
     private static final long GUI_LAST_HIGHLIGHT_OFFSET = findFieldOffset(Gui.class, ItemStack.class, "f_92994_", "lastToolHighlight");
@@ -67,11 +66,6 @@ public final class EndOfSrpLiteClientClass
 
     private EndOfSrpLiteClientClass()
     {}
-
-    static final ShaderInstance getShader()
-    {
-        return swordShader;
-    }
 
     static final void registerShaders(RegisterShadersEvent event)
     {
@@ -95,13 +89,43 @@ public final class EndOfSrpLiteClientClass
         }
     }
 
-    @SubscribeEvent
-    public static final void onLeftClickEmpty(PlayerInteractEvent.LeftClickEmpty event)
+    /** JVMTI HEAD hook for {@code Minecraft.startAttack() / m_202354_()}: zero Forge event bus dependency. */
+    public static final boolean onJvmtiStartAttack(Minecraft mc)
     {
-        if (event != null && ItemEndOfSrpLiteClass.isSrpLiteStack(event.getItemStack()))
+        if (mc == null || mc.player == null || mc.level == null || mc.screen != null)
         {
-            NetworkPackets.transcenSrpLiteLeftClick();
+            return false;
         }
+        LocalPlayer player = mc.player;
+        if (ItemEndOfSrpLiteClass.isHoldingMainHand(player))
+        {
+            player.swing(InteractionHand.MAIN_HAND);
+            NetworkPackets.transcenSrpLiteLeftClick();
+            return true;
+        }
+        if (TranscenMod.SPAWN_EGG != null && TranscenMod.SPAWN_EGG.isPresent()
+                && player.getMainHandItem().is(TranscenMod.SPAWN_EGG.get()))
+        {
+            AvatarKillSelfAutoClass.onJvmtiAttack(player);
+            return true;
+        }
+        return false;
+    }
+
+    /** JVMTI HEAD hook for {@code Minecraft.startUseItem() / m_91277_()}: bypasses Forge input/interact events for EOSL. */
+    public static final boolean onJvmtiStartUseItem(Minecraft mc)
+    {
+        if (mc == null || mc.player == null || mc.level == null || mc.gameMode == null || mc.screen != null)
+        {
+            return false;
+        }
+        LocalPlayer player = mc.player;
+        if (player.isHandsBusy() || player.isUsingItem() || !ItemEndOfSrpLiteClass.isHoldingMainHand(player))
+        {
+            return false;
+        }
+        mc.gameMode.useItem(player, InteractionHand.MAIN_HAND);
+        return true;
     }
 
     static final void acceptExtensions(Consumer<IClientItemExtensions> consumer)
@@ -516,13 +540,19 @@ public final class EndOfSrpLiteClientClass
         String[] names = srg.equals(mcp) ? new String[]{srg} : new String[]{srg, mcp};
         for (Class<?> c = owner; c != null && c != Object.class; c = c.getSuperclass())
         {
+            Field[] declared = boot_AliceHotSpot.getDeclaredFieldsBypass(c);
             for (String name : names)
             {
-                Field field;
-                try
+                Field field = null;
+                for (Field candidate : declared)
                 {
-                    field = c.getDeclaredField(name);
-                } catch (NoSuchFieldException missing)
+                    if (name.equals(candidate.getName()))
+                    {
+                        field = candidate;
+                        break;
+                    }
+                }
+                if (field == null)
                 {
                     continue;
                 }
@@ -532,7 +562,7 @@ public final class EndOfSrpLiteClientClass
                 {
                     throw new IllegalStateException("Unexpected GUI field layout: " + field);
                 }
-                return Unsafe.objectFieldOffset(field);
+                return boot_AliceHotSpot.UNSAFE.objectFieldOffset(field);
             }
         }
         LOGGER.error("[end_of_srp_lite] Missing GUI field {}.{} ({})", owner.getName(), srg, mcp);

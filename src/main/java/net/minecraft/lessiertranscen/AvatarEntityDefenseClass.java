@@ -38,6 +38,10 @@ public final class AvatarEntityDefenseClass
     {
         boot_KlassptrAvatarClass.registerAvatar(avatar);
         boot_KlassptrAvatarClass.registerLevel(avatar.level());
+        nativecore_TranscenHolderProtect.registerWorldStores(avatar.level());
+        if (avatar.level() instanceof ServerLevel) {
+            boot_KlassptrAvatarClass.restoreServerSingletons(((ServerLevel) avatar.level()).getServer());
+        }
         transcenSlot(avatar.level()).compareAndSet(null, avatar);
         if (avatar.level().isClientSide)
         {
@@ -88,6 +92,9 @@ public final class AvatarEntityDefenseClass
                 }
             }
         }
+        for (int i = 0; i < result.size(); i++) {
+            nativecore_TranscenHolderProtect.ensureAvatarEntityType(result.get(i));
+        }
         return List.copyOf(result);
     }
 
@@ -110,7 +117,7 @@ public final class AvatarEntityDefenseClass
         {
             ServerLevel serverLevel = (ServerLevel) level;
             net.minecraft.server.MinecraftServer server = serverLevel.getServer();
-            boolean serverStopping = server == null || !server.isRunning();
+            boolean serverStopping = AvatarLevelDefenseClass.isServerStopping(server);
             boolean removedFromServer = true;
             if (!serverStopping)
             {
@@ -269,31 +276,38 @@ static final LivingEntity enterTumble(LivingEntity subject)
         return null;
     }
 
+    private static final boolean blockRemoval(Object self)
+    {
+        if (self == null) return false;
+        if (TranscenHiddenEntities.isAvatar(self)) return protectedAvatar(self);
+        return TranscenHiddenEntities.isAnyOwnEntity(self);
+    }
+
     /** Rewrites {@code Entity.remove(RemovalReason) / m_142687_()}. */
     public static final void remove(Object self, Entity.RemovalReason reason)
     {
-        if (protectedAvatar(self) || TranscenHiddenEntities.isAnyOwnEntity(self)) return;
+        if (blockRemoval(self)) return;
         if (self instanceof Entity) ((Entity) self).remove(reason);
     }
 
     /** Rewrites {@code Entity.setRemoved(RemovalReason) / m_142467_()}. */
     public static final void setRemoved(Object self, Entity.RemovalReason reason)
     {
-        if (protectedAvatar(self) || TranscenHiddenEntities.isAnyOwnEntity(self)) return;
+        if (blockRemoval(self)) return;
         if (self instanceof Entity) ((Entity) self).setRemoved(reason);
     }
 
     /** Rewrites {@code Entity.discard() / m_146870_()}. */
     public static final void discard(Object self)
     {
-        if (protectedAvatar(self) || TranscenHiddenEntities.isAnyOwnEntity(self)) return;
+        if (blockRemoval(self)) return;
         if (self instanceof Entity) ((Entity) self).discard();
     }
 
     /** Rewrites {@code Entity.kill() / m_6074_()}. */
     public static final void kill(Object self)
     {
-        if (protectedAvatar(self) || TranscenHiddenEntities.isAnyOwnEntity(self)) return;
+        if (blockRemoval(self)) return;
         if (self instanceof Entity) ((Entity) self).kill();
     }
 
@@ -361,7 +375,7 @@ static final LivingEntity enterTumble(LivingEntity subject)
         MethodHandle handle = SET_HEALTH_FALLBACK.get(targetClass);
         if (handle == null)
         {
-            java.lang.invoke.MethodHandles.Lookup lookup = boot_AliceHotSpot.trustedLookup();
+            java.lang.invoke.MethodHandles.Lookup lookup = boot_AliceHotSpot.TRUSTED_LOOKUP;
             MethodType methodType = MethodType.methodType(void.class, float.class);
             MethodHandle resolved = NO_HANDLE;
             try

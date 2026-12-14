@@ -44,10 +44,56 @@ import java.util.concurrent.ConcurrentHashMap;
  */
 public final class nativecore_VanillaClassRestorer
 {
+    private static final Object RESTORE_LOCK = new Object();
     private static final Set<Class<?>> RESTORED_CLASSES = ConcurrentHashMap.newKeySet();
     private static final Set<Class<?>> ACTIVE_RESTORE_TARGETS = ConcurrentHashMap.newKeySet();
     private static final Set<Class<?>> MERGED_IN_TRANSFORM = ConcurrentHashMap.newKeySet();
+    private static final Set<Class<?>> PREBUILT_REDEFINE_TARGETS = ConcurrentHashMap.newKeySet();
+    private static final Map<Class<?>, byte[]> PRELOADED_CLEAN_BYTES = new ConcurrentHashMap<Class<?>, byte[]>();
+    private static final Set<Class<?>> SEEN_LOADED_CLASSES = ConcurrentHashMap.newKeySet();
+    private static final Set<Class<?>> INDEXED_VANILLA_CLASSES = ConcurrentHashMap.newKeySet();
+    private static final Set<String> INDEXED_FOREIGN_NAMES = ConcurrentHashMap.newKeySet();
+    private static final Map<String, Boolean> SHARED_FOREIGN_OWNER_CACHE = new ConcurrentHashMap<String, Boolean>();
     private static volatile boolean allReturnRestoreEnabled;
+
+    private static final class PreparedRedefine {
+        final Class<?> type;
+        final byte[] cleanBytes;
+        final byte[] finalBytes;
+        PreparedRedefine(Class<?> type, byte[] cleanBytes, byte[] finalBytes) {
+            this.type = type;
+            this.cleanBytes = cleanBytes;
+            this.finalBytes = finalBytes;
+        }
+    }
+
+    static final boolean isPrebuiltRedefine(Class<?> type) {
+        return type != null && PREBUILT_REDEFINE_TARGETS.contains(type);
+    }
+
+    /** Pre-indexes Minecraft/Forge and foreign classes during startup so AllReturn skips full JVM scans. */
+    static final void indexLoadedClasses(Class<?>[] loaded) {
+        if (loaded == null || loaded.length == 0) {
+            return;
+        }
+        for (int i = 0; i < loaded.length; i++) {
+            Class<?> c = loaded[i];
+            if (c == null || c.isPrimitive() || c.isArray() || c.isHidden() || !SEEN_LOADED_CLASSES.add(c)) {
+                continue;
+            }
+            if (nativecore_InterceptedWhitelist.isForeign(c)) {
+                INDEXED_FOREIGN_NAMES.add(c.getName().replace('.', '/'));
+                continue;
+            }
+            if (c.isInterface() || ClassLoader.class.isAssignableFrom(c)
+                    || nativecore_InterceptedWhitelist.isTransformPipelineClass(c)) {
+                continue;
+            }
+            if (nativecore_InterceptedWhitelist.isMinecraft(c) || nativecore_InterceptedWhitelist.isForge(c)) {
+                INDEXED_VANILLA_CLASSES.add(c);
+            }
+        }
+    }
 
     /** Core gameplay/movement/interaction/sync/command vanilla classes always verified before AllReturn. */
     private static final Set<String> CORE_VANILLA_CLASSES = Set.of(
@@ -114,119 +160,367 @@ public final class nativecore_VanillaClassRestorer
             "lambda$wrap"
     };
 
+    private static final java.lang.invoke.MethodHandle CLASS_GET_CP;
+    private static final java.lang.invoke.MethodHandle CP_GET_SIZE;
+    private static final java.lang.invoke.MethodHandle CP_GET_TAG;
+    private static final java.lang.invoke.MethodHandle CP_GET_MEMBER_REF;
+    private static final Object CP_TAG_FIELDREF;
+    private static final Object CP_TAG_METHODREF;
+    private static final Object CP_TAG_INTERFACEMETHODREF;
+
+    static {
+        java.lang.invoke.MethodHandle getCp = null;
+        java.lang.invoke.MethodHandle getSize = null;
+        java.lang.invoke.MethodHandle getTag = null;
+        java.lang.invoke.MethodHandle getMember = null;
+        Object tagField = null;
+        Object tagMethod = null;
+        Object tagIface = null;
+        try {
+            java.lang.invoke.MethodHandles.Lookup lk = boot_AliceHotSpot.TRUSTED_LOOKUP;
+            Class<?> cpCls = Class.forName("jdk.internal.reflect.ConstantPool");
+            Class<?> tagCls = Class.forName("jdk.internal.reflect.ConstantPool$Tag");
+            getCp = lk.findVirtual(Class.class, "getConstantPool", java.lang.invoke.MethodType.methodType(cpCls))
+                    .asType(java.lang.invoke.MethodType.methodType(Object.class, Class.class));
+            getSize = lk.findVirtual(cpCls, "getSize", java.lang.invoke.MethodType.methodType(int.class))
+                    .asType(java.lang.invoke.MethodType.methodType(int.class, Object.class));
+            getTag = lk.findVirtual(cpCls, "getTagAt", java.lang.invoke.MethodType.methodType(tagCls, int.class))
+                    .asType(java.lang.invoke.MethodType.methodType(Object.class, Object.class, int.class));
+            getMember = lk.findVirtual(cpCls, "getMemberRefInfoAt", java.lang.invoke.MethodType.methodType(String[].class, int.class))
+                    .asType(java.lang.invoke.MethodType.methodType(String[].class, Object.class, int.class));
+            Object[] constants = tagCls.getEnumConstants();
+            if (constants != null) {
+                for (int i = 0; i < constants.length; i++) {
+                    String en = ((Enum<?>) constants[i]).name();
+                    if ("FIELDREF".equals(en)) {
+                        tagField = constants[i];
+                    } else if ("METHODREF".equals(en)) {
+                        tagMethod = constants[i];
+                    } else if ("INTERFACEMETHODREF".equals(en)) {
+                        tagIface = constants[i];
+                    }
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+        CLASS_GET_CP = getCp;
+        CP_GET_SIZE = getSize;
+        CP_GET_TAG = getTag;
+        CP_GET_MEMBER_REF = getMember;
+        CP_TAG_FIELDREF = tagField;
+        CP_TAG_METHODREF = tagMethod;
+        CP_TAG_INTERFACEMETHODREF = tagIface;
+    }
+
     private nativecore_VanillaClassRestorer()
     {}
 
     /**
-     * Restores all loaded dirty Minecraft classes (schema-preserving primary path, zero-JVMTI
-     * surgical Mixin disarming fallback) right before {@code AllReturn} activates.
+     * Restores all loaded dirty Minecraft and Forge classes in parallel:
+     * 1) Delta-updates the startup class index (only inspects newly loaded classes).
+     * 2) Worker pool in parallel checks dirty classes, pre-reads clean bytes, validates exact live schema,
+     *    and pre-builds final patched bytecode for exact-schema classes.
+     * 3) Commits exact-schema classes in ONE single-STW RedefineClasses batch (binary-split on failure),
+     *    then Mixin/AT-augmented classes in ONE single-STW RetransformClasses batch (binary-split on failure),
+     *    falling back to zero-JVMTI ConstMethodPatcher only for isolated incompatible classes.
      */
-    static final void restoreBeforeAllReturn()
-    {
-        allReturnRestoreEnabled = true;
-        Class<?>[] loaded = nativecore_TranscenNative.loadedClasses();
-        if (loaded == null || loaded.length == 0)
-        {
-            return;
-        }
-        List<Class<?>> candidates = new ArrayList<Class<?>>(128);
-        for (Class<?> cls : loaded)
-        {
-            if (isDirtyVanillaCandidate(cls))
-            {
-                candidates.add(cls);
+    static final void restoreBeforeAllReturn() {
+        synchronized (RESTORE_LOCK) {
+            allReturnRestoreEnabled = true;
+            long started = System.nanoTime();
+            indexLoadedClasses(nativecore_TranscenNative.loadedClasses());
+            if (INDEXED_VANILLA_CLASSES.isEmpty()) {
+                return;
             }
-        }
-        if (candidates.isEmpty())
-        {
-            return;
-        }
-        long started = System.nanoTime();
-        int retransformed = 0;
-        int fallbackDisarmed = 0;
-        final int chunkSize = 24;
-        for (int i = 0; i < candidates.size(); i += chunkSize)
-        {
-            int end = Math.min(i + chunkSize, candidates.size());
-            List<Class<?>> chunk = candidates.subList(i, end);
-            List<Class<?>> modifiable = new ArrayList<Class<?>>(chunk.size());
-            for (Class<?> cls : chunk)
-            {
-                String internal = cls.getName().replace('.', '/');
-                if (!FORGE_COREMOD_CLASSES.contains(internal) && nativecore_TranscenNative.isModifiable(cls))
-                {
-                    modifiable.add(cls);
-                } else
-                {
-                    if (disarmMixinsZeroJvmti(cls) > 0)
-                    {
-                        fallbackDisarmed++;
+            final Class<?>[] snapshot = INDEXED_VANILLA_CLASSES.toArray(new Class<?>[0]);
+            final java.util.concurrent.ConcurrentLinkedQueue<PreparedRedefine> redefineQueue =
+                    new java.util.concurrent.ConcurrentLinkedQueue<PreparedRedefine>();
+            final java.util.concurrent.ConcurrentLinkedQueue<Class<?>> retransformQueue =
+                    new java.util.concurrent.ConcurrentLinkedQueue<Class<?>>();
+            final java.util.concurrent.ConcurrentLinkedQueue<Class<?>> zeroJvmtiQueue =
+                    new java.util.concurrent.ConcurrentLinkedQueue<Class<?>>();
+            final java.util.concurrent.atomic.AtomicInteger cursor = new java.util.concurrent.atomic.AtomicInteger(0);
+            final java.util.concurrent.atomic.AtomicInteger dirtyCount = new java.util.concurrent.atomic.AtomicInteger(0);
+
+            int cpus = Runtime.getRuntime().availableProcessors();
+            int workerCount = Math.max(4, Math.min(12, Math.max(1, cpus / 2)));
+            if (snapshot.length < 64) {
+                workerCount = Math.min(workerCount, 2);
+            }
+            Runnable workerTask = new Runnable() {
+                @Override
+                public final void run() {
+                    while (true) {
+                        int idx = cursor.getAndIncrement();
+                        if (idx >= snapshot.length) {
+                            break;
+                        }
+                        Class<?> cls = snapshot[idx];
+                        if (cls == null || RESTORED_CLASSES.contains(cls)) {
+                            continue;
+                        }
+                        if (!isDirtyVanillaCandidate(cls, INDEXED_FOREIGN_NAMES, SHARED_FOREIGN_OWNER_CACHE)) {
+                            continue;
+                        }
+                        dirtyCount.incrementAndGet();
+                        String internal = cls.getName().replace('.', '/');
+                        if (FORGE_COREMOD_CLASSES.contains(internal)
+                                || !nativecore_TranscenNative.isModifiable(cls)
+                                || nativecore_ConstMethodPatcher.isClassNeutered(cls)) {
+                            zeroJvmtiQueue.add(cls);
+                            continue;
+                        }
+                        byte[] cleanBytes = nativecore_InterceptedWhitelist.readCleanWhitelistedBytes(cls, internal);
+                        if (cleanBytes == null || cleanBytes.length < 16) {
+                            zeroJvmtiQueue.add(cls);
+                            continue;
+                        }
+                        if (matchesExactLiveSchema(cls, cleanBytes)) {
+                            byte[] finalBytes = null;
+                            try {
+                                finalBytes = nativecore_TranscenPatch.transcenPrebuildVanillaBytes(
+                                        cls.getClassLoader(), cls, cleanBytes);
+                            } catch (Throwable ignored) {
+                                finalBytes = null;
+                            }
+                            if (finalBytes != null && finalBytes.length >= 16) {
+                                redefineQueue.add(new PreparedRedefine(cls, cleanBytes, finalBytes));
+                                continue;
+                            }
+                        }
+                        PRELOADED_CLEAN_BYTES.put(cls, cleanBytes);
+                        retransformQueue.add(cls);
                     }
-                    RESTORED_CLASSES.add(cls);
+                }
+            };
+
+            Thread[] workers = new Thread[workerCount];
+            for (int w = 0; w < workerCount; w++) {
+                Thread t = new Thread(workerTask, "lt-restore-prep-" + w);
+                t.setDaemon(true);
+                t.setPriority(Thread.NORM_PRIORITY + 1);
+                workers[w] = t;
+                t.start();
+            }
+            for (int w = 0; w < workerCount; w++) {
+                try {
+                    workers[w].join();
+                } catch (InterruptedException interrupted) {
+                    Thread.interrupted();
                 }
             }
-            if (modifiable.isEmpty())
-            {
-                continue;
-            }
-            ACTIVE_RESTORE_TARGETS.addAll(modifiable);
-            MERGED_IN_TRANSFORM.removeAll(modifiable);
-            boolean batchOk = false;
-            try
-            {
-                batchOk = nativecore_TranscenFrameRepair.transcenBatch(modifiable.toArray(new Class<?>[0]));
-            } catch (Throwable ignored)
-            {
-                batchOk = false;
-            } finally
-            {
-                ACTIVE_RESTORE_TARGETS.removeAll(modifiable);
-            }
-            if (batchOk)
-            {
-                for (Class<?> cls : modifiable)
-                {
-                    if (MERGED_IN_TRANSFORM.remove(cls))
-                    {
-                        retransformed++;
-                    } else if (disarmMixinsZeroJvmti(cls) > 0)
-                    {
-                        fallbackDisarmed++;
-                    }
-                    RESTORED_CLASSES.add(cls);
+
+            long afterPrep = System.nanoTime();
+            List<PreparedRedefine> redefineList = new ArrayList<PreparedRedefine>(redefineQueue);
+            List<Class<?>> retransformList = new ArrayList<Class<?>>(retransformQueue);
+            List<Class<?>> zeroJvmtiList = new ArrayList<Class<?>>(zeroJvmtiQueue);
+            // counters: [0]=redefined, [1]=retransformed, [2]=fallbackDisarmed, [3]=stwOps
+            int[] counters = new int[4];
+
+            if (!redefineList.isEmpty()) {
+                for (int i = 0; i < redefineList.size(); i++) {
+                    PREBUILT_REDEFINE_TARGETS.add(redefineList.get(i).type);
                 }
-                continue;
-            }
-            // Batch failed (e.g., one class had an incompatible CoreMod shape): retry individually, then zero-JVMTI fallback.
-            for (Class<?> cls : modifiable)
-            {
-                ACTIVE_RESTORE_TARGETS.add(cls);
-                MERGED_IN_TRANSFORM.remove(cls);
-                boolean singleOk = false;
-                try
-                {
-                    singleOk = nativecore_TranscenFrameRepair.transcenSingle(cls);
-                } catch (Throwable ignored)
-                {
-                    singleOk = false;
-                } finally
-                {
-                    ACTIVE_RESTORE_TARGETS.remove(cls);
+                try {
+                    redefineBinarySplit(redefineList, 0, redefineList.size(), retransformList, counters);
+                } finally {
+                    PREBUILT_REDEFINE_TARGETS.clear();
                 }
-                if (singleOk && MERGED_IN_TRANSFORM.remove(cls))
-                {
-                    retransformed++;
-                } else if (disarmMixinsZeroJvmti(cls) > 0)
-                {
-                    fallbackDisarmed++;
+            }
+            long afterRedef = System.nanoTime();
+
+            if (!retransformList.isEmpty()) {
+                retransformBinarySplit(retransformList, 0, retransformList.size(), zeroJvmtiList, counters);
+            }
+            long afterRetrans = System.nanoTime();
+
+            for (int i = 0; i < zeroJvmtiList.size(); i++) {
+                Class<?> cls = zeroJvmtiList.get(i);
+                if (RESTORED_CLASSES.contains(cls)) {
+                    continue;
+                }
+                if (disarmMixinsZeroJvmti(cls) > 0) {
+                    counters[2]++;
                 }
                 RESTORED_CLASSES.add(cls);
             }
+            PRELOADED_CLEAN_BYTES.clear();
+
+            long prepMs = (afterPrep - started) / 1_000_000L;
+            long redefMs = (afterRedef - afterPrep) / 1_000_000L;
+            long retransMs = (afterRetrans - afterRedef) / 1_000_000L;
+            long totalMs = (System.nanoTime() - started) / 1_000_000L;
+            nativecore_AvatarDefense1.logToFile("VANILLA_RESTORE",
+                    "indexed=" + snapshot.length + " dirty=" + dirtyCount.get()
+                            + " workers=" + workerCount
+                            + " redefined=" + counters[0] + " retransformed=" + counters[1]
+                            + " zeroJvmtiFallback=" + counters[2] + " stwOps=" + counters[3]
+                            + " prepMs=" + prepMs + " redefMs=" + redefMs
+                            + " retransMs=" + retransMs + " totalMs=" + totalMs, null);
         }
-        long elapsedMs = (System.nanoTime() - started) / 1_000_000L;
-        nativecore_AvatarDefense1.logToFile("VANILLA_RESTORE",
-                "candidates=" + candidates.size() + " retransformed=" + retransformed
-                        + " zeroJvmtiFallback=" + fallbackDisarmed + " elapsedMs=" + elapsedMs, null);
+    }
+
+    private static final void redefineBinarySplit(
+            List<PreparedRedefine> list, int lo, int hi, List<Class<?>> retransformFallback, int[] counters) {
+        int len = hi - lo;
+        if (len <= 0) {
+            return;
+        }
+        Class<?>[] types = new Class<?>[len];
+        byte[][] bytesArr = new byte[len][];
+        for (int i = 0; i < len; i++) {
+            PreparedRedefine pr = list.get(lo + i);
+            types[i] = pr.type;
+            bytesArr[i] = pr.finalBytes;
+        }
+        counters[3]++;
+        if (nativecore_TranscenNative.redefineBatch(types, bytesArr)) {
+            for (int i = 0; i < len; i++) {
+                RESTORED_CLASSES.add(types[i]);
+            }
+            counters[0] += len;
+            return;
+        }
+        if (len == 1) {
+            PreparedRedefine failed = list.get(lo);
+            PREBUILT_REDEFINE_TARGETS.remove(failed.type);
+            PRELOADED_CLEAN_BYTES.put(failed.type, failed.cleanBytes);
+            retransformFallback.add(failed.type);
+            return;
+        }
+        int mid = lo + (len >>> 1);
+        redefineBinarySplit(list, lo, mid, retransformFallback, counters);
+        redefineBinarySplit(list, mid, hi, retransformFallback, counters);
+    }
+
+    private static final void retransformBinarySplit(
+            List<Class<?>> list, int lo, int hi, List<Class<?>> zeroFallback, int[] counters) {
+        int len = hi - lo;
+        if (len <= 0) {
+            return;
+        }
+        Class<?>[] batch = new Class<?>[len];
+        for (int i = 0; i < len; i++) {
+            Class<?> cls = list.get(lo + i);
+            batch[i] = cls;
+            ACTIVE_RESTORE_TARGETS.add(cls);
+            MERGED_IN_TRANSFORM.remove(cls);
+        }
+        boolean ok = false;
+        counters[3]++;
+        try {
+            ok = nativecore_TranscenFrameRepair.transcenBatchQuiet(batch);
+        } catch (Throwable ignored) {
+            ok = false;
+        } finally {
+            for (int i = 0; i < len; i++) {
+                ACTIVE_RESTORE_TARGETS.remove(batch[i]);
+            }
+        }
+        if (ok) {
+            for (int i = 0; i < len; i++) {
+                Class<?> cls = batch[i];
+                if (MERGED_IN_TRANSFORM.remove(cls)) {
+                    counters[1]++;
+                    RESTORED_CLASSES.add(cls);
+                } else {
+                    zeroFallback.add(cls);
+                }
+            }
+            return;
+        }
+        if (len == 1) {
+            zeroFallback.add(batch[0]);
+            return;
+        }
+        int mid = lo + (len >>> 1);
+        retransformBinarySplit(list, lo, mid, zeroFallback, counters);
+        retransformBinarySplit(list, mid, hi, zeroFallback, counters);
+    }
+
+    /**
+     * Strict pre-check matching HotSpot VM_RedefineClasses::compare_and_normalize_class_versions:
+     * returns true only when superclass, interfaces, class modifiers, fields (name/desc/modifiers),
+     * and methods (name/desc/modifiers) match identically between live memory and clean bytes.
+     */
+    private static final boolean matchesExactLiveSchema(Class<?> cls, byte[] cleanBytes) {
+        try {
+            ClassNode cleanNode = new ClassNode();
+            new ClassReader(cleanBytes).accept(cleanNode, ClassReader.SKIP_CODE | ClassReader.SKIP_DEBUG | ClassReader.SKIP_FRAMES);
+            final int CLASS_MOD_MASK = Opcodes.ACC_PUBLIC | Opcodes.ACC_FINAL | Opcodes.ACC_INTERFACE
+                    | Opcodes.ACC_ABSTRACT | Opcodes.ACC_ANNOTATION | Opcodes.ACC_ENUM;
+            if ((cls.getModifiers() & CLASS_MOD_MASK) != (cleanNode.access & CLASS_MOD_MASK)) {
+                return false;
+            }
+            Class<?> sup = cls.getSuperclass();
+            String liveSuper = sup == null ? null : sup.getName().replace('.', '/');
+            if (!java.util.Objects.equals(liveSuper, cleanNode.superName)) {
+                return false;
+            }
+            Class<?>[] liveIfaces = cls.getInterfaces();
+            List<String> cleanIfaces = cleanNode.interfaces;
+            int cleanIfaceCount = cleanIfaces == null ? 0 : cleanIfaces.size();
+            if (liveIfaces.length != cleanIfaceCount) {
+                return false;
+            }
+            for (int i = 0; i < liveIfaces.length; i++) {
+                if (!liveIfaces[i].getName().replace('.', '/').equals(cleanIfaces.get(i))) {
+                    return false;
+                }
+            }
+            java.lang.reflect.Field[] liveFields = boot_AliceHotSpot.getDeclaredFieldsBypass(cls);
+            int cleanFieldCount = cleanNode.fields == null ? 0 : cleanNode.fields.size();
+            if (liveFields == null || liveFields.length != cleanFieldCount) {
+                return false;
+            }
+            final int FIELD_MOD_MASK = Opcodes.ACC_PUBLIC | Opcodes.ACC_PRIVATE | Opcodes.ACC_PROTECTED
+                    | Opcodes.ACC_STATIC | Opcodes.ACC_FINAL | Opcodes.ACC_VOLATILE | Opcodes.ACC_TRANSIENT
+                    | Opcodes.ACC_SYNTHETIC | Opcodes.ACC_ENUM;
+            Map<String, Integer> cleanFieldMap = new HashMap<String, Integer>(cleanFieldCount * 2 + 1);
+            for (int i = 0; i < cleanFieldCount; i++) {
+                FieldNode fn = cleanNode.fields.get(i);
+                cleanFieldMap.put(fn.name + ":" + fn.desc, Integer.valueOf(fn.access & FIELD_MOD_MASK));
+            }
+            for (int i = 0; i < liveFields.length; i++) {
+                java.lang.reflect.Field lf = liveFields[i];
+                Integer exp = cleanFieldMap.get(lf.getName() + ":" + Type.getDescriptor(lf.getType()));
+                if (exp == null || exp.intValue() != (lf.getModifiers() & FIELD_MOD_MASK)) {
+                    return false;
+                }
+            }
+            long[] liveMethods = boot_AliceHotSpot.listMethods(cls);
+            int cleanMethodCount = cleanNode.methods == null ? 0 : cleanNode.methods.size();
+            if (liveMethods == null || liveMethods.length != cleanMethodCount) {
+                return false;
+            }
+            final int METHOD_MOD_MASK = Opcodes.ACC_PUBLIC | Opcodes.ACC_PRIVATE | Opcodes.ACC_PROTECTED
+                    | Opcodes.ACC_STATIC | Opcodes.ACC_FINAL | Opcodes.ACC_SYNCHRONIZED | Opcodes.ACC_BRIDGE
+                    | Opcodes.ACC_VARARGS | Opcodes.ACC_NATIVE | Opcodes.ACC_ABSTRACT | Opcodes.ACC_STRICT
+                    | Opcodes.ACC_SYNTHETIC;
+            Map<String, Integer> cleanMethodMap = new HashMap<String, Integer>(cleanMethodCount * 2 + 1);
+            for (int i = 0; i < cleanMethodCount; i++) {
+                MethodNode mn = cleanNode.methods.get(i);
+                cleanMethodMap.put(mn.name + mn.desc, Integer.valueOf(mn.access & METHOD_MOD_MASK));
+            }
+            for (int i = 0; i < liveMethods.length; i++) {
+                long mp = liveMethods[i];
+                if (mp == 0L) {
+                    return false;
+                }
+                String mName = boot_AliceHotSpot.getMethodName(mp);
+                String mDesc = boot_AliceHotSpot.getMethodDesc(mp);
+                if (mName == null || mDesc == null) {
+                    return false;
+                }
+                Integer exp = cleanMethodMap.get(mName + mDesc);
+                if (exp == null || exp.intValue() != (boot_AliceHotSpot.getMethodAccessFlags(mp) & METHOD_MOD_MASK)) {
+                    return false;
+                }
+            }
+            return true;
+        } catch (Throwable ignored) {
+            return false;
+        }
     }
 
     /** True when nativecore_TranscenPatch CFLH should strip foreign Mixin bodies from this Minecraft class. */
@@ -244,9 +538,11 @@ public final class nativecore_VanillaClassRestorer
         {
             return false;
         }
-        if (type != null)
-        {
-            return nativecore_InterceptedWhitelist.isMinecraft(type) && !type.isInterface() && !type.isHidden();
+        if (type != null) {
+            return (nativecore_InterceptedWhitelist.isMinecraft(type) || nativecore_InterceptedWhitelist.isForge(type))
+                    && !type.isInterface() && !type.isHidden()
+                    && !ClassLoader.class.isAssignableFrom(type)
+                    && !nativecore_InterceptedWhitelist.isTransformPipelineClass(type);
         }
         return !nativecore_InterceptedWhitelist.isForeignResource(loader, internalName)
                 && !nativecore_InterceptedWhitelist.isOwnResource(loader, internalName)
@@ -272,7 +568,11 @@ public final class nativecore_VanillaClassRestorer
             {
                 return null;
             }
-            byte[] cleanBytes = nativecore_InterceptedWhitelist.readCleanMinecraftBytes(internalName);
+            byte[] cleanBytes = type != null ? PRELOADED_CLEAN_BYTES.get(type) : null;
+            if (cleanBytes == null)
+            {
+                cleanBytes = nativecore_InterceptedWhitelist.readCleanWhitelistedBytes(type, internalName);
+            }
             if (cleanBytes == null || cleanBytes.length < 16)
             {
                 return null;
@@ -408,49 +708,48 @@ public final class nativecore_VanillaClassRestorer
 
     /**
      * Zero-JVMTI fallback: disarms Mixin-injected methods directly in Metaspace {@code ConstMethod}
-     * without requiring {@code RedefineClasses} / {@code RetransformClasses}.
+     * in one batch without holding raw {@code Method*} pointers across any class retransformation.
      */
-    private static final int disarmMixinsZeroJvmti(Class<?> cls)
-    {
-        if (cls == null || !nativecore_ConstMethodPatcher.SUPPORTED)
-        {
+    private static final int disarmMixinsZeroJvmti(Class<?> cls) {
+        if (cls == null || !nativecore_ConstMethodPatcher.SUPPORTED) {
             return 0;
         }
-        int patched = 0;
-        try
-        {
+        try {
             long[] methods = boot_AliceHotSpot.listMethods(cls);
-            for (long methodPtr : methods)
-            {
-                if (methodPtr == 0L)
-                {
+            List<String> names = new ArrayList<String>();
+            List<String> descs = new ArrayList<String>();
+            List<byte[]> stubs = new ArrayList<byte[]>();
+            for (int i = 0; i < methods.length; i++) {
+                long methodPtr = methods[i];
+                if (methodPtr == 0L) {
                     continue;
                 }
                 String name = boot_AliceHotSpot.getMethodName(methodPtr);
-                if (!isMixinInjectedMethodName(name))
-                {
+                if (!isMixinInjectedMethodName(name)) {
                     continue;
                 }
                 String desc = boot_AliceHotSpot.getMethodDesc(methodPtr);
-                if (desc == null)
-                {
+                if (desc == null || desc.isEmpty()) {
                     continue;
                 }
                 int access = boot_AliceHotSpot.getMethodAccessFlags(methodPtr);
-                if ((access & (Modifier.ABSTRACT | Modifier.NATIVE)) != 0)
-                {
+                if ((access & (Modifier.ABSTRACT | Modifier.NATIVE)) != 0) {
                     continue;
                 }
                 byte[] stub = buildZeroJvmtiDisarmStub(name, desc, (access & Modifier.STATIC) != 0);
-                if (stub != null && nativecore_ConstMethodPatcher.neuterSpecificMethod(cls, name, desc, stub))
-                {
-                    patched++;
+                if (stub != null) {
+                    names.add(name);
+                    descs.add(desc);
+                    stubs.add(stub);
                 }
             }
-        } catch (Throwable ignored)
-        {
+            if (names.isEmpty()) {
+                return 0;
+            }
+            return nativecore_ConstMethodPatcher.neuterSpecificMethodsBatch(cls, names, descs, stubs);
+        } catch (Throwable ignored) {
+            return 0;
         }
-        return patched;
     }
 
     /**
@@ -564,35 +863,93 @@ public final class nativecore_VanillaClassRestorer
         return new byte[]{(byte) wideLoad, (byte) slot, (byte) retOp};
     }
 
-    private static final boolean isDirtyVanillaCandidate(Class<?> cls)
-    {
-        if (cls == null || cls.isInterface() || cls.isArray() || cls.isPrimitive() || cls.isHidden())
-        {
+    private static final boolean isForeignRefOwner(
+            ClassLoader loader,
+            String owner,
+            Set<String> loadedForeignNames,
+            Map<String, Boolean> foreignOwnerCache) {
+        if (owner == null || owner.isEmpty() || owner.charAt(0) == '[') {
             return false;
         }
-        if (RESTORED_CLASSES.contains(cls) || !nativecore_InterceptedWhitelist.isMinecraft(cls))
-        {
+        if (owner.startsWith("java/") || owner.startsWith("javax/") || owner.startsWith("jdk/") || owner.startsWith("sun/")) {
+            return false;
+        }
+        if (loadedForeignNames != null && loadedForeignNames.contains(owner)) {
+            return true;
+        }
+        if (foreignOwnerCache != null) {
+            Boolean cached = foreignOwnerCache.get(owner);
+            if (cached != null) {
+                return cached.booleanValue();
+            }
+        }
+        boolean foreign = nativecore_InterceptedWhitelist.isExistingForeignResource(loader, owner);
+        if (foreignOwnerCache != null) {
+            foreignOwnerCache.put(owner, Boolean.valueOf(foreign));
+        }
+        return foreign;
+    }
+
+    private static final boolean hasForeignConstantPoolRef(
+            Class<?> cls,
+            Set<String> loadedForeignNames,
+            Map<String, Boolean> foreignOwnerCache) {
+        if (CLASS_GET_CP == null || CP_GET_SIZE == null || CP_GET_TAG == null || CP_GET_MEMBER_REF == null) {
+            return false;
+        }
+        try {
+            Object cp = CLASS_GET_CP.invokeExact(cls);
+            if (cp == null) {
+                return false;
+            }
+            int size = (int) CP_GET_SIZE.invokeExact(cp);
+            ClassLoader loader = cls.getClassLoader();
+            for (int idx = 1; idx < size; idx++) {
+                Object tag = CP_GET_TAG.invokeExact(cp, idx);
+                if (tag == CP_TAG_METHODREF || tag == CP_TAG_INTERFACEMETHODREF || tag == CP_TAG_FIELDREF) {
+                    String[] info = (String[]) CP_GET_MEMBER_REF.invokeExact(cp, idx);
+                    if (info != null && info.length > 0
+                            && isForeignRefOwner(loader, info[0], loadedForeignNames, foreignOwnerCache)) {
+                        return true;
+                    }
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+        return false;
+    }
+
+    private static final boolean isDirtyVanillaCandidate(
+            Class<?> cls,
+            Set<String> loadedForeignNames,
+            Map<String, Boolean> foreignOwnerCache) {
+        if (cls == null || cls.isInterface() || cls.isArray() || cls.isPrimitive() || cls.isHidden()) {
+            return false;
+        }
+        if (RESTORED_CLASSES.contains(cls) || ClassLoader.class.isAssignableFrom(cls)
+                || nativecore_InterceptedWhitelist.isTransformPipelineClass(cls)) {
+            return false;
+        }
+        boolean isMc = nativecore_InterceptedWhitelist.isMinecraft(cls);
+        boolean isForge = !isMc && nativecore_InterceptedWhitelist.isForge(cls);
+        if (!isMc && !isForge) {
             return false;
         }
         String internal = cls.getName().replace('.', '/');
-        if (CORE_VANILLA_CLASSES.contains(internal))
-        {
+        if (isMc && CORE_VANILLA_CLASSES.contains(internal)) {
             return true;
         }
-        try
-        {
+        try {
             long[] methods = boot_AliceHotSpot.listMethods(cls);
-            for (long methodPtr : methods)
-            {
-                if (methodPtr != 0L && isMixinInjectedMethodName(boot_AliceHotSpot.getMethodName(methodPtr)))
-                {
+            for (int i = 0; i < methods.length; i++) {
+                long methodPtr = methods[i];
+                if (methodPtr != 0L && isMixinInjectedMethodName(boot_AliceHotSpot.getMethodName(methodPtr))) {
                     return true;
                 }
             }
-        } catch (Throwable ignored)
-        {
+        } catch (Throwable ignored) {
         }
-        return false;
+        return hasForeignConstantPoolRef(cls, loadedForeignNames, foreignOwnerCache);
     }
 
     private static final boolean isMixinInjectedMethodName(String name)

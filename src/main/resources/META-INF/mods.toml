@@ -3,7 +3,7 @@ loaderVersion="[47,)"
 license="GPL-3.0"
 [[mods]]
 modId="lessiertranscen"
-version="1.0.5-test"
+version="1.0.7-test"
 displayName="LessierTranscen"
 authors="AuperEithera"
 description='''Transcendence Zombie Avatar.'''

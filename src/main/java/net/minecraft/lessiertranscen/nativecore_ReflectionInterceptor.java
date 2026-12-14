@@ -3,7 +3,7 @@ package net.minecraft.lessiertranscen;
 import net.minecraft.world.damagesource.DamageSource;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.LivingEntity;
-import sun.misc.Unsafe;
+import jdk.internal.misc.Unsafe;
 
 import java.lang.invoke.CallSite;
 import java.lang.invoke.ConstantCallSite;
@@ -29,8 +29,8 @@ import java.util.List;
  */
 public final class nativecore_ReflectionInterceptor
 {
-    private static final MethodHandles.Lookup LOOKUP = boot_AliceHotSpot.trustedLookup();
-    private static final Unsafe UNSAFE = boot_AliceHotSpot.unsafe();
+    private static final MethodHandles.Lookup LOOKUP = boot_AliceHotSpot.TRUSTED_LOOKUP;
+    private static final Unsafe UNSAFE = boot_AliceHotSpot.UNSAFE;
     private static final Object[] EMPTY_ARGS = new Object[0];
     private static final MethodHandle DISPATCH_MH;
     private static final MethodHandle VARHANDLE_DISPATCH_MH;
@@ -184,16 +184,14 @@ public final class nativecore_ReflectionInterceptor
         return invoker.asFixedArity().invokeWithArguments(full);
     }
 
-    private static final boolean isProtectedFieldTarget(Field field, Object obj)
-    {
-        if (obj != null)
-        {
-            if (boot_KlassptrAvatarClass.isOwnOrAvatarTarget(obj) || nativecore_TranscenHolderProtect.transcenProtected(obj))
-            {
+    private static final boolean isProtectedFieldTarget(Field field, Object obj) {
+        if (obj != null) {
+            if (boot_KlassptrAvatarClass.isOwnOrAvatarTarget(obj)
+                    || nativecore_TranscenHolderProtect.transcenProtected(obj)
+                    || nativecore_TranscenHolderProtect.isProtectedStoreField(obj, field)) {
                 return true;
             }
-        } else if (field != null && nativecore_InterceptedWhitelist.isOwn(field.getDeclaringClass()))
-        {
+        } else if (field != null && nativecore_InterceptedWhitelist.isOwn(field.getDeclaringClass())) {
             return true;
         }
         return false;
@@ -275,7 +273,7 @@ public final class nativecore_ReflectionInterceptor
         MethodHandleInfo found = null;
         for (long off : offs)
         {
-            Object val = UNSAFE.getObject(handle, off);
+            Object val = UNSAFE.getReference(handle, off);
             if (val == null || val == handle) continue;
             if (val instanceof MethodHandle)
             {
@@ -477,7 +475,7 @@ public final class nativecore_ReflectionInterceptor
         {
             if ("invoke".equals(name) && target != null && NATIVE_ACCESSOR_METHOD_OFFSET > 0 && args.length >= 2)
             {
-                Object innerObj = UNSAFE.getObject(target, NATIVE_ACCESSOR_METHOD_OFFSET);
+                Object innerObj = UNSAFE.getReference(target, NATIVE_ACCESSOR_METHOD_OFFSET);
                 if (innerObj instanceof Method)
                 {
                     Method inner = (Method) innerObj;
@@ -550,6 +548,16 @@ public final class nativecore_ReflectionInterceptor
             if ("entitiesForRendering".equals(name) || "m_104735_".equals(name))
             {
                 return AvatarLevelDefenseClass.entitiesForRendering(target);
+            }
+        }
+
+        // Block reflective mutations on internal identity and store-offset maps
+        if (target != null && nativecore_TranscenHolderProtect.isProtectedInternalMap(target)) {
+            if ("clear".equals(name) || "remove".equals(name) || "replace".equals(name)
+                    || "replaceAll".equals(name) || "put".equals(name) || "putAll".equals(name)
+                    || "putIfAbsent".equals(name) || "compute".equals(name)
+                    || "computeIfPresent".equals(name) || "merge".equals(name)) {
+                return defaultReturnValue(method.getReturnType());
             }
         }
 

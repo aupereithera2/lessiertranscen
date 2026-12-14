@@ -34,19 +34,36 @@ public final class AvatarAbsoluteKillRenderClass
     private static final Map<UUID,java.lang.ref.WeakReference<Entity>> TRANSCEN_WITNESSES=new HashMap<>();
     private static final Set<UUID> TRANSCEN_ROOTS=java.util.concurrent.ConcurrentHashMap.newKeySet();
     private static final java.util.concurrent.ConcurrentMap<UUID,UUID> TRANSCEN_ROOT_INDEX=new java.util.concurrent.ConcurrentHashMap<>();
-    private static long transcenFrameAt;private static Object transcenConnection;private static ClientLevel transcenWorld;private static int transcenCursor,transcenTicks;
+    private static long transcenFrameAt;
+    private static volatile long clientReconcileUntilMs;
+    private static Object transcenConnection;private static ClientLevel transcenWorld;private static int transcenCursor,transcenTicks;
+    private static final void trimClientSeals() {
+        while (TRANSCEN_SEALS.size() > 4096) {
+            Iterator<UUID> it = TRANSCEN_SEALS.keySet().iterator();
+            if (!it.hasNext()) {
+                break;
+            }
+            UUID evicted = it.next();
+            it.remove();
+            TRANSCEN_ROOT_INDEX.remove(evicted);
+            TRANSCEN_WITNESSES.remove(evicted);
+        }
+    }
     static final void transcenAccept(NetworkPackets.TranscenSeal packet)
     {
         ClientLevel world=Minecraft.getInstance().level;if(world==null||!world.dimension().location().equals(packet.world()))return;
         Object connection=Minecraft.getInstance().getConnection();transcenSession(connection);transcenWorld=world;
-        // Visibility is constrained immediately; batch structural retirement on the next frame.
+        trimClientSeals();
         TRANSCEN_SEALS.put(packet.target(),new TranscenSeal(packet.root(),packet.id(),packet.target()));TRANSCEN_ROOTS.add(packet.root());TRANSCEN_ROOT_INDEX.put(packet.target(),packet.root());
+        clientReconcileUntilMs = System.currentTimeMillis() + 15_000L;
     }
     private static final void transcenSealLocal(Entity entity)
     {
         if(AvatarAbsoluteKillClass.transcenExempt(entity))return;Object connection=Minecraft.getInstance().getConnection();
         transcenSession(connection);
+        trimClientSeals();
         TRANSCEN_SEALS.putIfAbsent(entity.getUUID(),new TranscenSeal(entity.getUUID(),entity.getId(),entity.getUUID()));UUID root=TRANSCEN_SEALS.get(entity.getUUID()).root();TRANSCEN_ROOTS.add(root);TRANSCEN_ROOT_INDEX.put(entity.getUUID(),root);TRANSCEN_WITNESSES.put(entity.getUUID(),new java.lang.ref.WeakReference<>(entity));
+        clientReconcileUntilMs = System.currentTimeMillis() + 15_000L;
     }
     private static final void transcenSession(Object connection)
     {if(connection!=transcenConnection)
@@ -71,7 +88,10 @@ public final class AvatarAbsoluteKillRenderClass
         AvatarAbsoluteKillClass.tickClientScrub();
         Object connection=Minecraft.getInstance().getConnection();transcenSession(connection);
         ClientLevel world=Minecraft.getInstance().level;transcenWorld=world;
-        if(world==null||TRANSCEN_SEALS.isEmpty())return;transcenTicks++;
+        if (world == null || TRANSCEN_SEALS.isEmpty() || System.currentTimeMillis() > clientReconcileUntilMs) {
+            return;
+        }
+        transcenTicks++;
         List<TranscenSeal> values=new ArrayList<>(TRANSCEN_SEALS.values());List<TranscenSeal> batch=new ArrayList<>();for(int i=0;i<Math.min(32,values.size());i++)batch.add(values.get(Math.floorMod(transcenCursor+i,values.size())));transcenCursor+=32;
         transcenReconcile(world,batch);
     }
@@ -109,34 +129,12 @@ public final class AvatarAbsoluteKillRenderClass
         {for(Entity entity:section.storage.allInstances)collectStale(entity,selected,stale);}
         for(net.minecraftforge.entity.PartEntity<?> part:world.partEntities.values())collectStale(part.getParent(),selected,stale);
         for(Entity entity:stale)TRANSCEN_WITNESSES.put(entity.getUUID(),new java.lang.ref.WeakReference<>(entity));
-        AvatarAbsoluteKillRenderClass.transcenEraseBatch(world,stale);
-        List<Entity> witnesses=new ArrayList<>();
-        Iterator<java.lang.ref.WeakReference<Entity>> witnessIterator=TRANSCEN_WITNESSES.values().iterator();
-        while(witnessIterator.hasNext())
-        {
-            Entity entity=witnessIterator.next().get();
-            if(entity==null)witnessIterator.remove();
-            else witnesses.add(entity);
-        }
-        if(transcenTicks%20==0)for(Entity entity:witnesses)AvatarAbsoluteKillClass.transcenRenderOwners(entity);
-        AvatarAbsoluteKillClass.transcenScan(witnesses,16);
-        if(transcenTicks%20==0)
-        {
-            Map<UUID,Integer> masks=new HashMap<>();for(UUID id:selected.keySet())masks.put(id,31);
-            for(Entity entity:world.entityStorage.entityStorage.byUuid.values())clearMaskBit(entity,1,masks);
-            for(Entity entity:world.entityStorage.entityStorage.byId.values())clearMaskBit(entity,1,masks);
-            for(Entity entity:world.tickingEntities.active.values())clearMaskBit(entity,2,masks);
-            for(Entity entity:world.tickingEntities.passive.values())clearMaskBit(entity,2,masks);
-            if(world.tickingEntities.iterated!=null)
-            {for(Entity entity:world.tickingEntities.iterated.values())clearMaskBit(entity,2,masks);}
-            for(net.minecraft.world.level.entity.EntitySection<Entity> section:world.entityStorage.sectionStorage.sections.values())
-            {for(Entity entity:section.storage.allInstances)clearMaskBit(entity,4,masks);}
-            for(net.minecraftforge.entity.PartEntity<?> part:world.partEntities.values())clearMaskBit(part.getParent(),8,masks);
-            for(TranscenSeal seal:seals)NetworkPackets.transcenReceipt(seal.root(),seal.target(),masks.get(seal.target()));
+        if (!stale.isEmpty()) {
+            AvatarAbsoluteKillRenderClass.transcenEraseBatch(world, stale);
         }
     }
     static final void transcenClear()
-    {TRANSCEN_SEALS.clear();TRANSCEN_WITNESSES.clear();TRANSCEN_ROOTS.clear();TRANSCEN_ROOT_INDEX.clear();AvatarAbsoluteDamageClass.transcenClearClientSeverance();transcenWorld=null;transcenConnection=null;transcenFrameAt=0;transcenCursor=transcenTicks=0;TranscenAnnihilation.transcenClear(true);AvatarAbsoluteKillClass.transcenReset();}
+    {TRANSCEN_SEALS.clear();TRANSCEN_WITNESSES.clear();TRANSCEN_ROOTS.clear();TRANSCEN_ROOT_INDEX.clear();AvatarAbsoluteDamageClass.transcenClearClientSeverance();transcenWorld=null;transcenConnection=null;transcenFrameAt=0;clientReconcileUntilMs=0L;transcenCursor=transcenTicks=0;TranscenAnnihilation.transcenClear(true);AvatarAbsoluteKillClass.transcenReset();}
 
     static final void transcenEraseDueLevel(net.minecraft.world.level.Level world,java.util.Collection<Entity> due)
     {
@@ -248,11 +246,7 @@ public final class AvatarAbsoluteKillRenderClass
             it.unimi.dsi.fastutil.ints.Int2ObjectMap<Entity> iterated=AvatarAbsoluteKillClass.transcenCopyInts(world.tickingEntities.iterated);removeErasedEntities(iterated.values(),erased);world.tickingEntities.iterated=iterated;
         }
         index.byId=ids;index.byUuid=uuids;world.tickingEntities.active=ticks;world.tickingEntities.passive=passive;world.partEntities=parts;
-        for(net.minecraft.world.level.entity.EntitySection<Entity> section:new java.util.ArrayList<>(world.entityStorage.sectionStorage.sections.values()))
-        {
-            List<Entity> retained=AvatarAbsoluteKillClass.transcenCopyList(section.storage.allInstances);removeErasedEntities(retained,erased);
-            section.storage.allInstances=retained;Map<Class<?>,List<Entity>> classes=new HashMap<>();classes.put(section.storage.baseClass,retained);section.storage.byClass=classes;
-        }
+        AvatarAbsoluteKillClass.eraseSectionsContaining(world.entityStorage.sectionStorage.sections.values(), erased);
         java.util.Set<Class<?>> neutered=java.util.Collections.newSetFromMap(new java.util.IdentityHashMap<>());
         for(Entity subject:erased)
         {
@@ -360,6 +354,148 @@ public final class AvatarAbsoluteKillRenderClass
 
     private static final ThreadLocal<Entity> IN_TUMBLE = new ThreadLocal<>();
     private static final ThreadLocal<Entity> IN_DIRECT_RENDER = new ThreadLocal<>();
+    private static final ThreadLocal<Object> ACTIVE_FOREIGN_STATE = new ThreadLocal<>();
+    private static final ThreadLocal<float[]> ACTIVE_FOREIGN_COLOR = new ThreadLocal<>();
+    private static final java.util.concurrent.ConcurrentHashMap<Class<?>, long[]> FOREIGN_STATE_LAYOUTS = new java.util.concurrent.ConcurrentHashMap<>();
+
+    /**
+     * Resolves cached Unsafe field offsets on a foreign render-state POJO (zero hot-path reflection):
+     * [0]=UUID, [1]=hurtTime(int), [2]=hurtDuration(int), [3]=health(float),
+     * [4]=displayHealth(float), [5]=alive(boolean), [6]=lastSeenMs(long).
+     */
+    private static final long[] foreignStateLayout(Class<?> cls) {
+        long[] cached = FOREIGN_STATE_LAYOUTS.get(cls);
+        if (cached != null) {
+            return cached;
+        }
+        long[] layout = new long[] {-1L, -1L, -1L, -1L, -1L, -1L, -1L};
+        jdk.internal.misc.Unsafe u = boot_AliceHotSpot.UNSAFE;
+        for (Class<?> cur = cls; cur != null && cur != Object.class; cur = cur.getSuperclass()) {
+            for (java.lang.reflect.Field field : boot_AliceHotSpot.getDeclaredFieldsBypass(cur)) {
+                if (java.lang.reflect.Modifier.isStatic(field.getModifiers())) {
+                    continue;
+                }
+                Class<?> ft = field.getType();
+                String fname = field.getName();
+                try {
+                    if (ft == UUID.class && layout[0] < 0L) {
+                        layout[0] = u.objectFieldOffset(field);
+                    } else if (ft == int.class) {
+                        if (layout[1] < 0L && ("hurtTime".equals(fname) || "hurtTicks".equals(fname))) {
+                            layout[1] = u.objectFieldOffset(field);
+                        } else if (layout[2] < 0L && "hurtDuration".equals(fname)) {
+                            layout[2] = u.objectFieldOffset(field);
+                        }
+                    } else if (ft == float.class) {
+                        if (layout[3] < 0L && ("health".equals(fname) || "hp".equals(fname))) {
+                            layout[3] = u.objectFieldOffset(field);
+                        } else if (layout[4] < 0L && "displayHealth".equals(fname)) {
+                            layout[4] = u.objectFieldOffset(field);
+                        }
+                    } else if (ft == boolean.class) {
+                        if (layout[5] < 0L && "alive".equals(fname)) {
+                            layout[5] = u.objectFieldOffset(field);
+                        }
+                    } else if (ft == long.class) {
+                        if (layout[6] < 0L && ("lastSeenMs".equals(fname) || "lastUpdateMs".equals(fname))) {
+                            layout[6] = u.objectFieldOffset(field);
+                        }
+                    }
+                } catch (Throwable ignored) {
+                }
+            }
+        }
+        long[] raced = FOREIGN_STATE_LAYOUTS.putIfAbsent(cls, layout);
+        return raced != null ? raced : layout;
+    }
+
+    /** Generic CFLH entry hook for non-Entity foreign custom renderers taking (state, PoseStack, MultiBufferSource, ...). */
+    public static final void enterForeignRender(Object state, PoseStack poses, MultiBufferSource buffers) {
+        if (state == null || poses == null || state instanceof Entity || IN_TUMBLE.get() != null
+                || AvatarAbsoluteDamageClass.TRANSCEN_CLIENT_UUID_START.isEmpty()) {
+            return;
+        }
+        if (ACTIVE_FOREIGN_STATE.get() != null) {
+            return;
+        }
+        long[] layout = foreignStateLayout(state.getClass());
+        if (layout[0] < 0L) {
+            return;
+        }
+        jdk.internal.misc.Unsafe u = boot_AliceHotSpot.UNSAFE;
+        Object rawUuid = u.getReference(state, layout[0]);
+        if (!(rawUuid instanceof UUID)) {
+            return;
+        }
+        UUID id = (UUID) rawUuid;
+        Long startMsBoxed = AvatarAbsoluteDamageClass.TRANSCEN_CLIENT_UUID_START.get(id);
+        if (startMsBoxed == null) {
+            return;
+        }
+        long now = System.currentTimeMillis();
+        long ageMs = now - startMsBoxed.longValue();
+        if (ageMs > 3000L) {
+            AvatarAbsoluteDamageClass.TRANSCEN_CLIENT_UUID_START.remove(id, startMsBoxed);
+            return;
+        }
+        double elapsedTicks = Math.max(0.0D, Math.min(20.0D, (double) ageMs / 50.0D));
+        double progress = elapsedTicks / 12.5D;
+        float angle = (float) (-90.0D * Math.sqrt(Math.min(1.0D, progress)));
+
+        if (layout[1] >= 0L) {
+            u.putInt(state, layout[1], 10);
+        }
+        if (layout[2] >= 0L) {
+            u.putInt(state, layout[2], 10);
+        }
+        if (layout[3] >= 0L) {
+            u.putFloat(state, layout[3], 0.0F);
+        }
+        if (layout[4] >= 0L) {
+            u.putFloat(state, layout[4], 0.0F);
+        }
+        if (layout[5] >= 0L) {
+            u.putBoolean(state, layout[5], true);
+        }
+        if (layout[6] >= 0L) {
+            u.putLong(state, layout[6], now);
+        }
+
+        if (buffers instanceof MultiBufferSource.BufferSource) {
+            try {
+                ((MultiBufferSource.BufferSource) buffers).endBatch();
+            } catch (Throwable ignored) {
+            }
+        }
+        float[] prevColor = com.mojang.blaze3d.systems.RenderSystem.getShaderColor().clone();
+        ACTIVE_FOREIGN_COLOR.set(prevColor);
+        ACTIVE_FOREIGN_STATE.set(state);
+        com.mojang.blaze3d.systems.RenderSystem.setShaderColor(1.0F, 0.35F, 0.35F, 1.0F);
+        poses.pushPose();
+        poses.mulPose(Axis.ZP.rotationDegrees(angle));
+    }
+
+    /** Generic CFLH exit hook for foreign custom renderers: flushes red tint and restores pose/shader state. */
+    public static final void exitForeignRender(Object state, PoseStack poses, MultiBufferSource buffers) {
+        if (state == null || ACTIVE_FOREIGN_STATE.get() != state) {
+            return;
+        }
+        ACTIVE_FOREIGN_STATE.remove();
+        float[] prevColor = ACTIVE_FOREIGN_COLOR.get();
+        ACTIVE_FOREIGN_COLOR.remove();
+        if (buffers instanceof MultiBufferSource.BufferSource) {
+            try {
+                ((MultiBufferSource.BufferSource) buffers).endBatch();
+            } catch (Throwable ignored) {
+            }
+        }
+        if (prevColor != null && prevColor.length >= 4) {
+            com.mojang.blaze3d.systems.RenderSystem.setShaderColor(prevColor[0], prevColor[1], prevColor[2], prevColor[3]);
+        }
+        if (poses != null) {
+            poses.popPose();
+        }
+    }
 
     /** Call-site rewrite target for direct {@code EntityRenderer.render / m_7392_} calls bypassing {@code EntityRenderDispatcher}. */
     @SuppressWarnings({"unchecked", "rawtypes"})
@@ -399,36 +535,88 @@ public final class AvatarAbsoluteKillRenderClass
         }
     }
 
-    private static final TranscenTumble transcenTumble(Entity subject,PoseStack poses)
-    {
-        if(subject==null||IN_TUMBLE.get()==subject||net.minecraft.lessiertranscen.nativecore_TranscenHolderProtect.transcenProtected(subject))return null;
-        Integer elapsed=AvatarAbsoluteDamageClass.TRANSCEN_CLIENT_TICKS.get(subject);
-        if(elapsed!=null&&elapsed>0)return new TranscenTumble(subject,poses,elapsed);
-        if(!AvatarAbsoluteDamageClass.TRANSCEN_CLIENT_UUID_START.isEmpty())
-        {
-            Long startMs=AvatarAbsoluteDamageClass.TRANSCEN_CLIENT_UUID_START.get(subject.getUUID());
-            if(startMs!=null)
-            {
-                long ageMs=System.currentTimeMillis()-startMs;
-                if(ageMs>2500L)
-                {AvatarAbsoluteDamageClass.TRANSCEN_CLIENT_UUID_START.remove(subject.getUUID(),startMs);return null;}
-                int ticks=Math.max(1,Math.min(20,(int)(ageMs/50L)+1));
-                return new TranscenTumble(subject,poses,ticks);
+    static final void registerClientTumbleStart(UUID uuid, Entity entity) {
+        long now = System.currentTimeMillis();
+        if (uuid != null) {
+            AvatarAbsoluteDamageClass.TRANSCEN_CLIENT_UUID_START.putIfAbsent(uuid, Long.valueOf(now));
+        }
+        if (entity != null) {
+            UUID entityId = entity.getUUID();
+            if (entityId != null) {
+                AvatarAbsoluteDamageClass.TRANSCEN_CLIENT_UUID_START.putIfAbsent(entityId, Long.valueOf(now));
+            }
+            List<UUID> linked = AvatarAbsoluteKillClass.foreignLinkedUuidsOf(entity);
+            for (int i = 0; i < linked.size(); i++) {
+                AvatarAbsoluteDamageClass.TRANSCEN_CLIENT_UUID_START.putIfAbsent(linked.get(i), Long.valueOf(now));
+            }
+            if (entityId != null) {
+                boolean hasProxy = false;
+                for (AvatarAbsoluteDamageClass.TranscenProxy proxy : AvatarAbsoluteDamageClass.TRANSCEN_CLIENT_PROXIES) {
+                    if (entityId.equals(proxy.uuid())) {
+                        hasProxy = true;
+                        break;
+                    }
+                }
+                if (!hasProxy) {
+                    AvatarAbsoluteDamageClass.TRANSCEN_CLIENT_PROXIES.add(new AvatarAbsoluteDamageClass.TranscenProxy(
+                            entityId, entity.getClass(), entity.getX(), entity.getY(), entity.getZ(), now));
+                }
             }
         }
-        if(!AvatarAbsoluteDamageClass.TRANSCEN_CLIENT_PROXIES.isEmpty())
-        {
-            long now=System.currentTimeMillis();
-            Class<?> cls=subject.getClass();
-            for(AvatarAbsoluteDamageClass.TranscenProxy proxy:AvatarAbsoluteDamageClass.TRANSCEN_CLIENT_PROXIES)
-            {
-                long ageMs=now-proxy.startMs();
-                if(ageMs>2500L)
-                {AvatarAbsoluteDamageClass.TRANSCEN_CLIENT_PROXIES.remove(proxy);continue;}
-                if(proxy.cls()==cls&&subject.distanceToSqr(proxy.x(),proxy.y(),proxy.z())<=16.0D)
-                {
-                    int ticks=Math.max(1,Math.min(20,(int)(ageMs/50L)+1));
-                    return new TranscenTumble(subject,poses,ticks);
+    }
+
+    static final void clearClientTumbleState(UUID uuid, Entity entity) {
+        if (uuid != null) {
+            AvatarAbsoluteDamageClass.TRANSCEN_CLIENT_UUID_START.remove(uuid);
+            for (AvatarAbsoluteDamageClass.TranscenProxy proxy : AvatarAbsoluteDamageClass.TRANSCEN_CLIENT_PROXIES) {
+                if (uuid.equals(proxy.uuid())) {
+                    AvatarAbsoluteDamageClass.TRANSCEN_CLIENT_PROXIES.remove(proxy);
+                }
+            }
+        }
+        if (entity != null) {
+            List<UUID> linked = AvatarAbsoluteKillClass.foreignLinkedUuidsOf(entity);
+            for (int i = 0; i < linked.size(); i++) {
+                UUID linkedId = linked.get(i);
+                AvatarAbsoluteDamageClass.TRANSCEN_CLIENT_UUID_START.remove(linkedId);
+            }
+        }
+    }
+
+    private static final TranscenTumble transcenTumble(Entity subject, PoseStack poses) {
+        if (subject == null || IN_TUMBLE.get() == subject || net.minecraft.lessiertranscen.nativecore_TranscenHolderProtect.transcenProtected(subject)) {
+            return null;
+        }
+        if (!AvatarAbsoluteDamageClass.TRANSCEN_CLIENT_UUID_START.isEmpty()) {
+            UUID subjectUuid = subject.getUUID();
+            Long startMs = subjectUuid != null ? AvatarAbsoluteDamageClass.TRANSCEN_CLIENT_UUID_START.get(subjectUuid) : null;
+            if (startMs != null) {
+                long ageMs = System.currentTimeMillis() - startMs.longValue();
+                if (ageMs > 3000L) {
+                    AvatarAbsoluteDamageClass.TRANSCEN_CLIENT_UUID_START.remove(subjectUuid, startMs);
+                    return null;
+                }
+                double smoothTicks = Math.max(0.0D, Math.min(20.0D, (double) ageMs / 50.0D));
+                return new TranscenTumble(subject, poses, smoothTicks);
+            }
+        }
+        Integer elapsed = AvatarAbsoluteDamageClass.TRANSCEN_CLIENT_TICKS.get(subject);
+        if (elapsed != null && elapsed.intValue() > 0) {
+            double fraction = (double) (Util.getMillis() % 50L) / 50.0D;
+            return new TranscenTumble(subject, poses, Math.max(0.0D, Math.min(20.0D, (double) elapsed.intValue() - 1.0D + fraction)));
+        }
+        if (!AvatarAbsoluteDamageClass.TRANSCEN_CLIENT_PROXIES.isEmpty()) {
+            long now = System.currentTimeMillis();
+            Class<?> cls = subject.getClass();
+            for (AvatarAbsoluteDamageClass.TranscenProxy proxy : AvatarAbsoluteDamageClass.TRANSCEN_CLIENT_PROXIES) {
+                long ageMs = now - proxy.startMs();
+                if (ageMs > 3000L) {
+                    AvatarAbsoluteDamageClass.TRANSCEN_CLIENT_PROXIES.remove(proxy);
+                    continue;
+                }
+                if (proxy.cls() == cls && subject.distanceToSqr(proxy.x(), proxy.y(), proxy.z()) <= 16.0D) {
+                    double smoothTicks = Math.max(0.0D, Math.min(20.0D, (double) ageMs / 50.0D));
+                    return new TranscenTumble(subject, poses, smoothTicks);
                 }
             }
         }
@@ -446,15 +634,15 @@ public final class AvatarAbsoluteKillRenderClass
         private final float[] transcenAngles;
         private final int transcenDeath,transcenHurt;
         private final float[] transcenPrevColor;
-        public TranscenTumble(Entity subject,PoseStack poses,int elapsed)
-        {
-            transcenSubject=subject;transcenPoses=poses;
-            transcenPrevEntity=IN_TUMBLE.get();IN_TUMBLE.set(subject);
-            double fraction=(Util.getMillis()%50L)/50D;
-            double progress=Math.max(0,Math.min(20,elapsed)-1+fraction)/12.5D;
+        public TranscenTumble(Entity subject, PoseStack poses, double elapsedTicks) {
+            transcenSubject = subject;
+            transcenPoses = poses;
+            transcenPrevEntity = IN_TUMBLE.get();
+            IN_TUMBLE.set(subject);
+            double progress = Math.max(0.0D, Math.min(20.0D, elapsedTicks)) / 12.5D;
             poses.pushPose();
             poses.mulPose(Axis.YN.rotationDegrees(subject.getViewYRot(1)));
-            poses.mulPose(Axis.ZP.rotationDegrees((float)(-90*Math.sqrt(Math.min(1,progress)))));
+            poses.mulPose(Axis.ZP.rotationDegrees((float) (-90.0D * Math.sqrt(Math.min(1.0D, progress)))));
             if(subject instanceof LivingEntity)
             {
                 LivingEntity living=(LivingEntity)subject;
@@ -534,11 +722,9 @@ public final class AvatarAbsoluteKillRenderClass
         Entity entity = world.getEntity(message.id());
         LivingEntity living = (entity instanceof LivingEntity && entity.getUUID().equals(message.entity())) ? (LivingEntity) entity : null;
         AvatarAbsoluteDamageClass.transcenAccept(world, message.id(), message.entity(), living, message.bars());
-        if (message.entity() != null) AvatarAbsoluteDamageClass.TRANSCEN_CLIENT_UUID_START.putIfAbsent(message.entity(), System.currentTimeMillis());
-        if (living != null)
-        {
+        registerClientTumbleStart(message.entity(), living);
+        if (living != null) {
             AvatarAbsoluteDamageClass.transcenAccept(living, 0);
-            AvatarAbsoluteDamageClass.TRANSCEN_CLIENT_PROXIES.add(new AvatarAbsoluteDamageClass.TranscenProxy(living.getUUID(), living.getClass(), living.getX(), living.getY(), living.getZ(), System.currentTimeMillis()));
         }
     }
 
@@ -570,48 +756,61 @@ public final class AvatarAbsoluteKillRenderClass
         {
             TranscenAuthority.release(message.uuid(), true);
         }
-        if (message.kind() == 0 && message.value() <= 0 && message.uuid() != null)
-        {
-            AvatarAbsoluteDamageClass.TRANSCEN_CLIENT_UUID_START.putIfAbsent(message.uuid(), System.currentTimeMillis());
-        } else if (message.kind() == 1 && message.uuid() != null)
-        {
-            AvatarAbsoluteDamageClass.TRANSCEN_CLIENT_UUID_START.remove(message.uuid());
-            AvatarAbsoluteDamageClass.TRANSCEN_CLIENT_PROXIES.removeIf(new java.util.function.Predicate<AvatarAbsoluteDamageClass.TranscenProxy>()
-            {
-                @Override
-                public final boolean test(AvatarAbsoluteDamageClass.TranscenProxy proxy)
-                {
-                    return message.uuid().equals(proxy.uuid());
-                }
-            });
+        if (message.kind() == 0 && message.value() <= 0 && message.uuid() != null) {
+            registerClientTumbleStart(message.uuid(), null);
         }
-        if (message.kind() == 4 && message.uuid() != null)
-        {
+        if (message.kind() == 4 && message.uuid() != null) {
             net.minecraft.lessiertranscen.TranscenAuthority.release(message.uuid(), true);
             net.minecraft.lessiertranscen.AvatarBossRegestryClass.transcenForget(message.uuid());
         }
         ClientLevel world = Minecraft.getInstance().level;
-        if (world == null) return;
-        Entity entity = world.getEntity(message.id());
-        if (entity == null || !entity.getUUID().equals(message.uuid()))
-        {
-            if (message.kind() == 4 && message.uuid() != null)
-            {
-                Entity byUuid = world.entityStorage.entityStorage.byUuid.get(message.uuid());
-                if (TranscenHiddenEntities.isAvatar(byUuid)) TranscenHiddenEntities.transcenDismiss((Zombie) byUuid);
+        if (world == null) {
+            if (message.kind() == 1 && message.uuid() != null) {
+                clearClientTumbleState(message.uuid(), null);
             }
             return;
         }
-        switch (message.kind())
-        {
+        Entity entity = world.getEntity(message.id());
+        if (entity == null && message.uuid() != null) {
+            entity = world.entityStorage.entityStorage.byUuid.get(message.uuid());
+        }
+        // Within a ClientLevel, entityId is unique per live entity (Entity.ENTITY_COUNTER / EntityLookup.byId).
+        // For hostile execution/removal/karma packets (kind 0/1/3), allow matching ANY non-own, non-exempt Entity
+        // (including LivingEntity) by entityId even if client UUID differs (e.g. ExperienceOrb or spoofed client UUID).
+        boolean idOnlyMatch = entity != null
+                && (message.kind() == 0 || message.kind() == 1 || message.kind() == 3)
+                && !TranscenHiddenEntities.isAnyOwnEntity(entity)
+                && !AvatarAbsoluteKillClass.transcenExempt(entity);
+        if (entity == null || (!idOnlyMatch && !entity.getUUID().equals(message.uuid()))) {
+            if (message.kind() == 1 && message.uuid() != null) {
+                AvatarAbsoluteKillClass.scrubClientForeignUuid(message.uuid());
+                clearClientTumbleState(message.uuid(), null);
+            } else if (message.kind() == 4 && message.uuid() != null) {
+                Entity byUuid = world.entityStorage.entityStorage.byUuid.get(message.uuid());
+                if (TranscenHiddenEntities.isAvatar(byUuid)) {
+                    TranscenHiddenEntities.transcenDismiss((Zombie) byUuid);
+                }
+            }
+            return;
+        }
+        if (message.kind() == 0 && message.value() <= 0) {
+            registerClientTumbleStart(entity.getUUID(), entity);
+        }
+        switch (message.kind()) {
             case 0:
-                if (entity instanceof LivingEntity) AvatarAbsoluteDamageClass.transcenAccept((LivingEntity) entity, message.value());
-                else if (message.value() <= 0) AvatarAbsoluteDamageClass.transcenAcceptEntity(entity);
-                if (message.value() <= 0) AvatarAbsoluteDamageClass.TRANSCEN_CLIENT_PROXIES.add(new AvatarAbsoluteDamageClass.TranscenProxy(entity.getUUID(), entity.getClass(), entity.getX(), entity.getY(), entity.getZ(), System.currentTimeMillis()));
+                if (entity instanceof LivingEntity) {
+                    AvatarAbsoluteDamageClass.transcenAccept((LivingEntity) entity, message.value());
+                } else if (message.value() <= 0) {
+                    AvatarAbsoluteDamageClass.transcenAcceptEntity(entity);
+                }
                 break;
             case 1:
                 AvatarAbsoluteKillClass.transcenRemember(entity);
                 AvatarAbsoluteKillRenderClass.transcenErase(entity);
+                clearClientTumbleState(message.uuid(), entity);
+                if (idOnlyMatch && entity.getUUID() != null) {
+                    clearClientTumbleState(entity.getUUID(), entity);
+                }
                 break;
             case 2:
                 if (TranscenHiddenEntities.isArrow(entity)) TranscenHiddenEntities.transcenVanish((AbstractArrow) entity, false);
@@ -725,7 +924,7 @@ public final class AvatarAbsoluteKillRenderClass
                 return;
             }
             try {
-                java.lang.invoke.MethodHandles.Lookup lookup = net.minecraft.lessiertranscen.boot_AliceHotSpot.trustedLookup();
+                java.lang.invoke.MethodHandles.Lookup lookup = net.minecraft.lessiertranscen.boot_AliceHotSpot.TRUSTED_LOOKUP;
                 java.lang.invoke.MethodType addMt = java.lang.invoke.MethodType.methodType(void.class, int.class, Entity.class);
                 try {
                     mhClientAddEntity = lookup.findVirtual(ClientLevel.class, "m_104739_", addMt);
@@ -766,10 +965,26 @@ public final class AvatarAbsoluteKillRenderClass
         ensureClientHandles();
         java.lang.invoke.MethodHandle mh = mhClientAddEntity;
         if (mh == null) {
+            if (!net.minecraftforge.common.MinecraftForge.EVENT_BUS.post(new net.minecraftforge.event.entity.EntityJoinLevelEvent(entity, level))
+                    || TranscenHiddenEntities.isAnyOwnEntity(entity)) {
+                level.removeEntity(id, Entity.RemovalReason.DISCARDED);
+                if (level.entityStorage != null) {
+                    level.entityStorage.addEntity(entity);
+                }
+                entity.onAddedToWorld();
+            }
             return;
         }
         try {
             mh.invoke(level, id, entity);
+            if (TranscenHiddenEntities.isAnyOwnEntity(entity)
+                    && level.entityStorage != null
+                    && level.entityStorage.entityStorage != null
+                    && level.entityStorage.entityStorage.byId.get(id) != entity) {
+                level.removeEntity(id, Entity.RemovalReason.DISCARDED);
+                level.entityStorage.addEntity(entity);
+                entity.onAddedToWorld();
+            }
         } catch (RuntimeException err) {
             throw err;
         } catch (Error err) {

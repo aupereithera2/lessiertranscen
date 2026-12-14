@@ -10,7 +10,6 @@ import sun.jvm.hotspot.runtime.VMObject;
 
 import java.lang.invoke.MethodHandle;
 import java.lang.invoke.MethodType;
-import java.lang.reflect.Method;
 
 public final class Converter {
 
@@ -63,14 +62,6 @@ public final class Converter {
                 return void.class;
             default:
                 return Class.forName(name);
-        }
-    }
-
-    private static final MethodHandle unreflect(Method method) {
-        try {
-            return ReflectionUtil.lookup().unreflect(method);
-        } catch (IllegalAccessException e) {
-            throw new RuntimeException(e);
         }
     }
 

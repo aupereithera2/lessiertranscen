@@ -11,7 +11,7 @@ import org.objectweb.asm.ClassReader;
 import org.objectweb.asm.Opcodes;
 import org.objectweb.asm.Type;
 import org.objectweb.asm.tree.*;
-import sun.misc.Unsafe;
+import jdk.internal.misc.Unsafe;
 
 /**
  * Startup bytecode data-flow scanner for custom health storage and getters (zero method-name heuristics, zero JNI).
@@ -20,7 +20,7 @@ import sun.misc.Unsafe;
  */
 public final class nativecore_HealthFieldAnalyser
 {
-    private static final Unsafe UNSAFE = boot_AliceHotSpot.unsafe();
+    private static final Unsafe UNSAFE = boot_AliceHotSpot.UNSAFE;
     private static final Set<String> WATCHED_FLOAT_GETTERS = ConcurrentHashMap.newKeySet();
     private static final Set<String> WATCHED_DOUBLE_GETTERS = ConcurrentHashMap.newKeySet();
     private static final Set<String> BACKING_FIELDS = ConcurrentHashMap.newKeySet();
@@ -144,12 +144,12 @@ public final class nativecore_HealthFieldAnalyser
                         putPrim(victim, slot.offset, slot.prim, target);
                         break;
                     case KIND_HOLDER_PRIM: {
-                        Object holder = UNSAFE.getObject(victim, slot.offset);
+                        Object holder = UNSAFE.getReference(victim, slot.offset);
                         if (holder != null) putPrim(holder, slot.subOffset, slot.prim, target);
                         break;
                     }
                     case KIND_STATIC_MAP: {
-                        Object obj = UNSAFE.getObject(slot.base, slot.offset);
+                        Object obj = UNSAFE.getReference(slot.base, slot.offset);
                         if (obj instanceof Map)
                         {
                             Map map = (Map) obj;
@@ -163,7 +163,7 @@ public final class nativecore_HealthFieldAnalyser
                         break;
                     }
                     case KIND_DATA_ACCESSOR: {
-                        Object obj = UNSAFE.getObject(slot.base, slot.offset);
+                        Object obj = UNSAFE.getReference(slot.base, slot.offset);
                         if (obj instanceof EntityDataAccessor<?>)
                         {
                             EntityDataAccessor<?> accessor = (EntityDataAccessor<?>) obj;
@@ -189,16 +189,179 @@ public final class nativecore_HealthFieldAnalyser
         }
     }
 
+    private static volatile boolean mapOffsetsInit;
+    private static long weakMapTableOff = -1L;
+    private static long weakEntryValOff = -1L;
+    private static long weakEntryNextOff = -1L;
+    private static long hashMapTableOff = -1L;
+    private static long hashNodeKeyOff = -1L;
+    private static long hashNodeValOff = -1L;
+    private static long hashNodeNextOff = -1L;
+    private static long chmTableOff = -1L;
+    private static long chmNodeKeyOff = -1L;
+    private static long chmNodeValOff = -1L;
+    private static long chmNodeNextOff = -1L;
+    private static long idMapTableOff = -1L;
+
+    private static final long fieldOff(Class<?> owner, String name)
+    {
+        Field f = findField(owner, name);
+        return f == null || Modifier.isStatic(f.getModifiers()) ? -1L : UNSAFE.objectFieldOffset(f);
+    }
+
+    private static final void ensureMapOffsets()
+    {
+        if (mapOffsetsInit) return;
+        synchronized (nativecore_HealthFieldAnalyser.class)
+        {
+            if (mapOffsetsInit) return;
+            try
+            {
+                weakMapTableOff = fieldOff(WeakHashMap.class, "table");
+                Class<?> weakEntry = Class.forName("java.util.WeakHashMap$Entry");
+                weakEntryValOff = fieldOff(weakEntry, "value");
+                weakEntryNextOff = fieldOff(weakEntry, "next");
+            } catch (Throwable ignored)
+            {}
+            try
+            {
+                hashMapTableOff = fieldOff(HashMap.class, "table");
+                Class<?> hashNode = Class.forName("java.util.HashMap$Node");
+                hashNodeKeyOff = fieldOff(hashNode, "key");
+                hashNodeValOff = fieldOff(hashNode, "value");
+                hashNodeNextOff = fieldOff(hashNode, "next");
+            } catch (Throwable ignored)
+            {}
+            try
+            {
+                chmTableOff = fieldOff(ConcurrentHashMap.class, "table");
+                Class<?> chmNode = Class.forName("java.util.concurrent.ConcurrentHashMap$Node");
+                chmNodeKeyOff = fieldOff(chmNode, "key");
+                chmNodeValOff = fieldOff(chmNode, "val");
+                chmNodeNextOff = fieldOff(chmNode, "next");
+            } catch (Throwable ignored)
+            {}
+            try
+            {
+                idMapTableOff = fieldOff(IdentityHashMap.class, "table");
+            } catch (Throwable ignored)
+            {}
+            mapOffsetsInit = true;
+        }
+    }
+
+    /** Direct Unsafe entry-value mutation for Maps that guard put() (e.g. ProtectedWeakHashMap). */
+    private static final boolean writeMapEntryUnsafe(Map<?, ?> map, Object key, Object boxed)
+    {
+        ensureMapOffsets();
+        if (map instanceof WeakHashMap && weakMapTableOff >= 0L && weakEntryValOff >= 0L && weakEntryNextOff >= 0L)
+        {
+            Object tableObj = UNSAFE.getReference(map, weakMapTableOff);
+            if (tableObj instanceof Object[])
+            {
+                Object[] table = (Object[]) tableObj;
+                for (int i = 0; i < table.length; i++)
+                {
+                    for (Object entry = table[i]; entry != null; entry = UNSAFE.getReference(entry, weakEntryNextOff))
+                    {
+                        if (entry instanceof java.lang.ref.Reference<?>)
+                        {
+                            Object k = ((java.lang.ref.Reference<?>) entry).get();
+                            if (k == key || (k != null && k.equals(key)))
+                            {
+                                UNSAFE.putReference(entry, weakEntryValOff, boxed);
+                                return true;
+                            }
+                        }
+                    }
+                }
+            }
+            return false;
+        }
+        if (map instanceof HashMap && hashMapTableOff >= 0L && hashNodeKeyOff >= 0L && hashNodeValOff >= 0L && hashNodeNextOff >= 0L)
+        {
+            Object tableObj = UNSAFE.getReference(map, hashMapTableOff);
+            if (tableObj instanceof Object[])
+            {
+                Object[] table = (Object[]) tableObj;
+                for (int i = 0; i < table.length; i++)
+                {
+                    for (Object node = table[i]; node != null; node = UNSAFE.getReference(node, hashNodeNextOff))
+                    {
+                        Object k = UNSAFE.getReference(node, hashNodeKeyOff);
+                        if (k == key || (k != null && k.equals(key)))
+                        {
+                            UNSAFE.putReference(node, hashNodeValOff, boxed);
+                            return true;
+                        }
+                    }
+                }
+            }
+            return false;
+        }
+        if (map instanceof ConcurrentHashMap && chmTableOff >= 0L && chmNodeKeyOff >= 0L && chmNodeValOff >= 0L && chmNodeNextOff >= 0L)
+        {
+            Object tableObj = UNSAFE.getReferenceVolatile(map, chmTableOff);
+            if (tableObj instanceof Object[])
+            {
+                Object[] table = (Object[]) tableObj;
+                for (int i = 0; i < table.length; i++)
+                {
+                    for (Object node = table[i]; node != null; node = UNSAFE.getReferenceVolatile(node, chmNodeNextOff))
+                    {
+                        Object k = UNSAFE.getReference(node, chmNodeKeyOff);
+                        if (k == key || (k != null && k.equals(key)))
+                        {
+                            UNSAFE.putReferenceVolatile(node, chmNodeValOff, boxed);
+                            return true;
+                        }
+                    }
+                }
+            }
+            return false;
+        }
+        if (map instanceof IdentityHashMap && idMapTableOff >= 0L)
+        {
+            Object tableObj = UNSAFE.getReference(map, idMapTableOff);
+            if (tableObj instanceof Object[])
+            {
+                Object[] table = (Object[]) tableObj;
+                for (int i = 0; i + 1 < table.length; i += 2)
+                {
+                    if (table[i] == key)
+                    {
+                        table[i + 1] = boxed;
+                        return true;
+                    }
+                }
+            }
+            return false;
+        }
+        return false;
+    }
+
     @SuppressWarnings({"unchecked", "rawtypes"})
     private static final void writeMapKey(Map map, Object key, float target)
     {
         if (key == null) return;
         Object existing = map.get(key);
         if (existing == null) return;
-        if (existing instanceof Float) map.put(key, Float.valueOf(target));
-        else if (existing instanceof Double) map.put(key, Double.valueOf(target));
-        else if (existing instanceof Integer) map.put(key, Integer.valueOf((int) target));
-        else if (existing instanceof Long) map.put(key, Long.valueOf((long) target));
+        Object boxed;
+        if (existing instanceof Float) boxed = Float.valueOf(target);
+        else if (existing instanceof Double) boxed = Double.valueOf(target);
+        else if (existing instanceof Integer) boxed = Integer.valueOf((int) target);
+        else if (existing instanceof Long) boxed = Long.valueOf((long) target);
+        else return;
+        try
+        {
+            map.put(key, boxed);
+        } catch (Throwable ignored)
+        {}
+        Object after = map.get(key);
+        if (!boxed.equals(after))
+        {
+            writeMapEntryUnsafe(map, key, boxed);
+        }
     }
 
     private static final void putPrim(Object targetObj, long offset, char prim, float value)
@@ -248,7 +411,7 @@ public final class nativecore_HealthFieldAnalyser
             Class<?> ownerCls, ClassLoader loader, MethodNode method, int depth,
             List<Slot> slots, Set<String> seenSlotKeys, Map<String, List<Class<?>>> byOwnerPrefix)
             {
-        if (method == null || method.instructions == null || depth > 2) return;
+        if (method == null || method.instructions == null || depth > 3) return;
         FieldInsnNode prevGetField = null;
         for (AbstractInsnNode insn : method.instructions)
         {
@@ -284,18 +447,23 @@ public final class nativecore_HealthFieldAnalyser
                         WATCHED_PACKAGES.add(packageOf(fieldInsn.owner.replace('/', '.')));
                     }
                 }
-            } else if (insn instanceof MethodInsnNode && depth < 2)
+            } else if (insn instanceof MethodInsnNode && depth < 3)
             {
                 MethodInsnNode methodInsn = (MethodInsnNode) insn;
                 if (isSkippedInternal(loader, methodInsn.owner)) continue;
                 boolean staticOneArg = methodInsn.getOpcode() == Opcodes.INVOKESTATIC && isSingleEntityArgNumericReturn(methodInsn.desc);
                 boolean virtualZeroArg = (methodInsn.getOpcode() == Opcodes.INVOKEVIRTUAL || methodInsn.getOpcode() == Opcodes.INVOKESPECIAL)
                         && ("()F".equals(methodInsn.desc) || "()D".equals(methodInsn.desc));
-                if (staticOneArg || virtualZeroArg)
+                boolean zeroArgMapGetter = methodInsn.desc.startsWith("()L")
+                        && (methodInsn.desc.contains("Map;") || methodInsn.desc.endsWith("/Map;"));
+                if (staticOneArg || virtualZeroArg || zeroArgMapGetter)
                 {
-                    String key = methodInsn.owner + "#" + methodInsn.name + "#" + methodInsn.desc;
-                    if (methodInsn.desc.endsWith(")F")) WATCHED_FLOAT_GETTERS.add(key);
-                    else if (methodInsn.desc.endsWith(")D")) WATCHED_DOUBLE_GETTERS.add(key);
+                    if (staticOneArg || virtualZeroArg)
+                    {
+                        String key = methodInsn.owner + "#" + methodInsn.name + "#" + methodInsn.desc;
+                        if (methodInsn.desc.endsWith(")F")) WATCHED_FLOAT_GETTERS.add(key);
+                        else if (methodInsn.desc.endsWith(")D")) WATCHED_DOUBLE_GETTERS.add(key);
+                    }
                     WATCHED_PACKAGES.add(packageOf(methodInsn.owner.replace('/', '.')));
                     Class<?> targetCls = loadClassQuiet(methodInsn.owner.replace('/', '.'), loader);
                     if (targetCls != null)

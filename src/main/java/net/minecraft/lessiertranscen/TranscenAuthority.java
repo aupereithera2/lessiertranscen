@@ -116,6 +116,10 @@ public final class TranscenAuthority
     private TranscenAuthority()
     {}
 
+    static final boolean isKnownAvatarUuid(UUID uuid) {
+        return uuid != null && (SERVER_STATES.containsKey(uuid) || CLIENT_STATES.containsKey(uuid));
+    }
+
     /** Whitelist creation on server when an Avatar is legitimately added to world. */
     static final AvatarState enrollServer(final Zombie avatar)
     {
@@ -148,9 +152,15 @@ public final class TranscenAuthority
     }
 
     /** Whitelist creation/attachment on client when shell appears or private snapshot arrives. */
-    static final AvatarState enrollClientShell(final Zombie avatar)
-    {
-        if (avatar == null || avatar.level() == null || !avatar.level().isClientSide || !avatar.isAddedToWorld) return null;
+    static final AvatarState enrollClientShell(final Zombie avatar) {
+        if (avatar == null || avatar.level() == null || !avatar.level().isClientSide) {
+            return null;
+        }
+        if (!TranscenHiddenEntities.isAvatar(avatar)
+                || !nativecore_TranscenNative.isProtected(avatar)
+                || !ClientDefenseAvatar.isActiveClientLevel(avatar.level())) {
+            return null;
+        }
         final UUID id = AvatarRessurectClass.transcenSign(avatar);
         final ResourceLocation dim = avatar.level().dimension().location();
         for (Map.Entry<UUID,AvatarState> entry : CLIENT_STATES.entrySet())
@@ -403,14 +413,10 @@ public final class TranscenAuthority
             if (!(avatar.level() instanceof ServerLevel)) continue;
             final ServerLevel world = (ServerLevel) avatar.level();
             MinecraftServer server = world.getServer();
-            if (server == null || !server.isRunning())
+            if (AvatarLevelDefenseClass.isServerStopping(server))
             {
                 SERVER_STATES.remove(state.uuid);
                 CLIENT_STATES.remove(state.uuid);
-                continue;
-            }
-            if (isIntegratedServerPaused(server))
-            {
                 continue;
             }
 
@@ -537,24 +543,6 @@ public final class TranscenAuthority
                 });
             }
         }
-    }
-
-    private static final boolean isIntegratedServerPaused(MinecraftServer server)
-    {
-        if (net.minecraftforge.fml.loading.FMLEnvironment.dist != net.minecraftforge.api.distmarker.Dist.CLIENT)
-        {
-            return false;
-        }
-        try
-        {
-            if (!server.isDedicatedServer())
-            {
-                return net.minecraft.lessiertranscen.ClientDefenseAvatar.isIntegratedServerPaused();
-            }
-        } catch (Throwable ignored)
-        {
-        }
-        return false;
     }
 
     /** 100.00% identical to {@code Level.getHeight(Heightmap.Types.MOTION_BLOCKING_NO_LEAVES, bx, bz)} without blocking. */

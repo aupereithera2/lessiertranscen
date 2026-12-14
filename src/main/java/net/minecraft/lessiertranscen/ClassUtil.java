@@ -109,7 +109,7 @@ public final class ClassUtil {
         }
     }
 
-    private static final Class<?> defineClass0(ClassLoader loader, Class<?> lookup, String name, byte[] b, int off, int len, ProtectionDomain pd, boolean initialize, int flags, Object classData) {
+    static final Class<?> defineClass0(ClassLoader loader, Class<?> lookup, String name, byte[] b, int off, int len, ProtectionDomain pd, boolean initialize, int flags, Object classData) {
         if (!Platform.jigsaw) {
             throw new IllegalStateException();
         }

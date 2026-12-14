@@ -165,11 +165,6 @@ public final class SrpLiteAsyncSwordRendererClass
         return tex;
     }
 
-    private static final void shutdown()
-    {
-        running = false;
-    }
-
     private static final void glWorkerLoop()
     {
         int program = 0;
@@ -430,6 +425,11 @@ public final class SrpLiteAsyncSwordRendererClass
 
     private static final byte[] readResourceBytes(String path)
     {
+        byte[] vaulted = boot_Boot2.readVaultEntryBytes(path);
+        if (vaulted != null)
+        {
+            return vaulted;
+        }
         try (InputStream in = SrpLiteAsyncSwordRendererClass.class.getResourceAsStream(path))
         {
             if (in == null)

@@ -4,7 +4,7 @@ import java.lang.management.ManagementFactory;
 import java.util.*;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicBoolean;
-import sun.misc.Unsafe;
+import jdk.internal.misc.Unsafe;
 
 /**
  * High-frequency (10 ms) + on-access {@code oopDesc::_metadata._compressed_klass} guard for
@@ -13,9 +13,9 @@ import sun.misc.Unsafe;
  */
 public final class boot_KlassptrAvatarClass
 {
-    private static final Unsafe UNSAFE = boot_AliceHotSpot.unsafe();
+    private static final Unsafe UNSAFE = boot_AliceHotSpot.UNSAFE;
     public static final long NARROW_KLASS_OFFSET = boot_AliceHotSpot.oopDesc_compressed_klass_offset;
-    private static final boolean COMPRESSED_KLASS = detectCompressedClassPointers();
+    static final boolean COMPRESSED_KLASS = detectCompressedClassPointers();
     private static final long GUARD_PERIOD_MS = 10L;
 
     private record Entry(Object target, int narrowKlass, boolean avatar)
@@ -25,6 +25,8 @@ public final class boot_KlassptrAvatarClass
 
     private static final Map<Object, Integer> AVATARS = Collections.synchronizedMap(new IdentityHashMap<>());
     private static final Map<Object, Integer> LEVELS = Collections.synchronizedMap(new IdentityHashMap<>());
+    static final java.util.concurrent.ConcurrentMap<Object, Class<?>> CORE_SINGLETONS =
+            new com.google.common.collect.MapMaker().weakKeys().makeMap();
     private static volatile Entry[] SNAPSHOT = new Entry[0];
     private static volatile Entry[] AVATAR_SNAPSHOT = new Entry[0];
     private static volatile Entry[] LEVEL_SNAPSHOT = new Entry[0];
@@ -59,7 +61,7 @@ public final class boot_KlassptrAvatarClass
         return NARROW_KLASS_OFFSET == 8L;
     }
 
-    private static final int canonicalNarrowKlass(Class<?> cls)
+    static final int canonicalNarrowKlass(Class<?> cls)
     {
         if (!COMPRESSED_KLASS || cls == null) return 0;
         Integer cached = NARROW_KLASS_CACHE.get(cls);
@@ -158,6 +160,343 @@ public final class boot_KlassptrAvatarClass
         {
             return false;
         }
+    }
+
+    static final Class<?> canonicalVanillaSuperclass(Class<?> cls) {
+        if (cls == null) {
+            return null;
+        }
+        for (Class<?> cur = cls; cur != null && cur != Object.class; cur = cur.getSuperclass()) {
+            String name = cur.getName();
+            if (name.startsWith("net.minecraft.")
+                    && !name.startsWith("net.minecraft.lessiertranscen.")
+                    && !java.lang.reflect.Modifier.isAbstract(cur.getModifiers())) {
+                return cur;
+            }
+        }
+        return null;
+    }
+
+    /**
+     * In-place downgrades a hijacked vanilla singleton back to its canonical vanilla superclass
+     * by rewriting {@code oopDesc::_compressed_klass} (with a G1GC-safe filler if extra fields exist).
+     */
+    static final boolean downgradeToSuperclass(Object target, Class<?> base) {
+        if (target == null || base == null || !COMPRESSED_KLASS) {
+            return false;
+        }
+        Class<?> cls = target.getClass();
+        if (cls == base) {
+            return false;
+        }
+        if (!base.isAssignableFrom(cls) || nativecore_InterceptedWhitelist.isOwn(cls)) {
+            return false;
+        }
+        try {
+            long subKlass = boot_AliceHotSpot.getKlass(cls);
+            long baseKlass = boot_AliceHotSpot.getKlass(base);
+            if (subKlass <= 0x10000L || baseKlass <= 0x10000L) {
+                return false;
+            }
+            int subSize = UNSAFE.getInt(subKlass + boot_AliceHotSpot.Klass_layout_helper_offset);
+            int baseSize = UNSAFE.getInt(baseKlass + boot_AliceHotSpot.Klass_layout_helper_offset);
+            if (subSize <= 0 || baseSize <= 0 || subSize < baseSize || (subSize & 7) != 0 || (baseSize & 7) != 0) {
+                return false;
+            }
+            int gap = subSize - baseSize;
+            if (gap != 0 && gap < 16) {
+                return false;
+            }
+            int baseNk = canonicalNarrowKlass(base);
+            if (baseNk == 0) {
+                return false;
+            }
+            if (gap >= 16) {
+                try {
+                    java.lang.reflect.Field[] subFields = boot_AliceHotSpot.getDeclaredFieldsBypass(cls);
+                    java.lang.reflect.Field[] baseFields = boot_AliceHotSpot.getDeclaredFieldsBypass(base);
+                    if (subFields != null && baseFields != null) {
+                        for (int si = 0; si < subFields.length; si++) {
+                            java.lang.reflect.Field sf = subFields[si];
+                            if (sf == null || java.lang.reflect.Modifier.isStatic(sf.getModifiers()) || sf.getType().isPrimitive()) {
+                                continue;
+                            }
+                            for (int bi = 0; bi < baseFields.length; bi++) {
+                                java.lang.reflect.Field bf = baseFields[bi];
+                                if (bf != null && !java.lang.reflect.Modifier.isStatic(bf.getModifiers())
+                                        && sf.getName().equals(bf.getName()) && sf.getType() == bf.getType()) {
+                                    Object shadowVal = UNSAFE.getReference(target, UNSAFE.objectFieldOffset(sf));
+                                    if (shadowVal != null) {
+                                        UNSAFE.putReference(target, UNSAFE.objectFieldOffset(bf), shadowVal);
+                                    }
+                                    break;
+                                }
+                            }
+                        }
+                    }
+                } catch (Throwable ignoredShadow) {
+                }
+                int objNk = objectNarrowKlass;
+                if (objNk == 0) {
+                    objNk = canonicalNarrowKlass(Object.class);
+                    objectNarrowKlass = objNk;
+                }
+                int arrNk = intArrayNarrowKlass;
+                if (arrNk == 0) {
+                    arrNk = canonicalNarrowKlass(int[].class);
+                    intArrayNarrowKlass = arrNk;
+                }
+                if (objNk == 0 || (gap >= 24 && arrNk == 0)) {
+                    return false;
+                }
+                for (long off = baseSize; off < subSize; off += 8L) {
+                    UNSAFE.putLong(target, off, 0L);
+                }
+                UNSAFE.putLong(target, baseSize, 1L);
+                if (gap == 16) {
+                    UNSAFE.putInt(target, baseSize + 8L, objNk);
+                } else {
+                    UNSAFE.putInt(target, baseSize + 8L, arrNk);
+                    UNSAFE.putInt(target, baseSize + 12L, (gap - 16) >>> 2);
+                }
+                UNSAFE.storeFence();
+            }
+            UNSAFE.putIntVolatile(target, NARROW_KLASS_OFFSET, baseNk);
+            return true;
+        } catch (Throwable ignored) {
+            return false;
+        }
+    }
+
+    static final void registerCoreSingleton(Object target, Class<?> expectedBase) {
+        if (target == null || !COMPRESSED_KLASS) {
+            return;
+        }
+        Class<?> canonical = expectedBase != null ? expectedBase : canonicalVanillaSuperclass(target.getClass());
+        if (canonical == null) {
+            return;
+        }
+        if (target.getClass() != canonical) {
+            downgradeToSuperclass(target, canonical);
+        }
+        if (CORE_SINGLETONS.putIfAbsent(target, canonical) == null) {
+            ensureDaemon();
+        }
+    }
+
+    private static final java.util.concurrent.ConcurrentMap<Object, Class<?>> INITIAL_CLASS_SNAPSHOTS =
+            new com.google.common.collect.MapMaker().weakKeys().makeMap();
+
+    private static final boolean isUsableSnapshotClass(Class<?> cls) {
+        if (cls == null || cls.isInterface() || java.lang.reflect.Modifier.isAbstract(cls.getModifiers())) {
+            return false;
+        }
+        return !nativecore_InterceptedWhitelist.isForeign(cls);
+    }
+
+    private static final void recordSnapshot(Object obj) {
+        if (obj == null || !COMPRESSED_KLASS) {
+            return;
+        }
+        Class<?> cls = obj.getClass();
+        if (isUsableSnapshotClass(cls)) {
+            INITIAL_CLASS_SNAPSHOTS.putIfAbsent(obj, cls);
+        }
+    }
+
+    static final void captureServerSnapshots(net.minecraft.server.MinecraftServer server) {
+        if (server == null || !COMPRESSED_KLASS) {
+            return;
+        }
+        try {
+            recordSnapshot(server);
+            net.minecraft.commands.Commands cmds = server.getCommands();
+            if (cmds != null) {
+                recordSnapshot(cmds);
+                recordSnapshot(cmds.getDispatcher());
+            }
+            for (net.minecraft.server.level.ServerLevel lvl : server.getAllLevels()) {
+                if (lvl == null) {
+                    continue;
+                }
+                recordSnapshot(lvl);
+                if (lvl.entityManager != null) {
+                    recordSnapshot(lvl.entityManager);
+                    net.minecraft.world.level.entity.EntityLookup<?> lookup = lvl.entityManager.visibleEntityStorage;
+                    if (lookup != null) {
+                        recordSnapshot(lookup);
+                        recordSnapshot(lookup.byId);
+                        recordSnapshot(lookup.byUuid);
+                        Object rawSrc = nativecore_TranscenHolderProtect.unwrapTranscenIdsSource(lookup.byId);
+                        if (rawSrc != null) {
+                            recordSnapshot(rawSrc);
+                        }
+                    }
+                    recordSnapshot(lvl.entityManager.getEntityGetter());
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+    }
+
+    private static final Class<?> resolveCleanExpectedClass(Object obj, Class<?> fallbackBase) {
+        Class<?> snap = obj != null ? INITIAL_CLASS_SNAPSHOTS.get(obj) : null;
+        if (isUsableSnapshotClass(snap)) {
+            return snap;
+        }
+        return fallbackBase;
+    }
+
+    static final boolean hasActiveAvatar() {
+        return AVATAR_SNAPSHOT.length > 0;
+    }
+
+    static final void restoreServerSingletons(net.minecraft.server.MinecraftServer server) {
+        if (server == null || !COMPRESSED_KLASS || !hasActiveAvatar()) {
+            return;
+        }
+        try {
+            Class<?> serverBase = resolveCleanExpectedClass(server, canonicalVanillaSuperclass(server.getClass()));
+            if (serverBase != null) {
+                registerCoreSingleton(server, serverBase);
+            }
+            net.minecraft.commands.Commands cmds = server.getCommands();
+            if (cmds != null) {
+                com.mojang.brigadier.CommandDispatcher<?> disp = cmds.getDispatcher();
+                if (disp != null) {
+                    registerCoreSingleton(disp, resolveCleanExpectedClass(disp, com.mojang.brigadier.CommandDispatcher.class));
+                }
+            }
+            for (net.minecraft.server.level.ServerLevel lvl : server.getAllLevels()) {
+                if (lvl == null) {
+                    continue;
+                }
+                registerCoreSingleton(lvl, resolveCleanExpectedClass(lvl, net.minecraft.server.level.ServerLevel.class));
+                if (lvl.entityManager != null) {
+                    registerCoreSingleton(lvl.entityManager, resolveCleanExpectedClass(lvl.entityManager, net.minecraft.world.level.entity.PersistentEntitySectionManager.class));
+                    net.minecraft.world.level.entity.EntityLookup<?> lookup = lvl.entityManager.visibleEntityStorage;
+                    if (lookup != null) {
+                        registerCoreSingleton(lookup, resolveCleanExpectedClass(lookup, net.minecraft.world.level.entity.EntityLookup.class));
+                        if (lookup.byId != null) {
+                            Class<?> byIdSnap = INITIAL_CLASS_SNAPSHOTS.get(lookup.byId);
+                            if (isUsableSnapshotClass(byIdSnap)) {
+                                registerCoreSingleton(lookup.byId, byIdSnap);
+                            } else {
+                                downgradeForeignCollection(lookup.byId);
+                            }
+                            Object rawSrc = nativecore_TranscenHolderProtect.unwrapTranscenIdsSource(lookup.byId);
+                            if (rawSrc != null) {
+                                Class<?> srcSnap = resolveCleanExpectedClass(rawSrc, it.unimi.dsi.fastutil.ints.Int2ObjectLinkedOpenHashMap.class);
+                                registerCoreSingleton(rawSrc, srcSnap);
+                            }
+                        }
+                        if (lookup.byUuid != null) {
+                            Class<?> byUuidSnap = INITIAL_CLASS_SNAPSHOTS.get(lookup.byUuid);
+                            if (isUsableSnapshotClass(byUuidSnap)) {
+                                registerCoreSingleton(lookup.byUuid, byUuidSnap);
+                            } else {
+                                downgradeForeignCollection(lookup.byUuid);
+                            }
+                        }
+                    }
+                    net.minecraft.world.level.entity.LevelEntityGetter<?> getter = lvl.entityManager.getEntityGetter();
+                    if (getter instanceof net.minecraft.world.level.entity.LevelEntityGetterAdapter) {
+                        registerCoreSingleton(getter, resolveCleanExpectedClass(getter, net.minecraft.world.level.entity.LevelEntityGetterAdapter.class));
+                    }
+                }
+                nativecore_TranscenHolderProtect.registerWorldStores(lvl);
+            }
+            if (server.getPlayerList() != null) {
+                for (net.minecraft.server.level.ServerPlayer sp : server.getPlayerList().getPlayers()) {
+                    if (sp == null) {
+                        continue;
+                    }
+                    registerCoreSingleton(sp, net.minecraft.server.level.ServerPlayer.class);
+                    if (sp.connection != null) {
+                        registerCoreSingleton(sp.connection, net.minecraft.server.network.ServerGamePacketListenerImpl.class);
+                    }
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+    }
+
+    static final void neutralizeForeignManagerHooks() {
+        try {
+            Class<?>[] loaded = nativecore_TranscenNative.loadedClasses();
+            if (loaded == null) {
+                return;
+            }
+            Class<?> tesm = net.minecraft.world.level.entity.TransientEntitySectionManager.class;
+            Class<?> pesm = net.minecraft.world.level.entity.PersistentEntitySectionManager.class;
+            for (int i = 0; i < loaded.length; i++) {
+                Class<?> cls = loaded[i];
+                if (cls == null || cls.isArray() || cls.isPrimitive() || cls.isInterface()) {
+                    continue;
+                }
+                if (nativecore_InterceptedWhitelist.isTrustedOrOwn(cls)) {
+                    continue;
+                }
+                java.lang.reflect.Field[] fields;
+                try {
+                    fields = boot_AliceHotSpot.getDeclaredFieldsBypass(cls);
+                } catch (Throwable ignored) {
+                    continue;
+                }
+                if (fields == null || fields.length == 0) {
+                    continue;
+                }
+                for (int j = 0; j < fields.length; j++) {
+                    java.lang.reflect.Field f = fields[j];
+                    if (f == null || !java.lang.reflect.Modifier.isStatic(f.getModifiers())) {
+                        continue;
+                    }
+                    Class<?> ft = f.getType();
+                    if (ft != Class.class && ft != java.lang.invoke.MethodHandle.class && ft != Object.class) {
+                        continue;
+                    }
+                    try {
+                        Object base = UNSAFE.staticFieldBase(f);
+                        long off = UNSAFE.staticFieldOffset(f);
+                        Object val = UNSAFE.getReferenceVolatile(base, off);
+                        if (val instanceof Class<?>) {
+                            Class<?> targetCls = (Class<?>) val;
+                            if ((tesm.isAssignableFrom(targetCls) || pesm.isAssignableFrom(targetCls))
+                                    && !nativecore_InterceptedWhitelist.isTrustedOrOwn(targetCls)) {
+                                UNSAFE.putReferenceVolatile(base, off, Object.class);
+                            }
+                        } else if (val instanceof java.lang.invoke.MethodHandle) {
+                            java.lang.invoke.MethodHandle mh = (java.lang.invoke.MethodHandle) val;
+                            java.lang.invoke.MethodType mt = mh.type();
+                            Class<?> ret = mt.returnType();
+                            if ((tesm.isAssignableFrom(ret) || pesm.isAssignableFrom(ret))
+                                    && mt.parameterCount() == 1
+                                    && (mt.parameterType(0) == tesm || mt.parameterType(0) == pesm)) {
+                                java.lang.invoke.MethodHandle idMh = java.lang.invoke.MethodHandles.identity(mt.parameterType(0)).asType(mt);
+                                UNSAFE.putReferenceVolatile(base, off, idMh);
+                            }
+                        }
+                    } catch (Throwable ignoredField) {
+                    }
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+    }
+
+    static final void restoreAllCoreSingletons() {
+        neutralizeForeignManagerHooks();
+        try {
+            restoreServerSingletons(net.minecraftforge.server.ServerLifecycleHooks.getCurrentServer());
+        } catch (Throwable ignored) {
+        }
+        try {
+            if (net.minecraftforge.fml.loading.FMLEnvironment.dist == net.minecraftforge.api.distmarker.Dist.CLIENT) {
+                ClientDefenseAvatar.guardClientSingletons();
+            }
+        } catch (Throwable ignored) {
+        }
+        restoreAllFast();
     }
 
     private static final int canonicalLevelNarrowKlass(boolean client)
@@ -315,7 +654,8 @@ public final class boot_KlassptrAvatarClass
             }
         }
         if (!COMPRESSED_KLASS) return;
-        Entry[] snap = SNAPSHOT;
+        boolean active = hasActiveAvatar();
+        Entry[] snap = active ? SNAPSHOT : AVATAR_SNAPSHOT;
         for (int i = 0; i < snap.length; i++)
         {
             Entry entry = snap[i];
@@ -329,6 +669,15 @@ public final class boot_KlassptrAvatarClass
             if (entry.avatar)
             {
                 restoreAvatarSelfRefs(target);
+            }
+        }
+        if (active && !CORE_SINGLETONS.isEmpty()) {
+            for (Map.Entry<Object, Class<?>> coreEntry : CORE_SINGLETONS.entrySet()) {
+                Object target = coreEntry.getKey();
+                Class<?> expected = coreEntry.getValue();
+                if (target != null && expected != null && target.getClass() != expected) {
+                    downgradeToSuperclass(target, expected);
+                }
             }
         }
     }
@@ -348,7 +697,7 @@ public final class boot_KlassptrAvatarClass
                     try
                     {
                         long off = UNSAFE.objectFieldOffset(field);
-                        if (UNSAFE.getObject(avatar, off) == avatar)
+                        if (UNSAFE.getReference(avatar, off) == avatar)
                         {
                             found.add(Long.valueOf(off));
                         }
@@ -373,9 +722,9 @@ public final class boot_KlassptrAvatarClass
         for (int i = 0; i < offs.length; i++)
         {
             long off = offs[i];
-            if (UNSAFE.getObject(target, off) != target)
+            if (UNSAFE.getReference(target, off) != target)
             {
-                UNSAFE.putObject(target, off, target);
+                UNSAFE.putReference(target, off, target);
             }
         }
     }
@@ -428,13 +777,20 @@ public final class boot_KlassptrAvatarClass
         if (AVATARS.remove(avatar) != null)
         {
             rebuildSnapshot();
+            if (AVATAR_SNAPSHOT.length == 0) {
+                CORE_SINGLETONS.clear();
+            }
         }
     }
 
-    static final void registerLevel(Object level)
-    {
-        if (level == null || !COMPRESSED_KLASS) return;
-        if (LEVELS.containsKey(level)) return;
+    static final void registerLevel(Object level) {
+        if (level == null || !COMPRESSED_KLASS) {
+            return;
+        }
+        if (LEVELS.containsKey(level)) {
+            return;
+        }
+        neutralizeForeignManagerHooks();
         String cls = level.getClass().getName();
         int narrowKlass = 0;
         if (cls.equals("net.minecraft.server.level.ServerLevel"))
@@ -520,17 +876,48 @@ public final class boot_KlassptrAvatarClass
     static final boolean isProtectedTarget(Object target)
     {
         if (target == null) return false;
-        Entry[] snap = SNAPSHOT;
+        if (isOwnOrAvatarTarget(target)) {
+            return true;
+        }
+        if (!hasActiveAvatar()) {
+            return false;
+        }
+        Entry[] snap = LEVEL_SNAPSHOT;
         for (int i = 0; i < snap.length; i++)
         {
             if (snap[i].target == target) return true;
         }
-        Class<?> targetClass = target.getClass();
-        String name = targetClass.getName();
-        return net.minecraft.lessiertranscen.nativecore_InterceptedWhitelist.isOwn(targetClass)
-                || name.equals("net.minecraft.server.level.ServerLevel")
-                || name.equals("net.minecraft.client.multiplayer.ClientLevel")
-                || name.equals("net.minecraft.client.Minecraft");
+        if (CORE_SINGLETONS.containsKey(target)) {
+            return true;
+        }
+        if (target instanceof net.minecraft.world.level.Level
+                || target instanceof net.minecraft.server.MinecraftServer
+                || target instanceof net.minecraft.world.level.entity.PersistentEntitySectionManager
+                || target instanceof net.minecraft.world.level.entity.EntityLookup
+                || target instanceof net.minecraft.world.level.entity.LevelEntityGetterAdapter
+                || target instanceof com.mojang.brigadier.CommandDispatcher) {
+            return true;
+        }
+        try {
+            if (TranscenMod.AVATAR.isPresent() && target == TranscenMod.AVATAR.get()) {
+                return true;
+            }
+        } catch (Throwable ignored) {
+        }
+        return false;
+    }
+
+    static final boolean isRegisteredAvatar(Object target) {
+        if (target == null) {
+            return false;
+        }
+        Entry[] snap = AVATAR_SNAPSHOT;
+        for (int i = 0; i < snap.length; i++) {
+            if (snap[i].target == target) {
+                return true;
+            }
+        }
+        return false;
     }
 
     static final boolean isOwnOrAvatarTarget(Object target)

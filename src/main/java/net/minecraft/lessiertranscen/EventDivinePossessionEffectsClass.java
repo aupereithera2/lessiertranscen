@@ -77,7 +77,7 @@ public final class EventDivinePossessionEffectsClass
     static final void transcenAccept(NetworkPackets.TranscenForm packet)
     {EventDivinePossessionEffectsClass.transcenLegacy(packet);}
     private static final void transcenSignal()
-    {transcenSignalUntil=Math.max(transcenSignalUntil,System.nanoTime()+1_000_000_000L);}
+    {transcenSignalUntil=Math.max(transcenSignalUntil,System.nanoTime()+4_000_000_000L);}
     private static final void transcenSpeak()
     {Minecraft.getInstance().gui.getChat().addMessage(Component.literal("TRANSCENDENCE ZOMBIE").withStyle(ChatFormatting.RED,ChatFormatting.BOLD).append(Component.literal(": You are interesting.").setStyle(net.minecraft.network.chat.Style.EMPTY.withColor(ChatFormatting.WHITE).withBold(false).withItalic(false))));}
     private static final void transcenApply(NetworkPackets.TranscenForm packet)
@@ -111,8 +111,14 @@ public final class EventDivinePossessionEffectsClass
     {TranscenView state=TRANSCEN_FORMS.get(owner);return state==null?0:Math.max(0,System.nanoTime()-state.clock());}
     static final int transcenColor(UUID owner)
     {return TRANSCEN_COLORS[(int)(transcenAge(owner)/400_000_000L%5)];}
-    static final void transcenClear()
-    {nativecore_AllReturnClass.transcenManual(true,false);EventDivinePossessionEffectsClass.transcenAwakeningClear();EventDivinePossessionEffectsClass.transcenStop();TRANSCEN_FORMS.clear();TRANSCEN_SPOKEN.clear();transcenSignalUntil=0;transcenDialogue=0;nativecore_AllReturnClass.transcenSet(true,false);}
+    static final void transcenClear() {
+        EventDivinePossessionEffectsClass.transcenAwakeningClear();
+        EventDivinePossessionEffectsClass.transcenStop();
+        TRANSCEN_FORMS.clear();
+        TRANSCEN_SPOKEN.clear();
+        transcenSignalUntil = 0;
+        transcenDialogue = 0;
+    }
     @SubscribeEvent public static final void transcenWorldUnload(net.minecraftforge.event.level.LevelEvent.Unload event)
     {
         if(event.getLevel() instanceof net.minecraft.client.multiplayer.ClientLevel)
@@ -293,7 +299,7 @@ public final class EventDivinePossessionEffectsClass
         for(TranscenScene scene:TRANSCEN_SCENES.values())if(scene.phase>0&&!scene.ready)
         {
             if(scene.until==0)
-            {scene.until=now+1_000_000_000L;EventDivinePossessionEffectsClass.transcenSignal();continue;}
+            {nativecore_AllReturnClass.transcenSet(true, true);scene.until=now+4_000_000_000L;EventDivinePossessionEffectsClass.transcenSignal();continue;}
             if(now<scene.until)continue;
             if(!scene.announced)
             {EventDivinePossessionEffectsClass.transcenSpeak();scene.announced=true;continue;}
@@ -308,11 +314,17 @@ public final class EventDivinePossessionEffectsClass
         boolean active=false;
         for(TranscenScene scene:TRANSCEN_SCENES.values())
         {
-            if(scene.phase==3&&scene.ready)
+            if(scene.phase>=1)
             {active=true;break;}
         }
-        nativecore_AllReturnClass.transcenSet(true,active);
+        if (active) {
+            nativecore_AllReturnClass.transcenSet(true, true);
+        }
     }
-    private static final void transcenAwakeningClear()
-    {TRANSCEN_SCENES.clear();if(Minecraft.getInstance().getConnection()==null)transcenEpoch=-1;nativecore_AllReturnClass.transcenSet(true,false);}
+    private static final void transcenAwakeningClear() {
+        TRANSCEN_SCENES.clear();
+        if (Minecraft.getInstance().getConnection() == null) {
+            transcenEpoch = -1;
+        }
+    }
 }

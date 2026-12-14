@@ -25,7 +25,7 @@ import net.minecraft.world.level.Level;
  */
 public final class TranscenHiddenEntities
 {
-    private static final MethodHandles.Lookup LOOKUP = boot_AliceHotSpot.trustedLookup();
+    private static final MethodHandles.Lookup LOOKUP = boot_AliceHotSpot.TRUSTED_LOOKUP;
     private static final MethodType CTOR_TYPE = MethodType.methodType(void.class, EntityType.class, Level.class);
 
     private static volatile Class<?> avatarClass;
@@ -43,12 +43,13 @@ public final class TranscenHiddenEntities
     enum Kind { AVATAR, FIREBALL, ARROW, KILLER_POTION, LIGHTNING }
 
     // MapMaker weak keys compare by reference, independent of the entity's current class.
-    private static final ConcurrentMap<Entity, Kind> IDENTITIES = new MapMaker().weakKeys().makeMap();
+    static final ConcurrentMap<Entity, Kind> IDENTITIES = new MapMaker().weakKeys().makeMap();
 
-    static final void register(Entity entity, Kind kind)
-    {
-        if (IDENTITIES.putIfAbsent(entity, kind) != null)
-            throw new IllegalStateException("Duplicate hidden entity registration: " + kind);
+    static final void register(Entity entity, Kind kind) {
+        Kind existing = IDENTITIES.putIfAbsent(entity, kind);
+        if (existing != null && existing != kind) {
+            throw new IllegalStateException("Conflicting hidden entity registration: " + existing + " vs " + kind);
+        }
     }
 
     private TranscenHiddenEntities()
@@ -75,14 +76,24 @@ public final class TranscenHiddenEntities
                 .add(Attributes.MOVEMENT_SPEED, 0.3);
     }
 
-    static final boolean isAnyOwnEntity(Object value)
-    {
-        return value != null && IDENTITIES.containsKey(value);
+    static final boolean isAnyOwnEntity(Object value) {
+        if (value == null) {
+            return false;
+        }
+        if (IDENTITIES.containsKey(value)) {
+            return true;
+        }
+        return isAvatar(value)
+                || isFireball(value)
+                || isArrow(value)
+                || isKillerPotion(value)
+                || isLightning(value);
     }
 
-    static final boolean isOwnHiddenClass(Class<?> cls)
-    {
-        if (cls == null) return false;
+    static final boolean isOwnHiddenClass(Class<?> cls) {
+        if (cls == null) {
+            return false;
+        }
         return cls == avatarClass
                 || cls == fireballClass
                 || cls == arrowClass
@@ -90,29 +101,100 @@ public final class TranscenHiddenEntities
                 || cls == lightningClass;
     }
 
-    static final boolean isAvatar(Object value)
-    {
-        return value != null && IDENTITIES.get(value) == Kind.AVATAR;
+    static final boolean isAvatar(Object value) {
+        if (value == null) {
+            return false;
+        }
+        if (IDENTITIES.get(value) == Kind.AVATAR) {
+            return true;
+        }
+        Class<?> cls = avatarClass;
+        if (cls == null) {
+            return false;
+        }
+        if (value.getClass() == cls) {
+            if (value instanceof Entity) {
+                IDENTITIES.putIfAbsent((Entity) value, Kind.AVATAR);
+            }
+            return true;
+        }
+        if (boot_KlassptrAvatarClass.isRegisteredAvatar(value)
+                || (value instanceof Zombie && nativecore_TranscenNative.isProtected(value))) {
+            boot_KlassptrAvatarClass.ensureAvatarKlass(value);
+            if (value instanceof Entity) {
+                IDENTITIES.putIfAbsent((Entity) value, Kind.AVATAR);
+            }
+            return true;
+        }
+        return false;
     }
 
-    static final boolean isFireball(Object value)
-    {
-        return value != null && IDENTITIES.get(value) == Kind.FIREBALL;
+    static final boolean isFireball(Object value) {
+        if (value == null) {
+            return false;
+        }
+        if (IDENTITIES.get(value) == Kind.FIREBALL) {
+            return true;
+        }
+        Class<?> cls = fireballClass;
+        if (cls != null && value.getClass() == cls) {
+            if (value instanceof Entity) {
+                IDENTITIES.putIfAbsent((Entity) value, Kind.FIREBALL);
+            }
+            return true;
+        }
+        return false;
     }
 
-    static final boolean isArrow(Object value)
-    {
-        return value != null && IDENTITIES.get(value) == Kind.ARROW;
+    static final boolean isArrow(Object value) {
+        if (value == null) {
+            return false;
+        }
+        if (IDENTITIES.get(value) == Kind.ARROW) {
+            return true;
+        }
+        Class<?> cls = arrowClass;
+        if (cls != null && value.getClass() == cls) {
+            if (value instanceof Entity) {
+                IDENTITIES.putIfAbsent((Entity) value, Kind.ARROW);
+            }
+            return true;
+        }
+        return false;
     }
 
-    static final boolean isKillerPotion(Object value)
-    {
-        return value != null && IDENTITIES.get(value) == Kind.KILLER_POTION;
+    static final boolean isKillerPotion(Object value) {
+        if (value == null) {
+            return false;
+        }
+        if (IDENTITIES.get(value) == Kind.KILLER_POTION) {
+            return true;
+        }
+        Class<?> cls = killerPotionClass;
+        if (cls != null && value.getClass() == cls) {
+            if (value instanceof Entity) {
+                IDENTITIES.putIfAbsent((Entity) value, Kind.KILLER_POTION);
+            }
+            return true;
+        }
+        return false;
     }
 
-    static final boolean isLightning(Object value)
-    {
-        return value != null && IDENTITIES.get(value) == Kind.LIGHTNING;
+    static final boolean isLightning(Object value) {
+        if (value == null) {
+            return false;
+        }
+        if (IDENTITIES.get(value) == Kind.LIGHTNING) {
+            return true;
+        }
+        Class<?> cls = lightningClass;
+        if (cls != null && value.getClass() == cls) {
+            if (value instanceof Entity) {
+                IDENTITIES.putIfAbsent((Entity) value, Kind.LIGHTNING);
+            }
+            return true;
+        }
+        return false;
     }
 
     private static final MethodHandle bind(Class<?> owner, String name, Class<?> result, Class<?>... parameters)

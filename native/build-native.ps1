@@ -23,7 +23,6 @@ $dllOut=Join-Path $outDir 'transcen-vitals.dll'
 & $gcc -std=c11 -O2 -s -shared `
     -fvisibility=hidden -fno-ident -fomit-frame-pointer -ffunction-sections -fdata-sections `
     '-Wl,--gc-sections' '-Wl,--exclude-all-symbols' '-Wl,--no-insert-timestamp' `
-    ("-I"+$javaRoot+"/include") ("-I"+$javaRoot+"/include/win32") `
     ("-I"+$mhInc) ("-I"+$mhHde) `
     (Join-Path $PSScriptRoot 'native.c') @objs `
     -o $dllOut -lbcrypt -lcrypt32
