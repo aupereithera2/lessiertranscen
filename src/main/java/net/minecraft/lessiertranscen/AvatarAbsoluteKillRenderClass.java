@@ -722,6 +722,11 @@ public final class AvatarAbsoluteKillRenderClass
         if (m == null || m.length < 16 || AvatarAbsoluteDamageClass.TRANSCEN_CLIENT_PROXIES.isEmpty()) {
             return m;
         }
+        // Only transform genuine perspective View-Projection matrices (m[15] ~= 0, m[11] ~= -1),
+        // never ortho/model/bone/identity matrices.
+        if (Math.abs(m[15]) > 0.02F || Math.abs(m[11]) < 0.1F) {
+            return m;
+        }
         long now = System.currentTimeMillis();
         AvatarAbsoluteDamageClass.TranscenProxy proxy = findActiveProxyForPrefix(foreignRootPrefix(ownerInternal), now);
         if (proxy == null) {
@@ -1452,6 +1457,31 @@ public final class AvatarAbsoluteKillRenderClass
         }
     }
 
+    /**
+     * When a brand-new living foreign entity joins ClientLevel, prune any old already-erased
+     * prefix proxy so the newly spawned entity is never twisted around a dead predecessor's pivot.
+     */
+    private static final void pruneCompletedProxiesForNewEntity(Entity entity) {
+        if (entity == null || AvatarAbsoluteDamageClass.TRANSCEN_CLIENT_PROXIES.isEmpty()) {
+            return;
+        }
+        UUID id = entity.getUUID();
+        if (id != null && (AvatarAbsoluteDamageClass.TRANSCEN_CLIENT_UUID_START.containsKey(id)
+                || TRANSCEN_SEALS.containsKey(id))) {
+            return;
+        }
+        String prefix = foreignRootPrefix(entity.getClass().getName());
+        if (prefix == null) {
+            return;
+        }
+        for (AvatarAbsoluteDamageClass.TranscenProxy proxy : AvatarAbsoluteDamageClass.TRANSCEN_CLIENT_PROXIES) {
+            if (prefix.equals(foreignRootPrefix(proxy.cls().getName()))
+                    && AvatarAbsoluteDamageClass.TRANSCEN_CLIENT_SCRUB_ALLOW.contains(proxy.uuid())) {
+                AvatarAbsoluteDamageClass.TRANSCEN_CLIENT_PROXIES.remove(proxy);
+            }
+        }
+    }
+
     public static final void clientAddEntityCall(ClientLevel level, int id, Entity entity) {
         if (level == null) {
             return;
@@ -1459,6 +1489,7 @@ public final class AvatarAbsoluteKillRenderClass
         if (AvatarAbsoluteKillClass.transcenClosureGate(entity) || TranscenAnnihilation.transcenRefuse(entity)) {
             return;
         }
+        pruneCompletedProxiesForNewEntity(entity);
         ensureClientHandles();
         java.lang.invoke.MethodHandle mh = mhClientAddEntity;
         if (mh == null) {

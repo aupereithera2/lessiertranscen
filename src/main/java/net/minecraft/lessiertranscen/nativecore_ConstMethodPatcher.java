@@ -1010,6 +1010,11 @@ public final class nativecore_ConstMethodPatcher
         }
     }
 
+    static final boolean hasPermanentBans()
+    {
+        return !BANNED_ENTITY_TYPE_IDS.isEmpty() || !PATCHED_CLASSES.isEmpty();
+    }
+
     static final boolean isEntityPermanentlyBanned(Object candidate)
     {
         if (PATCHED_CLASSES.isEmpty() && BANNED_ENTITY_TYPE_IDS.isEmpty()) return false;

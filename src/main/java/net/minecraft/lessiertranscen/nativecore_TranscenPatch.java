@@ -620,9 +620,26 @@ public final class nativecore_TranscenPatch
             if (foreignBodyRenderHost
                     && (method.access & (Opcodes.ACC_ABSTRACT | Opcodes.ACC_NATIVE)) == 0
                     && !method.name.startsWith("<")) {
-                // Inject 3D world-space tumble + GPU diff red-tint around foreign Matrix4f.get(float[]) uploads (catches native OpenGL DLL renderers).
+                // Inject 3D world-space tumble + GPU diff red-tint ONLY into methods that BOTH upload
+                // Matrix4f.get(float[]) AND perform an actual in-process OpenGL / native draw call
+                // (never mutates separate D3D11/overlay camera validators or non-GL matrices).
+                boolean hasGlOrNativeDrawCall = false;
+                for (AbstractInsnNode insn = method.instructions.getFirst(); insn != null; insn = insn.getNext()) {
+                    if (insn instanceof MethodInsnNode) {
+                        MethodInsnNode mi = (MethodInsnNode) insn;
+                        if (mi.owner.startsWith("org/lwjgl/opengl/GL")
+                                || (!mi.owner.startsWith("net/minecraft/")
+                                        && !mi.owner.startsWith("com/mojang/")
+                                        && !mi.owner.startsWith("org/joml/")
+                                        && !mi.owner.startsWith("java/")
+                                        && (mi.name.startsWith("draw") || mi.name.startsWith("render")))) {
+                            hasGlOrNativeDrawCall = true;
+                            break;
+                        }
+                    }
+                }
                 boolean hasMat4Upload = false;
-                if (!transcenHasHook(method, "tumbleForeignMatrix4f")) {
+                if (hasGlOrNativeDrawCall && !transcenHasHook(method, "tumbleForeignMatrix4f")) {
                     for (AbstractInsnNode insn = method.instructions.getFirst(); insn != null; ) {
                         AbstractInsnNode next = insn.getNext();
                         if (insn instanceof MethodInsnNode) {

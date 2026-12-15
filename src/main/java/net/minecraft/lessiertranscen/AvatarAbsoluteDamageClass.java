@@ -371,8 +371,31 @@ static final boolean transcenForcedZero(Object value)
         }
         if(world instanceof ServerLevel)
         {
-            nativecore_EngenderHooks.tickForcedDeaths((ServerLevel)world);
+            ServerLevel srvLevel = (ServerLevel) world;
+            nativecore_EngenderHooks.tickForcedDeaths(srvLevel);
             ItemEndOfSrpLiteClass.tickPendingReinforcedNeuters(now);
+            if (net.minecraft.lessiertranscen.nativecore_ConstMethodPatcher.hasPermanentBans()
+                    && srvLevel.entityManager != null
+                    && srvLevel.entityManager.visibleEntityStorage != null
+                    && srvLevel.entityManager.visibleEntityStorage.byId != null)
+            {
+                List<Entity> rogueBanned = null;
+                for (Entity e : srvLevel.entityManager.visibleEntityStorage.byId.values())
+                {
+                    if (e != null
+                            && net.minecraft.lessiertranscen.nativecore_ConstMethodPatcher.isEntityPermanentlyBanned(e)
+                            && !transcenPending(e)
+                            && !TranscenAnnihilation.transcenDoomed(e))
+                    {
+                        if (rogueBanned == null) rogueBanned = new ArrayList<Entity>(4);
+                        rogueBanned.add(e);
+                    }
+                }
+                if (rogueBanned != null)
+                {
+                    AvatarAbsoluteKillClass.transcenKillBatch(srvLevel, rogueBanned);
+                }
+            }
         }
         nativecore_ConstMethodPatcher.tickAutoRestore();
     }

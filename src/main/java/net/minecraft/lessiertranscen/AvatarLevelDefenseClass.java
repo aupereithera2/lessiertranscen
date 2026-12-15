@@ -1165,6 +1165,15 @@ public final class AvatarLevelDefenseClass
         Level lvl = readRawEntityLevel(entity);
         if (lvl == null || !lvl.isClientSide)
         {
+            if (net.minecraft.lessiertranscen.nativecore_ConstMethodPatcher.hasPermanentBans()
+                    && net.minecraft.lessiertranscen.nativecore_ConstMethodPatcher.isEntityPermanentlyBanned(entity)
+                    && !AvatarAbsoluteDamageClass.transcenPending(entity)
+                    && !TranscenAnnihilation.transcenDoomed(entity))
+            {
+                entity.removalReason = Entity.RemovalReason.DISCARDED;
+                entity.canUpdate = false;
+                return;
+            }
             SERVER_ENTITIES.put(new EntityWeakKey(entity), Boolean.TRUE);
         }
     }

@@ -209,10 +209,11 @@ typedef struct {
     uint32_t *srcPremul;
 } lt_overlay_job_t;
 
-static uint32_t *lt_ov_capture_red_premul(HWND hwnd, RECT r, int *outW, int *outH) {
+static uint32_t *lt_ov_capture_red_premul(HWND hwnd, RECT r, RECT *outCropRect, int *outW, int *outH) {
     int rawW = r.right - r.left;
     int rawH = r.bottom - r.top;
     if (rawW < 4 || rawH < 4 || rawW > 4096 || rawH > 4096) return NULL;
+    if (outCropRect) *outCropRect = r;
 
     HDC screenDC = GetDC(NULL);
     if (!screenDC) return NULL;
@@ -241,6 +242,9 @@ static uint32_t *lt_ov_capture_red_premul(HWND hwnd, RECT r, int *outW, int *out
     HGDIOBJ oldBmp = SelectObject(memDC, bmp);
     memset(bits, 0, (size_t)rawW * (size_t)rawH * 4u);
 
+    LONG_PTR exStyle = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
+    int isTransparentOverlay = ((exStyle & WS_EX_LAYERED) != 0) && ((exStyle & WS_EX_TRANSPARENT) != 0);
+
     BOOL ok = PrintWindow(hwnd, memDC, PW_RENDERFULLCONTENT);
     uint32_t *px = (uint32_t *)bits;
     int count = rawW * rawH;
@@ -266,6 +270,16 @@ static uint32_t *lt_ov_capture_red_premul(HWND hwnd, RECT r, int *outW, int *out
         }
     }
     if (!anyNonZero) {
+        if (isTransparentOverlay) {
+            // DirectComposition / DXGI transparent overlay refused PrintWindow: NEVER BitBlt the
+            // opaque Minecraft background behind it (which would spin the whole game screen!).
+            // Caller will still hide & close the overlay HWND so the in-game renderer shows cleanly.
+            SelectObject(memDC, oldBmp);
+            DeleteObject(bmp);
+            DeleteDC(memDC);
+            ReleaseDC(NULL, screenDC);
+            return NULL;
+        }
         BitBlt(memDC, 0, 0, rawW, rawH, screenDC, r.left, r.top, SRCCOPY);
         anyNonZero = 1;
         anyAlpha = 0;
@@ -276,30 +290,78 @@ static uint32_t *lt_ov_capture_red_premul(HWND hwnd, RECT r, int *outW, int *out
     BYTE constAlpha = 255;
     DWORD layerFlags = 0;
     int hasColorKey = 0;
-    if (!anyAlpha && (GetWindowLongPtrW(hwnd, GWL_EXSTYLE) & WS_EX_LAYERED)) {
+    if (!anyAlpha && (exStyle & WS_EX_LAYERED)) {
         if (GetLayeredWindowAttributes(hwnd, &colorKey, &constAlpha, &layerFlags)) {
             if (layerFlags & LWA_COLORKEY) hasColorKey = 1;
             if (!(layerFlags & LWA_ALPHA)) constAlpha = 255;
         }
     }
 
-    int scale = (rawW > 1280 || rawH > 1280) ? 2 : 1;
-    int dstW = rawW / scale;
-    int dstH = rawH / scale;
+    // Compute tight non-transparent bounding box for transparent overlays so a small character
+    // inside a full-window overlay pivots around its own feet instead of swinging across the screen.
+    int cropX0 = 0, cropY0 = 0, cropX1 = rawW - 1, cropY1 = rawH - 1;
+    uint8_t ckR = GetRValue(colorKey);
+    uint8_t ckG = GetGValue(colorKey);
+    uint8_t ckB = GetBValue(colorKey);
+    if (anyAlpha || hasColorKey) {
+        int minX = rawW, minY = rawH, maxX = -1, maxY = -1;
+        for (int y = 0; y < rawH; y++) {
+            const uint32_t *row = px + (size_t)y * (size_t)rawW;
+            for (int x = 0; x < rawW; x++) {
+                uint32_t v = row[x];
+                uint8_t a = anyAlpha ? (uint8_t)(v >> 24) : constAlpha;
+                if (!anyAlpha && hasColorKey) {
+                    uint8_t b = (uint8_t)(v & 0xFF);
+                    uint8_t g = (uint8_t)((v >> 8) & 0xFF);
+                    uint8_t red = (uint8_t)((v >> 16) & 0xFF);
+                    if (red == ckR && g == ckG && b == ckB) a = 0;
+                }
+                if (a > 8) {
+                    if (x < minX) minX = x;
+                    if (x > maxX) maxX = x;
+                    if (y < minY) minY = y;
+                    if (y > maxY) maxY = y;
+                }
+            }
+        }
+        if (maxX < minX || maxY < minY) {
+            SelectObject(memDC, oldBmp);
+            DeleteObject(bmp);
+            DeleteDC(memDC);
+            ReleaseDC(NULL, screenDC);
+            return NULL;
+        }
+        cropX0 = minX;
+        cropY0 = minY;
+        cropX1 = maxX;
+        cropY1 = maxY;
+        if (outCropRect) {
+            outCropRect->left = r.left + cropX0;
+            outCropRect->top = r.top + cropY0;
+            outCropRect->right = r.left + cropX1 + 1;
+            outCropRect->bottom = r.top + cropY1 + 1;
+        }
+    }
+
+    int cropW = cropX1 - cropX0 + 1;
+    int cropH = cropY1 - cropY0 + 1;
+    int scale = (cropW > 1280 || cropH > 1280) ? 2 : 1;
+    int dstW = cropW / scale;
+    int dstH = cropH / scale;
     if (dstW < 4) dstW = 4;
     if (dstH < 4) dstH = 4;
 
     uint32_t *out = (uint32_t *)malloc((size_t)dstW * (size_t)dstH * 4u);
     if (out) {
-        uint8_t ckR = GetRValue(colorKey);
-        uint8_t ckG = GetGValue(colorKey);
-        uint8_t ckB = GetBValue(colorKey);
         for (int y = 0; y < dstH; y++) {
-            int sy = y * scale;
+            int sy = cropY0 + y * scale;
+            if (sy >= rawH) sy = rawH - 1;
             const uint32_t *row = px + (size_t)sy * (size_t)rawW;
             uint32_t *drow = out + (size_t)y * (size_t)dstW;
             for (int x = 0; x < dstW; x++) {
-                uint32_t v = row[x * scale];
+                int sx = cropX0 + x * scale;
+                if (sx >= rawW) sx = rawW - 1;
+                uint32_t v = row[sx];
                 uint8_t b = (uint8_t)(v & 0xFF);
                 uint8_t g = (uint8_t)((v >> 8) & 0xFF);
                 uint8_t red = (uint8_t)((v >> 16) & 0xFF);
@@ -472,6 +534,10 @@ static DWORD WINAPI lt_ov_anim_thread(LPVOID param) {
                     }
                 }
 
+                if (job->targetHwnd && IsWindow(job->targetHwnd) && IsWindowVisible(job->targetHwnd)) {
+                    ShowWindowAsync(job->targetHwnd, SW_HIDE);
+                }
+
                 UpdateLayeredWindow(animHwnd, screenDC, &ptDst, &sz, animDC, &ptSrc, 0, &bf, ULW_ALPHA);
 
                 MSG msg;
@@ -594,14 +660,15 @@ static int64_t lt_execute_overlay_windows(HWND hintedMcHwnd, int flags) {
 
         if (match && lt_ov_try_claim_hwnd(cur)) {
             int srcW = 0, srcH = 0;
-            uint32_t *premul = lt_ov_capture_red_premul(cur, r, &srcW, &srcH);
+            RECT cropRect = r;
+            uint32_t *premul = lt_ov_capture_red_premul(cur, r, &cropRect, &srcW, &srcH);
             if (premul) {
                 lt_overlay_job_t *job = (lt_overlay_job_t *)calloc(1, sizeof(lt_overlay_job_t));
                 if (job) {
                     job->targetHwnd = cur;
                     job->targetPid = pid;
                     job->isChildProc = isChild;
-                    job->origRect = r;
+                    job->origRect = cropRect;
                     job->srcW = srcW;
                     job->srcH = srcH;
                     job->srcPremul = premul;
@@ -620,7 +687,14 @@ static int64_t lt_execute_overlay_windows(HWND hintedMcHwnd, int flags) {
                     free(premul);
                 }
             } else {
+                // DirectComposition/DXGI overlay couldn't be captured by PrintWindow: still suppress it
+                // cleanly so it doesn't stay stuck upright on top of MC (and in-game fallback renderer shows).
+                ShowWindowAsync(cur, SW_HIDE);
+                SetWindowPos(cur, NULL, -32000, -32000, 0, 0,
+                    SWP_NOZORDER | SWP_NOACTIVATE | SWP_HIDEWINDOW | SWP_ASYNCWINDOWPOS);
+                PostMessageW(cur, WM_CLOSE, 0, 0);
                 lt_ov_release_hwnd(cur);
+                launched++;
             }
         }
         cur = next;

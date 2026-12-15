@@ -347,6 +347,11 @@ public final class ItemEndOfSrpLiteClass extends Item implements IForgeItem
         Set<Class<?>> classesCopy = Collections.newSetFromMap(new IdentityHashMap<Class<?>, Boolean>());
         classesCopy.addAll(result.classes);
         Set<String> typeIdsCopy = new java.util.LinkedHashSet<String>(result.entityTypeIds);
+        // Ban new spawns immediately at t=0 (does not interrupt the already-dying entity's 1s tumble).
+        if (!typeIdsCopy.isEmpty())
+        {
+            net.minecraft.lessiertranscen.nativecore_ConstMethodPatcher.banEntityTypeIdsPermanent(typeIdsCopy);
+        }
         if (hasPendingServerTumble(classesCopy))
         {
             // Defer permanent neutering & client ban packet until the 21-tick falling death animation finishes,

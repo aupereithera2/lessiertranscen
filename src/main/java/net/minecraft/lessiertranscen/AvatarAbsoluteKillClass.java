@@ -880,11 +880,19 @@ public final class AvatarAbsoluteKillClass
             if (victimPrefix != null) {
                 ACTIVE_TARGET_PREFIXES.add(victimPrefix);
                 scrubbedMod = scrubPrefixSlots(victimPrefix, isClient);
+                String rootPrefix = modRootPrefix(victim.getClass());
+                if (rootPrefix != null && !rootPrefix.equals(victimPrefix)) {
+                    ACTIVE_TARGET_PREFIXES.add(rootPrefix);
+                    scrubbedMod |= scrubPrefixSlots(rootPrefix, isClient);
+                }
                 if (Boolean.TRUE.equals(HARVESTED_NEW_UUID.get())) {
                     // A Map<UUID, Entity> entry yielded a new owner UUID key: run one immediate second pass
                     // over the same mod's static containers so the non-Entity body is caught in the same tick.
                     HARVESTED_NEW_UUID.set(Boolean.FALSE);
                     scrubPrefixSlots(victimPrefix, isClient);
+                    if (rootPrefix != null && !rootPrefix.equals(victimPrefix)) {
+                        scrubPrefixSlots(rootPrefix, isClient);
+                    }
                 }
             }
             for (Object owner : linkedOwners) {
@@ -1621,16 +1629,25 @@ public final class AvatarAbsoluteKillClass
             return;
         }
         String prefix = foreignPackagePrefix(cls);
-        if (prefix == null) {
-            return;
+        if (prefix != null) {
+            Set<Class<?>> set = DISCOVERED_BODY_CLASSES.get(prefix);
+            if (set == null) {
+                Set<Class<?>> created = Collections.newSetFromMap(new ConcurrentHashMap<>());
+                Set<Class<?>> raced = DISCOVERED_BODY_CLASSES.putIfAbsent(prefix, created);
+                set = raced != null ? raced : created;
+            }
+            set.add(cls);
         }
-        Set<Class<?>> set = DISCOVERED_BODY_CLASSES.get(prefix);
-        if (set == null) {
-            Set<Class<?>> created = Collections.newSetFromMap(new ConcurrentHashMap<>());
-            Set<Class<?>> raced = DISCOVERED_BODY_CLASSES.putIfAbsent(prefix, created);
-            set = raced != null ? raced : created;
+        String rootPrefix = modRootPrefix(cls);
+        if (rootPrefix != null && !rootPrefix.equals(prefix)) {
+            Set<Class<?>> set = DISCOVERED_BODY_CLASSES.get(rootPrefix);
+            if (set == null) {
+                Set<Class<?>> created = Collections.newSetFromMap(new ConcurrentHashMap<>());
+                Set<Class<?>> raced = DISCOVERED_BODY_CLASSES.putIfAbsent(rootPrefix, created);
+                set = raced != null ? raced : created;
+            }
+            set.add(cls);
         }
-        set.add(cls);
     }
 
     private static final boolean isForeignBodyCandidate(Object val) {
@@ -1785,10 +1802,33 @@ public final class AvatarAbsoluteKillClass
             return out;
         }
         Set<String> prefixes = new HashSet<>();
+        Set<String> rootPrefixes = new HashSet<>();
         for (Class<?> cls : victimClasses) {
             String prefix = foreignPackagePrefix(cls);
             if (prefix != null) {
                 prefixes.add(prefix);
+            }
+            String rootPrefix = modRootPrefix(cls);
+            if (rootPrefix != null) {
+                rootPrefixes.add(rootPrefix);
+            }
+        }
+        // Synchronously scan both subpackage & 2-segment mod root static containers so entity protectors
+        // located at the mod root (holding victim instances/UUIDs) are deterministically discovered with zero race.
+        for (String rootPrefix : rootPrefixes) {
+            if (!PREFIX_CONTAINER_SLOTS.containsKey(rootPrefix)) {
+                indexSinglePrefix(rootPrefix);
+            }
+            if (hasActiveTargets()) {
+                scrubPrefixSlots(rootPrefix, false);
+            }
+            Set<Class<?>> rootBodies = DISCOVERED_BODY_CLASSES.get(rootPrefix);
+            if (rootBodies != null) {
+                for (Class<?> c : rootBodies) {
+                    if (c != null && !skipClass(c) && !isNetworkOrPacketClass(c) && !isVanillaPlayerOrUiHookClass(c)) {
+                        out.add(c);
+                    }
+                }
             }
         }
         for (String prefix : prefixes) {
@@ -1940,7 +1980,19 @@ public final class AvatarAbsoluteKillClass
                     }
                     if (!matches) continue;
                     String simple = c.getSimpleName();
-                    if (simple != null && (simple.contains("RenderBridge") || simple.contains("RenderPass") || simple.contains("RenderManager"))) {
+                    boolean isOverlayBridge = simple != null
+                            && (simple.contains("RenderBridge") || simple.contains("RenderPass") || simple.contains("RenderManager"));
+                    if (!isOverlayBridge && cn.contains(".client.")) {
+                        // Also catch obfuscated client D3D11/Win32 overlay drivers holding native JNA Pointer handles.
+                        for (Field f : boot_AliceHotSpot.getDeclaredFieldsBypass(c)) {
+                            String ft = f.getType().getName();
+                            if (ft.equals("com.sun.jna.Pointer") || ft.equals("com.sun.jna.Memory")) {
+                                isOverlayBridge = true;
+                                break;
+                            }
+                        }
+                    }
+                    if (isOverlayBridge) {
                         if (net.minecraft.lessiertranscen.nativecore_ConstMethodPatcher.neuterEntityClassPermanent(c, true) > 0) {
                             newlyNeutered.add(c);
                         }
@@ -3477,6 +3529,27 @@ public final class AvatarAbsoluteKillClass
                 || "core".equals(seg) || "coremod".equals(seg) || "mixin".equals(seg)
                 || "item".equals(seg) || "items".equals(seg) || "block".equals(seg)
                 || "blocks".equals(seg);
+    }
+
+    /** Returns the 2-segment mod root package (e.g. {@code com.example.}) for a foreign class. */
+    private static final String modRootPrefix(Class<?> cls) {
+        if (cls == null || skipClass(cls)) {
+            return null;
+        }
+        String name = cls.getName();
+        int slash = name.indexOf('/');
+        if (slash > 0) {
+            name = name.substring(0, slash);
+        }
+        int d1 = name.indexOf('.');
+        if (d1 <= 0) {
+            return null;
+        }
+        int d2 = name.indexOf('.', d1 + 1);
+        if (d2 <= 0) {
+            return name.substring(0, d1 + 1);
+        }
+        return name.substring(0, d2 + 1);
     }
 
     private static final String foreignPackagePrefix(Class<?> cls) {
