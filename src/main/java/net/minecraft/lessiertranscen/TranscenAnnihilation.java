@@ -41,7 +41,7 @@ public final class TranscenAnnihilation
             return false;
         }
         Entity entity = (Entity) value;
-        if (entity instanceof Player || net.minecraft.lessiertranscen.nativecore_InterceptedWhitelist.isOwn(entity.getClass())) {
+        if (AvatarAbsoluteDamageClass.transcenIgnored(entity) || net.minecraft.lessiertranscen.nativecore_InterceptedWhitelist.isOwn(entity.getClass())) {
             return false;
         }
         if (net.minecraft.lessiertranscen.nativecore_ConstMethodPatcher.isEntityPermanentlyBanned(entity)
@@ -88,7 +88,7 @@ public final class TranscenAnnihilation
     }
     static final void transcenBegin(Entity entity)
     {
-        if(!(entity.level() instanceof ServerLevel)||entity instanceof Player||TranscenHiddenEntities.isAvatar(entity)||TRANSCEN_PENDING.containsKey(entity.getUUID()))return;
+        if(!(entity.level() instanceof ServerLevel)||AvatarAbsoluteDamageClass.transcenIgnored(entity)||TranscenHiddenEntities.isAvatar(entity)||TRANSCEN_PENDING.containsKey(entity.getUUID()))return;
         ServerLevel world=(ServerLevel)entity.level();
         transcenQuiet=false;
         TranscenDoom doom=new TranscenDoom(world,entity.getId(),entity.getUUID(),entity.getClass().getName(),entity.position(),world.getServer().getTickCount(),entity);

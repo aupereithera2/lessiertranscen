@@ -182,7 +182,7 @@ public final class nativecore_HiddenClassLoder
             }
             u.fullFence();
         } catch (Throwable ignored)
-        {
+        { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("nativecore_HiddenClassLoder.java:184", ignored); 
         }
         return mask;
     }
@@ -225,7 +225,7 @@ public final class nativecore_HiddenClassLoder
                     viaOut[0] = "native_c";
                     return defined;
                 }
-            } catch (Throwable ignored) {
+            } catch (Throwable ignored) { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("nativecore_HiddenClassLoder.java:228", ignored); 
             }
 
             // Fallback 1: pure-JDK ClassLoader.defineClass0 with classData via trusted MethodHandle.
@@ -236,7 +236,7 @@ public final class nativecore_HiddenClassLoder
                     viaOut[0] = "defineClass0";
                     return defined;
                 }
-            } catch (Throwable ignored) {
+            } catch (Throwable ignored) { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("nativecore_HiddenClassLoder.java:239", ignored); 
             }
 
             // Fallback 1: trusted Lookup.defineHiddenClassWithClassData.
@@ -252,7 +252,7 @@ public final class nativecore_HiddenClassLoder
                     viaOut[0] = "lookup";
                     return defined;
                 }
-            } catch (Throwable ignored) {
+            } catch (Throwable ignored) { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("nativecore_HiddenClassLoder.java:255", ignored); 
             }
 
             // Fallback 2: Unsafe/trusted ClassLoader.defineClass1.

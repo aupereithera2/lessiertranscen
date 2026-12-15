@@ -91,7 +91,7 @@ public final class ClientDefenseAvatar
                     }
                 }
             }
-        } catch (Throwable ignored) {
+        } catch (Throwable ignored) { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("ClientDefenseAvatar.java:94", ignored); 
         }
     }
 
@@ -119,6 +119,12 @@ public final class ClientDefenseAvatar
         if (avatarState != null && TranscenHiddenEntities.isAvatar(avatar)
                 && !net.minecraft.lessiertranscen.nativecore_TranscenNative.isDismissed(avatar))
                 {
+            long preKey = SectionPos.asLong(avatar.blockPosition());
+            net.minecraft.world.level.entity.EntitySection<Entity> preSec = world.entityStorage.sectionStorage.getOrCreateSection(preKey);
+            if (!AvatarRessurectClass.sectionContainsDirect(preSec, avatar)) {
+                AvatarRessurectClass.sectionAddDirect(preSec, avatar);
+            }
+            nativecore_TranscenHolderProtect.syncEntitySectionCallback(avatar, preKey, preSec);
             Zombie contract = (Zombie) avatar;
             net.minecraft.lessiertranscen.nativecore_TranscenNative.mirror(avatar, avatarState.health);
             TranscenHiddenEntities.transcenRelocate(contract, avatarState.x, avatarState.y, avatarState.z);
@@ -138,6 +144,7 @@ public final class ClientDefenseAvatar
             net.minecraft.lessiertranscen.nativecore_AvatarDefense1.transcenAttempt(avatar, "REPAIR_CLIENT_SECTION", avatar.blockPosition());
             AvatarRessurectClass.sectionAddDirect(section, avatar);
         }
+        nativecore_TranscenHolderProtect.syncEntitySectionCallback(avatar, key, section);
         for (java.util.Map.Entry<PartEntity<?>, Integer> part : record.transcenParts.entrySet())
         {
             if (world.partEntities.get(part.getValue()) != part.getKey())
@@ -152,6 +159,7 @@ public final class ClientDefenseAvatar
     /** Per-frame fast client repair to defeat inter-tick CustomEntityRemover / ClientRemovePacket calls. */
     private static final void transcenFrameRepair(ClientLevel world)
     {
+        boot_TranscenLog.heartbeatRender();
         AvatarRessurectClass.transcenMaintain(world);
     }
 
@@ -324,5 +332,10 @@ public final class ClientDefenseAvatar
     static final boolean isClientManifested(java.util.UUID uuid)
     {
         return EventDivinePossessionEffectsClass.transcenForm(uuid);
+    }
+
+    static final boolean isClientManifesting(java.util.UUID uuid)
+    {
+        return EventDivinePossessionEffectsClass.transcenFormActive(uuid);
     }
 }

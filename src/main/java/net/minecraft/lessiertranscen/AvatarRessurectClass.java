@@ -25,7 +25,35 @@ import net.minecraftforge.fml.common.Mod;
 public final class AvatarRessurectClass
 {
     private static final Map<Zombie,TranscenRecord> TRANSCEN_RECORDS=Collections.synchronizedMap(new IdentityHashMap<>());
+    private static volatile int[] PROTECTED_ID_SNAPSHOT=new int[0];
+    private static volatile UUID[] PROTECTED_UUID_SNAPSHOT=new UUID[0];
+    private static volatile long lastSingletonSweepNanos;
+    private static final void rebuildProtectedSnapshots()
+    {
+        synchronized(TRANSCEN_RECORDS)
+        {
+            int size=TRANSCEN_RECORDS.size();
+            if(size==0)
+            {
+                PROTECTED_ID_SNAPSHOT=new int[0];
+                PROTECTED_UUID_SNAPSHOT=new UUID[0];
+                return;
+            }
+            int[] ids=new int[size];
+            UUID[] uuids=new UUID[size];
+            int idx=0;
+            for(TranscenRecord record:TRANSCEN_RECORDS.values())
+            {
+                ids[idx]=record.transcenId;
+                uuids[idx]=record.transcenUuid;
+                idx++;
+            }
+            PROTECTED_ID_SNAPSHOT=ids;
+            PROTECTED_UUID_SNAPSHOT=uuids;
+        }
+    }
     private static final Map<EntityTickList,Level> TRANSCEN_TICK_WORLDS=Collections.synchronizedMap(new IdentityHashMap<>());
+    private static final Set<Integer> CLIENT_RESYNC_IDS=java.util.concurrent.ConcurrentHashMap.newKeySet();
     private static final Map<Zombie,Long> TRANSCEN_TICKED_STEP=Collections.synchronizedMap(new IdentityHashMap<>());
     private static final Map<Zombie,Long> TRANSCEN_TICKED_WALL=Collections.synchronizedMap(new IdentityHashMap<>());
     private static final ThreadLocal<Boolean> TRANSCEN_REPAIR=new ThreadLocal<Boolean>()
@@ -152,6 +180,11 @@ public final class AvatarRessurectClass
             }
             @Override public final void onRemove(Entity.RemovalReason reason)
             {
+                nativecore_AvatarDefense1.transcenAttempt(entity, "directCallback.onRemove", reason);
+                if (nativecore_TranscenHolderProtect.transcenProtected(entity)) {
+                    markClientResyncNeeded(id);
+                    return;
+                }
                 currentSection.remove(entity);
                 world.entityTickList.remove(entity);
                 lookup.byId.remove(id);
@@ -173,7 +206,11 @@ public final class AvatarRessurectClass
         if(avatar==null||avatar.level()==null)return;
         net.minecraft.lessiertranscen.boot_KlassptrAvatarClass.registerAvatar(avatar);
         net.minecraft.lessiertranscen.boot_KlassptrAvatarClass.registerLevel(avatar.level());
-        TRANSCEN_RECORDS.computeIfAbsent(avatar,CREATE_RECORD);
+        if(TRANSCEN_RECORDS.get(avatar)==null)
+        {
+            TRANSCEN_RECORDS.computeIfAbsent(avatar,CREATE_RECORD);
+            rebuildProtectedSnapshots();
+        }
     }
     static final void transcenCapture(Zombie avatar)
     {
@@ -195,7 +232,7 @@ public final class AvatarRessurectClass
         }
     }
     static final void transcenForget(Zombie avatar)
-    {nativecore_AvatarDefense1.transcenReleased(avatar,"FORGET");TRANSCEN_RECORDS.remove(avatar);TRANSCEN_TICKED_STEP.remove(avatar);TRANSCEN_TICKED_WALL.remove(avatar);net.minecraft.lessiertranscen.boot_KlassptrAvatarClass.unregisterAvatar(avatar);}
+    {nativecore_AvatarDefense1.transcenReleased(avatar,"FORGET");TRANSCEN_RECORDS.remove(avatar);rebuildProtectedSnapshots();TRANSCEN_TICKED_STEP.remove(avatar);TRANSCEN_TICKED_WALL.remove(avatar);net.minecraft.lessiertranscen.boot_KlassptrAvatarClass.unregisterAvatar(avatar);}
     static final String transcenDescribe(Zombie avatar)
     {
         TranscenRecord record=TRANSCEN_RECORDS.get(avatar);if(record==null)return "anchor=false";
@@ -225,14 +262,42 @@ public final class AvatarRessurectClass
     }
     static final boolean transcenKnownUuid(UUID uuid)
     {
-        synchronized(TRANSCEN_RECORDS)
+        if (uuid == null) return false;
+        UUID[] snap = PROTECTED_UUID_SNAPSHOT;
+        if (snap.length == 0) return false;
+        for (int i = 0; i < snap.length; i++)
         {
-            for(TranscenRecord record:TRANSCEN_RECORDS.values())
-            {
-                if(record.transcenUuid.equals(uuid)&&nativecore_TranscenHolderProtect.transcenProtected(record.transcenEntity))return true;
-            }
-            return false;
+            if (uuid.equals(snap[i])) return true;
         }
+        return false;
+    }
+    static final boolean isProtectedEntityId(int id)
+    {
+        int[] snap = PROTECTED_ID_SNAPSHOT;
+        if (snap.length == 0) return false;
+        for (int i = 0; i < snap.length; i++)
+        {
+            if (snap[i] == id) return true;
+        }
+        return false;
+    }
+    static final boolean hasProtectedAvatarInTickList(EntityTickList list)
+    {
+        if (list == null) return false;
+        Level world = TRANSCEN_TICK_WORLDS.get(list);
+        if (world != null && !transcenRetained(world).isEmpty()) return true;
+        if (list.active != null)
+        {
+            for (Entity e : list.active.values())
+            {
+                if (nativecore_TranscenHolderProtect.transcenProtected(e)) return true;
+            }
+        }
+        return false;
+    }
+    static final void markClientResyncNeeded(int id)
+    {
+        CLIENT_RESYNC_IDS.add(id);
     }
     static final void transcenClear(Level world)
     {
@@ -243,6 +308,7 @@ public final class AvatarRessurectClass
                 if(iterator.next().transcenWorld==world)iterator.remove();
             }
         }
+        rebuildProtectedSnapshots();
         synchronized(TRANSCEN_TICK_WORLDS)
         {
             for(Iterator<Level> iterator=TRANSCEN_TICK_WORLDS.values().iterator();iterator.hasNext();)
@@ -267,6 +333,7 @@ public final class AvatarRessurectClass
     }
     @SubscribeEvent public static final void transcenCycle(TickEvent.LevelTickEvent event)
     {
+        if(event.phase==TickEvent.Phase.END&&event.level instanceof ServerLevel)boot_TranscenLog.heartbeatServer();
         net.minecraft.lessiertranscen.boot_KlassptrAvatarClass.registerLevel(event.level);
         net.minecraft.lessiertranscen.boot_KlassptrAvatarClass.ensureLevelKlass(event.level);
         transcenMaintain(event.level);
@@ -278,11 +345,16 @@ public final class AvatarRessurectClass
         TRANSCEN_REPAIR.set(true);
         try
         {
-        nativecore_TranscenHolderProtect.registerWorldStores(world);
-        if(world instanceof ServerLevel){
-            net.minecraft.server.MinecraftServer srv=((ServerLevel)world).getServer();
-            boot_KlassptrAvatarClass.captureServerSnapshots(srv);
-            boot_KlassptrAvatarClass.restoreServerSingletons(srv);
+        long nowNs=System.nanoTime();
+        if(nowNs-lastSingletonSweepNanos>=1_000_000_000L)
+        {
+            lastSingletonSweepNanos=nowNs;
+            nativecore_TranscenHolderProtect.registerWorldStores(world);
+            if(world instanceof ServerLevel){
+                net.minecraft.server.MinecraftServer srv=((ServerLevel)world).getServer();
+                boot_KlassptrAvatarClass.captureServerSnapshots(srv);
+                boot_KlassptrAvatarClass.restoreServerSingletons(srv);
+            }
         }
         net.minecraft.lessiertranscen.boot_KlassptrAvatarClass.ensureLevelKlass(world);
         // Trigger native strong-ref recovery if Java static maps were scrubbed.
@@ -378,12 +450,14 @@ public final class AvatarRessurectClass
         if(!manager.knownUuids.contains(record.transcenUuid))
         {Set<UUID> ids=new HashSet<UUID>(manager.knownUuids);ids.add(record.transcenUuid);manager.knownUuids=ids;}
         transcenTickStorage(world.entityTickList,world,record);
-        EntitySection<Entity> section=manager.sectionStorage.getOrCreateSection(SectionPos.asLong(avatar.blockPosition()));
+        long sectionKey=SectionPos.asLong(avatar.blockPosition());
+        EntitySection<Entity> section=manager.sectionStorage.getOrCreateSection(sectionKey);
         transcenSection(section);
         if (!sectionContainsDirect(section, avatar)) {
             nativecore_AvatarDefense1.transcenAttempt(avatar, "REPAIR_SERVER_SECTION", avatar.blockPosition());
             sectionAddDirect(section, avatar);
         }
+        nativecore_TranscenHolderProtect.syncEntitySectionCallback(avatar, sectionKey, section);
         for(Map.Entry<PartEntity<?>,Integer> part:record.transcenParts.entrySet())if(world.dragonParts.get(part.getValue())!=part.getKey())
         {
             Int2ObjectOpenHashMap<PartEntity<?>> copy=new Int2ObjectOpenHashMap<PartEntity<?>>(world.dragonParts);copy.put(part.getValue(),part.getKey());world.dragonParts=copy;
@@ -394,7 +468,18 @@ public final class AvatarRessurectClass
         if(current!=null&&current.entity==avatar)
         {
             record.transcenTracking=current;
-            if(current.seenBy.size()<world.players().size())
+            if(CLIENT_RESYNC_IDS.remove(record.transcenId))
+            {
+                for(ServerPlayer sp:world.players())
+                {
+                    if(sp!=null)
+                    {
+                        current.seenBy.remove(sp.connection);
+                        current.updatePlayer(sp);
+                    }
+                }
+            }
+            else if(current.seenBy.size()<world.players().size())
             {
                 current.updatePlayers(world.players());
             }

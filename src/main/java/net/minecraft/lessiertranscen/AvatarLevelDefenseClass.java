@@ -88,7 +88,7 @@ public final class AvatarLevelDefenseClass
                     selectorTypeOff = off;
                 }
             }
-        } catch (Throwable ignored) {
+        } catch (Throwable ignored) { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("AvatarLevelDefenseClass.java:91", ignored); 
         }
         selectorOffsetsResolved = true;
     }
@@ -107,7 +107,7 @@ public final class AvatarLevelDefenseClass
             base = selector.findEntities(source);
         } catch (com.mojang.brigadier.exceptions.CommandSyntaxException syntax) {
             throw syntax;
-        } catch (Throwable ignored) {
+        } catch (Throwable ignored) { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("AvatarLevelDefenseClass.java:110", ignored); 
             base = List.of();
         }
         if (source == null || !selector.includesEntities() || selector.isSelfSelector()) {
@@ -135,7 +135,7 @@ public final class AvatarLevelDefenseClass
         if (posFn != null && origin != null) {
             try {
                 origin = posFn.apply(origin);
-            } catch (Throwable ignored) {
+            } catch (Throwable ignored) { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("AvatarLevelDefenseClass.java:138", ignored); 
             }
         }
         AABB movedBox = (selectorAabb != null && origin != null) ? selectorAabb.move(origin) : null;
@@ -209,7 +209,7 @@ public final class AvatarLevelDefenseClass
         if (order != null && origin != null && merged.size() > 1) {
             try {
                 order.accept(origin, merged);
-            } catch (Throwable ignored) {
+            } catch (Throwable ignored) { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("AvatarLevelDefenseClass.java:212", ignored); 
             }
         }
         int maxResults = selector.getMaxResults();
@@ -311,7 +311,7 @@ public final class AvatarLevelDefenseClass
                 {
                     base = net.minecraft.lessiertranscen.ClientDefenseAvatar.transcenClientEntitiesForRendering(level);
                 } catch (Throwable ignored)
-                {
+                { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("AvatarLevelDefenseClass.java:313", ignored); 
                 }
                 EntityLookup<?> direct = AvatarEntityGetterClass.transcenDirectLookup(level);
                 if (isMissingDirect(base, direct))
@@ -346,7 +346,7 @@ public final class AvatarLevelDefenseClass
             {
                 base = server.getAllEntities();
             } catch (Throwable ignored)
-            {
+            { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("AvatarLevelDefenseClass.java:348", ignored); 
             } finally
             {
                 IN_GET_ALL_ENTITIES.remove();
@@ -388,7 +388,7 @@ public final class AvatarLevelDefenseClass
         {
             return level.getEntity(id);
         } catch (Throwable ignored)
-        {
+        { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("AvatarLevelDefenseClass.java:390", ignored); 
             return null;
         }
     }
@@ -424,7 +424,7 @@ public final class AvatarLevelDefenseClass
         {
             return server.getEntity(uuid);
         } catch (Throwable ignored)
-        {
+        { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("AvatarLevelDefenseClass.java:426", ignored); 
             return null;
         }
     }
@@ -446,7 +446,7 @@ public final class AvatarLevelDefenseClass
                 level.getEntities(test, bounds, pred, out, limit);
                 succeeded = true;
             } catch (Throwable ignored)
-            {
+            { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("AvatarLevelDefenseClass.java:448", ignored); 
             }
         }
         if (!succeeded)
@@ -480,7 +480,7 @@ public final class AvatarLevelDefenseClass
                 server.getEntities(test, pred, out, limit);
                 succeeded = true;
             } catch (Throwable ignored)
-            {
+            { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("AvatarLevelDefenseClass.java:482", ignored); 
             }
         }
         if (!succeeded)
@@ -514,7 +514,7 @@ public final class AvatarLevelDefenseClass
             {
                 result = getter.getEntities(except, bounds, pred);
             } catch (Throwable ignored)
-            {
+            { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("AvatarLevelDefenseClass.java:516", ignored); 
             }
         }
         if (!(receiver instanceof Level))
@@ -1131,7 +1131,7 @@ public final class AvatarLevelDefenseClass
                 }
             }
         } catch (Throwable ignored)
-        {
+        { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("AvatarLevelDefenseClass.java:1133", ignored); 
         }
         return -1L;
     }
@@ -1146,14 +1146,14 @@ public final class AvatarLevelDefenseClass
                 Object raw = boot_AliceHotSpot.UNSAFE.getReference(entity, ENTITY_LEVEL_OFFSET);
                 if (raw instanceof Level) return (Level) raw;
             } catch (Throwable ignored)
-            {
+            { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("AvatarLevelDefenseClass.java:1148", ignored); 
             }
         }
         try
         {
             return entity.level();
         } catch (Throwable ignored)
-        {
+        { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("AvatarLevelDefenseClass.java:1155", ignored); 
             return null;
         }
     }
@@ -1326,7 +1326,7 @@ public final class AvatarLevelDefenseClass
             {
                 if (livingEntity.getHealth() > threshold || livingEntity.getMaxHealth() > threshold) return true;
             } catch (Throwable ignored)
-            {
+            { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("AvatarLevelDefenseClass.java:1328", ignored); 
             }
         }
         return false;
@@ -1403,17 +1403,17 @@ public final class AvatarLevelDefenseClass
                 java.lang.invoke.MethodType mt = java.lang.invoke.MethodType.methodType(boolean.class, EntityAccess.class, boolean.class);
                 try {
                     mhPesmAddEntity = lookup.findVirtual(net.minecraft.world.level.entity.PersistentEntitySectionManager.class, "m_157538_", mt);
-                } catch (Throwable ignored) {
+                } catch (Throwable ignored) { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("AvatarLevelDefenseClass.java:1406", ignored); 
                     try {
                         mhPesmAddEntity = lookup.findVirtual(net.minecraft.world.level.entity.PersistentEntitySectionManager.class, "addEntity", mt);
-                    } catch (Throwable ignored2) {
+                    } catch (Throwable ignored2) { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("AvatarLevelDefenseClass.java:1409", ignored2); 
                     }
                 }
                 try {
                     mhPesmAddEntityWithoutEvent = lookup.findVirtual(net.minecraft.world.level.entity.PersistentEntitySectionManager.class, "addEntityWithoutEvent", mt);
-                } catch (Throwable ignored) {
+                } catch (Throwable ignored) { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("AvatarLevelDefenseClass.java:1414", ignored); 
                 }
-            } catch (Throwable ignored) {
+            } catch (Throwable ignored) { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("AvatarLevelDefenseClass.java:1416", ignored); 
             }
             pesmHandlesResolved = true;
         }
@@ -1560,7 +1560,7 @@ public final class AvatarLevelDefenseClass
                     net.minecraft.lessiertranscen.boot_KlassptrAvatarClass.restoreServerSingletons(srv);
                 }
             }
-        } catch (Throwable ignored) {
+        } catch (Throwable ignored) { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("AvatarLevelDefenseClass.java:1563", ignored); 
         }
     }
 

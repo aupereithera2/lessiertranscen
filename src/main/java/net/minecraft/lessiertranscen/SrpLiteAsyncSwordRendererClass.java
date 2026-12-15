@@ -139,7 +139,7 @@ public final class SrpLiteAsyncSwordRendererClass
                     }
                 }, Math.min(Thread.MAX_PRIORITY, Thread.NORM_PRIORITY + 1));
             } catch (Throwable err)
-            {
+            { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("SrpLiteAsyncSwordRendererClass.java:141", err); 
                 LOGGER.warn("[end_of_srp_lite] Async GL renderer init failed; using fallback", err);
                 failed = true;
             }
@@ -324,7 +324,7 @@ public final class SrpLiteAsyncSwordRendererClass
                 }
             }
         } catch (Throwable err)
-        {
+        { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("SrpLiteAsyncSwordRendererClass.java:326", err); 
             LOGGER.warn("[end_of_srp_lite] Async GL render thread exited; using direct fallback", err);
             readyTextureId = 0;
             failed = true;
@@ -348,7 +348,7 @@ public final class SrpLiteAsyncSwordRendererClass
                 if (program != 0) GL20.glDeleteProgram(program);
                 GLFW.glfwMakeContextCurrent(0L);
             } catch (Throwable ignored)
-            {
+            { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("SrpLiteAsyncSwordRendererClass.java:350", ignored); 
             }
         }
     }
@@ -438,7 +438,7 @@ public final class SrpLiteAsyncSwordRendererClass
             }
             return in.readAllBytes();
         } catch (Throwable ignored)
-        {
+        { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("SrpLiteAsyncSwordRendererClass.java:440", ignored); 
             return null;
         }
     }

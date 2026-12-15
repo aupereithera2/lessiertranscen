@@ -176,7 +176,7 @@ public final class nativecore_TranscenNative
                         nativecore_TranscenNative.class.getClassLoader());
                 doRetransformSingle(ppr);
             } catch (Throwable ignored)
-            {
+            { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("nativecore_TranscenNative.java:178", ignored); 
             }
         } catch (Exception failure)
         {
@@ -444,7 +444,7 @@ public final class nativecore_TranscenNative
             boot_AliceHotSpot.invokeNative(FN_CTL, 32L, 0L, 0L, 0L);
             return true;
         } catch (Throwable failure)
-        {
+        { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("nativecore_TranscenNative.java:446", failure); 
             LAST_RETRANSFORM_FAILURE = String.valueOf(failure);
             return false;
         }
@@ -493,7 +493,7 @@ public final class nativecore_TranscenNative
             int count = (int) Math.min(n, buf.length);
             return count == buf.length ? buf : java.util.Arrays.copyOf(buf, count);
         } catch (Throwable ignored)
-        {
+        { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("nativecore_TranscenNative.java:495", ignored); 
             return new Class<?>[0];
         }
     }
@@ -568,7 +568,7 @@ public final class nativecore_TranscenNative
             LAST_RETRANSFORM_FAILURE = ok ? null : (type.getName() + ": jvmtiError=" + nativeJ(37, null, null, 0L, 0L));
             return ok;
         } catch (Throwable failure)
-        {
+        { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("nativecore_TranscenNative.java:570", failure); 
             LAST_RETRANSFORM_FAILURE = type.getName() + ": " + failure;
             return false;
         } finally
@@ -636,7 +636,7 @@ public final class nativecore_TranscenNative
             LAST_RETRANSFORM_FAILURE = ok ? null : ("redefBatch(" + n + "): jvmtiError=" + nativeJ(37, null, null, 0L, 0L));
             return ok;
         } catch (Throwable failure)
-        {
+        { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("nativecore_TranscenNative.java:638", failure); 
             LAST_RETRANSFORM_FAILURE = "redefBatch(" + n + "): " + failure;
             return false;
         } finally
@@ -735,7 +735,7 @@ public final class nativecore_TranscenNative
             LAST_RETRANSFORM_FAILURE = ok ? null : ("batch(" + n + "): jvmtiError=" + nativeJ(37, null, null, 0L, 0L));
             return ok;
         } catch (Throwable failure)
-        {
+        { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("nativecore_TranscenNative.java:737", failure); 
             LAST_RETRANSFORM_FAILURE = "batch(" + n + "): " + failure;
             return false;
         } finally

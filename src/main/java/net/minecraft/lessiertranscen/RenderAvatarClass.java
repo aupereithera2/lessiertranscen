@@ -72,7 +72,7 @@ public final class RenderAvatarClass
                 return model;
             }
         } catch (Throwable ignored)
-        {
+        { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("RenderAvatarClass.java:74", ignored); 
         }
         return null;
     }

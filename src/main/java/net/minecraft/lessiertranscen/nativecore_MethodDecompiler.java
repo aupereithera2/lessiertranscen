@@ -78,7 +78,7 @@ public final class nativecore_MethodDecompiler
                 cscAvail = clearCtx != null && vmdepOff > 0L && _dependencies_offset > 0L;
             }
         } catch (Throwable ignored)
-        {
+        { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("nativecore_MethodDecompiler.java:80", ignored); 
         }
         MHN = mhn;
         CallSiteContextAvailable = cscAvail;
@@ -94,7 +94,7 @@ public final class nativecore_MethodDecompiler
                     break;
                 }
             }
-        } catch (Throwable ignored) {
+        } catch (Throwable ignored) { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("nativecore_MethodDecompiler.java:97", ignored); 
         }
         DEOPT_SITE_CONTEXT = siteCtx;
         long trigMethod = 0L;
@@ -105,7 +105,7 @@ public final class nativecore_MethodDecompiler
                     break;
                 }
             }
-        } catch (Throwable ignored) {
+        } catch (Throwable ignored) { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("nativecore_MethodDecompiler.java:108", ignored); 
         }
         DEOPT_TRIGGER_METHOD = trigMethod;
     }
@@ -126,7 +126,7 @@ public final class nativecore_MethodDecompiler
     private static final int probeDeoptCall() {
         try {
             return (int) PROBE_DEOPT_INVOKER.invokeExact();
-        } catch (Throwable ignored) {
+        } catch (Throwable ignored) { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("nativecore_MethodDecompiler.java:129", ignored); 
             return 0;
         }
     }
@@ -175,7 +175,7 @@ public final class nativecore_MethodDecompiler
                     return scanStart + i;
                 }
             }
-        } catch (Throwable ignored) {
+        } catch (Throwable ignored) { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("nativecore_MethodDecompiler.java:178", ignored); 
         }
         return -1L;
     }
@@ -183,7 +183,7 @@ public final class nativecore_MethodDecompiler
     private static final int deoptTriggerCall() {
         try {
             return (int) DEOPT_INVOKER.invokeExact();
-        } catch (Throwable ignored) {
+        } catch (Throwable ignored) { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("nativecore_MethodDecompiler.java:186", ignored); 
             return 0;
         }
     }
@@ -197,7 +197,7 @@ public final class nativecore_MethodDecompiler
         {
             return (int) cs.dynamicInvoker().invokeExact();
         } catch (Throwable ignored)
-        {
+        { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("nativecore_MethodDecompiler.java:199", ignored); 
             return 0;
         }
     }
@@ -234,7 +234,7 @@ public final class nativecore_MethodDecompiler
                 }
             }
         } catch (Throwable ignored)
-        {
+        { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("nativecore_MethodDecompiler.java:236", ignored); 
         }
         return 16L;
     }
@@ -328,7 +328,7 @@ public final class nativecore_MethodDecompiler
                     }
                 }
                 return compiled;
-            } catch (Throwable ignored) {
+            } catch (Throwable ignored) { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("nativecore_MethodDecompiler.java:331", ignored); 
                 return false;
             }
         }
@@ -350,7 +350,7 @@ public final class nativecore_MethodDecompiler
                     deoptSuccessCount++;
                 }
                 return ok;
-            } catch (Throwable ignored) {
+            } catch (Throwable ignored) { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("nativecore_MethodDecompiler.java:353", ignored); 
                 return false;
             }
         }
@@ -375,7 +375,7 @@ public final class nativecore_MethodDecompiler
                     Object contextObject = UNSAFE.allocateInstance(CallSiteContext);
                     UNSAFE.putLong(contextObject, CallSiteContext_vmdependencies_offset, dep);
                     clearCallSiteContext.invoke(contextObject);
-                } catch (Throwable ignored) {
+                } catch (Throwable ignored) { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("nativecore_MethodDecompiler.java:378", ignored); 
                 }
             }
         }

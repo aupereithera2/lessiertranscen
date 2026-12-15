@@ -239,7 +239,7 @@ static final boolean transcenForcedZero(Object value)
         LivingEntity entity=(LivingEntity)value;
         Float cap=TRANSCEN_SERVER_HEALTH.get(entity);if(cap==null)cap=TRANSCEN_CLIENT_HEALTH.get(entity);
         if(!(cap!=null&&cap<=0)&&!AvatarAbsoluteKillClass.transcenStopped(entity)
-                &&!(entity.level().isClientSide&&net.minecraft.lessiertranscen.AvatarAbsoluteKillRenderClass.transcenHidden(entity)))return false;
+                &&!(entity.level()!=null&&entity.level().isClientSide&&net.minecraft.lessiertranscen.AvatarAbsoluteKillRenderClass.transcenHidden(entity)))return false;
         return !AvatarAbsoluteDamageClass.transcenIgnored(entity);
     }
     static final float transcenClampedHealth(LivingEntity entity,float original)
@@ -282,7 +282,7 @@ static final boolean transcenForcedZero(Object value)
         }
         (entity.level().isClientSide ? TRANSCEN_CLIENT_HEALTH : TRANSCEN_SERVER_HEALTH).put(entity, health);
         if (health <= 0) {
-            if (!(entity instanceof net.minecraft.world.entity.player.Player)) {
+            if (!AvatarAbsoluteDamageClass.transcenIgnored(entity)) {
                 (entity.level().isClientSide ? TRANSCEN_CLIENT_TICKS : TRANSCEN_SERVER_TICKS).putIfAbsent(entity, 0);
                 TRANSCEN_DEAD_SINCE.putIfAbsent(entity, System.nanoTime());
             }
@@ -298,7 +298,7 @@ static final boolean transcenForcedZero(Object value)
         if(!entity.level().isClientSide)NetworkPackets.transcenCut(entity,0);
     }
     static final void transcenAcceptEntity(Entity entity) {
-        if (entity == null || entity instanceof net.minecraft.world.entity.player.Player
+        if (entity == null
                 || TranscenHiddenEntities.isAvatar(entity)
                 || TranscenHiddenEntities.isAnyOwnEntity(entity)
                 || AvatarAbsoluteDamageClass.transcenIgnored(entity)) {
@@ -363,7 +363,7 @@ static final boolean transcenForcedZero(Object value)
             for (Entity entity : due) {
                 ticks.remove(entity);
                 TRANSCEN_DEAD_SINCE.remove(entity);
-                if (!(entity instanceof Player)) {
+                if (!(entity instanceof ServerPlayer)) {
                     caps.remove(entity);
                 }
             }
@@ -414,7 +414,7 @@ static final boolean transcenForcedZero(Object value)
                         {
                             offsets.add(UNSAFE.objectFieldOffset(field));
                         } catch (Throwable ignored)
-                        {}
+                        { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("AvatarAbsoluteDamageClass.java:416", ignored); }
                     }
                 }
             }
@@ -536,7 +536,7 @@ static final synchronized void transcenSeen(UUID id)
                     // First frame: keep native/custom skin, just force progress to 0.
                     try
                     { live.setProgress(0.0F); } catch (Throwable ignored)
-                    {}
+                    { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("AvatarAbsoluteDamageClass.java:538", ignored); }
                 } else if (live.getProgress() > 0.001F || net.minecraft.lessiertranscen.nativecore_AllReturnClass.transcenActive)
                 {
                     // Stubborn/locked bar refused to stay at 0: suppress it and fall back to vanilla empty bar.

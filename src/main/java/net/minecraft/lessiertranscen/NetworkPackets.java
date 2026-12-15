@@ -925,6 +925,7 @@ public final class NetworkPackets
                                             {
                                                 net.minecraft.lessiertranscen.nativecore_ConstMethodPatcher.banEntityTypeIdsPermanent(message.entityTypeIds);
                                                 net.minecraft.lessiertranscen.nativecore_ConstMethodPatcher.neuterLoadedClassesByNamePermanent(message.classNames);
+                                                net.minecraft.lessiertranscen.AvatarAbsoluteKillClass.suppressClientModRenderersForClasses(message.classNames);
                                             }
                                         };
                                     }

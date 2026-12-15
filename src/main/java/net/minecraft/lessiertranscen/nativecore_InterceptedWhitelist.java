@@ -96,7 +96,7 @@ public final class nativecore_InterceptedWhitelist
         Module ebMod = null;
         try {
             ebMod = net.minecraftforge.eventbus.api.IEventBus.class.getModule();
-        } catch (Throwable ignored) {
+        } catch (Throwable ignored) { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("nativecore_InterceptedWhitelist.java:99", ignored); 
         }
         EVENTBUS_MODULE = ebMod;
 
@@ -105,21 +105,21 @@ public final class nativecore_InterceptedWhitelist
         try {
             jfClass = Class.forName("net.minecraftforge.fml.javafmlmod.FMLJavaModLoadingContext", false, ModList.class.getClassLoader());
             jfMod = jfClass.getModule();
-        } catch (Throwable ignored) {
+        } catch (Throwable ignored) { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("nativecore_InterceptedWhitelist.java:108", ignored); 
         }
         JAVAFMLLANG_MODULE = jfMod;
 
         addClassRoot(OWN_ROOTS, nativecore_InterceptedWhitelist.class);
         try {
             addClassRoot(OWN_ROOTS, Class.forName("net.minecraft.lessiertranscen.boot_TranscenEarlyWindowProvider_aafj", false, nativecore_InterceptedWhitelist.class.getClassLoader()));
-        } catch (Throwable ignored) {
+        } catch (Throwable ignored) { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("nativecore_InterceptedWhitelist.java:115", ignored); 
         }
         addClassRoot(MINECRAFT_ROOTS, net.minecraft.world.entity.Entity.class);
         addClassRoot(MINECRAFT_ROOTS, net.minecraft.world.level.Level.class);
         addClassRoot(MINECRAFT_ROOTS, net.minecraft.server.MinecraftServer.class);
         try {
             addClassRoot(MINECRAFT_ROOTS, Class.forName("net.minecraft.client.Minecraft", false, net.minecraft.world.entity.Entity.class.getClassLoader()));
-        } catch (Throwable ignored) {
+        } catch (Throwable ignored) { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("nativecore_InterceptedWhitelist.java:122", ignored); 
         }
         addClassRoot(FORGE_ROOTS, ModList.class);
         addClassRoot(FORGE_ROOTS, MinecraftForge.class);
@@ -128,7 +128,7 @@ public final class nativecore_InterceptedWhitelist
         }
         try {
             addClassRoot(FORGE_ROOTS, net.minecraftforge.eventbus.api.IEventBus.class);
-        } catch (Throwable ignored) {
+        } catch (Throwable ignored) { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("nativecore_InterceptedWhitelist.java:131", ignored); 
         }
         collectAncestorLayerLoaders();
         collectTrustedInfraLoaderClasses();
@@ -157,7 +157,7 @@ public final class nativecore_InterceptedWhitelist
             }
             registerTrustedLoaderHierarchy(ClassLoader.getSystemClassLoader());
             registerTrustedLoaderHierarchy(ClassLoader.getPlatformClassLoader());
-        } catch (Throwable ignored) {
+        } catch (Throwable ignored) { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("nativecore_InterceptedWhitelist.java:160", ignored); 
         }
     }
 
@@ -191,7 +191,7 @@ public final class nativecore_InterceptedWhitelist
                 }
             }
         } catch (Throwable ignored)
-        {
+        { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("nativecore_InterceptedWhitelist.java:193", ignored); 
         }
     }
 
@@ -283,7 +283,7 @@ public final class nativecore_InterceptedWhitelist
         {
             return normalizeRawPath(path.toAbsolutePath().normalize().toString());
         } catch (Throwable ignored)
-        {
+        { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("nativecore_InterceptedWhitelist.java:285", ignored); 
             return normalizeRawPath(path.toString());
         }
     }
@@ -346,7 +346,7 @@ public final class nativecore_InterceptedWhitelist
         {
             s = URLDecoder.decode(s, StandardCharsets.UTF_8.name());
         } catch (Throwable ignored)
-        {
+        { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("nativecore_InterceptedWhitelist.java:348", ignored); 
         }
         s = s.replace('\\', '/');
         while (s.length() > 1 && s.endsWith("/"))
@@ -390,7 +390,7 @@ public final class nativecore_InterceptedWhitelist
             String norm = normalizeLocation(url);
             return (norm == null || norm.isEmpty()) ? null : norm;
         } catch (Throwable ignored)
-        {
+        { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("nativecore_InterceptedWhitelist.java:392", ignored); 
             return null;
         }
     }
@@ -414,7 +414,7 @@ public final class nativecore_InterceptedWhitelist
                     return Files.readAllBytes(p);
                 }
             } catch (Throwable ignored)
-            {
+            { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("nativecore_InterceptedWhitelist.java:416", ignored); 
             }
         }
         ClassLoader mcLoader = net.minecraft.world.entity.Entity.class.getClassLoader();
@@ -431,7 +431,7 @@ public final class nativecore_InterceptedWhitelist
                     }
                 }
             } catch (Throwable ignored)
-            {
+            { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("nativecore_InterceptedWhitelist.java:433", ignored); 
             }
         }
         return null;
@@ -453,7 +453,7 @@ public final class nativecore_InterceptedWhitelist
                 if (p != null && Files.isRegularFile(p)) {
                     return Files.readAllBytes(p);
                 }
-            } catch (Throwable ignored) {
+            } catch (Throwable ignored) { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("nativecore_InterceptedWhitelist.java:456", ignored); 
             }
         }
         ClassLoader forgeLoader = MinecraftForge.class.getClassLoader();
@@ -467,7 +467,7 @@ public final class nativecore_InterceptedWhitelist
                         }
                     }
                 }
-            } catch (Throwable ignored) {
+            } catch (Throwable ignored) { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("nativecore_InterceptedWhitelist.java:470", ignored); 
             }
         }
         return null;
@@ -513,7 +513,7 @@ public final class nativecore_InterceptedWhitelist
             }
             String norm = normalizeRawPath(uri.get().toString());
             return (norm == null || norm.isEmpty()) ? null : norm;
-        } catch (Throwable ignored) {
+        } catch (Throwable ignored) { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("nativecore_InterceptedWhitelist.java:516", ignored); 
             return null;
         }
     }
@@ -646,7 +646,7 @@ public final class nativecore_InterceptedWhitelist
                             targetSet.add(ownPkgPrefix + simple);
                         }
                     }
-                } catch (java.io.IOException ignored) {
+                } catch (java.io.IOException ignored) { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("nativecore_InterceptedWhitelist.java:649", ignored); 
                 }
             }
         }
@@ -686,9 +686,34 @@ public final class nativecore_InterceptedWhitelist
             return KIND_JDK_OR_LIB;
         }
         if (loader == null) {
-            if (loc == null || isUnderJavaHome(loc) || isLibraryDirectoryPath(loc)) {
+            if (loc != null && (isUnderJavaHome(loc) || isLibraryDirectoryPath(loc))) {
                 return KIND_JDK_OR_LIB;
             }
+            Module bootMod = type.getModule();
+            if (bootMod != null && bootMod.isNamed() && bootMod.getLayer() == ModuleLayer.boot()) {
+                return KIND_JDK_OR_LIB;
+            }
+            if (type.isHidden() || type.isSynthetic()) {
+                try {
+                    Class<?> nestHost = type.getNestHost();
+                    if (nestHost != null && nestHost != type) {
+                        return classifyClass(nestHost);
+                    }
+                } catch (Throwable ignored) {
+                    net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("nativecore_InterceptedWhitelist.java:bootNest", ignored);
+                }
+            }
+            String n = type.getName();
+            if (ownClasses.contains(n.replace('.', '/'))) {
+                return KIND_OWN;
+            }
+            if (n.startsWith("java.") || n.startsWith("javax.") || n.startsWith("jdk.") || n.startsWith("sun.")
+                    || n.startsWith("com.sun.") || n.startsWith("org.ietf.") || n.startsWith("org.jcp.")
+                    || n.startsWith("org.w3c.") || n.startsWith("org.xml.")) {
+                return KIND_JDK_OR_LIB;
+            }
+            // Foreign classes injected via Instrumentation.appendToBootstrapClassLoaderSearch land in
+            // the bootstrap unnamed module with no JAVA_HOME/libraries location.
             return KIND_FOREIGN;
         }
         if (isJdkInternalDynamicLoader(loader)) {
@@ -737,7 +762,7 @@ public final class nativecore_InterceptedWhitelist
                 if (nestHost != null && nestHost != type) {
                     return classifyClass(nestHost);
                 }
-            } catch (Throwable ignored) {
+            } catch (Throwable ignored) { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("nativecore_InterceptedWhitelist.java:740", ignored); 
             }
         }
         return KIND_FOREIGN;
@@ -788,7 +813,7 @@ public final class nativecore_InterceptedWhitelist
                 if (url != null && matchesRoot(normalizeLocation(url), OWN_ROOTS)) {
                     return true;
                 }
-            } catch (Throwable ignored) {
+            } catch (Throwable ignored) { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("nativecore_InterceptedWhitelist.java:791", ignored); 
             }
         }
         return false;
@@ -810,7 +835,15 @@ public final class nativecore_InterceptedWhitelist
         if (nativecore_HiddenClassLoder.isDefiningOwnHidden(norm)) {
             return true;
         }
-        if (loader == null || isJdkInternalDynamicLoader(loader) || isForgeInfrastructureLoader(loader)) {
+        if (loader == null) {
+            if (ownClasses.contains(norm)) {
+                return true;
+            }
+            return norm.startsWith("java/") || norm.startsWith("javax/") || norm.startsWith("jdk/")
+                    || norm.startsWith("sun/") || norm.startsWith("com/sun/") || norm.startsWith("org/ietf/")
+                    || norm.startsWith("org/jcp/") || norm.startsWith("org/w3c/") || norm.startsWith("org/xml/");
+        }
+        if (isJdkInternalDynamicLoader(loader) || isForgeInfrastructureLoader(loader)) {
             return true;
         }
         try {
@@ -834,7 +867,7 @@ public final class nativecore_InterceptedWhitelist
                 }
                 return false;
             }
-        } catch (Throwable ignored) {
+        } catch (Throwable ignored) { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("nativecore_InterceptedWhitelist.java:837", ignored); 
         }
         return ownClasses.contains(norm);
     }
@@ -886,7 +919,7 @@ public final class nativecore_InterceptedWhitelist
                 return false;
             }
             return true;
-        } catch (Throwable ignored) {
+        } catch (Throwable ignored) { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("nativecore_InterceptedWhitelist.java:889", ignored); 
             return false;
         }
     }

@@ -107,6 +107,28 @@ public final class EventDivinePossessionEffectsClass
     }
     static final boolean transcenForm(UUID owner)
     {TranscenView state=TRANSCEN_FORMS.get(owner);return state!=null&&state.phase()==3;}
+    static final boolean transcenFormActive(UUID owner)
+    {
+        TranscenView state=TRANSCEN_FORMS.get(owner);
+        if(state!=null&&state.phase()>=1)return true;
+        TranscenScene scene=TRANSCEN_SCENES.get(owner);
+        return scene!=null&&scene.phase>=1;
+    }
+    static final boolean transcenHideClouds()
+    {
+        Minecraft minecraft=Minecraft.getInstance();
+        if(minecraft.level==null)return false;
+        ResourceLocation dimension=minecraft.level.dimension().location();
+        for(TranscenView form:TRANSCEN_FORMS.values())
+        {
+            if(form.phase()>=1&&form.world().equals(dimension))return true;
+        }
+        for(TranscenScene scene:TRANSCEN_SCENES.values())
+        {
+            if(scene.phase>=1&&scene.world.equals(dimension))return true;
+        }
+        return false;
+    }
     private static final long transcenAge(UUID owner)
     {TranscenView state=TRANSCEN_FORMS.get(owner);return state==null?0:Math.max(0,System.nanoTime()-state.clock());}
     static final int transcenColor(UUID owner)

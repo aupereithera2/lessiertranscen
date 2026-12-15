@@ -31,19 +31,22 @@ public final class AvatarEntityDefenseClass
 
     private static final AtomicReference<Zombie> transcenSlot(Level level)
     {
-        return level.isClientSide ? TRANSCEN_CLIENT : TRANSCEN_SERVER;
+        return (level != null && level.isClientSide) ? TRANSCEN_CLIENT : TRANSCEN_SERVER;
     }
 
     static final void transcenEnroll(Zombie avatar)
     {
+        if (avatar == null) return;
+        Level lvl = avatar.level();
         boot_KlassptrAvatarClass.registerAvatar(avatar);
-        boot_KlassptrAvatarClass.registerLevel(avatar.level());
-        nativecore_TranscenHolderProtect.registerWorldStores(avatar.level());
-        if (avatar.level() instanceof ServerLevel) {
-            boot_KlassptrAvatarClass.restoreServerSingletons(((ServerLevel) avatar.level()).getServer());
+        if (lvl == null) return;
+        boot_KlassptrAvatarClass.registerLevel(lvl);
+        nativecore_TranscenHolderProtect.registerWorldStores(lvl);
+        if (lvl instanceof ServerLevel) {
+            boot_KlassptrAvatarClass.restoreServerSingletons(((ServerLevel) lvl).getServer());
         }
-        transcenSlot(avatar.level()).compareAndSet(null, avatar);
-        if (avatar.level().isClientSide)
+        transcenSlot(lvl).compareAndSet(null, avatar);
+        if (lvl.isClientSide)
         {
             TranscenAuthority.enrollClientShell(avatar);
         } else if (nativecore_TranscenNative.activated(avatar))
@@ -51,6 +54,9 @@ public final class AvatarEntityDefenseClass
             TranscenAuthority.enrollServer(avatar);
         }
     }
+
+    private static volatile long lastNativeRetainedServerNs;
+    private static volatile long lastNativeRetainedClientNs;
 
     static final List<Zombie> transcenAll(Level level)
     {
@@ -60,6 +66,7 @@ public final class AvatarEntityDefenseClass
         if (first != null)
         {
             boot_KlassptrAvatarClass.ensureAvatarKlass(first);
+            nativecore_TranscenHolderProtect.ensureAvatarLevel(first, level);
         }
         if (first != null && first.level() == level
                 && !nativecore_TranscenNative.isDismissed(first)
@@ -68,47 +75,68 @@ public final class AvatarEntityDefenseClass
                 {
             result.add(first);
         }
-        // Native strong-reference recovery: even if a static reference scrubber clears Java maps,
-        // recover live anchored Avatars directly from native C and re-anchor them.
-        Object[] nativeHeld = nativecore_TranscenNative.retained(level);
-        if (nativeHeld != null)
+        // Native strong-reference recovery: check immediately if Java maps look empty, otherwise
+        // throttle native C sweep to 4 Hz so high-frequency entity lookups do not hammer native mutex.
+        long nowNs = System.nanoTime();
+        long lastNs = level.isClientSide ? lastNativeRetainedClientNs : lastNativeRetainedServerNs;
+        if (result.isEmpty() || (nowNs - lastNs) >= 250_000_000L)
         {
-            for (Object obj : nativeHeld)
+            if (level.isClientSide) lastNativeRetainedClientNs = nowNs;
+            else lastNativeRetainedServerNs = nowNs;
+            Object[] nativeHeld = nativecore_TranscenNative.retained(level);
+            if (nativeHeld != null)
             {
-                if (obj == null) continue;
-                boot_KlassptrAvatarClass.ensureAvatarKlass(obj);
-                if (obj instanceof Zombie && TranscenHiddenEntities.isAvatar(obj))
+                for (Object obj : nativeHeld)
                 {
-                    Zombie avatar = (Zombie) obj;
-                    if (!nativecore_TranscenNative.isDismissed(avatar) && nativecore_TranscenNative.read(avatar) > 0)
+                    if (obj == null) continue;
+                    boot_KlassptrAvatarClass.ensureAvatarKlass(obj);
+                    if (obj instanceof Zombie && TranscenHiddenEntities.isAvatar(obj))
                     {
-                        transcenEnroll(avatar);
-                        AvatarRessurectClass.transcenEnsureCaptured(avatar);
-                        if (!result.contains(avatar))
+                        Zombie avatar = (Zombie) obj;
+                        if (!nativecore_TranscenNative.isDismissed(avatar) && nativecore_TranscenNative.read(avatar) > 0)
                         {
-                            result.add(avatar);
+                            nativecore_TranscenHolderProtect.ensureAvatarLevel(avatar, level);
+                            if (!result.contains(avatar))
+                            {
+                                transcenEnroll(avatar);
+                                AvatarRessurectClass.transcenEnsureCaptured(avatar);
+                                result.add(avatar);
+                            }
                         }
                     }
                 }
             }
         }
         for (int i = 0; i < result.size(); i++) {
+            nativecore_TranscenHolderProtect.ensureAvatarLevel(result.get(i), level);
             nativecore_TranscenHolderProtect.ensureAvatarEntityType(result.get(i));
         }
-        return List.copyOf(result);
+        return result.isEmpty() ? List.of() : List.copyOf(result);
     }
 
     static final void transcenRelease(Zombie avatar)
     {
-        if (!avatar.level().isClientSide)
+        if (avatar == null) return;
+        Level lvl = avatar.level();
+        if (lvl == null || !lvl.isClientSide)
         {
             nativecore_EventDivinePossesionLauncherClass.transcenForget(avatar.getUUID());
         }
-        TranscenAuthority.release(avatar.getUUID(), avatar.level().isClientSide);
+        if (lvl != null)
+        {
+            TranscenAuthority.release(avatar.getUUID(), lvl.isClientSide);
+        }
         nativecore_TranscenNative.releaseEntity(avatar);
         boot_KlassptrAvatarClass.unregisterAvatar(avatar);
         AvatarRessurectClass.transcenForget(avatar);
-        transcenSlot(avatar.level()).compareAndSet(avatar, null);
+        if (lvl != null)
+        {
+            transcenSlot(lvl).compareAndSet(avatar, null);
+        } else
+        {
+            TRANSCEN_SERVER.compareAndSet(avatar, null);
+            TRANSCEN_CLIENT.compareAndSet(avatar, null);
+        }
     }
 
     private static final boolean isGenuineUnload(Level level)
@@ -255,8 +283,6 @@ static final LivingEntity enterTumble(LivingEntity subject)
 
     private static final boolean protectedAvatar(Object self)
     {
-        if (self == null) return false;
-        boot_KlassptrAvatarClass.ensureAvatarKlass(self);
         return nativecore_TranscenHolderProtect.transcenProtected(self);
     }
 
@@ -380,12 +406,12 @@ static final LivingEntity enterTumble(LivingEntity subject)
             MethodHandle resolved = NO_HANDLE;
             try
             { resolved = lookup.findVirtual(targetClass, "setHealth", methodType); } catch (Throwable ignored)
-            {}
+            { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("AvatarEntityDefenseClass.java:400", ignored); }
             if (resolved == NO_HANDLE)
             {
                 try
                 { resolved = lookup.findVirtual(targetClass, "m_21153_", methodType); } catch (Throwable ignored)
-                {}
+                { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("AvatarEntityDefenseClass.java:405", ignored); }
             }
             MethodHandle existing = SET_HEALTH_FALLBACK.putIfAbsent(targetClass, resolved);
             handle = existing != null ? existing : resolved;
@@ -394,7 +420,7 @@ static final LivingEntity enterTumble(LivingEntity subject)
         {
             try
             { handle.invoke(self, value); } catch (Throwable ignored)
-            {}
+            { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("AvatarEntityDefenseClass.java:414", ignored); }
         }
     }
 

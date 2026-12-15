@@ -27,7 +27,7 @@ public final class boot_ModuleUtil
                     "implAddOpensToAllUnnamed",
                     MethodType.methodType(void.class, String.class));
         } catch (Throwable ignored)
-        {
+        { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("boot_ModuleUtil.java:29", ignored); 
         }
         IMPL_ADD_OPENS_TO_ALL_UNNAMED = handle;
     }
@@ -61,7 +61,7 @@ public final class boot_ModuleUtil
                 opened.add(pkg);
             }
         } catch (Throwable ignored)
-        {
+        { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("boot_ModuleUtil.java:63", ignored); 
         }
     }
 
@@ -76,7 +76,7 @@ public final class boot_ModuleUtil
             open(Object.class.getModule());
             open(boot_ModuleUtil.class.getModule());
         } catch (Throwable ignored)
-        {
+        { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("boot_ModuleUtil.java:78", ignored); 
         }
     }
 }

@@ -178,7 +178,7 @@ public final class ProcReader {
                 }
             }
             return mappings;
-        } catch (InstanceNotFoundException | MBeanException | ReflectionException | MalformedObjectNameException e) {
+        } catch (InstanceNotFoundException | MBeanException | ReflectionException | MalformedObjectNameException e) { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("ProcReader.java:181", e); 
             return null;
         }
     }

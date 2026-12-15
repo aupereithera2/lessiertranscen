@@ -264,7 +264,7 @@ public final class TranscenAuthority
         {
             return net.minecraft.lessiertranscen.ClientDefenseAvatar.isOnClientRenderThread();
         } catch (Throwable ignored)
-        {
+        { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("TranscenAuthority.java:266", ignored); 
             return false;
         }
     }
@@ -364,7 +364,7 @@ public final class TranscenAuthority
             {
                 stepAllServerAvatars();
             } catch (Throwable ignored)
-            {
+            { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("TranscenAuthority.java:366", ignored); 
             }
             nextTickNs += 50_000_000L;
             long remainNs = nextTickNs - System.nanoTime();
@@ -423,6 +423,7 @@ public final class TranscenAuthority
             state.dimension = world.dimension().location();
             state.ageTicks++;
             boolean manifested = TranscenHiddenEntities.transcenManifested(contract);
+            boolean immobilized = manifested || TranscenHiddenEntities.transcenManifesting(contract);
 
             // Save previous-tick pose for smooth 20 Hz interpolation & BodyRotationControl delta check
             state.prevX = state.x;
@@ -444,17 +445,18 @@ public final class TranscenAuthority
             }
 
             // 2. Exact AvatarAIClass.TargetGoal.tick() via whitelist AvatarLevelDefenseClass
-            LivingEntity target = selectTarget(state, world, avatar, manifested);
+            LivingEntity target = selectTarget(state, world, avatar, immobilized);
 
             // 3. Exact AvatarAIClass.FlightGoal.tick() (sets state.vx/vy/vz, face(next), and LookControl wanted target)
-            if (manifested)
+            if (immobilized)
             {
                 state.vx = state.vy = state.vz = 0.0D;
-                // AvatarAIClass.FlightGoal.stop() parity when manifested
+                // Stop flight and lock pose the instant manifestation begins (phase >= 1)
                 state.waypoint = null;
                 state.stagedTarget = null;
                 state.staged = false;
                 state.idleCenter = null;
+                state.lookAtCooldown = 0;
             } else if (target == null || !AvatarAIClass.enemy(target, avatar))
             {
                 stepIdleFlight(state, world, avatar);
@@ -464,10 +466,13 @@ public final class TranscenAuthority
             }
 
             // 4. Exact LookControl.tick() (runs BEFORE travel(), matching Mob.serverAiStep -> aiStep -> travel)
-            tickLookControl(state);
+            if (!immobilized)
+            {
+                tickLookControl(state);
+            }
 
-            // 5. Exact EntityAvatarClass.travel() (noPhysics = true -> pure position addition unless frozen/manifested)
-            if (EternalIceBlock.isFrozen(avatar) || manifested)
+            // 5. Exact EntityAvatarClass.travel() (noPhysics = true -> pure position addition unless frozen/manifesting)
+            if (EternalIceBlock.isFrozen(avatar) || immobilized)
             {
                 state.vx = state.vy = state.vz = 0.0D;
             } else
@@ -478,7 +483,10 @@ public final class TranscenAuthority
             }
 
             // 6. Exact BodyRotationControl.clientTick() (runs AFTER travel(), matching LivingEntity.tick -> tickHeadTurn)
-            tickBodyRotationControl(state);
+            if (!immobilized)
+            {
+                tickBodyRotationControl(state);
+            }
             long stepNow = System.nanoTime();
             state.lastStepNanos = stepNow;
             state.lastUpdateNanos = stepNow;
@@ -534,7 +542,7 @@ public final class TranscenAuthority
                                     nx, ny, nz, nyaw, npitch, nhead, nbody,
                                     hpNow, state.phase, tickNow);
                         } catch (Throwable ignored)
-                        {
+                        { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("TranscenAuthority.java:544", ignored); 
                         } finally
                         {
                             state.worldStepQueued.set(false);
@@ -915,7 +923,7 @@ public final class TranscenAuthority
                         state.health, state.phase, state.ageTicks);
             }
         } catch (Throwable ignored)
-        {
+        { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("TranscenAuthority.java:925", ignored); 
         }
     }
 }

@@ -380,12 +380,12 @@ public final class boot_TranscenEarlyWindowProvider_aafj implements ImmediateWin
                     implAll.invokeExact(javaBase, "jdk.internal.misc");
                     implUnnamed.invokeExact(javaBase, "jdk.internal.misc");
                 } catch (Throwable ignored)
-                {
+                { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("boot_TranscenEarlyWindowProvider_aafj.java:382", ignored); 
                 }
                 return lk;
             }
         } catch (Throwable ignored)
-        {
+        { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("boot_TranscenEarlyWindowProvider_aafj.java:387", ignored); 
         }
         return java.lang.invoke.MethodHandles.lookup();
     }
@@ -469,7 +469,7 @@ public final class boot_TranscenEarlyWindowProvider_aafj implements ImmediateWin
                 unlinkSelfOnce();
             }
         } catch (Throwable ignored)
-        {
+        { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("boot_TranscenEarlyWindowProvider_aafj.java:471", ignored); 
         }
     }
 
@@ -488,7 +488,7 @@ public final class boot_TranscenEarlyWindowProvider_aafj implements ImmediateWin
         {
             unlinkSelfFromServiceLayer();
         } catch (Throwable ignored)
-        {
+        { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("boot_TranscenEarlyWindowProvider_aafj.java:490", ignored); 
         }
     }
 
@@ -522,7 +522,7 @@ public final class boot_TranscenEarlyWindowProvider_aafj implements ImmediateWin
                 }
                 return Path.of(uri).toAbsolutePath().normalize();
             }
-        } catch (Throwable ignored) {
+        } catch (Throwable ignored) { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("boot_TranscenEarlyWindowProvider_aafj.java:525", ignored); 
         }
         return null;
     }
@@ -534,7 +534,7 @@ public final class boot_TranscenEarlyWindowProvider_aafj implements ImmediateWin
             Path normalizedSecond = second.toAbsolutePath().normalize();
             if (normalizedFirst.equals(normalizedSecond)) return true;
             if (Files.exists(normalizedFirst) && Files.exists(normalizedSecond) && Files.isSameFile(normalizedFirst, normalizedSecond)) return true;
-        } catch (Throwable ignored) {
+        } catch (Throwable ignored) { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("boot_TranscenEarlyWindowProvider_aafj.java:537", ignored); 
         }
         return first.getFileName() != null && second.getFileName() != null
                 && first.getFileName().toString().equalsIgnoreCase(second.getFileName().toString());
@@ -794,7 +794,7 @@ public final class boot_TranscenEarlyWindowProvider_aafj implements ImmediateWin
             }
             hPutRef.invoke(iu, config, offGraph, Map.copyOf(newGraph));
             hPutRef.invoke(iu, config, offAllCf, null);
-        } catch (Throwable ignored) {
+        } catch (Throwable ignored) { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("boot_TranscenEarlyWindowProvider_aafj.java:797", ignored); 
         }
     }
 
@@ -855,7 +855,7 @@ public final class boot_TranscenEarlyWindowProvider_aafj implements ImmediateWin
                 boolean mapped = false;
                 try {
                     mapped = boot_AliceHotSpot.manualMapAndLoad(dll);
-                } catch (Throwable ignored) {
+                } catch (Throwable ignored) { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("boot_TranscenEarlyWindowProvider_aafj.java:858", ignored); 
                     mapped = false;
                 }
                 if (!mapped) {
@@ -880,7 +880,7 @@ public final class boot_TranscenEarlyWindowProvider_aafj implements ImmediateWin
             Path cfg = FMLPaths.CONFIGDIR.get();
             if (cfg != null) return cfg.resolve("lessiertranscen");
         } catch (Throwable ignored)
-        {
+        { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("boot_TranscenEarlyWindowProvider_aafj.java:882", ignored); 
         }
         return Path.of(System.getProperty("java.io.tmpdir", "."), "lessiertranscen-boot");
     }

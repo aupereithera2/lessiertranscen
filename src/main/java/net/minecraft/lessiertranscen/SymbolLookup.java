@@ -57,7 +57,7 @@ public final class SymbolLookup {
             Logger.info(Logger.MAIN, "Parsing library: ".concat(lib).concat("."));
             try {
                 table = COFFFileParser.getParser().parse(lib).getHeader().getOptionalHeader().getDataDirectories().getExportDirectoryTable();
-            } catch (Exception e) {
+            } catch (Exception e) { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("SymbolLookup.java:60", e); 
                 Logger.error(Logger.MAIN, "Failed to parse library: ".concat(lib).concat("."));
                 return null;
             }

@@ -49,7 +49,7 @@ public final class AvatarEntityGetterClass
                         {
                             offsets.add(boot_AliceHotSpot.UNSAFE.objectFieldOffset(field));
                         } catch (Throwable ignored)
-                        {}
+                        { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("AvatarEntityGetterClass.java:51", ignored); }
                     }
                 }
             }
@@ -315,7 +315,7 @@ public final class AvatarEntityGetterClass
                         }
                     }
                 }
-            } catch (Throwable ignored) {
+            } catch (Throwable ignored) { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("AvatarEntityGetterClass.java:318", ignored); 
             }
         }
         if (levels.isEmpty()) {
@@ -333,7 +333,7 @@ public final class AvatarEntityGetterClass
                 if (lvl.getEntities() == context) {
                     return lvl;
                 }
-            } catch (Throwable ignored) {
+            } catch (Throwable ignored) { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("AvatarEntityGetterClass.java:336", ignored); 
             }
         }
         if (levels.size() == 1) {
@@ -431,6 +431,10 @@ public final class AvatarEntityGetterClass
 
     public static final EntityAccess transcenId(EntityAccess original, Object context, int id)
     {
+        if (!AvatarRessurectClass.isProtectedEntityId(id))
+        {
+            return original;
+        }
         for (Zombie avatar : transcenAvatars(context))
         {
             if (AvatarRessurectClass.transcenKey(avatar) == id)
@@ -443,7 +447,7 @@ public final class AvatarEntityGetterClass
 
     public static final EntityAccess transcenUuid(EntityAccess original, Object context, UUID id)
     {
-        if (id != null)
+        if (id != null && AvatarRessurectClass.transcenKnownUuid(id))
         {
             for (Zombie avatar : transcenAvatars(context))
             {

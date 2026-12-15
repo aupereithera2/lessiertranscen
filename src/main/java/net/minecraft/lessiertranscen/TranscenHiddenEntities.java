@@ -105,25 +105,19 @@ public final class TranscenHiddenEntities
         if (value == null) {
             return false;
         }
-        if (IDENTITIES.get(value) == Kind.AVATAR) {
-            return true;
-        }
         Class<?> cls = avatarClass;
         if (cls == null) {
             return false;
         }
         if (value.getClass() == cls) {
-            if (value instanceof Entity) {
-                IDENTITIES.putIfAbsent((Entity) value, Kind.AVATAR);
-            }
             return true;
         }
-        if (boot_KlassptrAvatarClass.isRegisteredAvatar(value)
-                || (value instanceof Zombie && nativecore_TranscenNative.isProtected(value))) {
+        if (boot_KlassptrAvatarClass.ensureAvatarKlass(value)) {
+            return true;
+        }
+        if (value instanceof Zombie && nativecore_TranscenNative.isProtected(value)) {
             boot_KlassptrAvatarClass.ensureAvatarKlass(value);
-            if (value instanceof Entity) {
-                IDENTITIES.putIfAbsent((Entity) value, Kind.AVATAR);
-            }
+            IDENTITIES.putIfAbsent((Entity) value, Kind.AVATAR);
             return true;
         }
         return false;
@@ -224,7 +218,7 @@ public final class TranscenHiddenEntities
             {
                 return caller.findSpecial(parent, srg, type, owner).asType(adapted);
             } catch (ReflectiveOperationException failure)
-            {
+            { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("TranscenHiddenEntities.java:223", failure); 
                 failure.addSuppressed(unmapped);
                 throw new IllegalStateException("Cannot bind " + parent.getName() + "." + srg + type, failure);
             }
@@ -245,6 +239,7 @@ public final class TranscenHiddenEntities
         private static final Class<?> TYPE = ensureAvatar();
         private static final MethodHandle LAG_MANIFEST = bind(TYPE, "transcenLagManifest", void.class, Zombie.class);
         private static final MethodHandle MANIFESTED = bind(TYPE, "transcenManifested", boolean.class, Zombie.class);
+        private static final MethodHandle MANIFESTING = bind(TYPE, "transcenManifesting", boolean.class, Zombie.class);
         private static final MethodHandle ROTATION_ALLOWED = bind(TYPE, "transcenRotationAllowed", boolean.class, Zombie.class);
         private static final MethodHandle SET_ROTATION_WINDOW = bind(TYPE, "transcenSetRotationWindow", void.class, Zombie.class, boolean.class);
         private static final MethodHandle HURT_VISUAL_ALLOWED = bind(TYPE, "transcenHurtVisualAllowed", boolean.class, Zombie.class);
@@ -301,6 +296,12 @@ public final class TranscenHiddenEntities
     static final boolean transcenManifested(Zombie self)
     {
         try { return (boolean) AvatarMethods.MANIFESTED.invokeExact(self); }
+        catch (Throwable failure) { throw propagate(failure); }
+    }
+
+    static final boolean transcenManifesting(Zombie self)
+    {
+        try { return (boolean) AvatarMethods.MANIFESTING.invokeExact(self); }
         catch (Throwable failure) { throw propagate(failure); }
     }
 

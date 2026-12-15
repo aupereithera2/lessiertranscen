@@ -86,7 +86,7 @@ public final class ClassUtil {
                             if (DEBUG_CLASS_ENSURER) {
                                 Logger.trace(Logger.MAIN, name);
                             }
-                        } catch (Throwable ignored) {
+                        } catch (Throwable ignored) { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("ClassUtil.java:89", ignored); 
                         }
                     }
                 }

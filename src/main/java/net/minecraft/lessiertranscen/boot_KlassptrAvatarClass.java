@@ -57,7 +57,7 @@ public final class boot_KlassptrAvatarClass
                 return Boolean.parseBoolean(bean.getVMOption("UseCompressedClassPointers").getValue());
             }
         } catch (Throwable ignored)
-        {}
+        { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("boot_KlassptrAvatarClass.java:59", ignored); }
         return NARROW_KLASS_OFFSET == 8L;
     }
 
@@ -73,7 +73,7 @@ public final class boot_KlassptrAvatarClass
             if (narrowKlass != 0) NARROW_KLASS_CACHE.put(cls, narrowKlass);
             return narrowKlass;
         } catch (Throwable ignored)
-        {
+        { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("boot_KlassptrAvatarClass.java:75", ignored); 
             return 0;
         }
     }
@@ -157,7 +157,7 @@ public final class boot_KlassptrAvatarClass
             UNSAFE.putIntVolatile(target, NARROW_KLASS_OFFSET, baseNk);
             return true;
         } catch (Throwable ignored)
-        {
+        { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("boot_KlassptrAvatarClass.java:159", ignored); 
             return false;
         }
     }
@@ -234,7 +234,7 @@ public final class boot_KlassptrAvatarClass
                             }
                         }
                     }
-                } catch (Throwable ignoredShadow) {
+                } catch (Throwable ignoredShadow) { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("boot_KlassptrAvatarClass.java:237", ignoredShadow); 
                 }
                 int objNk = objectNarrowKlass;
                 if (objNk == 0) {
@@ -263,7 +263,7 @@ public final class boot_KlassptrAvatarClass
             }
             UNSAFE.putIntVolatile(target, NARROW_KLASS_OFFSET, baseNk);
             return true;
-        } catch (Throwable ignored) {
+        } catch (Throwable ignored) { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("boot_KlassptrAvatarClass.java:266", ignored); 
             return false;
         }
     }
@@ -335,7 +335,7 @@ public final class boot_KlassptrAvatarClass
                     recordSnapshot(lvl.entityManager.getEntityGetter());
                 }
             }
-        } catch (Throwable ignored) {
+        } catch (Throwable ignored) { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("boot_KlassptrAvatarClass.java:338", ignored); 
         }
     }
 
@@ -417,11 +417,44 @@ public final class boot_KlassptrAvatarClass
                     }
                 }
             }
-        } catch (Throwable ignored) {
+        } catch (Throwable ignored) { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("boot_KlassptrAvatarClass.java:420", ignored); 
         }
     }
 
+    private static final java.util.concurrent.atomic.AtomicBoolean NEUTRALIZE_RUNNING = new java.util.concurrent.atomic.AtomicBoolean();
+    private static volatile long lastNeutralizeNs;
+    private static final long NEUTRALIZE_COOLDOWN_NS = 2_000_000_000L;
+    private static final java.util.concurrent.ConcurrentMap<Class<?>, Boolean> SCANNED_HOOK_CLASSES =
+            new com.google.common.collect.MapMaker().weakKeys().makeMap();
+    private static final java.util.concurrent.ConcurrentMap<Class<?>, java.lang.reflect.Field[]> CANDIDATE_HOOK_FIELDS =
+            new com.google.common.collect.MapMaker().weakKeys().makeMap();
+
+    static final void neutralizeForeignManagerHooksAsync() {
+        long now = System.nanoTime();
+        if ((now - lastNeutralizeNs) < NEUTRALIZE_COOLDOWN_NS) {
+            return;
+        }
+        if (!NEUTRALIZE_RUNNING.compareAndSet(false, true)) {
+            return;
+        }
+        lastNeutralizeNs = now;
+        boot_AliceHotSpot.spawnNativeDaemon("lt-mgr-hook-scan", new Runnable() {
+            @Override
+            public final void run() {
+                try {
+                    neutralizeForeignManagerHooksSync();
+                } finally {
+                    NEUTRALIZE_RUNNING.set(false);
+                }
+            }
+        }, Thread.NORM_PRIORITY);
+    }
+
     static final void neutralizeForeignManagerHooks() {
+        neutralizeForeignManagerHooksAsync();
+    }
+
+    private static final void neutralizeForeignManagerHooksSync() {
         try {
             Class<?>[] loaded = nativecore_TranscenNative.loadedClasses();
             if (loaded == null) {
@@ -434,18 +467,22 @@ public final class boot_KlassptrAvatarClass
                 if (cls == null || cls.isArray() || cls.isPrimitive() || cls.isInterface()) {
                     continue;
                 }
+                if (SCANNED_HOOK_CLASSES.putIfAbsent(cls, Boolean.TRUE) != null) {
+                    continue;
+                }
                 if (nativecore_InterceptedWhitelist.isTrustedOrOwn(cls)) {
                     continue;
                 }
                 java.lang.reflect.Field[] fields;
                 try {
                     fields = boot_AliceHotSpot.getDeclaredFieldsBypass(cls);
-                } catch (Throwable ignored) {
+                } catch (Throwable ignored) { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("boot_KlassptrAvatarClass.java:443", ignored); 
                     continue;
                 }
                 if (fields == null || fields.length == 0) {
                     continue;
                 }
+                List<java.lang.reflect.Field> matching = null;
                 for (int j = 0; j < fields.length; j++) {
                     java.lang.reflect.Field f = fields[j];
                     if (f == null || !java.lang.reflect.Modifier.isStatic(f.getModifiers())) {
@@ -455,6 +492,18 @@ public final class boot_KlassptrAvatarClass
                     if (ft != Class.class && ft != java.lang.invoke.MethodHandle.class && ft != Object.class) {
                         continue;
                     }
+                    if (matching == null) {
+                        matching = new ArrayList<java.lang.reflect.Field>(4);
+                    }
+                    matching.add(f);
+                }
+                if (matching != null) {
+                    CANDIDATE_HOOK_FIELDS.put(cls, matching.toArray(new java.lang.reflect.Field[0]));
+                }
+            }
+            for (java.lang.reflect.Field[] fields : CANDIDATE_HOOK_FIELDS.values()) {
+                for (int j = 0; j < fields.length; j++) {
+                    java.lang.reflect.Field f = fields[j];
                     try {
                         Object base = UNSAFE.staticFieldBase(f);
                         long off = UNSAFE.staticFieldOffset(f);
@@ -476,25 +525,25 @@ public final class boot_KlassptrAvatarClass
                                 UNSAFE.putReferenceVolatile(base, off, idMh);
                             }
                         }
-                    } catch (Throwable ignoredField) {
+                    } catch (Throwable ignoredField) { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("boot_KlassptrAvatarClass.java:479", ignoredField); 
                     }
                 }
             }
-        } catch (Throwable ignored) {
+        } catch (Throwable ignored) { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("boot_KlassptrAvatarClass.java:483", ignored); 
         }
     }
 
     static final void restoreAllCoreSingletons() {
-        neutralizeForeignManagerHooks();
+        neutralizeForeignManagerHooksAsync();
         try {
             restoreServerSingletons(net.minecraftforge.server.ServerLifecycleHooks.getCurrentServer());
-        } catch (Throwable ignored) {
+        } catch (Throwable ignored) { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("boot_KlassptrAvatarClass.java:491", ignored); 
         }
         try {
             if (net.minecraftforge.fml.loading.FMLEnvironment.dist == net.minecraftforge.api.distmarker.Dist.CLIENT) {
                 ClientDefenseAvatar.guardClientSingletons();
             }
-        } catch (Throwable ignored) {
+        } catch (Throwable ignored) { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("boot_KlassptrAvatarClass.java:497", ignored); 
         }
         restoreAllFast();
     }
@@ -510,7 +559,7 @@ public final class boot_KlassptrAvatarClass
                 narrowKlass = canonicalNarrowKlass(Class.forName("net.minecraft.client.multiplayer.ClientLevel", false, boot_KlassptrAvatarClass.class.getClassLoader()));
                 if (narrowKlass != 0) clientLevelNarrowKlass = narrowKlass;
             } catch (Throwable ignored)
-            {}
+            { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("boot_KlassptrAvatarClass.java:512", ignored); }
             return narrowKlass;
         } else
         {
@@ -521,7 +570,7 @@ public final class boot_KlassptrAvatarClass
                 narrowKlass = canonicalNarrowKlass(Class.forName("net.minecraft.server.level.ServerLevel", false, boot_KlassptrAvatarClass.class.getClassLoader()));
                 if (narrowKlass != 0) serverLevelNarrowKlass = narrowKlass;
             } catch (Throwable ignored)
-            {}
+            { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("boot_KlassptrAvatarClass.java:523", ignored); }
             return narrowKlass;
         }
     }
@@ -570,7 +619,7 @@ public final class boot_KlassptrAvatarClass
                 }
             }
         } catch (Throwable ignored)
-        {}
+        { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("boot_KlassptrAvatarClass.java:572", ignored); }
     }
 
     static final boolean isProtectedNativeAddress(long addr, long len)
@@ -588,6 +637,41 @@ public final class boot_KlassptrAvatarClass
         return false;
     }
 
+    private static final void healCoreThreadPriorities()
+    {
+        try
+        {
+            ThreadGroup group = Thread.currentThread().getThreadGroup();
+            if (group == null) return;
+            while (group.getParent() != null)
+            {
+                group = group.getParent();
+            }
+            int est = Math.max(64, group.activeCount() + 32);
+            Thread[] threads = new Thread[est];
+            int count = group.enumerate(threads, true);
+            for (int i = 0; i < count; i++)
+            {
+                Thread t = threads[i];
+                if (t == null || !t.isAlive()) continue;
+                if (nativecore_ReflectionInterceptor.isProtectedPriorityThread(t)
+                        && t.getPriority() < Thread.NORM_PRIORITY)
+                {
+                    String name = t.getName();
+                    int targetPrio = "lt-stall-watch".equals(name)
+                            ? Thread.MAX_PRIORITY
+                            : ("lt-klass-guard".equals(name) || "lt-avatar-driver".equals(name))
+                                    ? (Thread.NORM_PRIORITY + 1)
+                                    : Thread.NORM_PRIORITY;
+                    t.setPriority(targetPrio);
+                }
+            }
+        } catch (Throwable ignored)
+        {
+            net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("boot_KlassptrAvatarClass.java:healPrio", ignored);
+        }
+    }
+
     private static final void ensureDaemon()
     {
         if (!COMPRESSED_KLASS || !DAEMON_STARTED.compareAndSet(false, true)) return;
@@ -596,18 +680,23 @@ public final class boot_KlassptrAvatarClass
             @Override
             public final void run()
             {
+                int tick = 0;
                 while (true)
                 {
                     try
                     {
                         restoreAllFast();
+                        if ((++tick & 63) == 0)
+                        {
+                            healCoreThreadPriorities();
+                        }
                         Thread.sleep(GUARD_PERIOD_MS);
                     } catch (InterruptedException interrupted)
                     {
                         // Clear interrupt flag and continue: never allow generic thread-interrupters to kill the guard.
                         Thread.interrupted();
                     } catch (Throwable ignored)
-                    {}
+                    { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("boot_KlassptrAvatarClass.java:609", ignored); }
                 }
             }
         }, Thread.NORM_PRIORITY + 1);
@@ -702,11 +791,11 @@ public final class boot_KlassptrAvatarClass
                             found.add(Long.valueOf(off));
                         }
                     } catch (Throwable ignoredField)
-                    {}
+                    { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("boot_KlassptrAvatarClass.java:704", ignoredField); }
                 }
             }
         } catch (Throwable ignored)
-        {
+        { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("boot_KlassptrAvatarClass.java:708", ignored); 
         } finally
         {
             long[] arr = new long[found.size()];
@@ -902,7 +991,7 @@ public final class boot_KlassptrAvatarClass
             if (TranscenMod.AVATAR.isPresent() && target == TranscenMod.AVATAR.get()) {
                 return true;
             }
-        } catch (Throwable ignored) {
+        } catch (Throwable ignored) { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("boot_KlassptrAvatarClass.java:905", ignored); 
         }
         return false;
     }

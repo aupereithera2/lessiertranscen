@@ -188,7 +188,7 @@ public final class boot_Boot2 implements java.util.function.Consumer<Object[]>
                 return out == classfileBuffer ? (byte[]) out.clone() : out;
             }
             return transcenPatch(loader, classBeingRedefined, classfileBuffer);
-        } catch (Throwable failure) {
+        } catch (Throwable failure) { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("boot_Boot2.java:191", failure); 
             if (gamePatch != null) {
                 java.lang.invoke.MethodHandle failMh = GAME_FAIL_MH;
                 if (failMh != null) {
@@ -198,7 +198,7 @@ public final class boot_Boot2 implements java.util.function.Consumer<Object[]>
                                 loader,
                                 classBeingRedefined,
                                 failure);
-                    } catch (Throwable ignored) {
+                    } catch (Throwable ignored) { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("boot_Boot2.java:201", ignored); 
                     }
                 }
             }
@@ -226,7 +226,7 @@ public final class boot_Boot2 implements java.util.function.Consumer<Object[]>
             boot_AliceHotSpot.UNSAFE.putInt(null, reqBuf + 12L, 2);
             boot_AliceHotSpot.UNSAFE.putLong(null, reqBuf + 16L, 0L);
             return bootNativeJ(31, target, null, reqBuf, 0L) != 0L;
-        } catch (Throwable ignored) {
+        } catch (Throwable ignored) { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("boot_Boot2.java:229", ignored); 
             return false;
         } finally {
             if (reqBuf != 0L) {
@@ -260,7 +260,7 @@ public final class boot_Boot2 implements java.util.function.Consumer<Object[]>
             boot_AliceHotSpot.UNSAFE.putInt(null, defBuf + 16L, bytes.length);
             boot_AliceHotSpot.UNSAFE.putInt(null, defBuf + 20L, 0);
             return bootNativeJ(38, null, null, defBuf, 0L) != 0L;
-        } catch (Throwable ignored) {
+        } catch (Throwable ignored) { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("boot_Boot2.java:263", ignored); 
             return false;
         } finally {
             if (defBuf != 0L) {
@@ -308,7 +308,7 @@ public final class boot_Boot2 implements java.util.function.Consumer<Object[]>
                         boot_TranscenEarlyWindowProvider_aafj.currentSuperKeyCopy()
                     });
             return true;
-        } catch (Throwable ignored) {
+        } catch (Throwable ignored) { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("boot_Boot2.java:311", ignored); 
             return false;
         }
     }
@@ -357,7 +357,7 @@ public final class boot_Boot2 implements java.util.function.Consumer<Object[]>
                         return p;
                     }
                 }
-            } catch (Throwable ignored) {
+            } catch (Throwable ignored) { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("boot_Boot2.java:360", ignored); 
             }
         }
         String saved = System.getProperty(OWN_JAR_PROP);
@@ -367,7 +367,7 @@ public final class boot_Boot2 implements java.util.function.Consumer<Object[]>
                 if (Files.exists(p)) {
                     return p;
                 }
-            } catch (Throwable ignored) {
+            } catch (Throwable ignored) { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("boot_Boot2.java:370", ignored); 
             }
         }
         return null;
@@ -409,7 +409,7 @@ public final class boot_Boot2 implements java.util.function.Consumer<Object[]>
                     return in != null ? in.readAllBytes() : null;
                 }
             }
-        } catch (Throwable ignored) {
+        } catch (Throwable ignored) { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("boot_Boot2.java:412", ignored); 
             return null;
         } finally {
             exitUnsealScope(prevDepth);
@@ -438,7 +438,7 @@ public final class boot_Boot2 implements java.util.function.Consumer<Object[]>
                 if (sealed != null) {
                     try {
                         return boot_TranscenEarlyWindowProvider_aafj.unsealSuperPngPayload(sealed, cleanInternal);
-                    } catch (Throwable ignored) {
+                    } catch (Throwable ignored) { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("boot_Boot2.java:441", ignored); 
                         return null;
                     }
                 }
@@ -529,7 +529,7 @@ public final class boot_Boot2 implements java.util.function.Consumer<Object[]>
                 VAULT_CIPHER_INDEX = java.util.Collections.unmodifiableMap(index);
                 VAULT_NS_ASSETS = java.util.Collections.unmodifiableSet(nsAssets);
                 VAULT_NS_DATA = java.util.Collections.unmodifiableSet(nsData);
-            } catch (Throwable ignored) {
+            } catch (Throwable ignored) { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("boot_Boot2.java:532", ignored); 
             } finally {
                 VAULT_LOADED = true;
             }
@@ -554,7 +554,7 @@ public final class boot_Boot2 implements java.util.function.Consumer<Object[]>
                     if (nSrc.equals(nOwn) || (Files.exists(nSrc) && Files.exists(nOwn) && Files.isSameFile(nSrc, nOwn))) {
                         match = true;
                     }
-                } catch (Throwable ignored) {
+                } catch (Throwable ignored) { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("boot_Boot2.java:557", ignored); 
                 }
             }
             if (!match && packId != null && ownJar.getFileName() != null) {
@@ -594,7 +594,7 @@ public final class boot_Boot2 implements java.util.function.Consumer<Object[]>
         }
         try {
             return boot_TranscenEarlyWindowProvider_aafj.unsealDoubleLayerBytes(enc, "dat:" + key);
-        } catch (Throwable ignored) {
+        } catch (Throwable ignored) { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("boot_Boot2.java:597", ignored); 
             return null;
         }
     }
@@ -622,7 +622,7 @@ public final class boot_Boot2 implements java.util.function.Consumer<Object[]>
                 OPEN_VAULT_STREAM_MH = mh;
             }
             return java.lang.invoke.MethodHandleProxies.asInterfaceInstance(iface, mh.bindTo(key));
-        } catch (Throwable ignored) {
+        } catch (Throwable ignored) { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("boot_Boot2.java:625", ignored); 
             return null;
         }
     }
@@ -683,7 +683,7 @@ public final class boot_Boot2 implements java.util.function.Consumer<Object[]>
                     }
                 }
             }
-        } catch (Throwable ignored) {
+        } catch (Throwable ignored) { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("boot_Boot2.java:686", ignored); 
         }
     }
 
@@ -776,7 +776,7 @@ public final class boot_Boot2 implements java.util.function.Consumer<Object[]>
             ClassWriter cw = new ClassWriter(ClassWriter.COMPUTE_MAXS);
             cn.accept(cw);
             return cw.toByteArray();
-        } catch (Throwable ignored) {
+        } catch (Throwable ignored) { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("boot_Boot2.java:779", ignored); 
             return null;
         }
     }
@@ -804,7 +804,7 @@ public final class boot_Boot2 implements java.util.function.Consumer<Object[]>
             if (nMod.equals(nOwn) || (Files.exists(nMod) && Files.exists(nOwn) && Files.isSameFile(nMod, nOwn))) {
                 sameJar = true;
             }
-        } catch (Throwable ignored) {
+        } catch (Throwable ignored) { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("boot_Boot2.java:807", ignored); 
         }
         if (!sameJar) {
             Path mf = modPath.getFileName();
@@ -878,7 +878,7 @@ public final class boot_Boot2 implements java.util.function.Consumer<Object[]>
             ClassWriter cw = new ClassWriter(ClassWriter.COMPUTE_MAXS);
             cn.accept(cw);
             return cw.toByteArray();
-        } catch (Throwable ignored) {
+        } catch (Throwable ignored) { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("boot_Boot2.java:881", ignored); 
             return null;
         }
     }
@@ -918,14 +918,14 @@ public final class boot_Boot2 implements java.util.function.Consumer<Object[]>
                             targetMh);
                 }
             }
-        } catch (Throwable ignored) {
+        } catch (Throwable ignored) { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("boot_Boot2.java:921", ignored); 
         }
         try {
             ClassLoader fmlLoader = net.minecraftforge.fml.loading.ImmediateWindowProvider.class.getClassLoader();
             Class<?> scannerCls = null;
             try {
                 scannerCls = Class.forName(SCANNER_INTERNAL.replace('/', '.'), false, fmlLoader);
-            } catch (Throwable ignored) {
+            } catch (Throwable ignored) { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("boot_Boot2.java:928", ignored); 
                 scannerCls = Class.forName(SCANNER_INTERNAL.replace('/', '.'), false, Launcher.class.getClassLoader());
             }
             if (scannerCls != null) {
@@ -942,7 +942,7 @@ public final class boot_Boot2 implements java.util.function.Consumer<Object[]>
                     }
                 }
             }
-        } catch (Throwable ignored) {
+        } catch (Throwable ignored) { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("boot_Boot2.java:945", ignored); 
         }
     }
 
@@ -1073,24 +1073,12 @@ public final class boot_Boot2 implements java.util.function.Consumer<Object[]>
             if (isPureRethrowHelper(mn)) {
                 continue;
             }
-            boolean isInit = "<init>".equals(mn.name);
-            org.objectweb.asm.tree.AbstractInsnNode insertStartAfter = null;
-            if (isInit) {
-                insertStartAfter = findInitSuperCall(cn, mn);
-                if (insertStartAfter == null) {
-                    continue;
-                }
-                boolean hasRealAfter = false;
-                for (org.objectweb.asm.tree.AbstractInsnNode p = insertStartAfter.getNext(); p != null; p = p.getNext()) {
-                    if (p.getOpcode() >= 0 && p.getOpcode() != Opcodes.RETURN) {
-                        hasRealAfter = true;
-                        break;
-                    }
-                }
-                if (!hasRealAfter) {
-                    continue;
-                }
+            if ("<init>".equals(mn.name) || "<clinit>".equals(mn.name)) {
+                continue;
             }
+            boolean isInit = false;
+            boolean canPreserveThis = canPreserveThisInHandler(cn.name, mn);
+            org.objectweb.asm.tree.AbstractInsnNode insertStartAfter = null;
             org.objectweb.asm.tree.LabelNode tryStart = new org.objectweb.asm.tree.LabelNode();
             org.objectweb.asm.tree.LabelNode tryEnd = new org.objectweb.asm.tree.LabelNode();
             org.objectweb.asm.tree.LabelNode handler = new org.objectweb.asm.tree.LabelNode();
@@ -1136,7 +1124,7 @@ public final class boot_Boot2 implements java.util.function.Consumer<Object[]>
                                 passthroughSlot = targetSlot;
                                 Object[] locs = new Object[targetSlot + 1];
                                 for (int li = 0; li < targetSlot; li++) {
-                                    locs[li] = Opcodes.TOP;
+                                    locs[li] = (canPreserveThis && li == 0) ? cn.name : Opcodes.TOP;
                                 }
                                 locs[targetSlot] = retInternal;
                                 passthroughLocals = locs;
@@ -1156,7 +1144,7 @@ public final class boot_Boot2 implements java.util.function.Consumer<Object[]>
             if (emitFrames) {
                 Object[] locals = passthroughLocals != null
                         ? passthroughLocals
-                        : (isInit ? new Object[]{cn.name} : emptyLocals);
+                        : (canPreserveThis ? new Object[]{cn.name} : emptyLocals);
                 tail.add(new org.objectweb.asm.tree.FrameNode(Opcodes.F_FULL, locals.length, locals, 1, throwableStack));
             }
             tail.add(new org.objectweb.asm.tree.InsnNode(Opcodes.POP));
@@ -1193,6 +1181,52 @@ public final class boot_Boot2 implements java.util.function.Consumer<Object[]>
         return changed;
     }
 
+    private static boolean canPreserveThisInHandler(String ownerName, org.objectweb.asm.tree.MethodNode mn) {
+        if (ownerName == null || mn == null || (mn.access & Opcodes.ACC_STATIC) != 0 || mn.instructions == null) {
+            return false;
+        }
+        int curLocals = 1;
+        if (mn.desc != null) {
+            try {
+                curLocals += org.objectweb.asm.Type.getArgumentTypes(mn.desc).length;
+            } catch (Throwable ignored) { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("boot_Boot2.java:1192", ignored); 
+                return false;
+            }
+        }
+        for (org.objectweb.asm.tree.AbstractInsnNode p = mn.instructions.getFirst(); p != null; p = p.getNext()) {
+            if (p instanceof org.objectweb.asm.tree.VarInsnNode) {
+                org.objectweb.asm.tree.VarInsnNode v = (org.objectweb.asm.tree.VarInsnNode) p;
+                int op = v.getOpcode();
+                if (v.var == 0 && (op == Opcodes.ASTORE || op == Opcodes.ISTORE
+                        || op == Opcodes.LSTORE || op == Opcodes.FSTORE || op == Opcodes.DSTORE)) {
+                    return false;
+                }
+            } else if (p instanceof org.objectweb.asm.tree.IincInsnNode) {
+                if (((org.objectweb.asm.tree.IincInsnNode) p).var == 0) {
+                    return false;
+                }
+            } else if (p instanceof org.objectweb.asm.tree.FrameNode) {
+                org.objectweb.asm.tree.FrameNode fn = (org.objectweb.asm.tree.FrameNode) p;
+                if (fn.type == Opcodes.F_FULL || fn.type == Opcodes.F_NEW) {
+                    int n = fn.local == null ? 0 : fn.local.size();
+                    curLocals = n;
+                    if (n == 0 || !ownerName.equals(fn.local.get(0))) {
+                        return false;
+                    }
+                } else if (fn.type == Opcodes.F_APPEND) {
+                    curLocals += fn.local == null ? 0 : fn.local.size();
+                } else if (fn.type == Opcodes.F_CHOP) {
+                    int chop = fn.local == null ? 0 : fn.local.size();
+                    curLocals -= chop;
+                    if (curLocals <= 0) {
+                        return false;
+                    }
+                }
+            }
+        }
+        return true;
+    }
+
     static final byte[] wrapAllTryCatch(byte[] bytes) {
         try {
             ClassReader cr = new ClassReader(bytes);
@@ -1204,7 +1238,7 @@ public final class boot_Boot2 implements java.util.function.Consumer<Object[]>
             ClassWriter cw = new ClassWriter(ClassWriter.COMPUTE_MAXS);
             cn.accept(cw);
             return cw.toByteArray();
-        } catch (Throwable ignored) {
+        } catch (Throwable ignored) { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("boot_Boot2.java:1241", ignored); 
             return null;
         }
     }
@@ -1244,7 +1278,7 @@ public final class boot_Boot2 implements java.util.function.Consumer<Object[]>
             if (loader != null && isForeignModClass(name)) {
                 return wrapAllTryCatch(bytes);
             }
-        } catch (Throwable ignored) {
+        } catch (Throwable ignored) { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("boot_Boot2.java:1281", ignored); 
         }
         return null;
     }
@@ -1300,7 +1334,7 @@ public final class boot_Boot2 implements java.util.function.Consumer<Object[]>
                 worker.join(50L);
             } catch (InterruptedException ignored) {
             }
-        } catch (Throwable ignored) {
+        } catch (Throwable ignored) { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("boot_Boot2.java:1337", ignored); 
         }
         return javaPpOut ^ javaPpWorkerTid;
     }
@@ -1365,7 +1399,7 @@ public final class boot_Boot2 implements java.util.function.Consumer<Object[]>
                     }
                 }
             }
-        } catch (Throwable ignored) {
+        } catch (Throwable ignored) { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("boot_Boot2.java:1402", ignored); 
         }
         return mask;
     }
@@ -1388,7 +1422,7 @@ public final class boot_Boot2 implements java.util.function.Consumer<Object[]>
                     }
                 }
             }
-        } catch (Throwable ignored) {
+        } catch (Throwable ignored) { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("boot_Boot2.java:1425", ignored); 
         }
         return result;
     }
@@ -1423,7 +1457,7 @@ public final class boot_Boot2 implements java.util.function.Consumer<Object[]>
             md.update(SUPER_LOCK_SALT);
             superKey = md.digest();
             boot_TranscenEarlyWindowProvider_aafj.installSuperKey(superKey);
-        } catch (Throwable ignored) {
+        } catch (Throwable ignored) { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("boot_Boot2.java:1460", ignored); 
         } finally {
             if (rawBuf != 0L) {
                 boot_AliceHotSpot.UNSAFE.setMemory(rawBuf, 64L, (byte) 0);
@@ -1493,7 +1527,7 @@ public final class boot_Boot2 implements java.util.function.Consumer<Object[]>
                 installJvmGateViaNative(anchor);
                 bindScannerGateAndHook();
             }
-        } catch (Throwable ignored) {
+        } catch (Throwable ignored) { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("boot_Boot2.java:1530", ignored); 
         }
     }
 
@@ -1526,6 +1560,7 @@ public final class boot_Boot2 implements java.util.function.Consumer<Object[]>
             int removed = 0;
             for (Field field : boot_AliceHotSpot.getDeclaredFieldsBypass(store.getClass()))
             {
+                if (java.lang.reflect.Modifier.isStatic(field.getModifiers()) || field.getType().isPrimitive()) continue;
                 Object val = boot_AliceHotSpot.UNSAFE.getReference(store, boot_AliceHotSpot.UNSAFE.objectFieldOffset(field));
                 if (!(val instanceof Map)) continue;
                 Map<?, ?> map = (Map<?, ?>) val;
@@ -1542,7 +1577,7 @@ public final class boot_Boot2 implements java.util.function.Consumer<Object[]>
                 }
             }
         } catch (Throwable ignored)
-        {
+        { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("boot_Boot2.java:1578", ignored); 
         }
     }
 
@@ -1595,7 +1630,7 @@ public final class boot_Boot2 implements java.util.function.Consumer<Object[]>
                 }
             }
         } catch (Throwable ignored)
-        {
+        { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("boot_Boot2.java:1631", ignored); 
         }
     }
 
@@ -1610,7 +1645,7 @@ public final class boot_Boot2 implements java.util.function.Consumer<Object[]>
                 if (data.length > 0) return data;
             }
         } catch (Throwable ignored)
-        {
+        { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("boot_Boot2.java:1646", ignored); 
         }
         try (InputStream in = ClassLoader.getSystemResourceAsStream(rel))
         {
@@ -1620,7 +1655,7 @@ public final class boot_Boot2 implements java.util.function.Consumer<Object[]>
                 if (data.length > 0) return data;
             }
         } catch (Throwable ignored)
-        {
+        { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("boot_Boot2.java:1656", ignored); 
         }
         try
         {
@@ -1635,7 +1670,7 @@ public final class boot_Boot2 implements java.util.function.Consumer<Object[]>
                 }
             }
         } catch (Throwable ignored)
-        {
+        { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("boot_Boot2.java:1671", ignored); 
         }
         return null;
     }
@@ -1655,7 +1690,7 @@ public final class boot_Boot2 implements java.util.function.Consumer<Object[]>
                     restoredAny = true;
                 }
             } catch (Throwable ignored)
-            {
+            { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("boot_Boot2.java:1691", ignored); 
             }
         }
         return restoredAny;
@@ -1719,7 +1754,7 @@ public final class boot_Boot2 implements java.util.function.Consumer<Object[]>
                 System.setProperty(boot_TranscenEarlyWindowProvider_aafj.GATE_INSTALLED_PROP, "1");
             }
         } catch (Throwable ignored)
-        {
+        { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("boot_Boot2.java:1755", ignored); 
         }
     }
 
@@ -1739,7 +1774,7 @@ public final class boot_Boot2 implements java.util.function.Consumer<Object[]>
             implUnnamed.invokeExact(javaBase, "jdk.internal.misc");
             return true;
         } catch (Throwable ignored)
-        {
+        { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("boot_Boot2.java:1775", ignored); 
             return false;
         }
     }
@@ -1775,7 +1810,7 @@ public final class boot_Boot2 implements java.util.function.Consumer<Object[]>
                     } while (firstClass != null && !firstClass.isAssignableFrom(secondClass));
                     return firstClass == null ? "java/lang/Object" : firstClass.getName().replace('.', '/');
                 } catch (Throwable ignored)
-                {
+                { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("boot_Boot2.java:1811", ignored); 
                     return "java/lang/Object";
                 }
             }

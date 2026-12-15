@@ -203,11 +203,18 @@ public final class EntityFireballClass extends LargeFireball implements IEntityA
     @Override
     public final void readSpawnData(net.minecraft.network.FriendlyByteBuf in)
     {
-        Vec3 origin = new Vec3(in.readDouble(), in.readDouble(), in.readDouble());
-        Vec3 velocity = new Vec3(in.readDouble(), in.readDouble(), in.readDouble());
-        int age = in.readVarInt();
-        TranscenHiddenEntities.transcenLaunch(this, origin, velocity);
-        transcenAge = age;
+        try
+        {
+            Vec3 origin = new Vec3(in.readDouble(), in.readDouble(), in.readDouble());
+            Vec3 velocity = new Vec3(in.readDouble(), in.readDouble(), in.readDouble());
+            int age = in.readVarInt();
+            TranscenHiddenEntities.transcenLaunch(this, origin, velocity);
+            transcenAge = age;
+        } catch (Throwable failure)
+        {
+            boot_TranscenLog.log("FIREBALL_CLIENT_SPAWN_FAIL", "id=" + getId(), failure);
+            throw failure;
+        }
     }
 
     @Override

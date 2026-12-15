@@ -65,7 +65,7 @@ public final class nativecore_HealthFieldAnalyser
                     livingClasses.add(cls);
                 }
             } catch (Throwable ignored)
-            {}
+            { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("nativecore_HealthFieldAnalyser.java:67", ignored); }
         }
         // Pass 1: Anchor from m_21223_ / getHealth on every foreign LivingEntity subclass
         for (Class<?> cls : livingClasses)
@@ -185,7 +185,7 @@ public final class nativecore_HealthFieldAnalyser
                         break;
                 }
             } catch (Throwable ignored)
-            {}
+            { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("nativecore_HealthFieldAnalyser.java:187", ignored); }
         }
     }
 
@@ -222,7 +222,7 @@ public final class nativecore_HealthFieldAnalyser
                 weakEntryValOff = fieldOff(weakEntry, "value");
                 weakEntryNextOff = fieldOff(weakEntry, "next");
             } catch (Throwable ignored)
-            {}
+            { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("nativecore_HealthFieldAnalyser.java:224", ignored); }
             try
             {
                 hashMapTableOff = fieldOff(HashMap.class, "table");
@@ -231,7 +231,7 @@ public final class nativecore_HealthFieldAnalyser
                 hashNodeValOff = fieldOff(hashNode, "value");
                 hashNodeNextOff = fieldOff(hashNode, "next");
             } catch (Throwable ignored)
-            {}
+            { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("nativecore_HealthFieldAnalyser.java:233", ignored); }
             try
             {
                 chmTableOff = fieldOff(ConcurrentHashMap.class, "table");
@@ -240,12 +240,12 @@ public final class nativecore_HealthFieldAnalyser
                 chmNodeValOff = fieldOff(chmNode, "val");
                 chmNodeNextOff = fieldOff(chmNode, "next");
             } catch (Throwable ignored)
-            {}
+            { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("nativecore_HealthFieldAnalyser.java:242", ignored); }
             try
             {
                 idMapTableOff = fieldOff(IdentityHashMap.class, "table");
             } catch (Throwable ignored)
-            {}
+            { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("nativecore_HealthFieldAnalyser.java:247", ignored); }
             mapOffsetsInit = true;
         }
     }
@@ -356,7 +356,7 @@ public final class nativecore_HealthFieldAnalyser
         {
             map.put(key, boxed);
         } catch (Throwable ignored)
-        {}
+        { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("nativecore_HealthFieldAnalyser.java:358", ignored); }
         Object after = map.get(key);
         if (!boxed.equals(after))
         {
@@ -593,7 +593,7 @@ public final class nativecore_HealthFieldAnalyser
                 {
                     Collections.addAll(family, fieldOwner.getDeclaredClasses());
                 } catch (Throwable ignored)
-                {}
+                { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("nativecore_HealthFieldAnalyser.java:595", ignored); }
             }
             for (Class<?> sibling : family)
             {
@@ -632,7 +632,7 @@ public final class nativecore_HealthFieldAnalyser
             new ClassReader(in.readAllBytes()).accept(node, ClassReader.SKIP_DEBUG | ClassReader.SKIP_FRAMES);
             return node;
         } catch (Throwable ignored)
-        {
+        { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("nativecore_HealthFieldAnalyser.java:634", ignored); 
             return null;
         }
     }
@@ -643,7 +643,7 @@ public final class nativecore_HealthFieldAnalyser
         {
             return Class.forName(dotted, false, loader);
         } catch (Throwable ignored)
-        {
+        { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("nativecore_HealthFieldAnalyser.java:645", ignored); 
             return null;
         }
     }

@@ -15,11 +15,11 @@ import jdk.internal.misc.Unsafe;
 public final class boot_AliceHotSpot
 {
     public static final int JVM_ACC_IS_HIDDEN_CLASS = 0x04000000;
-    public static final int JVM_ACC_NOT_C2_COMPILABLE = 0x02000000;
-    public static final int JVM_ACC_NOT_C1_COMPILABLE = 0x04000000;
+    public static final int JVM_ACC_NOT_C1_COMPILABLE = 0x02000000;
+    public static final int JVM_ACC_NOT_C2_COMPILABLE = 0x04000000;
     public static final int JVM_ACC_NOT_C2_OSR_COMPILABLE = 0x08000000;
     public static final int JVM_ACC_NO_JIT_MASK =
-            JVM_ACC_NOT_C2_COMPILABLE | JVM_ACC_NOT_C1_COMPILABLE | JVM_ACC_NOT_C2_OSR_COMPILABLE;
+            JVM_ACC_NOT_C1_COMPILABLE | JVM_ACC_NOT_C2_COMPILABLE | JVM_ACC_NOT_C2_OSR_COMPILABLE;
 
     public static final int MEM_COMMIT = 0x1000;
     public static final int MEM_RESERVE = 0x2000;
@@ -48,8 +48,10 @@ public final class boot_AliceHotSpot
     public static final long Method_flags_offset;
     public static final int Method_force_inline;
     public static final int Method_dont_inline;
+    public static final long Method_i2i_entry_offset;
     public static final long Method_from_compiled_entry_offset;
     public static final long Method_from_interpreted_entry_offset;
+    public static final boolean ENTRY_HOOK_SUPPORTED;
     public static final long Method_code_offset;
     public static final long Method_method_data_offset;
     public static final long Method_SIZE;
@@ -168,10 +170,14 @@ public final class boot_AliceHotSpot
         Method_flags_offset = findFieldOffset(structs, stride, offType, offField, offOff, "Method", "_flags", 0x32L);
         Method_force_inline = findIntConstant(ints, iStride, iOffName, iOffVal, "Method::_force_inline", 0x2);
         Method_dont_inline = findIntConstant(ints, iStride, iOffName, iOffVal, "Method::_dont_inline", 0x4);
+        Method_i2i_entry_offset = findFieldOffset(structs, stride, offType, offField, offOff, "Method", "_i2i_entry", 0x38L);
         Method_from_compiled_entry_offset = findFieldOffset(structs, stride, offType, offField, offOff, "Method", "_from_compiled_entry", 0x40L);
         Method_code_offset = findFieldOffset(structs, stride, offType, offField, offOff, "Method", "_code", 0x48L);
         Method_method_data_offset = findFieldOffset(structs, stride, offType, offField, offOff, "Method", "_method_data", -1L);
         Method_from_interpreted_entry_offset = findFieldOffset(structs, stride, offType, offField, offOff, "Method", "_from_interpreted_entry", 0x50L);
+        ENTRY_HOOK_SUPPORTED = Method_i2i_entry_offset > 0L
+                && Method_from_compiled_entry_offset > 0L
+                && Method_from_interpreted_entry_offset > 0L;
         Method_SIZE = findTypeSize(types, tStride, tOffName, tOffSize, "Method", 88L);
 
         ConstMethod_constants_offset = findFieldOffset(structs, stride, offType, offField, offOff, "ConstMethod", "_constants", 0x8L);
@@ -210,7 +216,7 @@ public final class boot_AliceHotSpot
         long eetopOff = -1L;
         try {
             eetopOff = UNSAFE.objectFieldOffset(Thread.class, "eetop");
-        } catch (Throwable ignored) {
+        } catch (Throwable ignored) { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("boot_AliceHotSpot.java:219", ignored); 
         }
         Thread_eetop_offset = eetopOff;
         ClassLoaderDataGraph_head_addr = findStaticAddr(structs, stride, offType, offField, offAddr, "ClassLoaderDataGraph", "_head");
@@ -553,7 +559,7 @@ public final class boot_AliceHotSpot
                 cld = UNSAFE.getLong(cld + ClassLoaderData_next_offset);
             }
             return list.isEmpty() ? null : list.toArray(new Class<?>[0]);
-        } catch (Throwable ignored) {
+        } catch (Throwable ignored) { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("boot_AliceHotSpot.java:562", ignored); 
             return null;
         }
     }
@@ -727,8 +733,8 @@ public final class boot_AliceHotSpot
             return;
         }
         if (Method_flags_offset > 0) {
-            short flags = UNSAFE.getShort(null, method + Method_flags_offset);
-            UNSAFE.putShort(null, method + Method_flags_offset, (short) (flags & ~Method_dont_inline));
+            byte flags = UNSAFE.getByte(null, method + Method_flags_offset);
+            UNSAFE.putByte(null, method + Method_flags_offset, (byte) (flags & ~Method_dont_inline));
         }
         int cleared = origAccessFlags & ~(JVM_ACC_NOT_C1_COMPILABLE | JVM_ACC_NOT_C2_COMPILABLE | JVM_ACC_NOT_C2_OSR_COMPILABLE);
         UNSAFE.putInt(method + Method_access_flags_offset, cleared);
@@ -931,6 +937,212 @@ public final class boot_AliceHotSpot
         }
     }
 
+    private static volatile long ENTRY_HOOK_STUB_PAGE;
+
+    /**
+     * Lazily allocates a single 4KB RWX stub page containing x86-64 leaf early-return stubs for
+     * HotSpot 17 {@code Method::_i2i_entry}, {@code Method::_from_interpreted_entry}, and
+     * {@code Method::_from_compiled_entry}.
+     * Returns {@code [i2iStub, interpStub, compiledStub]} matching the exact return type & boolean flag.
+     */
+    static final long[] entryHookStubsFor(char returnTypeChar, boolean returnTrueBool)
+    {
+        if (!ENTRY_HOOK_SUPPORTED) return null;
+        long page = ENTRY_HOOK_STUB_PAGE;
+        if (page == 0L)
+        {
+            synchronized (boot_AliceHotSpot.class)
+            {
+                page = ENTRY_HOOK_STUB_PAGE;
+                if (page == 0L)
+                {
+                    page = allocateExecutable(4096L);
+                    if (page != 0L)
+                    {
+                        for (int i = 0; i < 4096; i++)
+                        {
+                            UNSAFE.putByte(null, page + i, (byte) 0xCC);
+                        }
+                        // HotSpot x64 template interpreter ABI: [rsp] = return PC, r13 = sender_sp
+                        // +0x00: void -> pop rcx; mov rsp, r13; jmp rcx
+                        writeBytes(page + 0x00L, new byte[]{ 0x59, 0x4C, (byte) 0x89, (byte) 0xEC, (byte) 0xFF, (byte) 0xE1 });
+                        // +0x10: zero/false/null -> pop rcx; mov rsp, r13; xor eax, eax; jmp rcx
+                        writeBytes(page + 0x10L, new byte[]{ 0x59, 0x4C, (byte) 0x89, (byte) 0xEC, 0x31, (byte) 0xC0, (byte) 0xFF, (byte) 0xE1 });
+                        // +0x20: true -> pop rcx; mov rsp, r13; mov eax, 1; jmp rcx
+                        writeBytes(page + 0x20L, new byte[]{ 0x59, 0x4C, (byte) 0x89, (byte) 0xEC, (byte) 0xB8, 0x01, 0x00, 0x00, 0x00, (byte) 0xFF, (byte) 0xE1 });
+                        // +0x30: float/double 0.0 -> pop rcx; mov rsp, r13; xorps xmm0, xmm0; jmp rcx
+                        writeBytes(page + 0x30L, new byte[]{ 0x59, 0x4C, (byte) 0x89, (byte) 0xEC, 0x0F, 0x57, (byte) 0xC0, (byte) 0xFF, (byte) 0xE1 });
+                        // HotSpot x64 compiled VEP ABI: [rsp] = return PC, caller cleans stack args
+                        // +0x40: void -> ret
+                        writeBytes(page + 0x40L, new byte[]{ RET_OPCODE });
+                        // +0x50: zero/false/null -> xor eax, eax; ret
+                        writeBytes(page + 0x50L, new byte[]{ 0x31, (byte) 0xC0, RET_OPCODE });
+                        // +0x60: true -> mov eax, 1; ret
+                        writeBytes(page + 0x60L, new byte[]{ (byte) 0xB8, 0x01, 0x00, 0x00, 0x00, RET_OPCODE });
+                        // +0x70: float/double 0.0 -> xorps xmm0, xmm0; ret
+                        writeBytes(page + 0x70L, new byte[]{ 0x0F, 0x57, (byte) 0xC0, RET_OPCODE });
+                        UNSAFE.fullFence();
+                        ENTRY_HOOK_STUB_PAGE = page;
+                    }
+                }
+            }
+        }
+        if (page == 0L) return null;
+        switch (returnTypeChar)
+        {
+            case 'V':
+                return new long[]{ page + 0x00L, page + 0x00L, page + 0x40L };
+            case 'Z':
+                if (returnTrueBool)
+                {
+                    return new long[]{ page + 0x20L, page + 0x20L, page + 0x60L };
+                }
+                return new long[]{ page + 0x10L, page + 0x10L, page + 0x50L };
+            case 'B':
+            case 'C':
+            case 'S':
+            case 'I':
+            case 'J':
+            case 'L':
+            case '[':
+                return new long[]{ page + 0x10L, page + 0x10L, page + 0x50L };
+            case 'F':
+            case 'D':
+                return new long[]{ page + 0x30L, page + 0x30L, page + 0x70L };
+            default:
+                return null;
+        }
+    }
+
+    private static final Object TRAMPOLINE_SLAB_LOCK = new Object();
+    private static final java.util.Map<Long, long[]> SUPER_TRAMPOLINES = new HashMap<>();
+    private static final java.util.Map<Long, long[]> PASSTHROUGH_STUBS = new HashMap<>();
+    private static final int TRAMPOLINE_SLAB_BYTES = 65536;
+    private static long currentTrampolineSlabBase;
+    private static int currentTrampolineSlabUsed;
+
+    private static final long allocateTrampolineBytes(int byteCount)
+    {
+        if (currentTrampolineSlabBase == 0L || currentTrampolineSlabUsed + byteCount > TRAMPOLINE_SLAB_BYTES)
+        {
+            long base = allocateExecutable(TRAMPOLINE_SLAB_BYTES);
+            if (base == 0L) return 0L;
+            for (int i = 0; i < TRAMPOLINE_SLAB_BYTES; i++)
+            {
+                UNSAFE.putByte(null, base + i, (byte) 0xCC);
+            }
+            currentTrampolineSlabBase = base;
+            currentTrampolineSlabUsed = 0;
+        }
+        long addr = currentTrampolineSlabBase + currentTrampolineSlabUsed;
+        currentTrampolineSlabUsed += byteCount;
+        return addr;
+    }
+
+    private static final void emitMethodRedirectStub(long addr, long superMethodPtr, int entryFieldOff)
+    {
+        // 48 BB <8B imm64>        : movabs rbx, superMethodPtr
+        UNSAFE.putByte(null, addr + 0L, (byte) 0x48);
+        UNSAFE.putByte(null, addr + 1L, (byte) 0xBB);
+        UNSAFE.putLong(null, addr + 2L, superMethodPtr);
+        // FF A3 <4B disp32>       : jmp qword ptr [rbx + entryFieldOff]
+        UNSAFE.putByte(null, addr + 10L, (byte) 0xFF);
+        UNSAFE.putByte(null, addr + 11L, (byte) 0xA3);
+        UNSAFE.putInt(null, addr + 12L, entryFieldOff);
+    }
+
+    /**
+     * Returns a cached triple {@code [i2iTrampoline, interpTrampoline, compiledTrampoline]} that swaps
+     * {@code rbx = superMethodPtr} and tail-jumps to {@code [rbx + _i2i_entry]} /
+     * {@code [rbx + _from_interpreted_entry]} / {@code [rbx + _from_compiled_entry]}.
+     */
+    static final long[] getOrCreateSuperTrampoline(long superMethodPtr)
+    {
+        if (!ENTRY_HOOK_SUPPORTED || superMethodPtr <= 0x10000L || (superMethodPtr & 7L) != 0L)
+        {
+            return null;
+        }
+        synchronized (TRAMPOLINE_SLAB_LOCK)
+        {
+            long[] cached = SUPER_TRAMPOLINES.get(superMethodPtr);
+            if (cached != null) return cached;
+            long i2iStub = allocateTrampolineBytes(48);
+            if (i2iStub == 0L) return null;
+            long interpStub = i2iStub + 16L;
+            long compStub = i2iStub + 32L;
+            emitMethodRedirectStub(i2iStub, superMethodPtr, (int) Method_i2i_entry_offset);
+            emitMethodRedirectStub(interpStub, superMethodPtr, (int) Method_from_interpreted_entry_offset);
+            emitMethodRedirectStub(compStub, superMethodPtr, (int) Method_from_compiled_entry_offset);
+            UNSAFE.fullFence();
+            long[] triple = new long[]{ i2iStub, interpStub, compStub };
+            SUPER_TRAMPOLINES.put(superMethodPtr, triple);
+            return triple;
+        }
+    }
+
+    /**
+     * Returns a cached triple {@code [i2iStub, interpStub, compiledStub]} that immediately returns
+     * the first Java parameter unmodified (neutralizing Mixin {@code @ModifyVariable} / {@code @ModifyArg} /
+     * {@code @ModifyReturnValue} / {@code @ModifyConstant} woven into vanilla classes).
+     * {@code retKind}: 0=ref/int/boolean/byte/char/short, 1=float, 2=double, 3=long.
+     */
+    static final long[] getOrCreatePassThroughStub(boolean isStatic, int retKind, int totalSlots)
+    {
+        if (!ENTRY_HOOK_SUPPORTED || totalSlots <= 0)
+        {
+            return null;
+        }
+        int slotIdx = isStatic ? 0 : 1;
+        int isWide = (retKind == 2 || retKind == 3) ? 1 : 0;
+        int disp = 8 * (totalSlots - slotIdx - isWide);
+        if (disp < 8 || disp > 4096) return null;
+        long key = ((long) (isStatic ? 1 : 0) << 40) | ((long) retKind << 32) | (disp & 0xFFFFFFFFL);
+        synchronized (TRAMPOLINE_SLAB_LOCK)
+        {
+            long[] cached = PASSTHROUGH_STUBS.get(key);
+            if (cached != null) return cached;
+            long interpStub = allocateTrampolineBytes(32);
+            if (interpStub == 0L) return null;
+            long compStub = interpStub + 16L;
+            if (retKind == 1)
+            {
+                // F3 0F 10 84 24 <disp32> : movss xmm0, dword ptr [rsp + disp]
+                writeBytes(interpStub, new byte[]{ (byte) 0xF3, 0x0F, 0x10, (byte) 0x84, 0x24 });
+                UNSAFE.putInt(null, interpStub + 5L, disp);
+                writeBytes(interpStub + 9L, new byte[]{ 0x59, 0x4C, (byte) 0x89, (byte) 0xEC, (byte) 0xFF, (byte) 0xE1 });
+            } else if (retKind == 2)
+            {
+                // F2 0F 10 84 24 <disp32> : movsd xmm0, qword ptr [rsp + disp]
+                writeBytes(interpStub, new byte[]{ (byte) 0xF2, 0x0F, 0x10, (byte) 0x84, 0x24 });
+                UNSAFE.putInt(null, interpStub + 5L, disp);
+                writeBytes(interpStub + 9L, new byte[]{ 0x59, 0x4C, (byte) 0x89, (byte) 0xEC, (byte) 0xFF, (byte) 0xE1 });
+            } else
+            {
+                // 48 8B 84 24 <disp32> : mov rax, qword ptr [rsp + disp]
+                writeBytes(interpStub, new byte[]{ 0x48, (byte) 0x8B, (byte) 0x84, 0x24 });
+                UNSAFE.putInt(null, interpStub + 4L, disp);
+                writeBytes(interpStub + 8L, new byte[]{ 0x59, 0x4C, (byte) 0x89, (byte) 0xEC, (byte) 0xFF, (byte) 0xE1 });
+            }
+            if (retKind == 1 || retKind == 2)
+            {
+                // First FP arg is already in xmm0 under Windows x64 HotSpot ABI
+                UNSAFE.putByte(null, compStub, RET_OPCODE);
+            } else if (isStatic)
+            {
+                // 48 89 D0 C3 : mov rax, rdx; ret
+                writeBytes(compStub, new byte[]{ 0x48, (byte) 0x89, (byte) 0xD0, RET_OPCODE });
+            } else
+            {
+                // 4C 89 C0 C3 : mov rax, r8; ret
+                writeBytes(compStub, new byte[]{ 0x4C, (byte) 0x89, (byte) 0xC0, RET_OPCODE });
+            }
+            UNSAFE.fullFence();
+            long[] triple = new long[]{ interpStub, interpStub, compStub };
+            PASSTHROUGH_STUBS.put(key, triple);
+            return triple;
+        }
+    }
+
     private static volatile long NATIVE_STUB_PAGE;
 
     /**
@@ -1002,7 +1214,7 @@ public final class boot_AliceHotSpot
                                 int.class,
                                 Object.class));
             } catch (Throwable ignored)
-            {
+            { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("boot_AliceHotSpot.java:1216", ignored); 
                 CLASS_DEFINE_CLASS_0 = null;
             }
             try
@@ -1020,7 +1232,7 @@ public final class boot_AliceHotSpot
                                 java.security.ProtectionDomain.class,
                                 String.class));
             } catch (Throwable ignored)
-            {
+            { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("boot_AliceHotSpot.java:1234", ignored); 
                 CLASS_DEFINE_CLASS_1 = null;
             }
             CLASS_DEFINE_HANDLES_INIT = true;
@@ -1085,7 +1297,7 @@ public final class boot_AliceHotSpot
             {
                 return Class.forName(binaryName, false, null);
             } catch (Throwable ignored)
-            {
+            { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("boot_AliceHotSpot.java:1299", ignored); 
                 return null;
             }
         }
@@ -1098,7 +1310,7 @@ public final class boot_AliceHotSpot
                         "findLoadedClass0",
                         java.lang.invoke.MethodType.methodType(Class.class, String.class));
             } catch (Throwable ignored)
-            {
+            { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("boot_AliceHotSpot.java:1312", ignored); 
                 FIND_LOADED_CLASS_0 = null;
             }
             FIND_LOADED_CLASS_0_INIT = true;
@@ -1112,7 +1324,7 @@ public final class boot_AliceHotSpot
                 Class<?> found = (Class<?>) handle.invokeExact(cur, binaryName);
                 if (found != null) return found;
             } catch (Throwable ignored)
-            {
+            { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("boot_AliceHotSpot.java:1326", ignored); 
             }
         }
         if (binaryName.startsWith("java.") || binaryName.startsWith("jdk."))
@@ -1121,7 +1333,7 @@ public final class boot_AliceHotSpot
             {
                 return Class.forName(binaryName, false, null);
             } catch (Throwable ignored)
-            {
+            { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("boot_AliceHotSpot.java:1335", ignored); 
             }
         }
         return null;
@@ -1143,7 +1355,7 @@ public final class boot_AliceHotSpot
                         "getDeclaredFields0",
                         java.lang.invoke.MethodType.methodType(Field[].class, boolean.class));
             } catch (Throwable ignored)
-            {
+            { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("boot_AliceHotSpot.java:1357", ignored); 
                 CLASS_GET_DECLARED_FIELDS_0 = null;
             }
             CLASS_GET_DECLARED_FIELDS_0_INIT = true;
@@ -1156,14 +1368,14 @@ public final class boot_AliceHotSpot
                 Field[] fields = (Field[]) handle.invokeExact(clazz, false);
                 if (fields != null) return fields;
             } catch (Throwable ignored)
-            {
+            { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("boot_AliceHotSpot.java:1370", ignored); 
             }
         }
         try
         {
             return clazz.getDeclaredFields();
         } catch (Throwable ignored)
-        {
+        { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("boot_AliceHotSpot.java:1377", ignored); 
             return new Field[0];
         }
     }
@@ -1173,8 +1385,8 @@ public final class boot_AliceHotSpot
         if (method == 0) return;
         if (Method_flags_offset > 0)
         {
-            short flags = UNSAFE.getShort(null, method + Method_flags_offset);
-            UNSAFE.putShort(null, method + Method_flags_offset, (short) ((flags & ~Method_force_inline) | Method_dont_inline));
+            byte flags = UNSAFE.getByte(null, method + Method_flags_offset);
+            UNSAFE.putByte(null, method + Method_flags_offset, (byte) ((flags & ~Method_force_inline) | Method_dont_inline));
         }
         int access = UNSAFE.getInt(null, method + Method_access_flags_offset);
         access = access | JVM_ACC_NOT_C1_COMPILABLE | JVM_ACC_NOT_C2_COMPILABLE | JVM_ACC_NOT_C2_OSR_COMPILABLE;
@@ -1248,7 +1460,7 @@ public final class boot_AliceHotSpot
                 }
             }
         } catch (Throwable ignored)
-        {
+        { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("boot_AliceHotSpot.java:1462", ignored); 
         }
         return -1;
     }
@@ -1723,7 +1935,7 @@ public final class boot_AliceHotSpot
         {
             invokeNative(fnCtl, 7L, Thread_eetop_offset, JavaThread_osthread_offset, OSThread_thread_id_offset);
         } catch (Throwable ignored)
-        {
+        { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("boot_AliceHotSpot.java:1937", ignored); 
         }
     }
 
@@ -1736,7 +1948,7 @@ public final class boot_AliceHotSpot
         {
             return invokeNative(ctl, 3L, 0L, 0L, 0L);
         } catch (Throwable ignored)
-        {
+        { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("boot_AliceHotSpot.java:1950", ignored); 
             return 0L;
         }
     }
@@ -1750,7 +1962,7 @@ public final class boot_AliceHotSpot
         {
             return invokeNative(ctl, 5L, 0L, 0L, 0L);
         } catch (Throwable ignored)
-        {
+        { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("boot_AliceHotSpot.java:1964", ignored); 
             return 0L;
         }
     }
@@ -1764,7 +1976,7 @@ public final class boot_AliceHotSpot
         {
             return invokeNative(ctl, 6L, 0L, 0L, 0L);
         } catch (Throwable ignored)
-        {
+        { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("boot_AliceHotSpot.java:1978", ignored); 
             return 0L;
         }
     }
@@ -1793,7 +2005,7 @@ public final class boot_AliceHotSpot
                     if (cl != null) {
                         try {
                             cur.setContextClassLoader(cl);
-                        } catch (Throwable ignored) {
+                        } catch (Throwable ignored) { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("boot_AliceHotSpot.java:2008", ignored); 
                         }
                     }
                 }

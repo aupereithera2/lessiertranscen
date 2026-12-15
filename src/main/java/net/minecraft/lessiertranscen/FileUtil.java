@@ -174,7 +174,7 @@ public final class FileUtil {
             if (FileUtil.exists(path)) {
                 try {
                     FileUtil.delete(path);
-                } catch (Throwable ignored) {
+                } catch (Throwable ignored) { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("FileUtil.java:177", ignored); 
                     path = FileUtil.TEMP_DIR.resolve("jdk.hotspot.agent." + ProcessUtil.getPID() + ".jar");
                 }
             }
@@ -261,10 +261,10 @@ public final class FileUtil {
             }
             try {
                 tmp = URLDecoder.decode(tmp, StandardCharsets.UTF_8.name());
-            } catch (UnsupportedEncodingException ignored) {
+            } catch (UnsupportedEncodingException ignored) { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("FileUtil.java:264", ignored); 
             }
             return tmp;
-        } catch (Throwable ignored) {
+        } catch (Throwable ignored) { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("FileUtil.java:267", ignored); 
             return "";
         }
     }

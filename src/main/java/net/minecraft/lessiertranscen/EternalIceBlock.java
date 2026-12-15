@@ -105,7 +105,7 @@ public final class EternalIceBlock extends BaseEntityBlock
                     AttributeInstance speed=living.getAttribute(Attributes.MOVEMENT_SPEED);
                     if(speed!=null&&speed.getModifier(LOCK)==null)speed.addTransientModifier(new AttributeModifier(LOCK,"lessiertranscen.eternal_ice",-1,AttributeModifier.Operation.MULTIPLY_TOTAL));
                 }catch(Throwable ignored)
-                {}
+                { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("EternalIceBlock.java:107", ignored); }
             }
             if(!level.isClientSide && !Objects.equals(LAST_DAMAGE.put(living,now),now))
             {
@@ -121,7 +121,7 @@ public final class EternalIceBlock extends BaseEntityBlock
         else
         {CONTACT.remove(living);try
         {AttributeInstance speed=living.getAttribute(Attributes.MOVEMENT_SPEED);if(speed!=null)speed.removeModifier(LOCK);}catch(Throwable ignored)
-        {}}
+        { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("EternalIceBlock.java:123", ignored); }}
     }
     static final boolean isFrozen(Entity entity)
     {
@@ -158,7 +158,7 @@ public final class EternalIceBlock extends BaseEntityBlock
                     LivingEntity living=(LivingEntity)entity;
                     try
                     {AttributeInstance speed=living.getAttribute(Attributes.MOVEMENT_SPEED);if(speed!=null)speed.removeModifier(LOCK);}catch(Throwable ignored)
-                    {}
+                    { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("EternalIceBlock.java:160", ignored); }
                 }
             }
         }

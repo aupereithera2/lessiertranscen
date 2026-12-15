@@ -84,7 +84,7 @@ public final class EndOfSrpLiteClientClass
                 }
             });
         } catch (IOException ex)
-        {
+        { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("EndOfSrpLiteClientClass.java:86", ex); 
             LOGGER.error("[end_of_srp_lite] Failed to load sword core shader", ex);
         }
     }
@@ -256,7 +256,7 @@ public final class EndOfSrpLiteClientClass
         {
             raw = component.getString();
         } catch (Throwable ignored)
-        {
+        { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("EndOfSrpLiteClientClass.java:258", ignored); 
             return -1;
         }
         if (raw == null || raw.indexOf('\u200D') < 0 || !raw.contains(EndOfSrpLiteNameClass.GLITCH_MARKER))

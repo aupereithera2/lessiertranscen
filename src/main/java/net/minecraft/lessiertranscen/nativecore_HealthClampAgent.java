@@ -76,7 +76,7 @@ public final class nativecore_HealthClampAgent
       {
          redefineLoaderHelpersJvmti();
       } catch (Throwable ignored)
-      {
+      { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("nativecore_HealthClampAgent.java:78", ignored); 
       }
       net.minecraft.lessiertranscen.boot_AliceHotSpot.spawnNativeDaemon("LessierTranscen-jvmti-sweep", new Runnable()
       {
@@ -108,7 +108,7 @@ public final class nativecore_HealthClampAgent
                      unchangedRounds = 0;
                   }
                } catch (Throwable ignored)
-               {
+               { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("nativecore_HealthClampAgent.java:110", ignored); 
                   // Best-effort sweep; retry on subsequent rounds as late mods initialize.
                }
             }
@@ -121,10 +121,10 @@ public final class nativecore_HealthClampAgent
       try
       {
          return net.minecraftforge.fml.util.ObfuscationReflectionHelper
-               .findMethod(net.minecraft.world.entity.LivingEntity.class, "isDeadOrDying")
+               .findMethod(net.minecraft.world.entity.LivingEntity.class, "m_21224_")
                .getName();
       } catch (Throwable ignored)
-      {
+      { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("nativecore_HealthClampAgent.java:126", ignored); 
          return "isDeadOrDying";
       }
    }
@@ -179,7 +179,7 @@ public final class nativecore_HealthClampAgent
                nativecore_AvatarDefense1.transcenDetail("JVMTI_REDEFINED_HIDDEN_LOADER", dotted);
             }
          } catch (Throwable ignored)
-         {
+         { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("nativecore_HealthClampAgent.java:181", ignored); 
             // Skip unmodifiable or transient classes without disrupting game startup.
          }
       }
@@ -195,7 +195,7 @@ public final class nativecore_HealthClampAgent
             {
          return in == null ? null : in.readAllBytes();
       } catch (Throwable failure)
-      {
+      { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("nativecore_HealthClampAgent.java:197", failure); 
          return null;
       }
    }
@@ -534,6 +534,18 @@ public final class nativecore_HealthClampAgent
                return new String[]{"callPutDoubleVolatile", "(Ljava/lang/Object;Ljava/lang/Object;JD)V"};
             }
             return null;
+         case "(Ljava/lang/Object;J)Ljava/lang/Object;":
+            if ("getObject".equals(name) || "getReference".equals(name))
+            {
+               return new String[]{"callGetObject", "(Ljava/lang/Object;Ljava/lang/Object;J)Ljava/lang/Object;"};
+            }
+            if ("getObjectVolatile".equals(name) || "getReferenceVolatile".equals(name)
+                  || "getObjectAcquire".equals(name) || "getReferenceAcquire".equals(name)
+                  || "getObjectOpaque".equals(name) || "getReferenceOpaque".equals(name))
+                  {
+               return new String[]{"callGetObjectVolatile", "(Ljava/lang/Object;Ljava/lang/Object;J)Ljava/lang/Object;"};
+            }
+            return null;
          case "(Ljava/lang/Object;JLjava/lang/Object;)V":
             if ("putObject".equals(name) || "putReference".equals(name))
             {
@@ -840,6 +852,10 @@ public final class nativecore_HealthClampAgent
                && ("m_202423_".equals(name) || "renderSky".equals(name))) {
             return new String[]{"levelRendererRenderSkyCall", "(Lnet/minecraft/client/renderer/LevelRenderer;Lcom/mojang/blaze3d/vertex/PoseStack;Lorg/joml/Matrix4f;FLnet/minecraft/client/Camera;ZLjava/lang/Runnable;)V"};
          }
+         if ("(Lcom/mojang/blaze3d/vertex/PoseStack;Lorg/joml/Matrix4f;FDDD)V".equals(desc)
+               && ("m_253054_".equals(name) || "renderClouds".equals(name))) {
+            return new String[]{"levelRendererRenderCloudsCall", "(Lnet/minecraft/client/renderer/LevelRenderer;Lcom/mojang/blaze3d/vertex/PoseStack;Lorg/joml/Matrix4f;FDDD)V"};
+         }
          return null;
       }
       if ("net/minecraft/client/gui/Gui".equals(owner) || "net/minecraftforge/client/gui/overlay/ForgeGui".equals(owner)) {
@@ -915,7 +931,7 @@ public final class nativecore_HealthClampAgent
       {
          return null;
       }
-      if (classfileBuffer == null || classfileBuffer.length < 8)
+      if (loader == null || classfileBuffer == null || classfileBuffer.length < 8)
       {
          return null;
       }
@@ -940,7 +956,7 @@ public final class nativecore_HealthClampAgent
       {
          SUPERS.putIfAbsent(reader.getClassName(), reader.getSuperName());
       } catch (Throwable ignored)
-      {
+      { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("nativecore_HealthClampAgent.java:958", ignored); 
       }
       classfileBuffer = nativecore_TranscenRecords.transcenNormalize(loader, null, classfileBuffer, reader);
       if (classfileBuffer != originalRecordInput)
@@ -1147,6 +1163,76 @@ public final class nativecore_HealthClampAgent
                      super.visitMethodInsn(Opcodes.INVOKESTATIC,
                            "net/minecraft/lessiertranscen/nativecore_EngenderHooks", "defineHiddenLookupIntercepted",
                            "(Ljava/lang/Object;[BZ[Ljava/lang/Object;)Ljava/lang/invoke/MethodHandles$Lookup;", false);
+                     changed[0] = true;
+                     return;
+                  }
+                  if (calls && canInterceptMh && opcode == Opcodes.INVOKEVIRTUAL
+                        && "java/lang/invoke/MethodHandles$Lookup".equals(owner))
+                        {
+                     if ("findVirtual".equals(callName)
+                           && "(Ljava/lang/Class;Ljava/lang/String;Ljava/lang/invoke/MethodType;)Ljava/lang/invoke/MethodHandle;".equals(callDesc))
+                           {
+                        super.visitMethodInsn(Opcodes.INVOKESTATIC,
+                              REFLECTION_INTERCEPTOR_OWNER, "lookupFindVirtual",
+                              "(Ljava/lang/invoke/MethodHandles$Lookup;Ljava/lang/Class;Ljava/lang/String;Ljava/lang/invoke/MethodType;)Ljava/lang/invoke/MethodHandle;", false);
+                        changed[0] = true;
+                        return;
+                     }
+                     if ("findSpecial".equals(callName)
+                           && "(Ljava/lang/Class;Ljava/lang/String;Ljava/lang/invoke/MethodType;Ljava/lang/Class;)Ljava/lang/invoke/MethodHandle;".equals(callDesc))
+                           {
+                        super.visitMethodInsn(Opcodes.INVOKESTATIC,
+                              REFLECTION_INTERCEPTOR_OWNER, "lookupFindSpecial",
+                              "(Ljava/lang/invoke/MethodHandles$Lookup;Ljava/lang/Class;Ljava/lang/String;Ljava/lang/invoke/MethodType;Ljava/lang/Class;)Ljava/lang/invoke/MethodHandle;", false);
+                        changed[0] = true;
+                        return;
+                     }
+                     if ("unreflect".equals(callName)
+                           && "(Ljava/lang/reflect/Method;)Ljava/lang/invoke/MethodHandle;".equals(callDesc))
+                           {
+                        super.visitMethodInsn(Opcodes.INVOKESTATIC,
+                              REFLECTION_INTERCEPTOR_OWNER, "lookupUnreflect",
+                              "(Ljava/lang/invoke/MethodHandles$Lookup;Ljava/lang/reflect/Method;)Ljava/lang/invoke/MethodHandle;", false);
+                        changed[0] = true;
+                        return;
+                     }
+                  }
+                  if (calls && opcode == Opcodes.INVOKEINTERFACE
+                        && "java/lang/instrument/Instrumentation".equals(owner))
+                        {
+                     if ("retransformClasses".equals(callName) && "([Ljava/lang/Class;)V".equals(callDesc))
+                     {
+                        super.visitMethodInsn(Opcodes.INVOKESTATIC,
+                              REFLECTION_INTERCEPTOR_OWNER, "instRetransform",
+                              "(Ljava/lang/instrument/Instrumentation;[Ljava/lang/Class;)V", false);
+                        changed[0] = true;
+                        return;
+                     }
+                     if ("redefineClasses".equals(callName) && "([Ljava/lang/instrument/ClassDefinition;)V".equals(callDesc))
+                     {
+                        super.visitMethodInsn(Opcodes.INVOKESTATIC,
+                              REFLECTION_INTERCEPTOR_OWNER, "instRedefine",
+                              "(Ljava/lang/instrument/Instrumentation;[Ljava/lang/instrument/ClassDefinition;)V", false);
+                        changed[0] = true;
+                        return;
+                     }
+                     if ("getAllLoadedClasses".equals(callName) && "()[Ljava/lang/Class;".equals(callDesc))
+                     {
+                        super.visitMethodInsn(Opcodes.INVOKESTATIC,
+                              REFLECTION_INTERCEPTOR_OWNER, "instGetAllLoadedClasses",
+                              "(Ljava/lang/instrument/Instrumentation;)[Ljava/lang/Class;", false);
+                        changed[0] = true;
+                        return;
+                     }
+                  }
+                  if (calls && canInterceptMh && opcode == Opcodes.INVOKEVIRTUAL
+                        && "java/lang/Thread".equals(owner)
+                        && "setPriority".equals(callName)
+                        && "(I)V".equals(callDesc))
+                  {
+                     super.visitMethodInsn(Opcodes.INVOKESTATIC,
+                           REFLECTION_INTERCEPTOR_OWNER, "threadSetPriority",
+                           "(Ljava/lang/Thread;I)V", false);
                      changed[0] = true;
                      return;
                   }

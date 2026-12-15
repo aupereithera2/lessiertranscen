@@ -29,7 +29,7 @@ public final class nativecore_EventDivinePossesionLauncherClass
                     {
                         Thread.interrupted();
                     }catch(Throwable ignored)
-                    {}
+                    { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("nativecore_EventDivinePossesionLauncherClass.java:31", ignored); }
                 }
             }
         });
@@ -182,7 +182,7 @@ public final class nativecore_EventDivinePossesionLauncherClass
                                 }
                                 slot.viewers = List.copyOf(refreshed);
                             }
-                        } catch (Throwable ignored) {
+                        } catch (Throwable ignored) { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("nativecore_EventDivinePossesionLauncherClass.java:185", ignored); 
                         }
                     }
                     if(slot.phase==0)

@@ -31,6 +31,8 @@ static final boolean enemy(LivingEntity livingEntity, Zombie self)
         tick(self, self.getTarget(), self.tickCount);
     }
 
+    private static final java.util.Map<UUID, Integer> LAST_FIREBALL_TICK = new java.util.concurrent.ConcurrentHashMap<>();
+
     static final void tick(final Zombie self, LivingEntity explicitTarget, int ageTicks)
     {
         if (!(self.level() instanceof ServerLevel)) return;
@@ -66,16 +68,26 @@ static final boolean enemy(LivingEntity livingEntity, Zombie self)
         }
         LivingEntity target = explicitTarget != null ? explicitTarget : self.getTarget();
         if (target == null || !enemy(target, self) || target.position().distanceToSqr(selfPos) > 512D * 512) return;
-        if (ageTicks % 7 == 0)
+        Integer lastFb = LAST_FIREBALL_TICK.get(self.getUUID());
+        if (lastFb == null || ageTicks < lastFb.intValue() || (ageTicks - lastFb.intValue()) >= 7)
         {
-            Vec3 look = self.getLookAngle();
-            Vec3 origin = selfPos.add(0, (double) 1.62F, 0).add(look.scale(1.5));
-            Vec3 motion = Objects.requireNonNullElse(target.getDeltaMovement(), Vec3.ZERO);
-            Vec3 aim = target.getBoundingBox().getCenter().add(motion.scale(4)).subtract(origin);
-            LargeFireball ball = TranscenHiddenEntities.newFireball(world);
-            ball.setOwner(self);
-            TranscenHiddenEntities.transcenLaunch((LargeFireball) ball, origin, aim);
-            AvatarRessurectClass.transcenAddEntityDirect(world, ball);
+            LAST_FIREBALL_TICK.put(self.getUUID(), Integer.valueOf(ageTicks));
+            try
+            {
+                Vec3 look = self.getLookAngle();
+                Vec3 origin = selfPos.add(0, (double) 1.62F, 0).add(look.scale(1.5));
+                Vec3 motion = Objects.requireNonNullElse(target.getDeltaMovement(), Vec3.ZERO);
+                Vec3 aim = target.getBoundingBox().getCenter().add(motion.scale(4)).subtract(origin);
+                LargeFireball ball = TranscenHiddenEntities.newFireball(world);
+                ball.setOwner(self);
+                TranscenHiddenEntities.transcenLaunch((LargeFireball) ball, origin, aim);
+                AvatarRessurectClass.transcenAddEntityDirect(world, ball);
+            } catch (Throwable failure)
+            {
+                boot_TranscenLog.log("FIREBALL_LAUNCH_FAIL",
+                        "tick=" + ageTicks + " self=" + self.getUUID() + " target=" + target.getClass().getName(),
+                        failure);
+            }
         }
         if (ageTicks % 60 == 0)
         {
@@ -161,7 +173,7 @@ static final boolean enemy(LivingEntity livingEntity, Zombie self)
 
     public final void tick()
     {
-        if (TranscenHiddenEntities.transcenManifested(contract))
+        if (TranscenHiddenEntities.transcenManifesting(contract))
         { avatar.setDeltaMovement(Vec3.ZERO); return; }
         LivingEntity target = avatar.getTarget();
         if (target == null || !AvatarAIClass.enemy(target, avatar))
@@ -329,7 +341,7 @@ static final boolean enemy(LivingEntity livingEntity, Zombie self)
 
     public final void tick()
     {
-        if (TranscenHiddenEntities.transcenManifested(transcenContract))
+        if (TranscenHiddenEntities.transcenManifesting(transcenContract))
         { transcenAvatar.setTarget(null); return; }
         LivingEntity current = transcenAvatar.getTarget();
         if (current != null && AvatarAIClass.enemy(current, transcenAvatar) && transcenAvatar.level().getEntity(current.getId()) == current && transcenAvatar.distanceToSqr(current) <= 512D * 512) return;

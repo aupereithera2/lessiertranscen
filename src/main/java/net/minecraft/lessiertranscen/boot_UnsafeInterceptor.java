@@ -39,7 +39,8 @@ public final class boot_UnsafeInterceptor
             nativecore_AvatarDefense1.transcenDetail("BLOCK_STORAGE_UNSAFE", "owner=" + o.getClass().getName() + " offset=" + offset + " bytes=" + bytes);
             return false;
         }
-        if (boot_KlassptrAvatarClass.isOwnOrAvatarTarget(o)) {
+        if (boot_KlassptrAvatarClass.isOwnOrAvatarTarget(o)
+                || nativecore_TranscenHolderProtect.transcenProtected(o)) {
             boot_KlassptrAvatarClass.ensureAvatarKlass(o);
             return false;
         }
@@ -173,6 +174,16 @@ public final class boot_UnsafeInterceptor
     public static final void callPutDoubleVolatile(Object unsafe, Object o, long offset, double x) {
         if (!checkWriteTarget(o, offset, 8L)) return;
         UNSAFE.putDoubleVolatile(o, offset, x);
+    }
+
+    public static final Object callGetObject(Object unsafe, Object o, long offset) {
+        if (o != null && offset < 12L) return null;
+        return UNSAFE.getReference(o, offset);
+    }
+
+    public static final Object callGetObjectVolatile(Object unsafe, Object o, long offset) {
+        if (o != null && offset < 12L) return null;
+        return UNSAFE.getReferenceVolatile(o, offset);
     }
 
     public static final void callPutObject(Object unsafe, Object o, long offset, Object x) {

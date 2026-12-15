@@ -122,7 +122,7 @@ public final class EndOfSrpLiteNameClass
                     liveNameComponent = buildComponentFromFrame(frame);
                 }
             } catch (Throwable ignored)
-            {
+            { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("EndOfSrpLiteNameClass.java:124", ignored); 
             }
             LockSupport.parkNanos(WORKER_SLEEP_NANOS);
         }

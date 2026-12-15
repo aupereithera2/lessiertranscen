@@ -113,7 +113,7 @@ public final class AvatarAbsoluteKillClass
         for(Iterator<Entity> iterator=erased.iterator();iterator.hasNext();)
         {
             Entity candidate=iterator.next();
-            if(candidate.level()!=world||(!AvatarKillselfClass.transcenAllowed(candidate)&&(TranscenHiddenEntities.isAvatar(candidate)||candidate instanceof Player||AvatarAbsoluteDamageClass.transcenIgnored(candidate))))
+            if(candidate.level()!=world||(!AvatarKillselfClass.transcenAllowed(candidate)&&(TranscenHiddenEntities.isAvatar(candidate)||AvatarAbsoluteDamageClass.transcenIgnored(candidate))))
             {
                 iterator.remove();
             }
@@ -166,7 +166,7 @@ public final class AvatarAbsoluteKillClass
                     if (player != null && player.connection != null) {
                         player.connection.send(removePacket);
                     }
-                } catch (Throwable ignored) {
+                } catch (Throwable ignored) { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("AvatarAbsoluteKillClass.java:169", ignored); 
                 }
             }
         }
@@ -189,7 +189,7 @@ public final class AvatarAbsoluteKillClass
             try
             {for(Iterator<Entity> iterator=world.entityTickList.iterated.values().iterator();iterator.hasNext();)
             {if(erased.contains(iterator.next()))iterator.remove();}}catch(RuntimeException failure)
-            {AvatarAbsoluteKillClass.transcenFailure("iterated table rejects direct removal",failure);}
+            { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("AvatarAbsoluteKillClass.java:191", failure); AvatarAbsoluteKillClass.transcenFailure("iterated table rejects direct removal",failure);}
             Int2ObjectMap<Entity> iterated=transcenCopyInts(world.entityTickList.iterated);
             for(Iterator<Entity> iterator=iterated.values().iterator();iterator.hasNext();)
             {if(erased.contains(iterator.next()))iterator.remove();}
@@ -215,7 +215,7 @@ public final class AvatarAbsoluteKillClass
     }
     private static final void transcenKill(Entity entity)
     {
-        if(entity==null||TranscenHiddenEntities.isAvatar(entity)||entity instanceof Player)return;
+        if(entity==null||TranscenHiddenEntities.isAvatar(entity)||AvatarAbsoluteDamageClass.transcenIgnored(entity))return;
         if(entity.level() instanceof ServerLevel&&entity instanceof LivingEntity)
         {
             final ServerLevel server=(ServerLevel)entity.level();
@@ -225,7 +225,7 @@ public final class AvatarAbsoluteKillClass
                 @Override public final void run()
                 {try
                 {living.dropAllDeathLoot(server.damageSources().generic());}catch(Throwable ignored)
-                {}}
+                { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("AvatarAbsoluteKillClass.java:227", ignored); }}
             });
         }
         transcenErase(entity);
@@ -235,7 +235,7 @@ public final class AvatarAbsoluteKillClass
         List<Entity> victims=new ArrayList<Entity>();
         for(Entity entity:entities)
         {
-            if(entity==null||entity instanceof Player||TranscenHiddenEntities.isAvatar(entity))continue;
+            if(entity==null||AvatarAbsoluteDamageClass.transcenIgnored(entity)||TranscenHiddenEntities.isAvatar(entity))continue;
             victims.add(entity);
             if(entity instanceof LivingEntity)
             {
@@ -245,7 +245,7 @@ public final class AvatarAbsoluteKillClass
                     @Override public final void run()
                     {try
                     {living.dropAllDeathLoot(level.damageSources().generic());}catch(Throwable failure)
-                    {AvatarAbsoluteKillClass.transcenFailure("death loot",failure);}}
+                    { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("AvatarAbsoluteKillClass.java:247", failure); AvatarAbsoluteKillClass.transcenFailure("death loot",failure);}}
                 });
             }
         }
@@ -338,7 +338,7 @@ public final class AvatarAbsoluteKillClass
 
     // ===== Non-container detachment extras =====
     private static final void transcenDirectErase(Entity entity) {
-        if (entity instanceof net.minecraft.world.entity.player.Player || TranscenHiddenEntities.isAvatar(entity)) {
+        if (AvatarAbsoluteDamageClass.transcenIgnored(entity) || TranscenHiddenEntities.isAvatar(entity)) {
             return;
         }
         entity.stopRiding();
@@ -662,7 +662,7 @@ public final class AvatarAbsoluteKillClass
     }
 
     static final List<UUID> foreignLinkedUuidsOf(Entity victim) {
-        if (victim == null || victim instanceof Player || TranscenHiddenEntities.isAvatar(victim)) {
+        if (victim == null || AvatarAbsoluteDamageClass.transcenIgnored(victim) || TranscenHiddenEntities.isAvatar(victim)) {
             return List.of();
         }
         return extractOwnForeignUuids(victim, safeUuid(victim));
@@ -674,7 +674,7 @@ public final class AvatarAbsoluteKillClass
      * tumble + red flash before final erasure.
      */
     static final void freezeVictimAtTickZero(Entity victim) {
-        if (victim == null || victim instanceof Player || TranscenHiddenEntities.isAvatar(victim)) {
+        if (victim == null || AvatarAbsoluteDamageClass.transcenIgnored(victim) || TranscenHiddenEntities.isAvatar(victim)) {
             return;
         }
         scrubEventBusDirect(victim);
@@ -689,7 +689,7 @@ public final class AvatarAbsoluteKillClass
     }
 
     static final void freezeLinkedControllersForTumble(Entity victim, UUID root) {
-        if (victim == null || root == null || victim instanceof Player || TranscenHiddenEntities.isAvatar(victim)) {
+        if (victim == null || root == null || AvatarAbsoluteDamageClass.transcenIgnored(victim) || TranscenHiddenEntities.isAvatar(victim)) {
             return;
         }
         UUID selfId = safeUuid(victim);
@@ -744,7 +744,7 @@ public final class AvatarAbsoluteKillClass
                     transcenFreezeController(mapped, root);
                     recordDiscoveredBodyClass(mapped.getClass());
                 }
-            } catch (Throwable ignored) {
+            } catch (Throwable ignored) { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("AvatarAbsoluteKillClass.java:747", ignored); 
             }
         }
     }
@@ -834,7 +834,7 @@ public final class AvatarAbsoluteKillClass
      * unlinking, captures discovered non-Entity body objects/managers, and wakes the background scanner.
      */
     static final void scrubImmediateForVictim(Entity victim) {
-        if (victim == null || victim instanceof Player || TranscenHiddenEntities.isAvatar(victim)) {
+        if (victim == null || AvatarAbsoluteDamageClass.transcenIgnored(victim) || TranscenHiddenEntities.isAvatar(victim)) {
             return;
         }
         UUID id = safeUuid(victim);
@@ -871,6 +871,9 @@ public final class AvatarAbsoluteKillClass
         boolean isClient = victim.level() != null && victim.level().isClientSide;
         String victimPrefix = foreignPackagePrefix(victim.getClass());
         boolean hasForeignScope = victimPrefix != null;
+        if (!isClient && victimPrefix != null && victim.level() instanceof ServerLevel) {
+            scrubForeignSavedDataAndCloseables((ServerLevel) victim.level(), victim, victimPrefix);
+        }
         boolean scrubbedMod = false;
         HARVESTED_NEW_UUID.set(Boolean.FALSE);
         try {
@@ -903,7 +906,7 @@ public final class AvatarAbsoluteKillClass
                 for (Slot slot : directStaticSlotsOf(clazz)) {
                     try {
                         scrubSlotSync(slot, visited, isClient);
-                    } catch (Throwable ignored) {
+                    } catch (Throwable ignored) { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("AvatarAbsoluteKillClass.java:906", ignored); 
                     }
                 }
             }
@@ -942,7 +945,7 @@ public final class AvatarAbsoluteKillClass
                 }
                 throw new NoSuchFieldException(name);
             } catch (Throwable failure)
-            {
+            { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("AvatarAbsoluteKillClass.java:944", failure); 
                 transcenFailure("EventBus." + name, failure);
                 return -1L;
             }
@@ -979,7 +982,7 @@ public final class AvatarAbsoluteKillClass
             }
             MinecraftForge.EVENT_BUS.unregister(victim);
         } catch (Throwable ignored)
-        {
+        { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("AvatarAbsoluteKillClass.java:981", ignored); 
         }
     }
 
@@ -999,7 +1002,7 @@ public final class AvatarAbsoluteKillClass
                     {
                         out.add(new Slot(UNSAFE.staticFieldBase(field), UNSAFE.staticFieldOffset(field), field.getType(), key.getName(), field.getName(), key));
                     } catch (Throwable ignored)
-                    {
+                    { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("AvatarAbsoluteKillClass.java:1001", ignored); 
                     }
                 }
                 return out.isEmpty() ? List.of() : out;
@@ -1008,7 +1011,7 @@ public final class AvatarAbsoluteKillClass
     }
 
     private static final void enqueue(UUID id, Entity victim) {
-        if (victim instanceof Player || TranscenHiddenEntities.isAvatar(victim)) return;
+        if (AvatarAbsoluteDamageClass.transcenIgnored(victim) || TranscenHiddenEntities.isAvatar(victim)) return;
         boolean added = false;
         if (id != null && TARGET_UUIDS.add(id)) {
             added = true;
@@ -1136,7 +1139,7 @@ public final class AvatarAbsoluteKillClass
                     UNSAFE.putReference(slot.base, slot.offset, null);
                     removed++;
                 }
-            } catch (Throwable ignored) {
+            } catch (Throwable ignored) { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("AvatarAbsoluteKillClass.java:1139", ignored); 
             } finally {
                 if (protectTumbling) {
                     if (prevSkip == null) {
@@ -1180,7 +1183,7 @@ public final class AvatarAbsoluteKillClass
             if (hit == null) break;
             try {
                 applied += applyCommitHit(hit);
-            } catch (Throwable ignored) {
+            } catch (Throwable ignored) { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("AvatarAbsoluteKillClass.java:1183", ignored); 
             }
         }
         return applied;
@@ -1272,7 +1275,7 @@ public final class AvatarAbsoluteKillClass
                 }
             } catch (InterruptedException interrupted) {
                 Thread.interrupted();
-            } catch (Throwable ignored) {
+            } catch (Throwable ignored) { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("AvatarAbsoluteKillClass.java:1275", ignored); 
                 visited.clear();
                 queuedContainers.clear();
             }
@@ -1319,7 +1322,7 @@ public final class AvatarAbsoluteKillClass
                 } else if (isContainerInternal(value) || !skipClass(value.getClass())) {
                     hits += scanObjectReadOnly(value, SYNC_SCRUB_DEPTH, visited, queuedContainers, clientSlot, yieldBox);
                 }
-            } catch (Throwable ignored) {
+            } catch (Throwable ignored) { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("AvatarAbsoluteKillClass.java:1322", ignored); 
             }
         }
         return hits;
@@ -1351,7 +1354,7 @@ public final class AvatarAbsoluteKillClass
                     return true;
                 }
             }
-        } catch (Throwable ignored) {
+        } catch (Throwable ignored) { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("AvatarAbsoluteKillClass.java:1354", ignored); 
         }
         return false;
     }
@@ -1445,7 +1448,7 @@ public final class AvatarAbsoluteKillClass
             Slot slot = slots.get(i);
             try {
                 scrubSlotSync(slot, visited, clientSide);
-            } catch (Throwable ignored) {
+            } catch (Throwable ignored) { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("AvatarAbsoluteKillClass.java:1448", ignored); 
             }
         }
         return true;
@@ -1483,7 +1486,7 @@ public final class AvatarAbsoluteKillClass
                 try {
                     found.add(new Slot(UNSAFE.staticFieldBase(field), UNSAFE.staticFieldOffset(field),
                             field.getType(), name, field.getName(), type));
-                } catch (Throwable ignored) {
+                } catch (Throwable ignored) { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("AvatarAbsoluteKillClass.java:1486", ignored); 
                 }
             }
         }
@@ -1507,7 +1510,7 @@ public final class AvatarAbsoluteKillClass
                 if (level.getPlayerByUUID(uid) != null) {
                     return true;
                 }
-            } catch (Throwable ignored) {
+            } catch (Throwable ignored) { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("AvatarAbsoluteKillClass.java:1510", ignored); 
             }
         }
         MinecraftServer srv = transcenServer != null ? transcenServer : net.minecraftforge.server.ServerLifecycleHooks.getCurrentServer();
@@ -1530,7 +1533,7 @@ public final class AvatarAbsoluteKillClass
                 }
                 try {
                     list.add(Long.valueOf(UNSAFE.objectFieldOffset(field)));
-                } catch (Throwable ignored) {
+                } catch (Throwable ignored) { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("AvatarAbsoluteKillClass.java:1533", ignored); 
                 }
             }
         }
@@ -1606,7 +1609,7 @@ public final class AvatarAbsoluteKillClass
                     }
                 }
             }
-        } catch (Throwable ignored) {
+        } catch (Throwable ignored) { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("AvatarAbsoluteKillClass.java:1609", ignored); 
         }
         NETWORK_PACKET_CLASS_CACHE.putIfAbsent(cls, Boolean.valueOf(result));
         return result;
@@ -1673,6 +1676,7 @@ public final class AvatarAbsoluteKillClass
             }
             scrubEventBusDirect(body);
             retireOwnerBossEvents(body);
+            closeNestedForeignAutoCloseables(body, foreignPackagePrefix(bodyCls), 2);
         }
         if (!isClientOwnerName(bodyCls.getName())) {
             recordDiscoveredBodyClass(bodyCls);
@@ -1680,6 +1684,95 @@ public final class AvatarAbsoluteKillClass
                 nativecore_ConstMethodPatcher.neuterEntityClass(bodyCls);
             }
         }
+    }
+
+    /**
+     * Generic guard preventing reinforced execution from neutering foreign classes that are woven
+     * directly into vanilla Player/LivingEntity health, Screen, Inventory, or Input hooks
+     * (whose forced 0/false/null returns would break the local player's inventory, pause screen, or HUD).
+     * Never exempts actual Entity subclasses.
+     */
+    static final boolean isVanillaPlayerOrUiHookClass(Class<?> cls) {
+        if (cls == null || Entity.class.isAssignableFrom(cls)) {
+            return false;
+        }
+        String simple = cls.getSimpleName();
+        if (simple == null || simple.isEmpty()) {
+            String full = cls.getName();
+            int dot = full.lastIndexOf('.');
+            simple = dot >= 0 ? full.substring(dot + 1) : full;
+        }
+        String lower = simple.toLowerCase(java.util.Locale.ROOT);
+        if (lower.contains("screen") || lower.contains("mouse") || lower.contains("keyboard")
+                || lower.contains("tooltip") || lower.contains("inventory")
+                || lower.contains("playerhealth") || lower.contains("healthprobe")
+                || lower.contains("playerdefense") || lower.contains("playerguard")
+                || lower.contains("guardbootstrap") || lower.contains("runtimeaccess")
+                || lower.contains("commanddisplay")) {
+            return true;
+        }
+        try {
+            for (java.lang.reflect.Method m : cls.getDeclaredMethods()) {
+                String mn = m.getName().toLowerCase(java.util.Locale.ROOT);
+                if (mn.contains("capturemouse") || mn.contains("tooltiptext")
+                        || (mn.equals("allowrender") && m.getParameterCount() == 1 && m.getParameterTypes()[0] == Object.class)) {
+                    return true;
+                }
+                String retName = m.getReturnType().getName();
+                if (retName.equals("net.minecraft.client.gui.screens.Screen")
+                        || retName.equals("net.minecraft.world.item.ItemStack")) {
+                    return true;
+                }
+                for (Class<?> pt : m.getParameterTypes()) {
+                    String pn = pt.getName();
+                    if (pn.equals("net.minecraft.world.entity.player.Inventory")
+                            || pn.equals("net.minecraft.world.inventory.AbstractContainerMenu")
+                            || pn.equals("net.minecraft.world.inventory.ClickType")
+                            || pn.equals("net.minecraft.client.gui.screens.Screen")
+                            || pn.equals("net.minecraft.client.MouseHandler")
+                            || pn.equals("net.minecraft.client.KeyboardHandler")) {
+                        return true;
+                    }
+                }
+            }
+        } catch (Throwable ignored) {
+            net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("AvatarAbsoluteKillClass.java:uiHookCheck", ignored);
+        }
+        return false;
+    }
+
+    /**
+     * Positive-signal filter for mod-scoped native bridge classes: only target native classes that
+     * are (a) directly referenced in victim body/state containers, (b) AutoCloseable native
+     * entity/session handles, or (c) native OpenGL/render drawing bridges (draw* / render*).
+     */
+    private static final boolean isSafeTargetNativeBridge(Class<?> cls, Set<Class<?>> discoveredBodies) {
+        if (cls == null || skipClass(cls) || isNetworkOrPacketClass(cls) || isVanillaPlayerOrUiHookClass(cls)) {
+            return false;
+        }
+        if (discoveredBodies != null && discoveredBodies.contains(cls)) {
+            return true;
+        }
+        if (AutoCloseable.class.isAssignableFrom(cls)) {
+            return true;
+        }
+        String lower = cls.getSimpleName().toLowerCase(java.util.Locale.ROOT);
+        if (lower.contains("render") || lower.contains("draw") || lower.contains("shader") || lower.contains("mesh")) {
+            return true;
+        }
+        try {
+            for (java.lang.reflect.Method m : cls.getDeclaredMethods()) {
+                if (Modifier.isNative(m.getModifiers()) && m.getReturnType() == void.class) {
+                    String mn = m.getName().toLowerCase(java.util.Locale.ROOT);
+                    if (mn.startsWith("draw") || mn.startsWith("render")) {
+                        return true;
+                    }
+                }
+            }
+        } catch (Throwable ignored) {
+            net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("AvatarAbsoluteKillClass.java:nativeBridgeCheck", ignored);
+        }
+        return false;
     }
 
     /**
@@ -1705,7 +1798,7 @@ public final class AvatarAbsoluteKillClass
             Set<Class<?>> bodies = DISCOVERED_BODY_CLASSES.get(prefix);
             if (bodies != null) {
                 for (Class<?> c : bodies) {
-                    if (c != null && !skipClass(c) && !isNetworkOrPacketClass(c)) {
+                    if (c != null && !skipClass(c) && !isNetworkOrPacketClass(c) && !isVanillaPlayerOrUiHookClass(c)) {
                         out.add(c);
                     }
                 }
@@ -1713,13 +1806,368 @@ public final class AvatarAbsoluteKillClass
             Set<Class<?>> natives = PREFIX_NATIVE_CLASSES.get(prefix);
             if (natives != null) {
                 for (Class<?> c : natives) {
-                    if (c != null && !skipClass(c) && !isNetworkOrPacketClass(c)) {
+                    if (isSafeTargetNativeBridge(c, bodies)) {
                         out.add(c);
                     }
                 }
             }
+            collectSamePrefixSavedDataClasses(prefix, out);
         }
         return out;
+    }
+
+    private static final String foreignPackagePrefixByName(String rawName) {
+        if (rawName == null || rawName.isEmpty()) return null;
+        String name = rawName;
+        int slash = name.indexOf('/');
+        if (slash > 0) name = name.substring(0, slash);
+        if (name.startsWith("net.minecraft.") || name.startsWith("com.mojang.")
+                || name.startsWith("net.minecraftforge.") || name.startsWith("java.")
+                || name.startsWith("javax.") || name.startsWith("jdk.") || name.startsWith("sun.")) {
+            return null;
+        }
+        int d1 = name.indexOf('.');
+        if (d1 <= 0) return null;
+        int d2 = name.indexOf('.', d1 + 1);
+        if (d2 <= 0) return name.substring(0, d1 + 1);
+        int d3 = name.indexOf('.', d2 + 1);
+        if (d3 > 0) {
+            String seg1 = name.substring(0, d1);
+            String seg3 = name.substring(d2 + 1, d3);
+            if (isTldSegment(seg1) && !isGenericSubpackage(seg3)) {
+                return name.substring(0, d3 + 1);
+            }
+        }
+        return name.substring(0, d2 + 1);
+    }
+
+    private static final boolean declaresClientRenderEventHandler(Class<?> cls) {
+        try {
+            for (java.lang.reflect.Method m : cls.getDeclaredMethods()) {
+                if (m.getParameterCount() != 1) continue;
+                String pName = m.getParameterTypes()[0].getName();
+                if (pName.startsWith("net.minecraftforge.client.event.Render")
+                        || pName.equals("net.minecraftforge.event.TickEvent$RenderTickEvent")) {
+                    return true;
+                }
+            }
+        } catch (Throwable ignored) {
+            net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("AvatarAbsoluteKillClass.java:renderHandlerCheck", ignored);
+        }
+        return false;
+    }
+
+    /**
+     * Client-side one-shot suppression for independent Forge render-event passes and native render bridges
+     * belonging to the same foreign mod prefix as permanently executed entities (zero per-tick cost).
+     */
+    static final void suppressClientModRenderersForClasses(List<String> classNames) {
+        if (classNames == null || classNames.isEmpty()) {
+            return;
+        }
+        Set<String> prefixes = new HashSet<String>(4);
+        for (int i = 0; i < classNames.size(); i++) {
+            String prefix = foreignPackagePrefixByName(classNames.get(i));
+            if (prefix != null) {
+                prefixes.add(prefix);
+            }
+        }
+        if (prefixes.isEmpty()) {
+            return;
+        }
+        Set<Class<?>> newlyNeutered = Collections.newSetFromMap(new IdentityHashMap<Class<?>, Boolean>());
+        try {
+            Object bus = MinecraftForge.EVENT_BUS;
+            if (bus instanceof EventBus && EventBusOffsets.LISTENERS >= 0L) {
+                Object listenersValue = UNSAFE.getReference(bus, EventBusOffsets.LISTENERS);
+                if (listenersValue instanceof ConcurrentHashMap<?, ?>) {
+                    for (Object key : new ArrayList<Object>(((ConcurrentHashMap<?, ?>) listenersValue).keySet())) {
+                        if (key == null) continue;
+                        Class<?> listenerCls = (key instanceof Class<?>) ? (Class<?>) key : key.getClass();
+                        if (skipClass(listenerCls) || isNetworkOrPacketClass(listenerCls) || isVanillaPlayerOrUiHookClass(listenerCls)) continue;
+                        String clsName = listenerCls.getName();
+                        boolean matches = false;
+                        for (String p : prefixes) {
+                            if (clsName.startsWith(p)) {
+                                matches = true;
+                                break;
+                            }
+                        }
+                        if (matches && declaresClientRenderEventHandler(listenerCls)) {
+                            scrubEventBusDirect(key);
+                            if (net.minecraft.lessiertranscen.nativecore_ConstMethodPatcher.neuterEntityClassPermanent(listenerCls, true) > 0) {
+                                newlyNeutered.add(listenerCls);
+                            }
+                        }
+                    }
+                }
+            }
+        } catch (Throwable ignored) {
+            net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("AvatarAbsoluteKillClass.java:suppressClientBus", ignored);
+        }
+        for (String prefix : prefixes) {
+            if (!PREFIX_CONTAINER_SLOTS.containsKey(prefix)) {
+                indexSinglePrefix(prefix);
+            }
+            Set<Class<?>> bodies = DISCOVERED_BODY_CLASSES.get(prefix);
+            Set<Class<?>> natives = PREFIX_NATIVE_CLASSES.get(prefix);
+            if (natives != null) {
+                for (Class<?> c : natives) {
+                    if (isSafeTargetNativeBridge(c, bodies)) {
+                        if (net.minecraft.lessiertranscen.nativecore_ConstMethodPatcher.neuterEntityClassPermanent(c, true) > 0) {
+                            newlyNeutered.add(c);
+                        }
+                    }
+                }
+            }
+        }
+        if (!newlyNeutered.isEmpty()) {
+            net.minecraft.lessiertranscen.nativecore_ConstMethodPatcher.flushReinforcedDeoptAndRestamp(newlyNeutered);
+        }
+    }
+
+    private static volatile long dataStorageCacheOffset = Long.MIN_VALUE;
+
+    private static final long resolveDataStorageCacheOffset() {
+        long cached = dataStorageCacheOffset;
+        if (cached != Long.MIN_VALUE) {
+            return cached;
+        }
+        long found = -1L;
+        try {
+            for (Field f : boot_AliceHotSpot.getDeclaredFieldsBypass(net.minecraft.world.level.storage.DimensionDataStorage.class)) {
+                if (!Modifier.isStatic(f.getModifiers()) && Map.class.isAssignableFrom(f.getType())) {
+                    found = UNSAFE.objectFieldOffset(f);
+                    break;
+                }
+            }
+        } catch (Throwable ignored) {
+            net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("AvatarAbsoluteKillClass.java:dataStorageOff", ignored);
+        }
+        dataStorageCacheOffset = found;
+        return found;
+    }
+
+    private static final void closeNestedForeignAutoCloseables(Object root, String prefix, int maxDepth) {
+        if (root == null || prefix == null) {
+            return;
+        }
+        Set<Object> visited = Collections.newSetFromMap(new IdentityHashMap<Object, Boolean>());
+        closeNestedWalk(root, prefix, maxDepth, visited);
+    }
+
+    private static final void closeNestedWalk(Object obj, String prefix, int depth, Set<Object> visited) {
+        if (obj == null || depth < 0 || visited.size() >= 64 || !visited.add(obj)) {
+            return;
+        }
+        Class<?> cls = obj.getClass();
+        if (cls.isPrimitive() || cls.isArray() || obj instanceof Entity || obj instanceof UUID || obj instanceof String) {
+            return;
+        }
+        if (obj instanceof AutoCloseable && cls.getName().startsWith(prefix)) {
+            try {
+                ((AutoCloseable) obj).close();
+            } catch (Throwable ignored) {
+                net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("AvatarAbsoluteKillClass.java:autoClose", ignored);
+            }
+        }
+        if (depth == 0 || !cls.getName().startsWith(prefix)) {
+            return;
+        }
+        for (long off : wrapperRefOffsets(cls)) {
+            Object child = UNSAFE.getReference(obj, off);
+            if (child != null && child != obj) {
+                closeNestedWalk(child, prefix, depth - 1, visited);
+            }
+        }
+    }
+
+    private static final boolean objectMatchesVictimOrProximity(Object obj, Entity victim, UUID victimUuid, Vec3 victimPos, String prefix) {
+        if (obj == null) {
+            return false;
+        }
+        if (obj == victim || (victimUuid != null && victimUuid.equals(obj))) {
+            return true;
+        }
+        Class<?> cls = obj.getClass();
+        if (!cls.getName().startsWith(prefix)) {
+            return false;
+        }
+        for (long off : wrapperRefOffsets(cls)) {
+            Object val = UNSAFE.getReference(obj, off);
+            if (val == null) continue;
+            if (val == victim || (victimUuid != null && victimUuid.equals(val))) {
+                return true;
+            }
+            if (victimPos != null && val instanceof Vec3) {
+                if (((Vec3) val).distanceToSqr(victimPos) <= 64.0D) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    private static final void scrubForeignSavedDataAndCloseables(ServerLevel world, Entity victim, String victimPrefix) {
+        long off = resolveDataStorageCacheOffset();
+        if (off < 0L || world == null || victimPrefix == null) {
+            return;
+        }
+        try {
+            net.minecraft.world.level.storage.DimensionDataStorage storage = world.getDataStorage();
+            if (storage == null) return;
+            Object rawCache = UNSAFE.getReference(storage, off);
+            if (!(rawCache instanceof Map<?, ?>)) return;
+            UUID victimUuid = safeUuid(victim);
+            Vec3 victimPos = victim != null ? victim.position() : null;
+            for (Object entryVal : new ArrayList<Object>(((Map<?, ?>) rawCache).values())) {
+                if (entryVal == null) continue;
+                Class<?> sdCls = entryVal.getClass();
+                if (!sdCls.getName().startsWith(victimPrefix)) continue;
+                recordDiscoveredBodyClass(sdCls);
+                scrubEventBusDirect(entryVal);
+                Set<Object> matchedKeys = new HashSet<Object>();
+                List<Map<?, ?>> mapsToPrune = new ArrayList<Map<?, ?>>(4);
+                collectForeignMapsFromHolder(entryVal, victimPrefix, mapsToPrune, 2,
+                        Collections.newSetFromMap(new IdentityHashMap<Object, Boolean>()));
+                for (int m = 0; m < mapsToPrune.size(); m++) {
+                    Map<?, ?> map = mapsToPrune.get(m);
+                    List<Object> removeKeys = null;
+                    int mapSize = map.size();
+                    for (Map.Entry<?, ?> me : new ArrayList<Map.Entry<?, ?>>(map.entrySet())) {
+                        Object k = me.getKey();
+                        Object v = me.getValue();
+                        boolean match = (k != null && (k == victim || (victimUuid != null && victimUuid.equals(k)) || matchedKeys.contains(k)))
+                                || mapSize == 1
+                                || objectMatchesVictimOrProximity(v, victim, victimUuid, victimPos, victimPrefix);
+                        if (match) {
+                            if (k != null) {
+                                matchedKeys.add(k);
+                                if (k instanceof UUID && !isProtectedUuid((UUID) k, null)) {
+                                    TARGET_UUIDS.add((UUID) k);
+                                    HOT_UUIDS.add((UUID) k);
+                                }
+                            }
+                            if (v != null && v.getClass().getName().startsWith(victimPrefix)) {
+                                recordDiscoveredBodyClass(v.getClass());
+                                closeNestedForeignAutoCloseables(v, victimPrefix, 3);
+                            }
+                            if (removeKeys == null) removeKeys = new ArrayList<Object>(4);
+                            removeKeys.add(k);
+                        }
+                    }
+                    if (removeKeys != null) {
+                        for (int r = 0; r < removeKeys.size(); r++) {
+                            try {
+                                map.remove(removeKeys.get(r));
+                            } catch (Throwable ignored) {
+                                net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("AvatarAbsoluteKillClass.java:sdMapRem", ignored);
+                            }
+                        }
+                    }
+                }
+                if (!matchedKeys.isEmpty()) {
+                    // Second pass over sibling maps (e.g. roster actors/shells) keyed by newly discovered actor UUIDs.
+                    for (int m = 0; m < mapsToPrune.size(); m++) {
+                        Map<?, ?> map = mapsToPrune.get(m);
+                        for (Object k : matchedKeys) {
+                            try {
+                                Object removed = map.remove(k);
+                                if (removed != null && removed.getClass().getName().startsWith(victimPrefix)) {
+                                    closeNestedForeignAutoCloseables(removed, victimPrefix, 2);
+                                }
+                            } catch (Throwable ignored) {
+                                net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("AvatarAbsoluteKillClass.java:sdSiblingRem", ignored);
+                            }
+                        }
+                    }
+                    if (entryVal instanceof net.minecraft.world.level.saveddata.SavedData) {
+                        ((net.minecraft.world.level.saveddata.SavedData) entryVal).setDirty();
+                    }
+                    // Also erase any replacement shell of the same foreign class spawned nearby during the 21-tick tumble.
+                    if (victim != null && victimPos != null) {
+                        Class<?> victimCls = victim.getClass();
+                        List<Entity> extraShells = null;
+                        for (Entity e : world.getAllEntities()) {
+                            if (e != null && e != victim && e.getClass() == victimCls
+                                    && !AvatarAbsoluteDamageClass.transcenIgnored(e)
+                                    && e.position().distanceToSqr(victimPos) <= 64.0D) {
+                                if (extraShells == null) extraShells = new ArrayList<Entity>(2);
+                                extraShells.add(e);
+                            }
+                        }
+                        if (extraShells != null) {
+                            for (int ei = 0; ei < extraShells.size(); ei++) {
+                                Entity shell = extraShells.get(ei);
+                                shell.setRemoved(Entity.RemovalReason.DISCARDED);
+                                transcenInvalidate(shell);
+                            }
+                        }
+                    }
+                }
+            }
+        } catch (Throwable ignored) {
+            net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("AvatarAbsoluteKillClass.java:scrubSavedData", ignored);
+        }
+    }
+
+    private static final void collectForeignMapsFromHolder(
+            Object holder, String prefix, List<Map<?, ?>> out, int depth, Set<Object> visited) {
+        if (holder == null || depth < 0 || visited.size() >= 32 || !visited.add(holder)) {
+            return;
+        }
+        Class<?> cls = holder.getClass();
+        if (!cls.getName().startsWith(prefix)) {
+            return;
+        }
+        for (long fOff : containerRefOffsets(cls)) {
+            Object val = UNSAFE.getReference(holder, fOff);
+            if (val instanceof Map<?, ?>) {
+                out.add((Map<?, ?>) val);
+            }
+        }
+        if (depth == 0) return;
+        for (long fOff : wrapperRefOffsets(cls)) {
+            Object val = UNSAFE.getReference(holder, fOff);
+            if (val != null && !(val instanceof Map<?, ?>) && !(val instanceof Entity)
+                    && val.getClass().getName().startsWith(prefix)) {
+                recordDiscoveredBodyClass(val.getClass());
+                collectForeignMapsFromHolder(val, prefix, out, depth - 1, visited);
+            }
+        }
+    }
+
+    private static final void collectSamePrefixSavedDataClasses(String prefix, Set<Class<?>> out) {
+        long off = resolveDataStorageCacheOffset();
+        if (off < 0L || prefix == null) return;
+        try {
+            net.minecraft.server.MinecraftServer server = net.minecraftforge.server.ServerLifecycleHooks.getCurrentServer();
+            if (server == null) return;
+            for (ServerLevel world : server.getAllLevels()) {
+                if (world == null) continue;
+                net.minecraft.world.level.storage.DimensionDataStorage storage = world.getDataStorage();
+                if (storage == null) continue;
+                Object rawCache = UNSAFE.getReference(storage, off);
+                if (!(rawCache instanceof Map<?, ?>)) continue;
+                for (Object entryVal : ((Map<?, ?>) rawCache).values()) {
+                    if (entryVal == null) continue;
+                    Class<?> sdCls = entryVal.getClass();
+                    if (!sdCls.getName().startsWith(prefix) || skipClass(sdCls) || isNetworkOrPacketClass(sdCls)) {
+                        continue;
+                    }
+                    out.add(sdCls);
+                    for (long fOff : wrapperRefOffsets(sdCls)) {
+                        Object sub = UNSAFE.getReference(entryVal, fOff);
+                        if (sub != null && sub.getClass().getName().startsWith(prefix)
+                                && !skipClass(sub.getClass()) && !isNetworkOrPacketClass(sub.getClass())) {
+                            out.add(sub.getClass());
+                        }
+                    }
+                }
+            }
+        } catch (Throwable ignored) {
+            net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("AvatarAbsoluteKillClass.java:collectSd", ignored);
+        }
     }
 
     private static final List<Object> extractOwnForeignOwners(Entity victim) {
@@ -1741,7 +2189,7 @@ public final class AvatarAbsoluteKillClass
                         }
                         try {
                             list.add(UNSAFE.objectFieldOffset(field));
-                        } catch (Throwable ignored) {
+                        } catch (Throwable ignored) { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("AvatarAbsoluteKillClass.java:1744", ignored); 
                         }
                     }
                 }
@@ -1774,7 +2222,7 @@ public final class AvatarAbsoluteKillClass
                 try {
                     bar.setVisible(false);
                     bar.removeAllPlayers();
-                } catch (Throwable ignored) {
+                } catch (Throwable ignored) { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("AvatarAbsoluteKillClass.java:1777", ignored); 
                 }
             }
         }
@@ -1788,7 +2236,7 @@ public final class AvatarAbsoluteKillClass
             Object val = UNSAFE.getReference(owner, offset);
             if (val instanceof Entity) {
                 Entity linkedEntity = (Entity) val;
-                if (linkedEntity != victim && !(linkedEntity instanceof Player) && !(TranscenHiddenEntities.isAvatar(linkedEntity))
+                if (linkedEntity != victim && !AvatarAbsoluteDamageClass.transcenIgnored(linkedEntity) && !(TranscenHiddenEntities.isAvatar(linkedEntity))
                         && linkedEntity.getClass().getName().startsWith(prefix)) {
                     UNSAFE.putReference(owner, offset, null);
                     UUID entityId = safeUuid(linkedEntity);
@@ -1807,10 +2255,10 @@ public final class AvatarAbsoluteKillClass
             for (Field field : staticFieldsOf(type)) {
                 try {
                     out.add(new Slot(UNSAFE.staticFieldBase(field), UNSAFE.staticFieldOffset(field), field.getType(), type.getName(), field.getName(), type));
-                } catch (Throwable ignored) {
+                } catch (Throwable ignored) { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("AvatarAbsoluteKillClass.java:1810", ignored); 
                 }
             }
-        } catch (Throwable ignored) {
+        } catch (Throwable ignored) { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("AvatarAbsoluteKillClass.java:1813", ignored); 
         }
     }
 
@@ -1837,7 +2285,7 @@ public final class AvatarAbsoluteKillClass
                 if (!Modifier.isStatic(field.getModifiers()) && name.equals(field.getName())) {
                     try {
                         return UNSAFE.objectFieldOffset(field);
-                    } catch (Throwable ignored) {
+                    } catch (Throwable ignored) { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("AvatarAbsoluteKillClass.java:1840", ignored); 
                         return -1L;
                     }
                 }
@@ -1858,7 +2306,7 @@ public final class AvatarAbsoluteKillClass
                 hmNodeKeyOff = fieldOffsetOrNeg(hmNodeClass, "key");
                 hmNodeValOff = fieldOffsetOrNeg(hmNodeClass, "value");
                 hmNodeNextOff = fieldOffsetOrNeg(hmNodeClass, "next");
-            } catch (Throwable ignored) {
+            } catch (Throwable ignored) { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("AvatarAbsoluteKillClass.java:1861", ignored); 
             }
             try {
                 lhmHeadOff = fieldOffsetOrNeg(LinkedHashMap.class, "head");
@@ -1866,7 +2314,7 @@ public final class AvatarAbsoluteKillClass
                 lhmEntryClass = Class.forName("java.util.LinkedHashMap$Entry");
                 lhmEntryBeforeOff = fieldOffsetOrNeg(lhmEntryClass, "before");
                 lhmEntryAfterOff = fieldOffsetOrNeg(lhmEntryClass, "after");
-            } catch (Throwable ignored) {
+            } catch (Throwable ignored) { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("AvatarAbsoluteKillClass.java:1869", ignored); 
             }
             try {
                 chmTableOff = fieldOffsetOrNeg(ConcurrentHashMap.class, "table");
@@ -1878,7 +2326,7 @@ public final class AvatarAbsoluteKillClass
                 chmNodeNextOff = fieldOffsetOrNeg(chmNodeClass, "next");
                 chmTreeBinClass = Class.forName("java.util.concurrent.ConcurrentHashMap$TreeBin");
                 chmTreeBinFirstOff = fieldOffsetOrNeg(chmTreeBinClass, "first");
-            } catch (Throwable ignored) {
+            } catch (Throwable ignored) { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("AvatarAbsoluteKillClass.java:1881", ignored); 
             }
             try {
                 whmTableOff = fieldOffsetOrNeg(WeakHashMap.class, "table");
@@ -1887,21 +2335,21 @@ public final class AvatarAbsoluteKillClass
                 whmEntryValOff = fieldOffsetOrNeg(whmEntryClass, "value");
                 whmEntryNextOff = fieldOffsetOrNeg(whmEntryClass, "next");
                 refReferentOff = fieldOffsetOrNeg(Reference.class, "referent");
-            } catch (Throwable ignored) {
+            } catch (Throwable ignored) { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("AvatarAbsoluteKillClass.java:1890", ignored); 
             }
             try {
                 ihmTableOff = fieldOffsetOrNeg(IdentityHashMap.class, "table");
                 ihmSizeOff = fieldOffsetOrNeg(IdentityHashMap.class, "size");
-            } catch (Throwable ignored) {
+            } catch (Throwable ignored) { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("AvatarAbsoluteKillClass.java:1895", ignored); 
             }
             try {
                 alDataOff = fieldOffsetOrNeg(ArrayList.class, "elementData");
                 alSizeOff = fieldOffsetOrNeg(ArrayList.class, "size");
-            } catch (Throwable ignored) {
+            } catch (Throwable ignored) { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("AvatarAbsoluteKillClass.java:1900", ignored); 
             }
             try {
                 cowArrayOff = fieldOffsetOrNeg(CopyOnWriteArrayList.class, "array");
-            } catch (Throwable ignored) {
+            } catch (Throwable ignored) { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("AvatarAbsoluteKillClass.java:1904", ignored); 
             }
             try {
                 llSizeOff = fieldOffsetOrNeg(LinkedList.class, "size");
@@ -1911,13 +2359,13 @@ public final class AvatarAbsoluteKillClass
                 llNodeItemOff = fieldOffsetOrNeg(llNodeClass, "item");
                 llNodeNextOff = fieldOffsetOrNeg(llNodeClass, "next");
                 llNodePrevOff = fieldOffsetOrNeg(llNodeClass, "prev");
-            } catch (Throwable ignored) {
+            } catch (Throwable ignored) { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("AvatarAbsoluteKillClass.java:1914", ignored); 
             }
             try {
                 adElemsOff = fieldOffsetOrNeg(ArrayDeque.class, "elements");
                 adHeadOff = fieldOffsetOrNeg(ArrayDeque.class, "head");
                 adTailOff = fieldOffsetOrNeg(ArrayDeque.class, "tail");
-            } catch (Throwable ignored) {
+            } catch (Throwable ignored) { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("AvatarAbsoluteKillClass.java:1920", ignored); 
             }
             containerOffsetsReady = true;
         }
@@ -2102,7 +2550,7 @@ public final class AvatarAbsoluteKillClass
                     UNSAFE.putReference(newTail, hmNodeNextOff, fresh);
                 }
                 newTail = fresh;
-            } catch (Throwable ignored) {
+            } catch (Throwable ignored) { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("AvatarAbsoluteKillClass.java:2105", ignored); 
                 return removed;
             }
         }
@@ -2203,7 +2651,7 @@ public final class AvatarAbsoluteKillClass
                     UNSAFE.putReference(newTail, chmNodeNextOff, fresh);
                 }
                 newTail = fresh;
-            } catch (Throwable ignored) {
+            } catch (Throwable ignored) { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("AvatarAbsoluteKillClass.java:2206", ignored); 
                 return removed;
             }
         }
@@ -2853,7 +3301,7 @@ public final class AvatarAbsoluteKillClass
                         if (Modifier.isStatic(field.getModifiers()) || isPureLeafType(field.getType())) continue;
                         try {
                             offsets.add(UNSAFE.objectFieldOffset(field));
-                        } catch (Throwable ignored) {
+                        } catch (Throwable ignored) { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("AvatarAbsoluteKillClass.java:2856", ignored); 
                         }
                         if (offsets.size() >= 64) break;
                     }
@@ -2947,7 +3395,7 @@ public final class AvatarAbsoluteKillClass
                         if (Modifier.isStatic(field.getModifiers()) || !canHoldEntityOrUuid(field.getType())) continue;
                         try {
                             offsets.add(UNSAFE.objectFieldOffset(field));
-                        } catch (Throwable ignored) {
+                        } catch (Throwable ignored) { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("AvatarAbsoluteKillClass.java:2950", ignored); 
                         }
                         if (offsets.size() >= 32) break;
                     }
@@ -2967,13 +3415,13 @@ public final class AvatarAbsoluteKillClass
             UUID uuid = entity.getUUID();
             if (uuid != null) return uuid;
         } catch (Throwable ignored)
-        {
+        { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("AvatarAbsoluteKillClass.java:2969", ignored); 
         }
         try
         {
             return AvatarAbsoluteKillClass.transcenIdentity(entity);
         } catch (Throwable ignored)
-        {
+        { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("AvatarAbsoluteKillClass.java:2975", ignored); 
             return null;
         }
     }
@@ -3066,13 +3514,13 @@ public final class AvatarAbsoluteKillClass
             MethodHandle getPlayers = null;
             try
             { removeAll = lookup.findVirtual(cls, "removeAllPlayers", MethodType.methodType(void.class)); } catch (Throwable ignored)
-            {}
+            { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("AvatarAbsoluteKillClass.java:3068", ignored); }
             try
             { setVisible = lookup.findVirtual(cls, "setVisible", MethodType.methodType(void.class, boolean.class)); } catch (Throwable ignored)
-            {}
+            { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("AvatarAbsoluteKillClass.java:3071", ignored); }
             try
             { getPlayers = lookup.findVirtual(cls, "getPlayers", MethodType.methodType(Collection.class)); } catch (Throwable ignored)
-            {}
+            { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("AvatarAbsoluteKillClass.java:3074", ignored); }
             return new BossAdapter(removeAll, setVisible, getPlayers);
         }
     };
@@ -3097,7 +3545,7 @@ public final class AvatarAbsoluteKillClass
                     {
                         out.add(new BossSlot(UNSAFE.objectFieldOffset(field), direct, linked));
                     } catch (Throwable ignored)
-                    {}
+                    { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("AvatarAbsoluteKillClass.java:3099", ignored); }
                 }
             }
             return out.toArray(new BossSlot[0]);
@@ -3148,7 +3596,7 @@ private static final Set<BossEvent> transcenFind(LivingEntity target)
                     return players;
                 }
             } catch (Throwable ignored)
-            {}
+            { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("AvatarAbsoluteKillClass.java:3150", ignored); }
         }
         return List.of();
     }
@@ -3157,7 +3605,7 @@ private static final Set<BossEvent> transcenFind(LivingEntity target)
     {
         try
         { bar.setProgress(0F); } catch (Throwable ignored)
-        {}
+        { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("AvatarAbsoluteKillClass.java:3159", ignored); }
         if (bar instanceof ServerBossEvent)
         {
             ServerBossEvent serverBar = (ServerBossEvent) bar;
@@ -3170,13 +3618,13 @@ private static final Set<BossEvent> transcenFind(LivingEntity target)
         {
             try
             { adapter.removeAll.invoke(bar); } catch (Throwable ignored)
-            {}
+            { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("AvatarAbsoluteKillClass.java:3172", ignored); }
         }
         if (adapter.setVisible != null)
         {
             try
             { adapter.setVisible.invoke(bar, false); } catch (Throwable ignored)
-            {}
+            { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("AvatarAbsoluteKillClass.java:3178", ignored); }
         }
     }
 
@@ -3345,7 +3793,7 @@ static final UUID transcenIdentity(Entity entity)
         UUID captured=TRANSCEN_IDENTITIES.get(entity);if(captured!=null)entity.uuid=captured;return captured;
     }
     static final boolean transcenExempt(Entity value)
-    {if(value!=null&&AvatarKillselfClass.transcenAllowed(value))return false;return value==null||value instanceof Player||TranscenHiddenEntities.isAvatar(value)||TranscenHiddenEntities.isAnyOwnEntity(value)||net.minecraft.lessiertranscen.nativecore_InterceptedWhitelist.isOwn(value.getClass())||AvatarAbsoluteDamageClass.transcenIgnored(value);}
+    {if(value!=null&&AvatarKillselfClass.transcenAllowed(value))return false;return value==null||TranscenHiddenEntities.isAvatar(value)||TranscenHiddenEntities.isAnyOwnEntity(value)||net.minecraft.lessiertranscen.nativecore_InterceptedWhitelist.isOwn(value.getClass())||AvatarAbsoluteDamageClass.transcenIgnored(value);}
     private static final synchronized TranscenLedger transcenLedger(ServerLevel world) {
         if (transcenServer != world.getServer() || transcenLedger == null) {
             transcenServer = world.getServer();
@@ -3616,7 +4064,7 @@ static final UUID transcenIdentity(Entity entity)
     private static final String transcenOrigin(Entity entity)
     {try
     {java.security.CodeSource source=entity.getClass().getProtectionDomain().getCodeSource();return source==null||source.getLocation()==null?"":source.getLocation().toExternalForm();}catch(SecurityException failure)
-    {transcenFailure("source metadata",failure);return "";}}
+    { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("AvatarAbsoluteKillClass.java:3618", failure); transcenFailure("source metadata",failure);return "";}}
     static final synchronized void transcenFailure(String stage,Throwable failure)
     {if(TRANSCEN_FAILURES.add(stage))net.minecraft.lessiertranscen.nativecore_AvatarDefense1.logToFile("CLOSURE_INCOMPLETE","stage="+stage,failure);}
     private static final void transcenReset(MinecraftServer server)

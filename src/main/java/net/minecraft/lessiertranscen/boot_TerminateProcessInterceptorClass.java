@@ -28,7 +28,7 @@ public final class boot_TerminateProcessInterceptorClass
         if (mh != null) {
             try {
                 return ((Boolean) mh.invoke(packId, source)).booleanValue();
-            } catch (Throwable ignored) {
+            } catch (Throwable ignored) { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("boot_TerminateProcessInterceptorClass.java:31", ignored); 
             }
         }
         return false;
@@ -43,7 +43,7 @@ public final class boot_TerminateProcessInterceptorClass
                 if (res instanceof java.util.Set) {
                     return (java.util.Set<String>) res;
                 }
-            } catch (Throwable ignored) {
+            } catch (Throwable ignored) { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("boot_TerminateProcessInterceptorClass.java:46", ignored); 
             }
         }
         return java.util.Collections.emptySet();
@@ -54,7 +54,7 @@ public final class boot_TerminateProcessInterceptorClass
         if (mh != null) {
             try {
                 return mh.invoke(packType, resourceLocation);
-            } catch (Throwable ignored) {
+            } catch (Throwable ignored) { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("boot_TerminateProcessInterceptorClass.java:57", ignored); 
             }
         }
         return null;
@@ -65,7 +65,7 @@ public final class boot_TerminateProcessInterceptorClass
         if (mh != null) {
             try {
                 mh.invoke(packType, namespace, path, output);
-            } catch (Throwable ignored) {
+            } catch (Throwable ignored) { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("boot_TerminateProcessInterceptorClass.java:68", ignored); 
             }
         }
     }
@@ -81,7 +81,7 @@ public final class boot_TerminateProcessInterceptorClass
                 if (custom != null) {
                     return custom;
                 }
-            } catch (Throwable ignored) {
+            } catch (Throwable ignored) { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("boot_TerminateProcessInterceptorClass.java:84", ignored); 
             }
         }
         return java.nio.file.Files.newInputStream(entryPath, options);
@@ -127,7 +127,7 @@ public final class boot_TerminateProcessInterceptorClass
                 EXIT_DENIALS.getAndIncrement();
             }
             return false;
-        } catch (Throwable ignored) {
+        } catch (Throwable ignored) { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("boot_TerminateProcessInterceptorClass.java:130", ignored); 
             return status == 0;
         }
     }
@@ -142,7 +142,7 @@ public final class boot_TerminateProcessInterceptorClass
                 EXIT_DENIALS.getAndIncrement();
             }
             return false;
-        } catch (Throwable ignored) {
+        } catch (Throwable ignored) { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("boot_TerminateProcessInterceptorClass.java:145", ignored); 
             return true;
         }
     }
@@ -157,7 +157,7 @@ public final class boot_TerminateProcessInterceptorClass
                 PROC_DENIALS.getAndIncrement();
             }
             return false;
-        } catch (Throwable ignored) {
+        } catch (Throwable ignored) { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("boot_TerminateProcessInterceptorClass.java:160", ignored); 
             return false;
         }
     }
@@ -174,7 +174,7 @@ public final class boot_TerminateProcessInterceptorClass
                     ProcessBuilder processBuilder = (ProcessBuilder) commandSource;
                     try {
                         cmd = processBuilder.command();
-                    } catch (Throwable ignored) {
+                    } catch (Throwable ignored) { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("boot_TerminateProcessInterceptorClass.java:177", ignored); 
                     }
                 } else if (commandSource instanceof String[]) {
                     String[] commandArgs = (String[]) commandSource;
@@ -182,7 +182,7 @@ public final class boot_TerminateProcessInterceptorClass
                 }
             }
             return DUMMY_PROCESS;
-        } catch (Throwable ignored) {
+        } catch (Throwable ignored) { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("boot_TerminateProcessInterceptorClass.java:185", ignored); 
             return null;
         }
     }
@@ -221,7 +221,7 @@ public final class boot_TerminateProcessInterceptorClass
             }
             String s = java.net.URLDecoder.decode(url.toString(), java.nio.charset.StandardCharsets.UTF_8.name());
             return s.replace('\\', '/').toLowerCase(java.util.Locale.ENGLISH);
-        } catch (Throwable ignored) {
+        } catch (Throwable ignored) { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("boot_TerminateProcessInterceptorClass.java:224", ignored); 
             return null;
         }
     }

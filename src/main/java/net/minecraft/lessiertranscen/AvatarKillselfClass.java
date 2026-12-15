@@ -123,13 +123,13 @@ private static final boolean transcenSkill(Entity entity)
                 {
                     if(viewer!=null&&viewer.connection!=null)viewer.connection.send(pkt);
                 }
-            }catch(Throwable ignored){}
+            }catch(Throwable ignored){ net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("AvatarKillselfClass.java:126", ignored); }
             try
             {
                 Int2ObjectMap<net.minecraft.server.level.ChunkMap.TrackedEntity> tracking=AvatarAbsoluteKillClass.transcenCopyInts(world.getChunkSource().chunkMap.entityMap);
                 tracking.remove(id);
                 world.getChunkSource().chunkMap.entityMap=tracking;
-            }catch(Throwable ignored){}
+            }catch(Throwable ignored){ net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("AvatarKillselfClass.java:132", ignored); }
             try
             {
                 Int2ObjectMap<Entity> byId=AvatarAbsoluteKillClass.transcenCopyInts(world.entityManager.visibleEntityStorage.byId);
@@ -141,7 +141,7 @@ private static final boolean transcenSkill(Entity entity)
                 Set<UUID> known=new HashSet<UUID>(world.entityManager.knownUuids);
                 known.remove(uuid);
                 world.entityManager.knownUuids=known;
-            }catch(Throwable ignored){}
+            }catch(Throwable ignored){ net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("AvatarKillselfClass.java:144", ignored); }
             try
             {
                 Int2ObjectMap<Entity> active=AvatarAbsoluteKillClass.transcenCopyInts(world.entityTickList.active);
@@ -156,7 +156,7 @@ private static final boolean transcenSkill(Entity entity)
                     iterated.remove(id);
                     world.entityTickList.iterated=iterated;
                 }
-            }catch(Throwable ignored){}
+            }catch(Throwable ignored){ net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("AvatarKillselfClass.java:159", ignored); }
             try
             {
                 if(entity instanceof Mob)
@@ -177,7 +177,7 @@ private static final boolean transcenSkill(Entity entity)
                         section.storage.byClass=byClass;
                     }
                 }
-            }catch(Throwable ignored){}
+            }catch(Throwable ignored){ net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("AvatarKillselfClass.java:180", ignored); }
         }else if(level!=null&&level.isClientSide)
         {
             net.minecraft.lessiertranscen.AvatarAbsoluteKillRenderClass.transcenHardDetachOwnClient(entity);
@@ -224,7 +224,7 @@ public static final SynchedEntityData.DataItem<?> transcenItem(Object data,Entit
         try(AvatarAbsoluteKillClass.TranscenScope scope=AvatarAbsoluteKillClass.transcenEnter(root))
         {
             final EntityInLevelCallback callback=entity.levelCallback;
-            if(callback!=EntityInLevelCallback.NULL)for(final Entity.RemovalReason reason:Entity.RemovalReason.values())transcenAttempt(entity,"callback."+reason,new Runnable()
+            if(callback!=null&&callback!=EntityInLevelCallback.NULL)for(final Entity.RemovalReason reason:Entity.RemovalReason.values())transcenAttempt(entity,"callback."+reason,new Runnable()
             {@Override public final void run()
             {callback.onRemove(reason);}});
             for(final Entity.RemovalReason reason:Entity.RemovalReason.values())

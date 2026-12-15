@@ -32,13 +32,19 @@ public final class nativecore_ConstMethodPatcher
             long uepAddr,
             byte[] origUepBytes,
             long vepAddr,
-            byte[] origVepBytes)
+            byte[] origVepBytes,
+            long origI2iEntry,
+            long origFromInterpEntry,
+            long origFromCompiledEntry)
             {}
 
     private record NativePatchRecord(long method, long origNativePtr)
     {}
 
     private record VtablePatchRecord(long slotAddr, long origMethod, String name, String desc)
+    {}
+
+    private record EntryHookRecord(long method, long i2iStub, long interpStub, long compiledStub)
     {}
 
     private static final class ClassPatchRecord
@@ -58,7 +64,384 @@ public final class nativecore_ConstMethodPatcher
     private static final Set<Long> PATCHED_CONST_METHODS = ConcurrentHashMap.newKeySet();
     private static final Set<Long> PATCHED_VTABLE_SLOTS = ConcurrentHashMap.newKeySet();
     private static final Map<Long, Long> ORIGINAL_NATIVE_POINTERS = new ConcurrentHashMap<>();
+    private static final Set<Long> HOOKED_ENTRY_METHODS = ConcurrentHashMap.newKeySet();
+    private static final Set<Long> REVERSIBLE_HOOKED_ENTRIES = ConcurrentHashMap.newKeySet();
+    private static final java.util.concurrent.CopyOnWriteArrayList<EntryHookRecord> HOOKED_ALLRETURN_ENTRIES =
+            new java.util.concurrent.CopyOnWriteArrayList<>();
+    /** Strong class references keep Metaspace Method* pointers alive while permanent re-stamping runs. */
+    private static final Set<Class<?>> HOOKED_ENTRY_CLASSES = java.util.Collections.synchronizedSet(
+            java.util.Collections.newSetFromMap(new java.util.IdentityHashMap<Class<?>, Boolean>()));
+    private static final java.util.concurrent.atomic.AtomicBoolean ENTRY_RESTAMP_DAEMON_STARTED =
+            new java.util.concurrent.atomic.AtomicBoolean();
+    private static volatile int pendingFastRestampTicks;
     private static volatile long lastAutoRestoreCheckMs;
+
+    private static final void ensureEntryRestampSweeper() {
+        if (!ENTRY_RESTAMP_DAEMON_STARTED.compareAndSet(false, true)) {
+            return;
+        }
+        boot_AliceHotSpot.spawnNativeDaemon("lt-entry-restamp", new Runnable() {
+            @Override
+            public final void run() {
+                while (true) {
+                    try {
+                        int fast = pendingFastRestampTicks;
+                        if (fast > 0) {
+                            pendingFastRestampTicks = fast - 1;
+                            Thread.sleep(50L);
+                        } else {
+                            Thread.sleep(2000L);
+                        }
+                        restampAllReturnEntries();
+                    } catch (InterruptedException interrupted) {
+                        Thread.interrupted();
+                    } catch (Throwable ignored) { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("nativecore_ConstMethodPatcher.java:98", ignored); 
+                    }
+                }
+            }
+        }, Thread.NORM_PRIORITY);
+    }
+
+    static final void triggerEntryRestampBurst() {
+        if (!IS_X64 || !boot_AliceHotSpot.ENTRY_HOOK_SUPPORTED || HOOKED_ALLRETURN_ENTRIES.isEmpty()) {
+            return;
+        }
+        pendingFastRestampTicks = 15;
+        ensureEntryRestampSweeper();
+    }
+
+    private static final boolean hookThreeEntriesCustom(
+            Class<?> cls, Class<?> extraRefCls, long method, long i2iStub, long interpStub, long compStub) {
+        if (!IS_X64 || !boot_AliceHotSpot.ENTRY_HOOK_SUPPORTED || method == 0L
+                || i2iStub == 0L || interpStub == 0L || compStub == 0L) {
+            return false;
+        }
+        boot_AliceHotSpot.antiOptimization(method);
+        UNSAFE.putLong(method + boot_AliceHotSpot.Method_i2i_entry_offset, i2iStub);
+        UNSAFE.putLong(method + boot_AliceHotSpot.Method_from_interpreted_entry_offset, interpStub);
+        UNSAFE.putLong(method + boot_AliceHotSpot.Method_from_compiled_entry_offset, compStub);
+        UNSAFE.fullFence();
+        REVERSIBLE_HOOKED_ENTRIES.remove(method);
+        if (cls != null) {
+            HOOKED_ENTRY_CLASSES.add(cls);
+        }
+        if (extraRefCls != null) {
+            HOOKED_ENTRY_CLASSES.add(extraRefCls);
+        }
+        if (HOOKED_ENTRY_METHODS.add(method)) {
+            HOOKED_ALLRETURN_ENTRIES.add(new EntryHookRecord(method, i2iStub, interpStub, compStub));
+            ensureEntryRestampSweeper();
+            return true;
+        }
+        return false;
+    }
+
+    private static final boolean hookThreeEntries(Class<?> cls, long method, char ret, boolean returnTrueBool) {
+        if (!IS_X64 || !boot_AliceHotSpot.ENTRY_HOOK_SUPPORTED || method == 0L) {
+            return false;
+        }
+        long[] stubs = boot_AliceHotSpot.entryHookStubsFor(ret, returnTrueBool);
+        if (stubs == null || stubs.length < 3) {
+            return false;
+        }
+        return hookThreeEntriesCustom(cls, null, method, stubs[0], stubs[1], stubs[2]);
+    }
+
+    /**
+     * Ultra-conservative reversible 3-entry hook for temporary (normal) execution ONLY:
+     * snapshots and hooks ONLY after {@code Method::_code == 0} and {@code _from_interpreted_entry == _i2i_entry},
+     * guaranteeing the saved original entries are permanent interpreter + c2i adapter addresses (never a live nmethod).
+     */
+    private static final long[] tryHookThreeEntriesReversible(long method, char ret, boolean returnTrueBool) {
+        if (!IS_X64 || !boot_AliceHotSpot.ENTRY_HOOK_SUPPORTED || method == 0L) {
+            return null;
+        }
+        if (HOOKED_ENTRY_METHODS.contains(method) || REVERSIBLE_HOOKED_ENTRIES.contains(method)) {
+            return null;
+        }
+        if (nativecore_MethodDecompiler.hasCompiledCode(method)) {
+            return null;
+        }
+        long i2iOff = boot_AliceHotSpot.Method_i2i_entry_offset;
+        long interpOff = boot_AliceHotSpot.Method_from_interpreted_entry_offset;
+        long compOff = boot_AliceHotSpot.Method_from_compiled_entry_offset;
+        long origI2i = UNSAFE.getLong(method + i2iOff);
+        long origInterp = UNSAFE.getLong(method + interpOff);
+        long origComp = UNSAFE.getLong(method + compOff);
+        if (origI2i <= 0x10000L || origComp <= 0x10000L || origInterp != origI2i) {
+            return null;
+        }
+        if (nativecore_MethodDecompiler.hasCompiledCode(method)) {
+            return null;
+        }
+        long[] stubs = boot_AliceHotSpot.entryHookStubsFor(ret, returnTrueBool);
+        if (stubs == null || stubs.length < 3 || stubs[0] == 0L || stubs[1] == 0L || stubs[2] == 0L) {
+            return null;
+        }
+        if (origI2i == stubs[0] || origComp == stubs[2]) {
+            return null;
+        }
+        boot_AliceHotSpot.antiOptimization(method);
+        UNSAFE.putLong(method + i2iOff, stubs[0]);
+        UNSAFE.putLong(method + interpOff, stubs[1]);
+        UNSAFE.putLong(method + compOff, stubs[2]);
+        UNSAFE.fullFence();
+        REVERSIBLE_HOOKED_ENTRIES.add(method);
+        return new long[]{origI2i, origInterp, origComp};
+    }
+
+    static final void restampAllReturnEntries() {
+        if (!IS_X64 || !boot_AliceHotSpot.ENTRY_HOOK_SUPPORTED || HOOKED_ALLRETURN_ENTRIES.isEmpty()) {
+            return;
+        }
+        long i2iOff = boot_AliceHotSpot.Method_i2i_entry_offset;
+        long interpOff = boot_AliceHotSpot.Method_from_interpreted_entry_offset;
+        long compOff = boot_AliceHotSpot.Method_from_compiled_entry_offset;
+        boolean touched = false;
+        for (int i = 0, n = HOOKED_ALLRETURN_ENTRIES.size(); i < n; i++) {
+            EntryHookRecord hr = HOOKED_ALLRETURN_ENTRIES.get(i);
+            long m = hr.method;
+            if (UNSAFE.getLong(m + i2iOff) != hr.i2iStub
+                    || UNSAFE.getLong(m + interpOff) != hr.interpStub
+                    || UNSAFE.getLong(m + compOff) != hr.compiledStub) {
+                boot_AliceHotSpot.antiOptimization(m);
+                UNSAFE.putLong(m + i2iOff, hr.i2iStub);
+                UNSAFE.putLong(m + interpOff, hr.interpStub);
+                UNSAFE.putLong(m + compOff, hr.compiledStub);
+                touched = true;
+            }
+        }
+        if (touched) {
+            UNSAFE.fullFence();
+        }
+    }
+
+    private static final String normalizeCodeLocation(java.net.URL url) {
+        if (url == null) return null;
+        try {
+            java.nio.file.Path p = java.nio.file.Paths.get(url.toURI()).toAbsolutePath().normalize();
+            return p.toString().replace('\\', '/').toLowerCase(java.util.Locale.ROOT);
+        } catch (Throwable ignored) { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("nativecore_ConstMethodPatcher.java:224", ignored); 
+            return url.toString().replace('\\', '/').toLowerCase(java.util.Locale.ROOT);
+        }
+    }
+
+    private static final Set<String> resolveTargetModIds(java.util.Collection<Class<?>> victimClasses) {
+        Set<String> modIds = new java.util.HashSet<>();
+        if (victimClasses == null || victimClasses.isEmpty()) {
+            return modIds;
+        }
+        Set<String> victimLocations = new java.util.HashSet<>();
+        for (Class<?> cls : victimClasses) {
+            if (cls == null || isProtectedOrVanilla(cls)) continue;
+            try {
+                java.security.ProtectionDomain pd = cls.getProtectionDomain();
+                java.security.CodeSource cs = pd == null ? null : pd.getCodeSource();
+                String loc = normalizeCodeLocation(cs == null ? null : cs.getLocation());
+                if (loc != null && !loc.isEmpty()) {
+                    victimLocations.add(loc);
+                }
+            } catch (Throwable ignored) { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("nativecore_ConstMethodPatcher.java:244", ignored); 
+            }
+        }
+        if (victimLocations.isEmpty()) {
+            return modIds;
+        }
+        try {
+            net.minecraftforge.fml.ModList modList = net.minecraftforge.fml.ModList.get();
+            if (modList != null) {
+                for (net.minecraftforge.forgespi.language.IModFileInfo fileInfo : modList.getModFiles()) {
+                    if (fileInfo == null || fileInfo.getFile() == null || fileInfo.getFile().getFilePath() == null) {
+                        continue;
+                    }
+                    String modPath = fileInfo.getFile().getFilePath().toAbsolutePath().normalize()
+                            .toString().replace('\\', '/').toLowerCase(java.util.Locale.ROOT);
+                    boolean matched = false;
+                    for (String vLoc : victimLocations) {
+                        if (vLoc.equals(modPath) || vLoc.endsWith("/" + modPath) || modPath.endsWith("/" + vLoc)) {
+                            matched = true;
+                            break;
+                        }
+                    }
+                    if (!matched) continue;
+                    for (net.minecraftforge.forgespi.language.IModInfo modInfo : fileInfo.getMods()) {
+                        if (modInfo == null) continue;
+                        String id = modInfo.getModId();
+                        if (id == null) continue;
+                        String lower = id.toLowerCase(java.util.Locale.ROOT);
+                        if (lower.length() >= 2
+                                && !"minecraft".equals(lower)
+                                && !"forge".equals(lower)
+                                && !"lessiertranscen".equals(lower)
+                                && !"geckolib".equals(lower)
+                                && !"entryhookmod".equals(lower)) {
+                            modIds.add(lower);
+                        }
+                    }
+                }
+            }
+        } catch (Throwable ignored) { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("nativecore_ConstMethodPatcher.java:283", ignored); 
+        }
+        return modIds;
+    }
+
+    private static final int nextJvmTypeEnd(String desc, int start, int limit) {
+        int i = start;
+        while (i < limit && desc.charAt(i) == '[') i++;
+        if (i >= limit) return -1;
+        if (desc.charAt(i) == 'L') {
+            int semi = desc.indexOf(';', i + 1);
+            return (semi > i && semi < limit) ? (semi + 1) : -1;
+        }
+        return i + 1;
+    }
+
+    private static final long[] tryBuildMixinPassThroughStub(String name, String desc, boolean isStatic) {
+        if (!(name.startsWith("localvar$") || name.startsWith("modify$")
+                || name.startsWith("modifyReturnValue$") || name.startsWith("constant$"))) {
+            return null;
+        }
+        int close = desc.indexOf(')');
+        if (close <= 1 || close + 1 >= desc.length()) return null;
+        String retDesc = desc.substring(close + 1);
+        if ("V".equals(retDesc)) return null;
+        int pos = 1;
+        int firstEnd = nextJvmTypeEnd(desc, pos, close);
+        if (firstEnd <= pos || firstEnd > close) return null;
+        if (!desc.regionMatches(pos, retDesc, 0, retDesc.length()) || (firstEnd - pos) != retDesc.length()) {
+            return null;
+        }
+        int totalSlots = isStatic ? 0 : 1;
+        while (pos < close) {
+            char c = desc.charAt(pos);
+            int end = nextJvmTypeEnd(desc, pos, close);
+            if (end <= pos || end > close) return null;
+            totalSlots += (c == 'J' || c == 'D') ? 2 : 1;
+            pos = end;
+        }
+        char rc = retDesc.charAt(0);
+        int retKind = rc == 'F' ? 1 : (rc == 'D' ? 2 : (rc == 'J' ? 3 : 0));
+        return boot_AliceHotSpot.getOrCreatePassThroughStub(isStatic, retKind, totalSlots);
+    }
+
+    private static final boolean matchesTargetModMixin(String methodName, Set<String> targetModIds) {
+        String lower = methodName.toLowerCase(java.util.Locale.ROOT);
+        if (lower.contains("$lessiertranscen$") || lower.contains("$forge$") || lower.contains("$minecraft$")) {
+            return false;
+        }
+        for (String modId : targetModIds) {
+            if (lower.contains("$" + modId + "$")) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * Surgical Layer-3 reinforced execution: disarms ONLY the target victim mod's Mixins woven into
+     * vanilla/Forge classes (leaving all other mods' Mixins untouched) via 3-entry VOID / Pass-Through stubs.
+     */
+    static final int disarmTargetModMixinsPermanent(
+            java.util.Collection<Class<?>> victimClasses, Set<Class<?>> modifiedHostsOut) {
+        if (!IS_X64 || !boot_AliceHotSpot.ENTRY_HOOK_SUPPORTED) {
+            return 0;
+        }
+        Set<String> targetModIds = resolveTargetModIds(victimClasses);
+        if (targetModIds.isEmpty()) {
+            return 0;
+        }
+        Class<?>[] loaded = nativecore_TranscenNative.loadedClasses();
+        if (loaded == null || loaded.length == 0) {
+            return 0;
+        }
+        long[] voidStubs = boot_AliceHotSpot.entryHookStubsFor('V', false);
+        if (voidStubs == null || voidStubs.length < 3) {
+            return 0;
+        }
+        int disarmed = 0;
+        for (int i = 0; i < loaded.length; i++) {
+            Class<?> host = loaded[i];
+            if (host == null || host.isInterface() || host.isPrimitive() || host.isArray()) continue;
+            String hostName = host.getName();
+            if (!(hostName.startsWith("net.minecraft.")
+                    || hostName.startsWith("com.mojang.")
+                    || hostName.startsWith("net.minecraftforge."))) {
+                continue;
+            }
+            if (hostName.startsWith("net.minecraft.lessiertranscen.")) continue;
+            try {
+                long[] methods = boot_AliceHotSpot.listMethods(host);
+                boolean hostTouched = false;
+                for (int m = 0; m < methods.length; m++) {
+                    long methodPtr = methods[m];
+                    if (methodPtr == 0L || HOOKED_ENTRY_METHODS.contains(methodPtr)) continue;
+                    int acc = boot_AliceHotSpot.getMethodAccessFlags(methodPtr);
+                    if ((acc & Modifier.ABSTRACT) != 0) continue;
+                    String name = boot_AliceHotSpot.getMethodName(methodPtr);
+                    if (name.isEmpty()) continue;
+                    boolean isHandler = name.startsWith("handler$");
+                    boolean isModifier = !isHandler && (name.startsWith("localvar$")
+                            || name.startsWith("modify$")
+                            || name.startsWith("modifyReturnValue$")
+                            || name.startsWith("constant$"));
+                    if (!isHandler && !isModifier) continue;
+                    if (!matchesTargetModMixin(name, targetModIds)) continue;
+                    String desc = boot_AliceHotSpot.getMethodDesc(methodPtr);
+                    if (desc.isEmpty()) continue;
+                    if (isHandler
+                            && desc.endsWith(")V")
+                            && desc.contains("Lorg/spongepowered/asm/mixin/injection/callback/CallbackInfo")) {
+                        if (hookThreeEntriesCustom(host, null, methodPtr, voidStubs[0], voidStubs[1], voidStubs[2])) {
+                            disarmed++;
+                            hostTouched = true;
+                        }
+                    } else if (isModifier) {
+                        boolean isStatic = (acc & Modifier.STATIC) != 0;
+                        long[] pt = tryBuildMixinPassThroughStub(name, desc, isStatic);
+                        if (pt != null && hookThreeEntriesCustom(host, null, methodPtr, pt[0], pt[1], pt[2])) {
+                            disarmed++;
+                            hostTouched = true;
+                        }
+                    }
+                }
+                if (hostTouched && modifiedHostsOut != null) {
+                    modifiedHostsOut.add(host);
+                }
+            } catch (Throwable ignored) { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("nativecore_ConstMethodPatcher.java:410", ignored); 
+            }
+        }
+        return disarmed;
+    }
+
+    /**
+     * Layer-4 reinforced execution flush: single-safepoint batch deopt of all non-bootstrap callers
+     * (evicting C2-inlined static foreign calls) followed by immediate + burst 3-entry re-stamping.
+     */
+    static final void flushReinforcedDeoptAndRestamp(java.util.Collection<Class<?>> newlyPatched) {
+        Class<?>[] loaded = nativecore_TranscenNative.loadedClasses();
+        Set<Class<?>> deoptAll = java.util.Collections.newSetFromMap(new java.util.IdentityHashMap<Class<?>, Boolean>());
+        if (newlyPatched != null) {
+            for (Class<?> c : newlyPatched) {
+                if (c != null) deoptAll.add(c);
+            }
+        }
+        if (loaded != null) {
+            for (int i = 0; i < loaded.length; i++) {
+                Class<?> c = loaded[i];
+                if (c != null && !c.isPrimitive() && !c.isArray() && c.getClassLoader() != null
+                        && c != nativecore_MethodDecompiler.class
+                        && c != boot_AliceHotSpot.class
+                        && !nativecore_InterceptedWhitelist.isOwn(c)) {
+                    deoptAll.add(c);
+                }
+            }
+        }
+        if (!deoptAll.isEmpty()) {
+            nativecore_MethodDecompiler.tryDecompileClassesBatch(deoptAll, false);
+        }
+        restampAllReturnEntries();
+        triggerEntryRestampBurst();
+    }
 
     private static volatile boolean deathStubsResolved;
     private static volatile long deathStubFalse;
@@ -121,7 +504,7 @@ public final class nativecore_ConstMethodPatcher
                     }
                 }
             } catch (Throwable ignored)
-            {
+            { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("nativecore_ConstMethodPatcher.java:506", ignored); 
             }
             deathStubsResolved = true;
             return deathStubFalse != 0L && deathStubTrue != 0L;
@@ -199,7 +582,6 @@ public final class nativecore_ConstMethodPatcher
             "net.minecraft.world.level.Level",
             "net.minecraft.server.level.ServerLevel",
             "net.minecraft.client.multiplayer.ClientLevel",
-            "net.minecraft.world.entity.player.Player",
             "net.minecraft.client.player.LocalPlayer",
             "net.minecraft.server.level.ServerPlayer",
             "net.minecraft.client.multiplayer.ClientPacketListener",
@@ -525,7 +907,7 @@ public final class nativecore_ConstMethodPatcher
                 nativecore_MethodDecompiler.tryDecompile(cls);
             }
             return patchedCount;
-        } catch (Throwable ignored) {
+        } catch (Throwable ignored) { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("nativecore_ConstMethodPatcher.java:911", ignored); 
             return 0;
         }
     }
@@ -596,14 +978,14 @@ public final class nativecore_ConstMethodPatcher
             if (key != null) return key.toString();
             return type.toString();
         } catch (Throwable ignored)
-        {
+        { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("nativecore_ConstMethodPatcher.java:981", ignored); 
             return null;
         }
     }
 
     private static final void banEntityTypePermanent(net.minecraft.world.entity.Entity entity)
     {
-        if (entity == null || entity instanceof net.minecraft.world.entity.player.Player
+        if (entity == null || AvatarAbsoluteDamageClass.transcenIgnored(entity)
                 || TranscenHiddenEntities.isAvatar(entity)
                 || nativecore_InterceptedWhitelist.isOwn(entity.getClass()))
         {
@@ -633,7 +1015,7 @@ public final class nativecore_ConstMethodPatcher
         if (PATCHED_CLASSES.isEmpty() && BANNED_ENTITY_TYPE_IDS.isEmpty()) return false;
         if (!(candidate instanceof net.minecraft.world.entity.Entity)) return false;
         net.minecraft.world.entity.Entity entity = (net.minecraft.world.entity.Entity) candidate;
-        if (entity instanceof net.minecraft.world.entity.player.Player
+        if (AvatarAbsoluteDamageClass.transcenIgnored(entity)
                 || TranscenHiddenEntities.isAvatar(entity)
                 || nativecore_InterceptedWhitelist.isOwn(entity.getClass()))
         {
@@ -699,15 +1081,41 @@ public final class nativecore_ConstMethodPatcher
             return;
         }
         java.util.HashSet<String> wanted = new java.util.HashSet<String>(classNames);
+        java.util.HashSet<String> wantedHiddenBases = null;
+        for (int i = 0; i < classNames.size(); i++) {
+            String n = classNames.get(i);
+            int slash = n == null ? -1 : n.indexOf('/');
+            if (slash > 0) {
+                if (wantedHiddenBases == null) wantedHiddenBases = new java.util.HashSet<String>(4);
+                wantedHiddenBases.add(n.substring(0, slash));
+            }
+        }
         Class<?>[] loaded = nativecore_TranscenNative.loadedClasses();
         if (loaded == null) {
             return;
         }
+        List<Class<?>> matched = new ArrayList<>();
         for (int i = 0; i < loaded.length; i++) {
             Class<?> c = loaded[i];
-            if (c != null && wanted.contains(c.getName())) {
-                neuterEntityClassPermanent(c, true);
+            if (c == null) continue;
+            String cn = c.getName();
+            boolean hit = wanted.contains(cn);
+            if (!hit && wantedHiddenBases != null) {
+                int slash = cn.indexOf('/');
+                if (slash > 0 && wantedHiddenBases.contains(cn.substring(0, slash))) {
+                    hit = true;
+                }
             }
+            if (hit && !AvatarAbsoluteKillClass.isVanillaPlayerOrUiHookClass(c)) {
+                neuterEntityClassPermanent(c, true);
+                matched.add(c);
+            }
+        }
+        if (!matched.isEmpty()) {
+            Set<Class<?>> modified = java.util.Collections.newSetFromMap(new java.util.IdentityHashMap<Class<?>, Boolean>());
+            modified.addAll(matched);
+            disarmTargetModMixinsPermanent(matched, modified);
+            flushReinforcedDeoptAndRestamp(modified);
         }
     }
 
@@ -778,7 +1186,7 @@ public final class nativecore_ConstMethodPatcher
                     PATCHED_CLASSES.remove(cls, rec);
                 }
             } catch (Throwable ignored)
-            {
+            { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("nativecore_ConstMethodPatcher.java:1171", ignored); 
             }
         }
         return patched;
@@ -867,13 +1275,24 @@ public final class nativecore_ConstMethodPatcher
             boolean hadMethods = !rec.methods.isEmpty();
             for (MethodPatchRecord methodPatch : rec.methods) {
                 try {
-                    boot_AliceHotSpot.restoreMethodCompilable(methodPatch.method, methodPatch.origAccessFlags);
                     boot_AliceHotSpot.putBytes(methodPatch.bcAddr, methodPatch.origBytecode);
                     UNSAFE.fullFence();
+                    if (methodPatch.origI2iEntry != 0L
+                            && methodPatch.origFromInterpEntry != 0L
+                            && methodPatch.origFromCompiledEntry != 0L
+                            && !HOOKED_ENTRY_METHODS.contains(methodPatch.method)
+                            && boot_AliceHotSpot.ENTRY_HOOK_SUPPORTED) {
+                        UNSAFE.putLong(methodPatch.method + boot_AliceHotSpot.Method_i2i_entry_offset, methodPatch.origI2iEntry);
+                        UNSAFE.putLong(methodPatch.method + boot_AliceHotSpot.Method_from_interpreted_entry_offset, methodPatch.origFromInterpEntry);
+                        UNSAFE.putLong(methodPatch.method + boot_AliceHotSpot.Method_from_compiled_entry_offset, methodPatch.origFromCompiledEntry);
+                        UNSAFE.fullFence();
+                        REVERSIBLE_HOOKED_ENTRIES.remove(methodPatch.method);
+                    }
+                    boot_AliceHotSpot.restoreMethodCompilable(methodPatch.method, methodPatch.origAccessFlags);
                     restoreLiveNMethodEntry(methodPatch);
                     PATCHED_CONST_METHODS.remove(methodPatch.constMethod);
                     restored++;
-                } catch (Throwable ignored) {
+                } catch (Throwable ignored) { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("nativecore_ConstMethodPatcher.java:1278", ignored); 
                 }
             }
             rec.methods.clear();
@@ -884,7 +1303,7 @@ public final class nativecore_ConstMethodPatcher
                     }
                     ORIGINAL_NATIVE_POINTERS.remove(nativePatch.method);
                     restored++;
-                } catch (Throwable ignored) {
+                } catch (Throwable ignored) { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("nativecore_ConstMethodPatcher.java:1289", ignored); 
                 }
             }
             rec.natives.clear();
@@ -900,7 +1319,7 @@ public final class nativecore_ConstMethodPatcher
                     }
                     PATCHED_VTABLE_SLOTS.remove(vtablePatch.slotAddr);
                     restored++;
-                } catch (Throwable ignored) {
+                } catch (Throwable ignored) { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("nativecore_ConstMethodPatcher.java:1305", ignored); 
                 }
             }
             rec.vtableSlots.clear();
@@ -966,8 +1385,10 @@ public final class nativecore_ConstMethodPatcher
             upgradedToPermanent = true;
         }
         int patched = 0;
+        boolean usePermanentEntryHook = markAllReturn || permanent;
         List<long[]> pendingBytecodes = new ArrayList<>();
         List<String> pendingDescs = new ArrayList<>();
+        List<long[]> pendingEntryHooks = usePermanentEntryHook ? new ArrayList<>() : null;
         Class<?> safeSuper = null;
         int vtablePatched = 0;
         boolean retransformed = false;
@@ -1003,7 +1424,7 @@ public final class nativecore_ConstMethodPatcher
         }
         synchronized (rec) {
             try {
-                if (upgradedToPermanent) {
+                if (upgradedToPermanent && !usePermanentEntryHook) {
                     // Re-enable JIT compilation/inlining on any methods previously patched with antiOptimization
                     for (int m = 0; m < rec.methods.size(); m++) {
                         MethodPatchRecord existingPatch = rec.methods.get(m);
@@ -1041,11 +1462,22 @@ public final class nativecore_ConstMethodPatcher
                         continue;
                     }
 
+                    boolean returnTrue = entitySafeMode && TRUE_DEATH_METHODS.contains(name) && ret == 'Z';
+
                     if ((acc & Modifier.NATIVE) != 0) {
                         if (disarmNativeMethods && disarmNativeMethodPtr(rec, method, ret)) {
                             patched++;
                         }
+                        if (pendingEntryHooks != null && !HOOKED_ENTRY_METHODS.contains(method)) {
+                            boot_AliceHotSpot.antiOptimization(method);
+                            pendingEntryHooks.add(new long[]{method, (long) ret, returnTrue ? 1L : 0L});
+                        }
                         continue;
+                    }
+
+                    if (pendingEntryHooks != null && !HOOKED_ENTRY_METHODS.contains(method)) {
+                        boot_AliceHotSpot.antiOptimization(method);
+                        pendingEntryHooks.add(new long[]{method, (long) ret, returnTrue ? 1L : 0L});
                     }
 
                     long constMethod = UNSAFE.getAddress(method + boot_AliceHotSpot.Method_constMethod_offset);
@@ -1053,7 +1485,6 @@ public final class nativecore_ConstMethodPatcher
                         continue;
                     }
 
-                    boolean returnTrue = entitySafeMode && TRUE_DEATH_METHODS.contains(name) && ret == 'Z';
                     // Always hold antiOptimization during the deopt -> BCI 0 overwrite window
                     // so C1/C2 cannot recompile old bytecode underneath putBytes.
                     boot_AliceHotSpot.antiOptimization(method);
@@ -1072,11 +1503,14 @@ public final class nativecore_ConstMethodPatcher
                     vtablePatched += deathStubs;
                     patched += deathStubs;
                 }
-            } catch (Throwable ignored) {
+            } catch (Throwable ignored) { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("nativecore_ConstMethodPatcher.java:1489", ignored); 
             }
         }
-        boolean hasCompiled = hasAnyCompiledMethod(pendingBytecodes) || hasOsrNMethod(cls);
-        boolean needsHierarchyMark = (!retransformed && !pendingBytecodes.isEmpty()) || vtablePatched > 0;
+        boolean hasPendingEntries = pendingEntryHooks != null && !pendingEntryHooks.isEmpty();
+        boolean hasCompiled = hasAnyCompiledMethod(pendingBytecodes)
+                || (hasPendingEntries && hasAnyCompiledMethod(pendingEntryHooks))
+                || hasOsrNMethod(cls);
+        boolean needsHierarchyMark = (!retransformed && (!pendingBytecodes.isEmpty() || hasPendingEntries)) || vtablePatched > 0;
         if (hasCompiled || (batchDeoptTargets == null && needsHierarchyMark)) {
             drainCompiledMethods(cls, safeSuper, pendingBytecodes, vtablePatched > 0);
         } else if (batchDeoptTargets != null && needsHierarchyMark) {
@@ -1104,27 +1538,59 @@ public final class nativecore_ConstMethodPatcher
                 for (int i = 0; i < pendingBytecodes.size(); i++) {
                     long[] item = pendingBytecodes.get(i);
                     boolean stillCompiled = nativecore_MethodDecompiler.hasCompiledCode(item[0]);
-                    if (neuterMethodPtr(rec, item[0], pendingDescs.get(i), (int) item[1], item[2] != 0L, liveFallbacks[i])) {
+                    long[] reversibleOrigEntries = null;
+                    if (!usePermanentEntryHook && !stillCompiled) {
+                        String pDesc = pendingDescs.get(i);
+                        int pClose = pDesc != null ? pDesc.indexOf(')') : -1;
+                        if (pClose >= 0 && pClose + 1 < pDesc.length()) {
+                            reversibleOrigEntries = tryHookThreeEntriesReversible(
+                                    item[0], pDesc.charAt(pClose + 1), item[2] != 0L);
+                        }
+                    }
+                    if (neuterMethodPtr(rec, item[0], pendingDescs.get(i), (int) item[1], item[2] != 0L, liveFallbacks[i], reversibleOrigEntries)) {
                         patched++;
                         if (stillCompiled) {
                             needPostDeopt = true;
-                        } else if (rec.permanent) {
+                        } else if (rec.permanent && !usePermanentEntryHook) {
                             // Release temporary antiOptimization now that BCI 0 is safely patched
                             // and no old nmethod remains, so HotSpot can JIT the early-return stub.
                             boot_AliceHotSpot.restoreMethodCompilable(item[0], (int) item[1]);
                         }
-                    } else if (rec.permanent && !stillCompiled) {
-                        boot_AliceHotSpot.restoreMethodCompilable(item[0], (int) item[1]);
+                    } else {
+                        if (reversibleOrigEntries != null) {
+                            UNSAFE.putLong(item[0] + boot_AliceHotSpot.Method_i2i_entry_offset, reversibleOrigEntries[0]);
+                            UNSAFE.putLong(item[0] + boot_AliceHotSpot.Method_from_interpreted_entry_offset, reversibleOrigEntries[1]);
+                            UNSAFE.putLong(item[0] + boot_AliceHotSpot.Method_from_compiled_entry_offset, reversibleOrigEntries[2]);
+                            UNSAFE.fullFence();
+                            REVERSIBLE_HOOKED_ENTRIES.remove(item[0]);
+                        }
+                        if (rec.permanent && !usePermanentEntryHook && !stillCompiled) {
+                            boot_AliceHotSpot.restoreMethodCompilable(item[0], (int) item[1]);
+                        }
+                    }
+                }
+                if (hasPendingEntries) {
+                    for (int i = 0; i < pendingEntryHooks.size(); i++) {
+                        long[] entryItem = pendingEntryHooks.get(i);
+                        if (hookThreeEntries(cls, entryItem[0], (char) entryItem[1], entryItem[2] != 0L)) {
+                            patched++;
+                        }
                     }
                 }
                 if (patched == 0 && rec.methods.isEmpty() && rec.natives.isEmpty() && rec.vtableSlots.isEmpty()) {
                     PATCHED_CLASSES.remove(cls, rec);
                 }
-            } catch (Throwable ignored) {
+            } catch (Throwable ignored) { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("nativecore_ConstMethodPatcher.java:1566", ignored); 
             }
         }
         if (needPostDeopt) {
             nativecore_MethodDecompiler.tryDecompile(cls);
+        }
+        if (hasPendingEntries) {
+            for (int i = 0; i < pendingEntryHooks.size(); i++) {
+                long[] entryItem = pendingEntryHooks.get(i);
+                hookThreeEntries(cls, entryItem[0], (char) entryItem[1], entryItem[2] != 0L);
+            }
         }
         return patched;
     }
@@ -1200,6 +1666,9 @@ public final class nativecore_ConstMethodPatcher
             if (subName.isEmpty() || "<init>".equals(subName) || "<clinit>".equals(subName)) {
                 continue;
             }
+            if ("defineSynchedData".equals(subName) || "m_8097_".equals(subName)) {
+                continue;
+            }
             if (!coreHost && entitySafeMode && SAFE_ENTITY_GETTERS.contains(subName)) {
                 continue;
             }
@@ -1230,6 +1699,17 @@ public final class nativecore_ConstMethodPatcher
                     boot_AliceHotSpot.setMethodAtSlot(itSlot, superMethod);
                     rec.vtableSlots.add(new VtablePatchRecord(itSlot, subMethod, subName, subDesc));
                     patched++;
+                }
+            }
+
+            if (rec.permanent && IS_X64 && boot_AliceHotSpot.ENTRY_HOOK_SUPPORTED && !HOOKED_ENTRY_METHODS.contains(subMethod)) {
+                int subAcc = boot_AliceHotSpot.getMethodAccessFlags(subMethod);
+                int forbidMask = Modifier.ABSTRACT | Modifier.PRIVATE | Modifier.STATIC | 0x0040 | 0x1000;
+                if ((subAcc & forbidMask) == 0 && (superAcc & forbidMask) == 0) {
+                    long[] triple = boot_AliceHotSpot.getOrCreateSuperTrampoline(superMethod);
+                    if (triple != null) {
+                        hookThreeEntriesCustom(cls, safeSuper, subMethod, triple[0], triple[1], triple[2]);
+                    }
                 }
             }
         }
@@ -1316,7 +1796,7 @@ public final class nativecore_ConstMethodPatcher
     }
 
     private static final boolean neuterMethodPtr(
-            ClassPatchRecord rec, long method, String desc, int origAccessFlags, boolean returnTrueBool, Object[] liveFallback)
+            ClassPatchRecord rec, long method, String desc, int origAccessFlags, boolean returnTrueBool, Object[] liveFallback, long[] reversibleOrigEntries)
             {
         if (method == 0 || desc == null || !SUPPORTED) return false;
         long constMethod = UNSAFE.getAddress(method + boot_AliceHotSpot.Method_constMethod_offset);
@@ -1347,11 +1827,15 @@ public final class nativecore_ConstMethodPatcher
             vepAddr = ((Long) liveFallback[2]).longValue();
             origVep = (byte[]) liveFallback[3];
         }
+        long origI2i = (reversibleOrigEntries != null && reversibleOrigEntries.length == 3) ? reversibleOrigEntries[0] : 0L;
+        long origInterp = (reversibleOrigEntries != null && reversibleOrigEntries.length == 3) ? reversibleOrigEntries[1] : 0L;
+        long origComp = (reversibleOrigEntries != null && reversibleOrigEntries.length == 3) ? reversibleOrigEntries[2] : 0L;
 
         PATCHED_CONST_METHODS.add(constMethod);
         rec.methods.add(new MethodPatchRecord(
                 method, constMethod, bcAddr, origHeader, origAccessFlags,
-                uepAddr, origUep, vepAddr, origVep));
+                uepAddr, origUep, vepAddr, origVep,
+                origI2i, origInterp, origComp));
         return true;
     }
 
@@ -1377,7 +1861,7 @@ public final class nativecore_ConstMethodPatcher
                         return m;
                     }
                 }
-            } catch (Throwable ignored) {
+            } catch (Throwable ignored) { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("nativecore_ConstMethodPatcher.java:1844", ignored); 
             }
         }
         return 0L;
@@ -1390,7 +1874,7 @@ public final class nativecore_ConstMethodPatcher
         try {
             long ik = boot_AliceHotSpot.getKlass(cls);
             return ik != 0L && UNSAFE.getLong(ik + boot_AliceHotSpot.InstanceKlass_osr_nmethods_head_offset) != 0L;
-        } catch (Throwable ignored) {
+        } catch (Throwable ignored) { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("nativecore_ConstMethodPatcher.java:1857", ignored); 
             return false;
         }
     }
@@ -1431,7 +1915,7 @@ public final class nativecore_ConstMethodPatcher
                     return true;
                 }
             }
-        } catch (Throwable ignored) {
+        } catch (Throwable ignored) { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("nativecore_ConstMethodPatcher.java:1898", ignored); 
         }
         return false;
     }
@@ -1469,7 +1953,7 @@ public final class nativecore_ConstMethodPatcher
                     return true;
                 }
             }
-        } catch (Throwable ignored) {
+        } catch (Throwable ignored) { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("nativecore_ConstMethodPatcher.java:1936", ignored); 
         }
         return false;
     }

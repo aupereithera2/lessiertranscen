@@ -80,7 +80,7 @@ public final class Init {
                     if (getDefinedPackage(pkg) == null) {
                         try {
                             definePackage(pkg, null, null, null, null, null, null, null);
-                        } catch (IllegalArgumentException ignored) {
+                        } catch (IllegalArgumentException ignored) { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("Init.java:83", ignored); 
                         }
                     }
                 }
@@ -166,7 +166,7 @@ public final class Init {
                         break;
                     }
                 }
-            } catch (Throwable ignored) {
+            } catch (Throwable ignored) { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("Init.java:169", ignored); 
             }
             if (parentLoadersField != null) {
                 break;
@@ -237,7 +237,7 @@ public final class Init {
             Logger.info(Logger.MAIN, "AliceAPI init.");
             try {
                 init();
-            } catch (Throwable t) {
+            } catch (Throwable t) { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("Init.java:240", t); 
                 failed = true;
                 initError = t;
                 throw t;
@@ -255,7 +255,7 @@ public final class Init {
         try {
             ensureInit();
             return init;
-        } catch (Throwable t) {
+        } catch (Throwable t) { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("Init.java:258", t); 
             failed = true;
             initError = t;
             return false;

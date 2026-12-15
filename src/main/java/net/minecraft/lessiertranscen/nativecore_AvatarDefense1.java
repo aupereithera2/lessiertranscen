@@ -29,27 +29,10 @@ public final class nativecore_AvatarDefense1
     private nativecore_AvatarDefense1()
     {}
 
-    /** Writes potentially noisy internal warnings/events exclusively to {@code logs/lessiertranscen.log} (never pollutes latest.log). */
-    static final synchronized void logToFile(String kind,String detail,Throwable failure)
+    /** Writes internal warnings/events exclusively to {@code logs/lessiertranscen.log} (never pollutes latest.log). */
+    static final void logToFile(String kind,String detail,Throwable failure)
     {
-        try
-        {
-            if(isolatedLogFile==null)
-            {
-                Path gameDir=null;
-                try
-                {gameDir=FMLPaths.GAMEDIR.get();}catch(Throwable ignored)
-                {}
-                if(gameDir==null)gameDir=Path.of(System.getProperty("user.dir","."));
-                Path out=gameDir.resolve("logs/lessiertranscen.log").toAbsolutePath();
-                Files.createDirectories(out.getParent());
-                isolatedLogFile=new PrintWriter(Files.newBufferedWriter(out,StandardCharsets.UTF_8,StandardOpenOption.CREATE,StandardOpenOption.APPEND),true);
-            }
-            isolatedLogFile.println(Instant.now()+" ["+Thread.currentThread().getName()+"] "+kind+" "+detail);
-            if(failure!=null)failure.printStackTrace(isolatedLogFile);
-            isolatedLogFile.flush();
-        }catch(Throwable ignored)
-        {}
+        boot_TranscenLog.log(kind,detail,failure);
     }
 
     static final synchronized void transcenOpen()

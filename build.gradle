@@ -1,5 +1,5 @@
 plugins { id 'net.minecraftforge.gradle' version '[6.0,6.2)' }
-version = '1.0.7-test'
+version = '1.0.8'
 group = 'net.minecraft.lessiertranscen'
 base { archivesName = 'lessiertranscen' }
 java.toolchain.languageVersion = JavaLanguageVersion.of(17)

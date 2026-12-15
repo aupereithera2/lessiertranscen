@@ -24,7 +24,7 @@ public final class HSDB {
             VarHandle dbgVh = ReflectionUtil.findVarHandle(HotSpotAgent.class, "debugger", JVMDebugger.class);
             debugger = (Debugger) dbgVh.get(agent);
             typeDataBase = agent.getTypeDataBase();
-        } catch (Throwable e) {
+        } catch (Throwable e) { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("HSDB.java:27", e); 
             DebugUtil.printThrowableFully(e);
             throw new RuntimeException(e);
         }
@@ -62,7 +62,7 @@ public final class HSDB {
                 if (staticAddr != null) {
                     headStaticAddr = net.minecraft.lessiertranscen.Converter.getAddressValue(staticAddr);
                 }
-            } catch (Throwable ignored) {
+            } catch (Throwable ignored) { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("HSDB.java:65", ignored); 
             }
             sun.jvm.hotspot.types.Type cldType = typeDataBase.lookupType("ClassLoaderData");
             cldNext = cldType.getField("_next").getOffset();
@@ -72,7 +72,7 @@ public final class HSDB {
                 if (unloadingField != null) {
                     cldUnloading = unloadingField.getOffset();
                 }
-            } catch (Throwable ignored) {
+            } catch (Throwable ignored) { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("HSDB.java:75", ignored); 
             }
             sun.jvm.hotspot.types.Type klassType = typeDataBase.lookupType("Klass");
             klassNextLink = klassType.getField("_next_link").getOffset();
@@ -82,7 +82,7 @@ public final class HSDB {
             ikStateLoaded = typeDataBase.lookupIntConstant("InstanceKlass::loaded").intValue();
             directReady = headField != null && cldNext >= 0L && cldKlasses >= 0L
                     && klassNextLink >= 0L && klassLayoutHelper >= 0L && ikInitState >= 0L;
-        } catch (Throwable ignored) {
+        } catch (Throwable ignored) { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("HSDB.java:85", ignored); 
         }
         CLDG_HEAD_FIELD = headField;
         CLDG_HEAD_STATIC_ADDR = headStaticAddr;
@@ -138,7 +138,7 @@ public final class HSDB {
                     lastLoadedCount = result.size();
                     return result.toArray(new Class<?>[0]);
                 }
-            } catch (Throwable ignored) {
+            } catch (Throwable ignored) { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("HSDB.java:141", ignored); 
                 result.clear();
             }
         }
@@ -158,7 +158,7 @@ public final class HSDB {
                     if (obj instanceof Class<?>) {
                         result.add((Class<?>) obj);
                     }
-                } catch (Throwable ignored) {
+                } catch (Throwable ignored) { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("HSDB.java:161", ignored); 
                 }
             }
         });

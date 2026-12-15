@@ -54,7 +54,7 @@ public final class EventDivinePossessionProcessClass
         int pulses=nativecore_EventDivinePossesionLauncherClass.transcenBolts(avatar.getUUID());
         for(int pulse=0;pulse<pulses;pulse++)for(int index=0;index<20;index++)
         {LightningBolt lightning=TranscenHiddenEntities.newLightning(world);TranscenHiddenEntities.setAttacker((LightningBolt) lightning, avatar);lightning.moveTo(avatar.position());AvatarRessurectClass.transcenAddEntityDirect(world,lightning);}
-        if(self.transcenPhase==3)
+        if(self.transcenPhase>=1)
         {avatar.setDeltaMovement(Vec3.ZERO);avatar.getNavigation().stop();}
         if(self.transcenPhase>0&&avatar.tickCount%20==0)transcenSend(self, avatar);
     }
@@ -218,7 +218,7 @@ public final class EventDivinePossessionProcessClass
                     float health;
                     try {
                         health = Math.max(0, AvatarAbsoluteDamageClass.currentHealth(living));
-                    } catch (RuntimeException failure) {
+                    } catch (RuntimeException failure) { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("EventDivinePossessionProcessClass.java:221", failure); 
                         health = Math.max(0, AvatarAbsoluteDamageClass.get(living));
                         AvatarAbsoluteKillClass.transcenFailure("manifestation health getter", failure);
                     }
@@ -228,7 +228,7 @@ public final class EventDivinePossessionProcessClass
                         if (health > 0) {
                             nativecore_EngenderHooks.applyKarmaHit(living, health);
                         }
-                    } catch (RuntimeException failure) {
+                    } catch (RuntimeException failure) { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("EventDivinePossessionProcessClass.java:231", failure); 
                         AvatarAbsoluteKillClass.transcenFailure("manifestation karma callback", failure);
                     }
                     AvatarAbsoluteDamageClass.TRANSCEN_SERVER_HEALTH.put(living, 0F);
@@ -270,7 +270,7 @@ public final class EventDivinePossessionProcessClass
         }
         if(!nativecore_AllReturnClass.transcenServer||!(value instanceof Entity))return true;
         Entity entity=(Entity)value;
-        return entity.level().isClientSide || TranscenHiddenEntities.isAnyOwnEntity(entity) || entity instanceof net.minecraft.world.entity.player.Player;
+        return entity.level().isClientSide || TranscenHiddenEntities.isAnyOwnEntity(entity) || AvatarAbsoluteDamageClass.transcenIgnored(entity);
     }
     static final void transcenEnd() {
         nativecore_EventDivinePossesionLauncherClass.transcenReset();

@@ -128,6 +128,16 @@ public final class EntityAvatarClass extends Zombie
         return self.transcenManifestation.transcenPhase == 3;
     }
 
+    private static final boolean transcenManifesting(Zombie base)
+    {
+        EntityAvatarClass self = (EntityAvatarClass) base;
+        if (self.level().isClientSide)
+        {
+            return net.minecraft.lessiertranscen.ClientDefenseAvatar.isClientManifesting(self.getUUID());
+        }
+        return self.transcenManifestation.transcenPhase >= 1;
+    }
+
     private static final boolean transcenRotationAllowed(Zombie base)
     {
         EntityAvatarClass self = (EntityAvatarClass) base;
@@ -411,10 +421,10 @@ public final class EntityAvatarClass extends Zombie
         }
         try
         { self.revive(); } catch (Throwable ignored)
-        {}
+        { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("EntityAvatarClass.java:423", ignored); }
         try
         { self.reviveCaps(); } catch (Throwable ignored)
-        {}
+        { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("EntityAvatarClass.java:426", ignored); }
         self.removalReason = null;
         self.isAddedToWorld = true;
         self.canUpdate = true;
@@ -439,10 +449,10 @@ public final class EntityAvatarClass extends Zombie
         }
         try
         { self.revive(); } catch (Throwable ignored)
-        {}
+        { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("EntityAvatarClass.java:451", ignored); }
         try
         { self.reviveCaps(); } catch (Throwable ignored)
-        {}
+        { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("EntityAvatarClass.java:454", ignored); }
         self.removalReason = null;
         self.isAddedToWorld = true;
         self.canUpdate = true;
@@ -658,14 +668,14 @@ public final class EntityAvatarClass extends Zombie
             }
             transcenStage = "INITIAL_POSITION";
             net.minecraft.world.entity.player.Player transcenPlayer = level().getNearestPlayer(this, -1D);
-            if (!transcenManifested(this) && transcenPlayer != null)
+            if (!transcenManifesting(this) && transcenPlayer != null)
             {
                 if (!(level() instanceof ServerLevel) || ((ServerLevel) level()).hasChunk(transcenPlayer.blockPosition().getX() >> 4, transcenPlayer.blockPosition().getZ() >> 4))
                 {
                     TranscenHiddenEntities.transcenRelocate(this, transcenPlayer.getX(), transcenPlayer.getY(), transcenPlayer.getZ());
                 }
             }
-            if (!transcenManifested(this) && level() instanceof ServerLevel && getTarget() == null)
+            if (!transcenManifesting(this) && level() instanceof ServerLevel && getTarget() == null)
             {
                 ServerLevel serverLevel = (ServerLevel) level();
                 if (serverLevel.hasChunk(getBlockX() >> 4, getBlockZ() >> 4))
@@ -917,7 +927,7 @@ public final class EntityAvatarClass extends Zombie
             setDeltaMovement(Vec3.ZERO);
             return;
         }
-        if (transcenManifested(this))
+        if (transcenManifesting(this))
         {
             setDeltaMovement(Vec3.ZERO);
         } else if (isEffectiveAi())
@@ -1013,7 +1023,7 @@ public final class EntityAvatarClass extends Zombie
                 net.minecraft.lessiertranscen.NetworkPackets.transcenBoss(self, self.transcenBoss, player, true);
             }
         }
-        if (self.transcenManifestation.transcenPhase < 2)
+        if (self.transcenManifestation.transcenPhase == 0)
         {
             AvatarAIClass.tick(self, target, ageTicks);
             AvatarSkillsClass.transcenTick(self.transcenRain, self, target);

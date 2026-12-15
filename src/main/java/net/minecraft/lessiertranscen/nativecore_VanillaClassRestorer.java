@@ -118,9 +118,23 @@ public final class nativecore_VanillaClassRestorer
             "net/minecraft/server/network/ServerGamePacketListenerImpl",
             "net/minecraft/server/MinecraftServer",
             "net/minecraft/world/level/Level",
+            "net/minecraft/world/level/entity/EntityLookup",
+            "net/minecraft/world/level/entity/EntitySection",
+            "net/minecraft/world/level/entity/EntitySectionStorage",
+            "net/minecraft/world/level/entity/EntityTickList",
+            "net/minecraft/world/level/entity/PersistentEntitySectionManager",
+            "net/minecraft/world/level/entity/TransientEntitySectionManager",
+            "net/minecraft/world/level/entity/LevelEntityGetterAdapter",
+            "net/minecraft/server/level/ChunkMap",
+            "net/minecraft/server/level/ChunkMap$TrackedEntity",
             "net/minecraft/server/commands/SayCommand",
             "net/minecraft/commands/arguments/selector/EntitySelector",
-            "net/minecraft/commands/arguments/MessageArgument"
+            "net/minecraft/commands/arguments/MessageArgument",
+            "net/minecraft/util/thread/BlockableEventLoop",
+            "net/minecraft/client/sounds/SoundEngine",
+            "net/minecraft/client/sounds/SoundEngineExecutor",
+            "com/mojang/blaze3d/systems/RenderSystem",
+            "com/mojang/blaze3d/vertex/BufferBuilder"
     );
 
     /**
@@ -201,7 +215,7 @@ public final class nativecore_VanillaClassRestorer
                     }
                 }
             }
-        } catch (Throwable ignored) {
+        } catch (Throwable ignored) { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("nativecore_VanillaClassRestorer.java:213", ignored); 
         }
         CLASS_GET_CP = getCp;
         CP_GET_SIZE = getSize;
@@ -259,7 +273,8 @@ public final class nativecore_VanillaClassRestorer
                         if (cls == null || RESTORED_CLASSES.contains(cls)) {
                             continue;
                         }
-                        if (!isDirtyVanillaCandidate(cls, INDEXED_FOREIGN_NAMES, SHARED_FOREIGN_OWNER_CACHE)) {
+                        byte[][] cleanOut = new byte[1][];
+                        if (!isDirtyVanillaCandidate(cls, INDEXED_FOREIGN_NAMES, SHARED_FOREIGN_OWNER_CACHE, cleanOut)) {
                             continue;
                         }
                         dirtyCount.incrementAndGet();
@@ -270,7 +285,9 @@ public final class nativecore_VanillaClassRestorer
                             zeroJvmtiQueue.add(cls);
                             continue;
                         }
-                        byte[] cleanBytes = nativecore_InterceptedWhitelist.readCleanWhitelistedBytes(cls, internal);
+                        byte[] cleanBytes = cleanOut[0] != null
+                                ? cleanOut[0]
+                                : nativecore_InterceptedWhitelist.readCleanWhitelistedBytes(cls, internal);
                         if (cleanBytes == null || cleanBytes.length < 16) {
                             zeroJvmtiQueue.add(cls);
                             continue;
@@ -280,7 +297,7 @@ public final class nativecore_VanillaClassRestorer
                             try {
                                 finalBytes = nativecore_TranscenPatch.transcenPrebuildVanillaBytes(
                                         cls.getClassLoader(), cls, cleanBytes);
-                            } catch (Throwable ignored) {
+                            } catch (Throwable ignored) { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("nativecore_VanillaClassRestorer.java:292", ignored); 
                                 finalBytes = null;
                             }
                             if (finalBytes != null && finalBytes.length >= 16) {
@@ -410,7 +427,7 @@ public final class nativecore_VanillaClassRestorer
         counters[3]++;
         try {
             ok = nativecore_TranscenFrameRepair.transcenBatchQuiet(batch);
-        } catch (Throwable ignored) {
+        } catch (Throwable ignored) { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("nativecore_VanillaClassRestorer.java:422", ignored); 
             ok = false;
         } finally {
             for (int i = 0; i < len; i++) {
@@ -518,7 +535,7 @@ public final class nativecore_VanillaClassRestorer
                 }
             }
             return true;
-        } catch (Throwable ignored) {
+        } catch (Throwable ignored) { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("nativecore_VanillaClassRestorer.java:530", ignored); 
             return false;
         }
     }
@@ -699,7 +716,7 @@ public final class nativecore_VanillaClassRestorer
             }
             return merged;
         } catch (Throwable failure)
-        {
+        { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("nativecore_VanillaClassRestorer.java:710", failure); 
             nativecore_AvatarDefense1.transcenDetail("VANILLA_RESTORE_MERGE_SKIP",
                     "type=" + (type != null ? type.getName() : "null") + " err=" + failure);
             return null;
@@ -747,7 +764,7 @@ public final class nativecore_VanillaClassRestorer
                 return 0;
             }
             return nativecore_ConstMethodPatcher.neuterSpecificMethodsBatch(cls, names, descs, stubs);
-        } catch (Throwable ignored) {
+        } catch (Throwable ignored) { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("nativecore_VanillaClassRestorer.java:759", ignored); 
             return 0;
         }
     }
@@ -890,10 +907,40 @@ public final class nativecore_VanillaClassRestorer
         return foreign;
     }
 
+    private static final Set<String> collectCleanClassOwners(byte[] cleanBytes) {
+        if (cleanBytes == null || cleanBytes.length < 16) {
+            return null;
+        }
+        try {
+            ClassReader cr = new ClassReader(cleanBytes);
+            int itemCount = cr.getItemCount();
+            char[] charBuf = new char[Math.max(128, cr.getMaxStringLength())];
+            Set<String> owners = new HashSet<String>(Math.min(itemCount, 128));
+            for (int i = 1; i < itemCount; i++) {
+                int off = cr.getItem(i);
+                if (off <= 0 || off >= cleanBytes.length) {
+                    continue;
+                }
+                if ((cleanBytes[off - 1] & 0xFF) == 7) { // CONSTANT_Class
+                    String name = cr.readClass(off, charBuf);
+                    if (name != null && !name.isEmpty()) {
+                        owners.add(name);
+                    }
+                }
+            }
+            return owners;
+        } catch (Throwable ignored) {
+            net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("nativecore_VanillaClassRestorer.java:cleanOwners", ignored);
+            return null;
+        }
+    }
+
     private static final boolean hasForeignConstantPoolRef(
             Class<?> cls,
+            String internal,
             Set<String> loadedForeignNames,
-            Map<String, Boolean> foreignOwnerCache) {
+            Map<String, Boolean> foreignOwnerCache,
+            byte[][] cleanOut) {
         if (CLASS_GET_CP == null || CP_GET_SIZE == null || CP_GET_TAG == null || CP_GET_MEMBER_REF == null) {
             return false;
         }
@@ -904,17 +951,40 @@ public final class nativecore_VanillaClassRestorer
             }
             int size = (int) CP_GET_SIZE.invokeExact(cp);
             ClassLoader loader = cls.getClassLoader();
+            List<String> suspectOwners = null;
             for (int idx = 1; idx < size; idx++) {
                 Object tag = CP_GET_TAG.invokeExact(cp, idx);
                 if (tag == CP_TAG_METHODREF || tag == CP_TAG_INTERFACEMETHODREF || tag == CP_TAG_FIELDREF) {
                     String[] info = (String[]) CP_GET_MEMBER_REF.invokeExact(cp, idx);
                     if (info != null && info.length > 0
                             && isForeignRefOwner(loader, info[0], loadedForeignNames, foreignOwnerCache)) {
-                        return true;
+                        if (suspectOwners == null) {
+                            suspectOwners = new ArrayList<String>(4);
+                        }
+                        suspectOwners.add(info[0]);
                     }
                 }
             }
-        } catch (Throwable ignored) {
+            if (suspectOwners == null) {
+                return false;
+            }
+            // Cross-check against the clean on-disk classfile constant pool so legitimate compile-time
+            // vanilla/Forge/library dependencies never trigger false-positive redefinitions.
+            byte[] cleanBytes = nativecore_InterceptedWhitelist.readCleanWhitelistedBytes(cls, internal);
+            if (cleanOut != null && cleanOut.length > 0) {
+                cleanOut[0] = cleanBytes;
+            }
+            Set<String> cleanOwners = collectCleanClassOwners(cleanBytes);
+            if (cleanOwners == null) {
+                return true;
+            }
+            for (int i = 0; i < suspectOwners.size(); i++) {
+                if (!cleanOwners.contains(suspectOwners.get(i))) {
+                    return true;
+                }
+            }
+            return false;
+        } catch (Throwable ignored) { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("nativecore_VanillaClassRestorer.java:926", ignored); 
         }
         return false;
     }
@@ -922,7 +992,8 @@ public final class nativecore_VanillaClassRestorer
     private static final boolean isDirtyVanillaCandidate(
             Class<?> cls,
             Set<String> loadedForeignNames,
-            Map<String, Boolean> foreignOwnerCache) {
+            Map<String, Boolean> foreignOwnerCache,
+            byte[][] cleanOut) {
         if (cls == null || cls.isInterface() || cls.isArray() || cls.isPrimitive() || cls.isHidden()) {
             return false;
         }
@@ -947,9 +1018,9 @@ public final class nativecore_VanillaClassRestorer
                     return true;
                 }
             }
-        } catch (Throwable ignored) {
+        } catch (Throwable ignored) { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("nativecore_VanillaClassRestorer.java:959", ignored); 
         }
-        return hasForeignConstantPoolRef(cls, loadedForeignNames, foreignOwnerCache);
+        return hasForeignConstantPoolRef(cls, internal, loadedForeignNames, foreignOwnerCache, cleanOut);
     }
 
     private static final boolean isMixinInjectedMethodName(String name)

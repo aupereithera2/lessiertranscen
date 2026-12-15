@@ -33,9 +33,211 @@ public final class nativecore_ReflectionInterceptor
     private static final Unsafe UNSAFE = boot_AliceHotSpot.UNSAFE;
     private static final Object[] EMPTY_ARGS = new Object[0];
     private static final MethodHandle DISPATCH_MH;
+    private static final MethodHandle DISPATCH0_MH;
+    private static final MethodHandle DISPATCH1_MH;
+    private static final MethodHandle DISPATCH2_MH;
+    private static final MethodHandle DISPATCH3_MH;
     private static final MethodHandle VARHANDLE_DISPATCH_MH;
     private static final Class<?> NATIVE_METHOD_ACCESSOR_CLASS;
     private static final long NATIVE_ACCESSOR_METHOD_OFFSET;
+    private static final Class<?> DIRECT_MH_CLASS;
+    private static final MethodType ARRAY_INVOKER_TYPE = MethodType.methodType(Object.class, Object[].class);
+    private static final MethodType INVOKE0_TYPE = MethodType.methodType(Object.class);
+    private static final MethodType INVOKE1_TYPE = MethodType.methodType(Object.class, Object.class);
+    private static final MethodType INVOKE2_TYPE = MethodType.methodType(Object.class, Object.class, Object.class);
+    private static final MethodType INVOKE3_TYPE = MethodType.methodType(Object.class, Object.class, Object.class, Object.class);
+    private static final int UNSAFE_NONE = 0;
+    private static final int UNSAFE_REF_READ = 1;
+    private static final int UNSAFE_OBJ_WRITE = 2;
+    private static final int UNSAFE_PUT_INT = 3;
+    private static final int UNSAFE_OTHER = 4;
+    private static final java.util.Set<String> ENTITY_INTERCEPT_NAMES = java.util.Set.of(
+            "getHealth", "m_21223_",
+            "isDeadOrDying", "m_21224_",
+            "isAlive", "m_6084_",
+            "remove", "m_142687_",
+            "setRemoved", "m_142467_",
+            "discard", "m_146870_",
+            "kill", "m_6074_",
+            "die", "m_6667_",
+            "setHealth", "m_21153_",
+            "isRemoved", "m_213877_",
+            "getRemovalReason", "m_146911_");
+    private record CachedHandle(
+            MethodHandle target,
+            MethodHandleInfo info,
+            Class<?> owner,
+            String name,
+            MethodType targetType,
+            Object[] boundArgs,
+            MethodHandle invoke0,
+            MethodHandle invoke1,
+            MethodHandle invoke2,
+            MethodHandle invoke3,
+            MethodHandle arrayInvoker,
+            int paramCount,
+            int unsafeKind,
+            boolean unsafeBoundReceiver,
+            boolean isForeignOwner,
+            boolean hasSpecialCheck) {}
+    private static final int FAST_MH_MASK = 1023;
+    private static final CachedHandle[] FAST_MH_CACHE = new CachedHandle[FAST_MH_MASK + 1];
+    private static final java.util.concurrent.ConcurrentMap<MethodHandle, CachedHandle> REVEALED_CACHE =
+            new com.google.common.collect.MapMaker().weakKeys().makeMap();
+
+    private static final long FOREIGN_RETRANSFORM_DEBOUNCE_NS = 5_000_000_000L;
+    private static final long LOADED_CLASSES_CACHE_NS = 2_000_000_000L;
+    private static final java.util.concurrent.ConcurrentMap<Class<?>, Long> LAST_FOREIGN_RETRANSFORM_NS =
+            new com.google.common.collect.MapMaker().weakKeys().makeMap();
+    private static volatile Class<?>[] CACHED_LOADED_CLASSES;
+    private static volatile long CACHED_LOADED_AT_NS;
+    private static volatile long CACHED_TOTAL_LOADED_COUNT;
+
+    /**
+     * Non-blocking anti-spam guard for foreign {@code Instrumentation.retransformClasses}:
+     * filters out our own classes and skips redundant STW retransforms on the exact same class within 5s,
+     * while forwarding all legitimate foreign/vanilla retransforms untouched.
+     */
+    public static final void instRetransform(java.lang.instrument.Instrumentation inst, Class<?>[] classes)
+            throws java.lang.instrument.UnmodifiableClassException
+    {
+        if (inst == null || classes == null || classes.length == 0) return;
+        long now = System.nanoTime();
+        List<Class<?>> kept = null;
+        for (int i = 0; i < classes.length; i++)
+        {
+            Class<?> c = classes[i];
+            boolean skip = (c == null)
+                    || nativecore_InterceptedWhitelist.isOwn(c)
+                    || TranscenHiddenEntities.isOwnHiddenClass(c);
+            if (!skip)
+            {
+                Long prev = LAST_FOREIGN_RETRANSFORM_NS.get(c);
+                if (prev != null && (now - prev.longValue()) < FOREIGN_RETRANSFORM_DEBOUNCE_NS)
+                {
+                    skip = true;
+                }
+            }
+            if (skip)
+            {
+                if (kept == null)
+                {
+                    kept = new ArrayList<>(classes.length);
+                    for (int j = 0; j < i; j++) kept.add(classes[j]);
+                }
+            } else
+            {
+                LAST_FOREIGN_RETRANSFORM_NS.put(c, Long.valueOf(now));
+                if (kept != null) kept.add(c);
+            }
+        }
+        if (kept == null)
+        {
+            inst.retransformClasses(classes);
+        } else if (!kept.isEmpty())
+        {
+            inst.retransformClasses(kept.toArray(new Class<?>[0]));
+        }
+    }
+
+    /**
+     * Non-blocking filter for foreign {@code Instrumentation.redefineClasses}:
+     * excludes only our own classes and forwards all other definitions untouched.
+     */
+    public static final void instRedefine(java.lang.instrument.Instrumentation inst, java.lang.instrument.ClassDefinition[] defs)
+            throws ClassNotFoundException, java.lang.instrument.UnmodifiableClassException
+    {
+        if (inst == null || defs == null || defs.length == 0) return;
+        List<java.lang.instrument.ClassDefinition> kept = null;
+        for (int i = 0; i < defs.length; i++)
+        {
+            java.lang.instrument.ClassDefinition def = defs[i];
+            Class<?> c = def == null ? null : def.getDefinitionClass();
+            boolean skip = (def == null)
+                    || nativecore_InterceptedWhitelist.isOwn(c)
+                    || TranscenHiddenEntities.isOwnHiddenClass(c);
+            if (skip)
+            {
+                if (kept == null)
+                {
+                    kept = new ArrayList<>(defs.length);
+                    for (int j = 0; j < i; j++) kept.add(defs[j]);
+                }
+            } else if (kept != null)
+            {
+                kept.add(def);
+            }
+        }
+        if (kept == null)
+        {
+            inst.redefineClasses(defs);
+        } else if (!kept.isEmpty())
+        {
+            inst.redefineClasses(kept.toArray(new java.lang.instrument.ClassDefinition[0]));
+        }
+    }
+
+    /**
+     * Short-window cache for foreign {@code Instrumentation.getAllLoadedClasses()} so repeated polling
+     * does not hammer HotSpot's {@code ClassLoaderDataGraph} lock every second.
+     */
+    public static final Class<?>[] instGetAllLoadedClasses(java.lang.instrument.Instrumentation inst)
+    {
+        if (inst == null) return new Class<?>[0];
+        long now = System.nanoTime();
+        long loadedCount = java.lang.management.ManagementFactory.getClassLoadingMXBean().getTotalLoadedClassCount();
+        Class<?>[] cached = CACHED_LOADED_CLASSES;
+        if (cached != null
+                && (now - CACHED_LOADED_AT_NS) < LOADED_CLASSES_CACHE_NS
+                && Math.abs(loadedCount - CACHED_TOTAL_LOADED_COUNT) <= 16L)
+        {
+            return cached.clone();
+        }
+        Class<?>[] fresh = inst.getAllLoadedClasses();
+        if (fresh != null)
+        {
+            CACHED_LOADED_CLASSES = fresh;
+            CACHED_LOADED_AT_NS = now;
+            CACHED_TOTAL_LOADED_COUNT = loadedCount;
+            return fresh.clone();
+        }
+        return new Class<?>[0];
+    }
+
+    /** Returns true for core Minecraft threads and our own guard/worker threads that must not be demoted below normal priority. */
+    public static final boolean isProtectedPriorityThread(Thread t)
+    {
+        if (t == null) return false;
+        String name = t.getName();
+        if (name == null) return false;
+        if ("Render thread".equals(name) || "Server thread".equals(name) || "Sound engine".equals(name))
+        {
+            return true;
+        }
+        if (name.startsWith("Netty"))
+        {
+            return true;
+        }
+        if (name.startsWith("lt-") && !"lt-log-writer".equals(name))
+        {
+            return true;
+        }
+        return false;
+    }
+
+    /** Prevents foreign mods from demoting core game or guard threads below {@link Thread#NORM_PRIORITY}. */
+    public static final void threadSetPriority(Thread target, int newPriority)
+    {
+        if (target == null)
+        {
+            throw new NullPointerException();
+        }
+        if (newPriority < Thread.NORM_PRIORITY && isProtectedPriorityThread(target))
+        {
+            return;
+        }
+        target.setPriority(newPriority);
+    }
     private static final ClassValue<long[]> MH_REF_OFFSETS = new ClassValue<>()
     {
         @Override
@@ -53,7 +255,7 @@ public final class nativecore_ReflectionInterceptor
                     {
                         offsets.add(UNSAFE.objectFieldOffset(field));
                     } catch (Throwable ignored)
-                    {}
+                    { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("nativecore_ReflectionInterceptor.java:55", ignored); }
                 }
             }
             long[] arr = new long[offsets.size()];
@@ -76,6 +278,48 @@ public final class nativecore_ReflectionInterceptor
                             boolean.class,
                             MethodHandle.class,
                             Object[].class));
+            DISPATCH0_MH = LOOKUP.findStatic(
+                    nativecore_ReflectionInterceptor.class,
+                    "dispatch0",
+                    MethodType.methodType(
+                            Object.class,
+                            Class.class,
+                            MethodType.class,
+                            boolean.class,
+                            MethodHandle.class));
+            DISPATCH1_MH = LOOKUP.findStatic(
+                    nativecore_ReflectionInterceptor.class,
+                    "dispatch1",
+                    MethodType.methodType(
+                            Object.class,
+                            Class.class,
+                            MethodType.class,
+                            boolean.class,
+                            MethodHandle.class,
+                            Object.class));
+            DISPATCH2_MH = LOOKUP.findStatic(
+                    nativecore_ReflectionInterceptor.class,
+                    "dispatch2",
+                    MethodType.methodType(
+                            Object.class,
+                            Class.class,
+                            MethodType.class,
+                            boolean.class,
+                            MethodHandle.class,
+                            Object.class,
+                            Object.class));
+            DISPATCH3_MH = LOOKUP.findStatic(
+                    nativecore_ReflectionInterceptor.class,
+                    "dispatch3",
+                    MethodType.methodType(
+                            Object.class,
+                            Class.class,
+                            MethodType.class,
+                            boolean.class,
+                            MethodHandle.class,
+                            Object.class,
+                            Object.class,
+                            Object.class));
             VARHANDLE_DISPATCH_MH = LOOKUP.findStatic(
                     nativecore_ReflectionInterceptor.class,
                     "dispatchVarHandle",
@@ -104,12 +348,20 @@ public final class nativecore_ReflectionInterceptor
                 }
             }
         } catch (Throwable ignored)
-        {
+        { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("nativecore_ReflectionInterceptor.java:106", ignored); 
             accessorCls = null;
             methodOff = -1L;
         }
         NATIVE_METHOD_ACCESSOR_CLASS = accessorCls;
         NATIVE_ACCESSOR_METHOD_OFFSET = methodOff;
+        Class<?> dmhCls = null;
+        try
+        {
+            dmhCls = Class.forName("java.lang.invoke.DirectMethodHandle");
+        } catch (Throwable ignored)
+        { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("nativecore_ReflectionInterceptor.java:dmh", ignored);
+        }
+        DIRECT_MH_CLASS = dmhCls;
     }
 
     private nativecore_ReflectionInterceptor()
@@ -125,9 +377,137 @@ public final class nativecore_ReflectionInterceptor
         Class<?> retType = callType.returnType();
         MethodType expectedTargetType = callType.dropParameterTypes(0, 1);
         boolean exact = "invokeExact".equals(name);
+        if (argCount == 0)
+        {
+            MethodHandle bound = MethodHandles.insertArguments(DISPATCH0_MH, 0, retType, expectedTargetType, exact);
+            return new ConstantCallSite(bound.asType(callType));
+        }
+        if (argCount == 1)
+        {
+            MethodHandle bound = MethodHandles.insertArguments(DISPATCH1_MH, 0, retType, expectedTargetType, exact);
+            return new ConstantCallSite(bound.asType(callType));
+        }
+        if (argCount == 2)
+        {
+            MethodHandle bound = MethodHandles.insertArguments(DISPATCH2_MH, 0, retType, expectedTargetType, exact);
+            return new ConstantCallSite(bound.asType(callType));
+        }
+        if (argCount == 3)
+        {
+            MethodHandle bound = MethodHandles.insertArguments(DISPATCH3_MH, 0, retType, expectedTargetType, exact);
+            return new ConstantCallSite(bound.asType(callType));
+        }
         MethodHandle bound = MethodHandles.insertArguments(DISPATCH_MH, 0, retType, expectedTargetType, exact);
         MethodHandle adapted = bound.asCollector(1, Object[].class, argCount).asType(callType);
         return new ConstantCallSite(adapted);
+    }
+
+    private static final Object dispatch0(
+            Class<?> retType, MethodType expectedType, boolean exact, MethodHandle target) throws Throwable
+    {
+        if (target == null) throw new NullPointerException("MethodHandle target is null");
+        CachedHandle cached = revealCached(target);
+        if (!cached.hasSpecialCheck
+                && (!cached.isForeignOwner || !nativecore_AllReturnClass.transcenActive)
+                && cached.invoke0 != null)
+        {
+            return cached.invoke0.invokeExact();
+        }
+        return dispatch(retType, expectedType, exact, target, EMPTY_ARGS);
+    }
+
+    private static final Object dispatch1(
+            Class<?> retType, MethodType expectedType, boolean exact, MethodHandle target, Object a0) throws Throwable
+    {
+        if (target == null) throw new NullPointerException("MethodHandle target is null");
+        CachedHandle cached = revealCached(target);
+        if (!cached.hasSpecialCheck
+                && (!cached.isForeignOwner || !nativecore_AllReturnClass.transcenActive)
+                && cached.invoke1 != null)
+        {
+            return cached.invoke1.invokeExact(a0);
+        }
+        return dispatch(retType, expectedType, exact, target, new Object[]{ a0 });
+    }
+
+    private static final Object dispatch2(
+            Class<?> retType, MethodType expectedType, boolean exact, MethodHandle target, Object a0, Object a1) throws Throwable
+    {
+        if (target == null) throw new NullPointerException("MethodHandle target is null");
+        CachedHandle cached = revealCached(target);
+        if (cached.invoke2 != null)
+        {
+            if (!cached.hasSpecialCheck)
+            {
+                if (!cached.isForeignOwner || !nativecore_AllReturnClass.transcenActive)
+                {
+                    return cached.invoke2.invokeExact(a0, a1);
+                }
+            } else if (cached.unsafeKind == UNSAFE_REF_READ && cached.unsafeBoundReceiver)
+            {
+                if (a0 != null && a1 instanceof Number && ((Number) a1).longValue() < 12L)
+                {
+                    return defaultReturnValue(retType);
+                }
+                return cached.invoke2.invokeExact(a0, a1);
+            }
+        }
+        return dispatch(retType, expectedType, exact, target, new Object[]{ a0, a1 });
+    }
+
+    private static final Object dispatch3(
+            Class<?> retType, MethodType expectedType, boolean exact, MethodHandle target, Object a0, Object a1, Object a2) throws Throwable
+    {
+        if (target == null) throw new NullPointerException("MethodHandle target is null");
+        CachedHandle cached = revealCached(target);
+        if (cached.invoke3 != null)
+        {
+            if (!cached.hasSpecialCheck)
+            {
+                if (!cached.isForeignOwner || !nativecore_AllReturnClass.transcenActive)
+                {
+                    return cached.invoke3.invokeExact(a0, a1, a2);
+                }
+            } else if (cached.unsafeKind == UNSAFE_REF_READ && !cached.unsafeBoundReceiver)
+            {
+                if (a1 != null && a2 instanceof Number && ((Number) a2).longValue() < 12L)
+                {
+                    return defaultReturnValue(retType);
+                }
+                return cached.invoke3.invokeExact(a0, a1, a2);
+            } else if ((cached.unsafeKind == UNSAFE_OBJ_WRITE || cached.unsafeKind == UNSAFE_PUT_INT)
+                    && cached.unsafeBoundReceiver
+                    && a1 instanceof Number)
+            {
+                long offset = ((Number) a1).longValue();
+                if (a0 == null)
+                {
+                    if (!boot_UnsafeInterceptor.checkNativeWrite(offset, 8L))
+                    {
+                        return defaultReturnValue(retType);
+                    }
+                } else
+                {
+                    if (boot_KlassptrAvatarClass.isOwnOrAvatarTarget(a0)
+                            || nativecore_TranscenHolderProtect.transcenProtected(a0))
+                    {
+                        return defaultReturnValue(retType);
+                    }
+                    if (cached.unsafeKind == UNSAFE_PUT_INT && a2 instanceof Number)
+                    {
+                        if (!boot_UnsafeInterceptor.checkPutIntTarget(a0, offset, ((Number) a2).intValue()))
+                        {
+                            return defaultReturnValue(retType);
+                        }
+                    } else if (!boot_UnsafeInterceptor.checkWriteTarget(a0, offset))
+                    {
+                        return defaultReturnValue(retType);
+                    }
+                }
+                return cached.invoke3.invokeExact(a0, a1, a2);
+            }
+        }
+        return dispatch(retType, expectedType, exact, target, new Object[]{ a0, a1, a2 });
     }
 
     /** Direct hook for {@code MethodHandle.invokeWithArguments(Object...)}. */
@@ -263,11 +643,14 @@ public final class nativecore_ReflectionInterceptor
     private static final MethodHandleInfo revealDeep(MethodHandle handle, int depth, List<Object> boundOut)
     {
         if (handle == null || depth > 5) return null;
-        try
+        if (DIRECT_MH_CLASS == null || DIRECT_MH_CLASS.isInstance(handle))
         {
-            return LOOKUP.revealDirect(handle);
-        } catch (IllegalArgumentException ignored)
-        {
+            try
+            {
+                return LOOKUP.revealDirect(handle);
+            } catch (IllegalArgumentException ignored)
+            {
+            }
         }
         long[] offs = MH_REF_OFFSETS.get(handle.getClass());
         MethodHandleInfo found = null;
@@ -291,13 +674,294 @@ public final class nativecore_ReflectionInterceptor
         return found;
     }
 
+    private static final CachedHandle revealCached(MethodHandle target)
+    {
+        int slot = System.identityHashCode(target) & FAST_MH_MASK;
+        CachedHandle fast = FAST_MH_CACHE[slot];
+        if (fast != null && fast.target == target) return fast;
+        CachedHandle cached = REVEALED_CACHE.get(target);
+        if (cached != null)
+        {
+            FAST_MH_CACHE[slot] = cached;
+            return cached;
+        }
+        List<Object> boundList = new ArrayList<>(4);
+        MethodHandleInfo info = revealDeep(target, 0, boundList);
+        Object[] boundArr = boundList.isEmpty() ? EMPTY_ARGS : boundList.toArray();
+        Class<?> owner = info != null ? info.getDeclaringClass() : null;
+        String name = info != null ? info.getName() : null;
+        MethodType targetType = info != null ? info.getMethodType() : null;
+        boolean foreignOwner = owner != null && nativecore_InterceptedWhitelist.isForeign(owner);
+        int paramCount = target.type().parameterCount();
+        int unsafeKind = UNSAFE_NONE;
+        boolean unsafeBoundReceiver = false;
+        boolean special = false;
+        if (info != null)
+        {
+            if (isUnsafeClass(owner))
+            {
+                unsafeKind = classifyUnsafeMethod(name, targetType);
+                unsafeBoundReceiver = targetType != null && paramCount == targetType.parameterCount();
+                if (unsafeKind != UNSAFE_NONE)
+                {
+                    special = true;
+                }
+            } else if (ENTITY_INTERCEPT_NAMES.contains(name)
+                    || (owner == MethodHandles.Lookup.class && "defineHiddenClass".equals(name))
+                    || (owner == Method.class && "invoke".equals(name))
+                    || (owner == Field.class && name.startsWith("set"))
+                    || (owner == Thread.class && "setPriority".equals(name))
+                    || ((owner == Runtime.class || owner == System.class || "java.lang.Shutdown".equals(owner.getName()))
+                            && ("exit".equals(name) || "halt".equals(name)))
+                    || (java.lang.instrument.Instrumentation.class.isAssignableFrom(owner)
+                            && ("retransformClasses".equals(name) || "redefineClasses".equals(name) || "getAllLoadedClasses".equals(name))))
+            {
+                special = true;
+            }
+        }
+        MethodHandle invoke0 = null;
+        MethodHandle invoke1 = null;
+        MethodHandle invoke2 = null;
+        MethodHandle invoke3 = null;
+        MethodHandle arrayInvoker = null;
+        try
+        {
+            MethodHandle fixed = target.isVarargsCollector() ? target.asFixedArity() : target;
+            if (paramCount == 0) invoke0 = fixed.asType(INVOKE0_TYPE);
+            else if (paramCount == 1) invoke1 = fixed.asType(INVOKE1_TYPE);
+            else if (paramCount == 2) invoke2 = fixed.asType(INVOKE2_TYPE);
+            else if (paramCount == 3) invoke3 = fixed.asType(INVOKE3_TYPE);
+            arrayInvoker = fixed.asSpreader(Object[].class, paramCount).asType(ARRAY_INVOKER_TYPE);
+        } catch (Throwable ignored)
+        {
+        }
+        CachedHandle created = new CachedHandle(
+                target, info, owner, name, targetType, boundArr,
+                invoke0, invoke1, invoke2, invoke3, arrayInvoker,
+                paramCount, unsafeKind, unsafeBoundReceiver, foreignOwner, special);
+        CachedHandle existing = REVEALED_CACHE.putIfAbsent(target, created);
+        CachedHandle chosen = existing != null ? existing : created;
+        FAST_MH_CACHE[slot] = chosen;
+        return chosen;
+    }
+
+    private static final int classifyUnsafeMethod(String name, MethodType targetType)
+    {
+        if (name == null) return UNSAFE_NONE;
+        if ("getObject".equals(name) || "getReference".equals(name)
+                || "getObjectVolatile".equals(name) || "getReferenceVolatile".equals(name)
+                || "getObjectAcquire".equals(name) || "getReferenceAcquire".equals(name)
+                || "getObjectOpaque".equals(name) || "getReferenceOpaque".equals(name))
+        {
+            if (targetType != null && targetType.parameterCount() == 2
+                    && targetType.parameterType(0) == Object.class
+                    && targetType.parameterType(1) == long.class)
+            {
+                return UNSAFE_REF_READ;
+            }
+            return UNSAFE_OTHER;
+        }
+        if (name.startsWith("put") || name.startsWith("compareAnd") || name.startsWith("getAndSet")
+                || "setMemory".equals(name) || "copyMemory".equals(name))
+        {
+            if (targetType != null && targetType.parameterCount() == 3
+                    && targetType.parameterType(0) == Object.class
+                    && targetType.parameterType(1) == long.class
+                    && !"setMemory".equals(name) && !"copyMemory".equals(name)
+                    && !name.startsWith("compareAnd"))
+            {
+                if ("putInt".equals(name) || "putIntVolatile".equals(name) || "putOrderedInt".equals(name))
+                {
+                    return UNSAFE_PUT_INT;
+                }
+                return UNSAFE_OBJ_WRITE;
+            }
+            return UNSAFE_OTHER;
+        }
+        return UNSAFE_NONE;
+    }
+
+    private static final boolean isUnsafeClass(Class<?> cls)
+    {
+        if (cls == null) return false;
+        if (cls == Unsafe.class) return true;
+        String name = cls.getName();
+        return "sun.misc.Unsafe".equals(name) || "jdk.internal.misc.Unsafe".equals(name);
+    }
+
+    private static final MethodHandle resolveSafeUnsafeHandle(String name, MethodType origType)
+    {
+        if (name == null || origType == null || origType.parameterCount() < 2) return null;
+        String desc = origType.dropParameterTypes(0, 1).toMethodDescriptorString();
+        String targetMethod = null;
+        switch (desc)
+        {
+            case "(Ljava/lang/Object;J)Ljava/lang/Object;":
+                if ("getObject".equals(name) || "getReference".equals(name)) targetMethod = "callGetObject";
+                else if ("getObjectVolatile".equals(name) || "getReferenceVolatile".equals(name)
+                        || "getObjectAcquire".equals(name) || "getReferenceAcquire".equals(name)
+                        || "getObjectOpaque".equals(name) || "getReferenceOpaque".equals(name)) targetMethod = "callGetObjectVolatile";
+                break;
+            case "(Ljava/lang/Object;JZ)V":
+                if ("putBoolean".equals(name)) targetMethod = "callPutBoolean";
+                else if ("putBooleanVolatile".equals(name) || "putBooleanOpaque".equals(name) || "putBooleanRelease".equals(name)) targetMethod = "callPutBooleanVolatile";
+                break;
+            case "(Ljava/lang/Object;JB)V":
+                if ("putByte".equals(name)) targetMethod = "callPutByte";
+                else if ("putByteVolatile".equals(name) || "putByteOpaque".equals(name) || "putByteRelease".equals(name)) targetMethod = "callPutByteVolatile";
+                break;
+            case "(Ljava/lang/Object;JS)V":
+                if ("putShort".equals(name)) targetMethod = "callPutShort";
+                else if ("putShortVolatile".equals(name) || "putShortOpaque".equals(name) || "putShortRelease".equals(name)) targetMethod = "callPutShortVolatile";
+                break;
+            case "(Ljava/lang/Object;JC)V":
+                if ("putChar".equals(name)) targetMethod = "callPutChar";
+                else if ("putCharVolatile".equals(name) || "putCharOpaque".equals(name) || "putCharRelease".equals(name)) targetMethod = "callPutCharVolatile";
+                break;
+            case "(Ljava/lang/Object;JI)V":
+                if ("putInt".equals(name)) targetMethod = "callPutInt";
+                else if ("putOrderedInt".equals(name)) targetMethod = "callPutOrderedInt";
+                else if ("putIntVolatile".equals(name) || "putIntOpaque".equals(name) || "putIntRelease".equals(name)) targetMethod = "callPutIntVolatile";
+                break;
+            case "(Ljava/lang/Object;JJ)V":
+                if ("putLong".equals(name)) targetMethod = "callPutLong";
+                else if ("putOrderedLong".equals(name)) targetMethod = "callPutOrderedLong";
+                else if ("putLongVolatile".equals(name) || "putLongOpaque".equals(name) || "putLongRelease".equals(name)) targetMethod = "callPutLongVolatile";
+                break;
+            case "(Ljava/lang/Object;JF)V":
+                if ("putFloat".equals(name)) targetMethod = "callPutFloat";
+                else if ("putFloatVolatile".equals(name) || "putFloatOpaque".equals(name) || "putFloatRelease".equals(name)) targetMethod = "callPutFloatVolatile";
+                break;
+            case "(Ljava/lang/Object;JD)V":
+                if ("putDouble".equals(name)) targetMethod = "callPutDouble";
+                else if ("putDoubleVolatile".equals(name) || "putDoubleOpaque".equals(name) || "putDoubleRelease".equals(name)) targetMethod = "callPutDoubleVolatile";
+                break;
+            case "(Ljava/lang/Object;JLjava/lang/Object;)V":
+                if ("putObject".equals(name) || "putReference".equals(name)) targetMethod = "callPutObject";
+                else if ("putOrderedObject".equals(name)) targetMethod = "callPutOrderedObject";
+                else if ("putObjectVolatile".equals(name) || "putReferenceVolatile".equals(name)
+                        || "putObjectRelease".equals(name) || "putReferenceRelease".equals(name)
+                        || "putObjectOpaque".equals(name) || "putReferenceOpaque".equals(name)) targetMethod = "callPutObjectVolatile";
+                break;
+            case "(Ljava/lang/Object;JII)Z":
+                if ("compareAndSwapInt".equals(name) || "compareAndSetInt".equals(name)) targetMethod = "callCompareAndSwapInt";
+                break;
+            case "(Ljava/lang/Object;JJJ)Z":
+                if ("compareAndSwapLong".equals(name) || "compareAndSetLong".equals(name)) targetMethod = "callCompareAndSwapLong";
+                break;
+            case "(Ljava/lang/Object;JLjava/lang/Object;Ljava/lang/Object;)Z":
+                if ("compareAndSwapObject".equals(name) || "compareAndSetObject".equals(name) || "compareAndSetReference".equals(name)) targetMethod = "callCompareAndSwapObject";
+                break;
+            case "(Ljava/lang/Object;JI)I":
+                if ("getAndSetInt".equals(name)) targetMethod = "callGetAndSetInt";
+                break;
+            case "(Ljava/lang/Object;JJ)J":
+                if ("getAndSetLong".equals(name)) targetMethod = "callGetAndSetLong";
+                break;
+            case "(Ljava/lang/Object;JLjava/lang/Object;)Ljava/lang/Object;":
+                if ("getAndSetObject".equals(name) || "getAndSetReference".equals(name)) targetMethod = "callGetAndSetObject";
+                break;
+            case "(Ljava/lang/Object;JJB)V":
+                if ("setMemory".equals(name)) targetMethod = "callSetMemoryObj";
+                break;
+            case "(Ljava/lang/Object;JLjava/lang/Object;JJ)V":
+                if ("copyMemory".equals(name)) targetMethod = "callCopyMemoryObj";
+                break;
+            case "(JB)V":
+                if ("putByte".equals(name)) targetMethod = "callPutByteAddr";
+                break;
+            case "(JS)V":
+                if ("putShort".equals(name)) targetMethod = "callPutShortAddr";
+                break;
+            case "(JI)V":
+                if ("putInt".equals(name)) targetMethod = "callPutIntAddr";
+                break;
+            case "(JJ)V":
+                if ("putLong".equals(name)) targetMethod = "callPutLongAddr";
+                else if ("putAddress".equals(name)) targetMethod = "callPutAddress";
+                break;
+            case "(JJB)V":
+                if ("setMemory".equals(name)) targetMethod = "callSetMemoryAddr";
+                break;
+            case "(JJJ)V":
+                if ("copyMemory".equals(name)) targetMethod = "callCopyMemoryAddr";
+                break;
+            default:
+                return null;
+        }
+        if (targetMethod == null) return null;
+        try
+        {
+            MethodType safeType = origType.changeParameterType(0, Object.class);
+            MethodHandle safeMh = LOOKUP.findStatic(boot_UnsafeInterceptor.class, targetMethod, safeType);
+            return safeMh.asType(origType);
+        } catch (Throwable ignored)
+        { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("nativecore_ReflectionInterceptor.java:408", ignored); 
+            return null;
+        }
+    }
+
+    public static final MethodHandle lookupFindVirtual(
+            MethodHandles.Lookup lookup, Class<?> refc, String name, MethodType type)
+            throws NoSuchMethodException, IllegalAccessException
+    {
+        MethodHandle mh = lookup.findVirtual(refc, name, type);
+        if (isUnsafeClass(refc))
+        {
+            MethodHandle wrapped = resolveSafeUnsafeHandle(name, mh.type());
+            if (wrapped != null) return wrapped;
+        }
+        return mh;
+    }
+
+    public static final MethodHandle lookupFindSpecial(
+            MethodHandles.Lookup lookup, Class<?> refc, String name, MethodType type, Class<?> specialCaller)
+            throws NoSuchMethodException, IllegalAccessException
+    {
+        MethodHandle mh = lookup.findSpecial(refc, name, type, specialCaller);
+        if (isUnsafeClass(refc))
+        {
+            MethodHandle wrapped = resolveSafeUnsafeHandle(name, mh.type());
+            if (wrapped != null) return wrapped;
+        }
+        return mh;
+    }
+
+    public static final MethodHandle lookupUnreflect(
+            MethodHandles.Lookup lookup, Method method)
+            throws IllegalAccessException
+    {
+        MethodHandle mh = lookup.unreflect(method);
+        if (method != null && isUnsafeClass(method.getDeclaringClass()))
+        {
+            MethodHandle wrapped = resolveSafeUnsafeHandle(method.getName(), mh.type());
+            if (wrapped != null) return wrapped;
+        }
+        return mh;
+    }
+
+    private static final boolean isBlockedUnsafeHeaderRead(String name, Object[] args, int firstParamIndex)
+    {
+        if (!("getObject".equals(name) || "getReference".equals(name)
+                || "getObjectVolatile".equals(name) || "getReferenceVolatile".equals(name)
+                || "getObjectAcquire".equals(name) || "getReferenceAcquire".equals(name)
+                || "getObjectOpaque".equals(name) || "getReferenceOpaque".equals(name)))
+        {
+            return false;
+        }
+        if (args.length < firstParamIndex + 2) return false;
+        Object targetObj = args[firstParamIndex];
+        Object offsetObj = args[firstParamIndex + 1];
+        return targetObj != null && offsetObj instanceof Number && ((Number) offsetObj).longValue() < 12L;
+    }
+
     private static final boolean checkMethodHandle(MethodHandle handle)
     {
         if (handle == null) return false;
         MethodHandleInfo info = revealSafe(handle);
         if (info == null) return false;
         Class<?> declaring = info.getDeclaringClass();
-        if (declaring == Unsafe.class || "jdk.internal.misc.Unsafe".equals(declaring.getName()))
+        if (isUnsafeClass(declaring))
         {
             String name = info.getName();
             return name.startsWith("put") || name.startsWith("compareAnd") || name.startsWith("getAndSet");
@@ -316,116 +980,164 @@ public final class nativecore_ReflectionInterceptor
         {
             throw new NullPointerException("MethodHandle target is null");
         }
-        List<Object> boundArgs = new ArrayList<>(4);
-        MethodHandleInfo info = revealDeep(target, 0, boundArgs);
-        if (info != null)
+        CachedHandle cached = revealCached(target);
+        if (cached.info != null)
         {
-            Class<?> owner = info.getDeclaringClass();
-            String name = info.getName();
-            MethodType targetType = info.getMethodType();
-            Object[] combined = boundArgs.isEmpty() ? args : combineArgs(boundArgs, args);
-
-            // 1. LivingEntity / Entity health, death, removal & lifecycle hooks
-            if (combined.length >= 1 && combined[0] instanceof Entity)
+            if (cached.hasSpecialCheck)
             {
-                if (combined[0] instanceof LivingEntity && LivingEntity.class.isAssignableFrom(owner) && targetType.parameterCount() == 0)
+                Class<?> owner = cached.owner;
+                String name = cached.name;
+                MethodType targetType = cached.targetType;
+                Object[] combined = cached.boundArgs.length == 0 ? args : combineArgsArray(cached.boundArgs, args);
+
+                // 1. LivingEntity / Entity health, death, removal & lifecycle hooks
+                if (combined.length >= 1 && combined[0] instanceof Entity)
                 {
-                    if (targetType.returnType() == float.class && ("getHealth".equals(name) || "m_21223_".equals(name)))
+                    if (combined[0] instanceof LivingEntity && LivingEntity.class.isAssignableFrom(owner) && targetType.parameterCount() == 0)
                     {
-                        return nativecore_EngenderHooks.custom_getHealth(combined[0]);
+                        if (targetType.returnType() == float.class && ("getHealth".equals(name) || "m_21223_".equals(name)))
+                        {
+                            return nativecore_EngenderHooks.custom_getHealth(combined[0]);
+                        }
+                        if (targetType.returnType() == boolean.class && ("isDeadOrDying".equals(name) || "m_21224_".equals(name)))
+                        {
+                            return nativecore_EngenderHooks.custom_isDeadOrDying(combined[0]);
+                        }
+                        if (targetType.returnType() == boolean.class && ("isAlive".equals(name) || "m_6084_".equals(name)))
+                        {
+                            return nativecore_EngenderHooks.custom_isAlive(combined[0]);
+                        }
                     }
-                    if (targetType.returnType() == boolean.class && ("isDeadOrDying".equals(name) || "m_21224_".equals(name)))
+                    if (boot_KlassptrAvatarClass.isOwnOrAvatarTarget(combined[0]) || nativecore_TranscenHolderProtect.transcenProtected(combined[0]))
                     {
-                        return nativecore_EngenderHooks.custom_isDeadOrDying(combined[0]);
-                    }
-                    if (targetType.returnType() == boolean.class && ("isAlive".equals(name) || "m_6084_".equals(name)))
-                    {
-                        return nativecore_EngenderHooks.custom_isAlive(combined[0]);
+                        if ("remove".equals(name) || "m_142687_".equals(name)
+                                || "setRemoved".equals(name) || "m_142467_".equals(name)
+                                || "discard".equals(name) || "m_146870_".equals(name)
+                                || "kill".equals(name) || "m_6074_".equals(name)
+                                || "die".equals(name) || "m_6667_".equals(name)
+                                || "setHealth".equals(name) || "m_21153_".equals(name))
+                                {
+                            return defaultReturnValue(retType);
+                        }
+                        if ("isRemoved".equals(name) || "m_213877_".equals(name)) return Boolean.FALSE;
+                        if ("getRemovalReason".equals(name) || "m_146911_".equals(name)) return null;
                     }
                 }
-                if (boot_KlassptrAvatarClass.isOwnOrAvatarTarget(combined[0]) || nativecore_TranscenHolderProtect.transcenProtected(combined[0]))
+
+                // 2. Unsafe write protection against protected avatars, own classes, klass header, and native metadata
+                if (isUnsafeClass(owner))
                 {
-                    if ("remove".equals(name) || "m_142687_".equals(name)
-                            || "setRemoved".equals(name) || "m_142467_".equals(name)
-                            || "discard".equals(name) || "m_146870_".equals(name)
-                            || "kill".equals(name) || "m_6074_".equals(name)
-                            || "die".equals(name) || "m_6667_".equals(name)
-                            || "setHealth".equals(name) || "m_21153_".equals(name))
-                            {
+                    if (isBlockedUnsafeCall(name, combined, 1) || isBlockedUnsafeCall(name, args, 0)
+                            || isBlockedUnsafeHeaderRead(name, combined, 1) || isBlockedUnsafeHeaderRead(name, args, 0))
+                    {
                         return defaultReturnValue(retType);
                     }
-                    if ("isRemoved".equals(name) || "m_213877_".equals(name)) return Boolean.FALSE;
-                    if ("getRemovalReason".equals(name) || "m_146911_".equals(name)) return null;
                 }
-            }
 
-            // 2. Unsafe write protection against protected avatars, own classes, klass header, and native metadata
-            if (owner == Unsafe.class || "jdk.internal.misc.Unsafe".equals(owner.getName()))
-            {
-                if (isBlockedUnsafeCall(name, combined, 1) || isBlockedUnsafeCall(name, args, 0))
+                // 3. MethodHandles.Lookup.defineHiddenClass interception
+                if (owner == MethodHandles.Lookup.class
+                        && "defineHiddenClass".equals(name)
+                        && combined.length >= 4
+                        && combined[1] instanceof byte[]
+                        && combined[2] instanceof Boolean
+                        && combined[3] instanceof Object[])
+                        {
+                    byte[] bytes = (byte[]) combined[1];
+                    Boolean nestmate = (Boolean) combined[2];
+                    Object[] options = (Object[]) combined[3];
+                    return nativecore_EngenderHooks.defineHiddenLookupIntercepted(combined[0], bytes, nestmate, options);
+                }
+
+                // 4. Recursive Method.invoke unwrap
+                if (owner == Method.class
+                        && "invoke".equals(name)
+                        && combined.length >= 3
+                        && combined[0] instanceof Method)
+                        {
+                    Method reflected = (Method) combined[0];
+                    Object[] innerArgs = combined[2] instanceof Object[] ? (Object[]) combined[2] : EMPTY_ARGS;
+                    return invoke(reflected, combined[1], innerArgs);
+                }
+
+                // 5. Reflective Field.set* protection for protected avatars and own classes
+                if (owner == Field.class && name.startsWith("set"))
                 {
+                    Field field = combined.length >= 1 && combined[0] instanceof Field ? (Field) combined[0] : null;
+                    Object targetObj = combined.length >= 2 ? combined[1] : (args.length >= 1 ? args[0] : null);
+                    if (isProtectedFieldTarget(field, targetObj))
+                    {
+                        return defaultReturnValue(retType);
+                    }
+                }
+
+                // 6. Block unauthorized JVM termination via MethodHandle
+                if ((owner == Runtime.class || owner == System.class || "java.lang.Shutdown".equals(owner.getName()))
+                        && ("exit".equals(name) || "halt".equals(name)))
+                        {
                     return defaultReturnValue(retType);
                 }
-            }
 
-            // 3. MethodHandles.Lookup.defineHiddenClass interception
-            if (owner == MethodHandles.Lookup.class
-                    && "defineHiddenClass".equals(name)
-                    && combined.length >= 4
-                    && combined[1] instanceof byte[]
-                    && combined[2] instanceof Boolean
-                    && combined[3] instanceof Object[])
-                    {
-                byte[] bytes = (byte[]) combined[1];
-                Boolean nestmate = (Boolean) combined[2];
-                Object[] options = (Object[]) combined[3];
-                return nativecore_EngenderHooks.defineHiddenLookupIntercepted(combined[0], bytes, nestmate, options);
-            }
-
-            // 4. Recursive Method.invoke unwrap
-            if (owner == Method.class
-                    && "invoke".equals(name)
-                    && combined.length >= 3
-                    && combined[0] instanceof Method)
-                    {
-                Method reflected = (Method) combined[0];
-                Object[] innerArgs = combined[2] instanceof Object[] ? (Object[]) combined[2] : EMPTY_ARGS;
-                return invoke(reflected, combined[1], innerArgs);
-            }
-
-            // 5. Reflective Field.set* protection for protected avatars and own classes
-            if (owner == Field.class && name.startsWith("set"))
-            {
-                Field field = combined.length >= 1 && combined[0] instanceof Field ? (Field) combined[0] : null;
-                Object targetObj = combined.length >= 2 ? combined[1] : (args.length >= 1 ? args[0] : null);
-                if (isProtectedFieldTarget(field, targetObj))
+                // 6a. Prevent foreign demotion of core game / guard thread priorities
+                if (owner == Thread.class
+                        && "setPriority".equals(name)
+                        && combined.length >= 2
+                        && combined[0] instanceof Thread
+                        && combined[1] instanceof Number)
                 {
-                    return defaultReturnValue(retType);
+                    threadSetPriority((Thread) combined[0], ((Number) combined[1]).intValue());
+                    return null;
                 }
-            }
 
-            // 6. Block unauthorized JVM termination via MethodHandle
-            if ((owner == Runtime.class || owner == System.class || "java.lang.Shutdown".equals(owner.getName()))
-                    && ("exit".equals(name) || "halt".equals(name)))
+                // 6b. Non-blocking Instrumentation anti-spam (filter own classes + debounce rapid duplicate STW)
+                if (java.lang.instrument.Instrumentation.class.isAssignableFrom(owner)
+                        && combined.length >= 1
+                        && combined[0] instanceof java.lang.instrument.Instrumentation)
+                {
+                    java.lang.instrument.Instrumentation inst = (java.lang.instrument.Instrumentation) combined[0];
+                    if ("retransformClasses".equals(name) && combined.length >= 2 && combined[1] instanceof Class<?>[])
                     {
-                return defaultReturnValue(retType);
+                        instRetransform(inst, (Class<?>[]) combined[1]);
+                        return null;
+                    }
+                    if ("redefineClasses".equals(name) && combined.length >= 2 && combined[1] instanceof java.lang.instrument.ClassDefinition[])
+                    {
+                        instRedefine(inst, (java.lang.instrument.ClassDefinition[]) combined[1]);
+                        return null;
+                    }
+                    if ("getAllLoadedClasses".equals(name))
+                    {
+                        return instGetAllLoadedClasses(inst);
+                    }
+                }
             }
 
             // 7. Active allReturn blocking for foreign mod methods (void/primitive only)
             if (nativecore_AllReturnClass.transcenActive
+                    && cached.isForeignOwner
                     && isPrimitiveOrVoid(retType)
-                    && nativecore_InterceptedWhitelist.isForeign(owner)
                     && nativecore_AllReturnClass.transcenBlocked())
                     {
                 return defaultReturnValue(retType);
             }
         }
 
-        if (args.length == target.type().parameterCount())
+        if (cached.arrayInvoker != null && args.length == cached.paramCount)
+        {
+            return cached.arrayInvoker.invokeExact(args);
+        }
+        if (args.length == cached.paramCount)
         {
             return target.asFixedArity().invokeWithArguments(args);
         }
         return target.invokeWithArguments(args);
+    }
+
+    private static final Object[] combineArgsArray(Object[] bound, Object[] callArgs)
+    {
+        Object[] out = new Object[bound.length + callArgs.length];
+        System.arraycopy(bound, 0, out, 0, bound.length);
+        System.arraycopy(callArgs, 0, out, bound.length, callArgs.length);
+        return out;
     }
 
     /**
@@ -449,6 +1161,14 @@ public final class nativecore_ReflectionInterceptor
         Class<?> owner = method.getDeclaringClass();
         String name = method.getName();
         Object[] args = arguments == null ? EMPTY_ARGS : arguments;
+
+        // Prevent foreign reflective demotion of core game / guard thread priorities
+        if (owner == Thread.class && "setPriority".equals(name)
+                && target instanceof Thread && args.length >= 1 && args[0] instanceof Number)
+        {
+            threadSetPriority((Thread) target, ((Number) args[0]).intValue());
+            return null;
+        }
 
         // Unwrap Method.invoke(Method, Object, Object...)
         if (owner == Method.class && "invoke".equals(name) && target instanceof Method && args.length >= 1)
@@ -523,9 +1243,9 @@ public final class nativecore_ReflectionInterceptor
         }
 
         // Block reflective Unsafe.put* targeting protected avatars, own classes, klass header, or native metadata
-        if (owner == Unsafe.class || "jdk.internal.misc.Unsafe".equals(owner.getName()))
+        if (isUnsafeClass(owner))
         {
-            if (isBlockedUnsafeCall(name, args, 0))
+            if (isBlockedUnsafeCall(name, args, 0) || isBlockedUnsafeHeaderRead(name, args, 0))
             {
                 return defaultReturnValue(method.getReturnType());
             }
@@ -536,6 +1256,33 @@ public final class nativecore_ReflectionInterceptor
                 && ("exit".equals(name) || "halt".equals(name)))
                 {
             return null;
+        }
+
+        // Reflective Instrumentation anti-spam (non-blocking)
+        if (target instanceof java.lang.instrument.Instrumentation
+                && java.lang.instrument.Instrumentation.class.isAssignableFrom(owner))
+        {
+            java.lang.instrument.Instrumentation inst = (java.lang.instrument.Instrumentation) target;
+            try
+            {
+                if ("retransformClasses".equals(name) && args.length >= 1 && args[0] instanceof Class<?>[])
+                {
+                    instRetransform(inst, (Class<?>[]) args[0]);
+                    return null;
+                }
+                if ("redefineClasses".equals(name) && args.length >= 1 && args[0] instanceof java.lang.instrument.ClassDefinition[])
+                {
+                    instRedefine(inst, (java.lang.instrument.ClassDefinition[]) args[0]);
+                    return null;
+                }
+                if ("getAllLoadedClasses".equals(name))
+                {
+                    return instGetAllLoadedClasses(inst);
+                }
+            } catch (Throwable failure)
+            {
+                throw new InvocationTargetException(failure);
+            }
         }
 
         // Reflective Level entity-query protection
@@ -558,6 +1305,25 @@ public final class nativecore_ReflectionInterceptor
                     || "putIfAbsent".equals(name) || "compute".equals(name)
                     || "computeIfPresent".equals(name) || "merge".equals(name)) {
                 return defaultReturnValue(method.getReturnType());
+            }
+        }
+
+        // Reflective ChunkMap$TrackedEntity.broadcastRemoved and LevelCallback removal protection
+        if (target != null)
+        {
+            if (("broadcastRemoved".equals(name) || "m_140482_".equals(name))
+                    && nativecore_TranscenHolderProtect.isTrackedEntityProtected(target))
+            {
+                return null;
+            }
+            if (args.length >= 1
+                    && ("onTrackingEnd".equals(name) || "m_141983_".equals(name)
+                            || "onTickingEnd".equals(name) || "m_141981_".equals(name)
+                            || "onDestroyed".equals(name) || "m_141986_".equals(name))
+                    && nativecore_TranscenHolderProtect.transcenProtected(args[0]))
+            {
+                nativecore_AvatarDefense1.transcenAttempt(args[0], "reflect.LevelCallback." + name, target);
+                return null;
             }
         }
 

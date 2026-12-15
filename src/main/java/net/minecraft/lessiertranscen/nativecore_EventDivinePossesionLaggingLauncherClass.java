@@ -32,7 +32,7 @@ public final class nativecore_EventDivinePossesionLaggingLauncherClass
                     {
                         Thread.interrupted();
                     } catch (Throwable ignored)
-                    {}
+                    { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("nativecore_EventDivinePossesionLaggingLauncherClass.java:34", ignored); }
                 }
             }
         });

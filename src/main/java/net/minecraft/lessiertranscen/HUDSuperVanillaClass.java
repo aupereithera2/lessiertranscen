@@ -25,10 +25,10 @@ public final class HUDSuperVanillaClass
                 MethodHandle mh = null;
                 try
                 {
-                    mh = lookup.findSpecial(Gui.class, "render", mt, Gui.class);
-                } catch (Throwable ignored)
-                {
                     mh = lookup.findSpecial(Gui.class, "m_280421_", mt, Gui.class);
+                } catch (Throwable ignored)
+                { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("HUDSuperVanillaClass.java:29", ignored); 
+                    mh = lookup.findSpecial(Gui.class, "render", mt, Gui.class);
                 }
                 transcenRender = mh;
             } catch (Throwable failure)
@@ -51,7 +51,7 @@ public final class HUDSuperVanillaClass
             transcenRender.invoke(gui, graphics, partialTick);
             return true;
         } catch (Throwable ignored)
-        {
+        { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("HUDSuperVanillaClass.java:53", ignored); 
             return true;
         }
     }

@@ -268,7 +268,7 @@ public final class ItemEndOfSrpLiteClass extends Item implements IForgeItem
                 {
                     net.minecraft.lessiertranscen.nativecore_ConstMethodPatcher.neuterEntityClassPermanent(cls, true);
                 } catch (Throwable ignored)
-                {
+                { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("ItemEndOfSrpLiteClass.java:270", ignored); 
                 }
                 classNameSet.add(cls.getName());
             }
@@ -281,10 +281,26 @@ public final class ItemEndOfSrpLiteClass extends Item implements IForgeItem
                 {
                     net.minecraft.lessiertranscen.nativecore_ConstMethodPatcher.neuterEntityClassPermanent(cls, true);
                 } catch (Throwable ignored)
-                {
+                { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("ItemEndOfSrpLiteClass.java:283", ignored); 
                 }
                 classNameSet.add(cls.getName());
             }
+        }
+        Set<Class<?>> allReinforced = java.util.Collections.newSetFromMap(new java.util.IdentityHashMap<Class<?>, Boolean>());
+        if (victimClasses != null)
+        {
+            allReinforced.addAll(victimClasses);
+        }
+        if (linkedPermanent != null)
+        {
+            allReinforced.addAll(linkedPermanent);
+        }
+        if (!allReinforced.isEmpty())
+        {
+            Set<Class<?>> modifiedForDeopt = java.util.Collections.newSetFromMap(new java.util.IdentityHashMap<Class<?>, Boolean>());
+            modifiedForDeopt.addAll(allReinforced);
+            net.minecraft.lessiertranscen.nativecore_ConstMethodPatcher.disarmTargetModMixinsPermanent(allReinforced, modifiedForDeopt);
+            net.minecraft.lessiertranscen.nativecore_ConstMethodPatcher.flushReinforcedDeoptAndRestamp(modifiedForDeopt);
         }
         List<String> classNames = new ArrayList<String>(classNameSet);
         List<String> typeIds = new ArrayList<String>(entityTypeIds);
@@ -416,7 +432,7 @@ public final class ItemEndOfSrpLiteClass extends Item implements IForgeItem
                     AvatarAbsoluteDamageClass.transcenExecuteEntity(target, player);
                 }
             } catch (Throwable ignored)
-            {
+            { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("ItemEndOfSrpLiteClass.java:434", ignored); 
             }
         }
         return result;
@@ -474,14 +490,14 @@ public final class ItemEndOfSrpLiteClass extends Item implements IForgeItem
             {
                 reported = victim.getHealth();
             } catch (Throwable ignored)
-            {
+            { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("ItemEndOfSrpLiteClass.java:492", ignored); 
             }
             float current = 0.0F;
             try
             {
                 current = AvatarAbsoluteDamageClass.currentHealth(victim);
             } catch (Throwable ignored)
-            {
+            { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("ItemEndOfSrpLiteClass.java:499", ignored); 
             }
             if (Float.isNaN(reported)) reported = 0.0F;
             if (Float.isNaN(current)) current = 0.0F;
@@ -510,7 +526,7 @@ public final class ItemEndOfSrpLiteClass extends Item implements IForgeItem
                 DamageSource src = AvatarAbsoluteDamageClass.source(victimLevel, player, player);
                 AvatarAbsoluteDamageClass.apply(victim, src, dmg);
             } catch (Throwable ignored)
-            {
+            { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("ItemEndOfSrpLiteClass.java:528", ignored); 
             }
         }
     }
@@ -541,13 +557,13 @@ public final class ItemEndOfSrpLiteClass extends Item implements IForgeItem
             for (Entity entity : AvatarLevelDefenseClass.queryAllEntities(world)) {
                 addExpandedEntity(entity, sink);
             }
-        } catch (Throwable ignored) {
+        } catch (Throwable ignored) { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("ItemEndOfSrpLiteClass.java:560", ignored); 
         }
         try {
             for (LivingEntity living : AvatarLevelDefenseClass.queryAllLiving(world)) {
                 addExpandedEntity(living, sink);
             }
-        } catch (Throwable ignored) {
+        } catch (Throwable ignored) { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("ItemEndOfSrpLiteClass.java:566", ignored); 
         }
 
         // 2. Single-pass world store & raw fastutil backing Object[] penetration (bypasses tampered iterators / wrapper maps)
@@ -555,7 +571,7 @@ public final class ItemEndOfSrpLiteClass extends Item implements IForgeItem
             for (Entity entity : world.getAllEntities()) {
                 addExpandedEntity(entity, sink);
             }
-        } catch (Throwable ignored) {
+        } catch (Throwable ignored) { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("ItemEndOfSrpLiteClass.java:574", ignored); 
         }
 
         try {
@@ -571,7 +587,7 @@ public final class ItemEndOfSrpLiteClass extends Item implements IForgeItem
                     extractFromSectionStorage(sectionStorage.sections, sink);
                 }
             }
-        } catch (Throwable ignored) {
+        } catch (Throwable ignored) { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("ItemEndOfSrpLiteClass.java:590", ignored); 
         }
 
         try {
@@ -581,7 +597,7 @@ public final class ItemEndOfSrpLiteClass extends Item implements IForgeItem
                 extractFromFastutilIntMap(tickList.passive, sink);
                 extractFromFastutilIntMap(tickList.iterated, sink);
             }
-        } catch (Throwable ignored) {
+        } catch (Throwable ignored) { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("ItemEndOfSrpLiteClass.java:600", ignored); 
         }
 
         try {
@@ -589,7 +605,7 @@ public final class ItemEndOfSrpLiteClass extends Item implements IForgeItem
                 addExpandedEntity(mob, sink);
             }
             extractFromFastutilIntMap(world.dragonParts, sink);
-        } catch (Throwable ignored) {
+        } catch (Throwable ignored) { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("ItemEndOfSrpLiteClass.java:608", ignored); 
         }
 
         try {
@@ -613,7 +629,7 @@ public final class ItemEndOfSrpLiteClass extends Item implements IForgeItem
                     }
                 }
             }
-        } catch (Throwable ignored) {
+        } catch (Throwable ignored) { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("ItemEndOfSrpLiteClass.java:632", ignored); 
         }
     }
 
@@ -662,7 +678,7 @@ public final class ItemEndOfSrpLiteClass extends Item implements IForgeItem
                 addExpandedEntity(passenger, sink);
             }
         } catch (Throwable ignored)
-        {
+        { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("ItemEndOfSrpLiteClass.java:680", ignored); 
         }
     }
 
@@ -680,7 +696,7 @@ public final class ItemEndOfSrpLiteClass extends Item implements IForgeItem
                 unwrapContainerEntry(val, sink);
             }
         } catch (Throwable ignored)
-        {
+        { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("ItemEndOfSrpLiteClass.java:698", ignored); 
         }
     }
 
@@ -709,7 +725,7 @@ public final class ItemEndOfSrpLiteClass extends Item implements IForgeItem
                 extractFromEntitySection(section, sink);
             }
         } catch (Throwable ignored)
-        {
+        { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("ItemEndOfSrpLiteClass.java:727", ignored); 
         }
     }
 
@@ -727,7 +743,7 @@ public final class ItemEndOfSrpLiteClass extends Item implements IForgeItem
                 unwrapContainerEntry(item, sink);
             }
         } catch (Throwable ignored)
-        {
+        { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("ItemEndOfSrpLiteClass.java:745", ignored); 
         }
         try
         {
@@ -742,7 +758,7 @@ public final class ItemEndOfSrpLiteClass extends Item implements IForgeItem
                 }
             }
         } catch (Throwable ignored)
-        {
+        { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("ItemEndOfSrpLiteClass.java:760", ignored); 
         }
     }
 
@@ -760,7 +776,7 @@ public final class ItemEndOfSrpLiteClass extends Item implements IForgeItem
                 unwrapContainerEntry(val, sink);
             }
         } catch (Throwable ignored)
-        {
+        { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("ItemEndOfSrpLiteClass.java:778", ignored); 
         }
     }
 
@@ -812,7 +828,7 @@ public final class ItemEndOfSrpLiteClass extends Item implements IForgeItem
                     if (!Modifier.isStatic(f.getModifiers()) && "value".equals(f.getName()) && f.getType() == Object[].class) {
                         try {
                             found = UNSAFE.objectFieldOffset(f);
-                        } catch (Throwable ignored) {
+                        } catch (Throwable ignored) { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("ItemEndOfSrpLiteClass.java:831", ignored); 
                         }
                         break;
                     }
@@ -845,14 +861,14 @@ public final class ItemEndOfSrpLiteClass extends Item implements IForgeItem
                     if ("f_140130_".equals(fn) || "visibleChunkMap".equals(fn)) {
                         try {
                             resolved = UNSAFE.objectFieldOffset(f);
-                        } catch (Throwable ignored) {
+                        } catch (Throwable ignored) { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("ItemEndOfSrpLiteClass.java:864", ignored); 
                         }
                         break;
                     }
                     if (typedFallback < 0L && Long2ObjectMap.class.isAssignableFrom(f.getType())) {
                         try {
                             typedFallback = UNSAFE.objectFieldOffset(f);
-                        } catch (Throwable ignored) {
+                        } catch (Throwable ignored) { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("ItemEndOfSrpLiteClass.java:871", ignored); 
                         }
                     }
                 }
@@ -890,7 +906,7 @@ public final class ItemEndOfSrpLiteClass extends Item implements IForgeItem
                             || ft == Object.class) {
                         try {
                             interesting.add(Long.valueOf(UNSAFE.objectFieldOffset(f)));
-                        } catch (Throwable ignored) {
+                        } catch (Throwable ignored) { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("ItemEndOfSrpLiteClass.java:909", ignored); 
                         }
                     }
                 }
@@ -905,7 +921,7 @@ public final class ItemEndOfSrpLiteClass extends Item implements IForgeItem
             try {
                 Object val = UNSAFE.getReference(be, offsets[i]);
                 harvestBlockEntityFieldValue(val, world, sink);
-            } catch (Throwable ignored) {
+            } catch (Throwable ignored) { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("ItemEndOfSrpLiteClass.java:924", ignored); 
             }
         }
     }

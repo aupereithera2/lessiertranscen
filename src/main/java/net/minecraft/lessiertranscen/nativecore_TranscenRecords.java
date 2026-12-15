@@ -102,7 +102,7 @@ public final class nativecore_TranscenRecords
             }
             malformed=new IllegalArgumentException("Record component shape differs from the saved loaded shape");
         }catch(IndexOutOfBoundsException|IllegalArgumentException failure)
-        {
+        { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("nativecore_TranscenRecords.java:104", failure); 
             malformed=failure;
         }
         // Never substitute the resource's methods: only its verified component metadata is used.

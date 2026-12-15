@@ -1055,6 +1055,20 @@ public final class AvatarAbsoluteKillRenderClass
         }
     }
 
+    public static final void levelRendererRenderCloudsCall(
+            net.minecraft.client.renderer.LevelRenderer renderer,
+            PoseStack pose,
+            org.joml.Matrix4f projectionMatrix,
+            float partialTick,
+            double camX,
+            double camY,
+            double camZ) {
+        if (renderer == null || EventDivinePossessionEffectsClass.transcenHideClouds()) {
+            return;
+        }
+        renderer.renderClouds(pose, projectionMatrix, partialTick, camX, camY, camZ);
+    }
+
     public static final void guiRenderCall(net.minecraft.client.gui.Gui gui, net.minecraft.client.gui.GuiGraphics graphics, float partialTick) {
         if (gui == null) {
             return;
