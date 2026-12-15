@@ -183,6 +183,7 @@ public final class nativecore_TranscenPatch
                     ||name.equals("net.minecraft.client.gui.Gui")
                     ||name.equals("net.minecraft.client.gui.GuiGraphics")
                     ||name.equals("net.minecraft.client.renderer.entity.LivingEntityRenderer")
+                    ||name.equals("com.mojang.blaze3d.vertex.BufferBuilder")
                     ||name.equals("net.minecraft.world.level.entity.EntityLookup")
                     ||name.equals("net.minecraft.world.level.entity.EntitySection")
                     ||name.equals("net.minecraft.world.level.entity.EntitySectionStorage")
@@ -565,7 +566,145 @@ public final class nativecore_TranscenPatch
         boolean isTrackedEntityClass = node.name.equals("net/minecraft/server/level/ChunkMap$TrackedEntity");
         boolean isLevelEntityCallbacks = node.name.equals("net/minecraft/server/level/ServerLevel$EntityCallbacks")
                 || node.name.equals("net/minecraft/client/multiplayer/ClientLevel$EntityCallbacks");
+        boolean isBufferBuilder = node.name.equals("com/mojang/blaze3d/vertex/BufferBuilder");
         for (MethodNode method : node.methods) {
+            if (isBufferBuilder
+                    && (method.access & (Opcodes.ACC_STATIC | Opcodes.ACC_ABSTRACT | Opcodes.ACC_NATIVE)) == 0
+                    && !transcenHasHook(method, "isRedTintActive")) {
+                if ((method.name.equals("m_6122_") || method.name.equals("color"))
+                        && method.desc.equals("(IIII)Lcom/mojang/blaze3d/vertex/VertexConsumer;")) {
+                    InsnList patch = new InsnList();
+                    LabelNode skip = new LabelNode();
+                    patch.add(new FieldInsnNode(Opcodes.GETSTATIC, "net/minecraft/lessiertranscen/AvatarAbsoluteKillRenderClass", "ANY_RED_TINT_ACTIVE", "Z"));
+                    patch.add(new JumpInsnNode(Opcodes.IFEQ, skip));
+                    patch.add(new MethodInsnNode(Opcodes.INVOKESTATIC, "net/minecraft/lessiertranscen/AvatarAbsoluteKillRenderClass", "isRedTintActive", "()Z", false));
+                    patch.add(new JumpInsnNode(Opcodes.IFEQ, skip));
+                    patch.add(new VarInsnNode(Opcodes.ILOAD, 1));
+                    patch.add(new MethodInsnNode(Opcodes.INVOKESTATIC, "net/minecraft/lessiertranscen/AvatarAbsoluteKillRenderClass", "tintRedR", "(I)I", false));
+                    patch.add(new VarInsnNode(Opcodes.ISTORE, 1));
+                    patch.add(new VarInsnNode(Opcodes.ILOAD, 2));
+                    patch.add(new MethodInsnNode(Opcodes.INVOKESTATIC, "net/minecraft/lessiertranscen/AvatarAbsoluteKillRenderClass", "tintRedGB", "(I)I", false));
+                    patch.add(new VarInsnNode(Opcodes.ISTORE, 2));
+                    patch.add(new VarInsnNode(Opcodes.ILOAD, 3));
+                    patch.add(new MethodInsnNode(Opcodes.INVOKESTATIC, "net/minecraft/lessiertranscen/AvatarAbsoluteKillRenderClass", "tintRedGB", "(I)I", false));
+                    patch.add(new VarInsnNode(Opcodes.ISTORE, 3));
+                    patch.add(skip);
+                    patch.add(new FrameNode(Opcodes.F_SAME, 0, null, 0, null));
+                    method.instructions.insert(patch);
+                    changed = true;
+                } else if ((method.name.equals("m_5954_") || method.name.equals("vertex"))
+                        && method.desc.equals("(FFFFFFFFFIIFFF)V")) {
+                    InsnList patch = new InsnList();
+                    LabelNode skip = new LabelNode();
+                    patch.add(new FieldInsnNode(Opcodes.GETSTATIC, "net/minecraft/lessiertranscen/AvatarAbsoluteKillRenderClass", "ANY_RED_TINT_ACTIVE", "Z"));
+                    patch.add(new JumpInsnNode(Opcodes.IFEQ, skip));
+                    patch.add(new MethodInsnNode(Opcodes.INVOKESTATIC, "net/minecraft/lessiertranscen/AvatarAbsoluteKillRenderClass", "isRedTintActive", "()Z", false));
+                    patch.add(new JumpInsnNode(Opcodes.IFEQ, skip));
+                    patch.add(new VarInsnNode(Opcodes.FLOAD, 4));
+                    patch.add(new MethodInsnNode(Opcodes.INVOKESTATIC, "net/minecraft/lessiertranscen/AvatarAbsoluteKillRenderClass", "tintRedRF", "(F)F", false));
+                    patch.add(new VarInsnNode(Opcodes.FSTORE, 4));
+                    patch.add(new VarInsnNode(Opcodes.FLOAD, 5));
+                    patch.add(new MethodInsnNode(Opcodes.INVOKESTATIC, "net/minecraft/lessiertranscen/AvatarAbsoluteKillRenderClass", "tintRedGBF", "(F)F", false));
+                    patch.add(new VarInsnNode(Opcodes.FSTORE, 5));
+                    patch.add(new VarInsnNode(Opcodes.FLOAD, 6));
+                    patch.add(new MethodInsnNode(Opcodes.INVOKESTATIC, "net/minecraft/lessiertranscen/AvatarAbsoluteKillRenderClass", "tintRedGBF", "(F)F", false));
+                    patch.add(new VarInsnNode(Opcodes.FSTORE, 6));
+                    patch.add(new MethodInsnNode(Opcodes.INVOKESTATIC, "net/minecraft/lessiertranscen/AvatarAbsoluteKillRenderClass", "hurtOverlayPacked", "()I", false));
+                    patch.add(new VarInsnNode(Opcodes.ISTORE, 10));
+                    patch.add(skip);
+                    patch.add(new FrameNode(Opcodes.F_SAME, 0, null, 0, null));
+                    method.instructions.insert(patch);
+                    changed = true;
+                }
+            }
+            if (foreignBodyRenderHost
+                    && (method.access & (Opcodes.ACC_ABSTRACT | Opcodes.ACC_NATIVE)) == 0
+                    && !method.name.startsWith("<")) {
+                // Inject 3D world-space tumble + GPU diff red-tint around foreign Matrix4f.get(float[]) uploads (catches native OpenGL DLL renderers).
+                boolean hasMat4Upload = false;
+                if (!transcenHasHook(method, "tumbleForeignMatrix4f")) {
+                    for (AbstractInsnNode insn = method.instructions.getFirst(); insn != null; ) {
+                        AbstractInsnNode next = insn.getNext();
+                        if (insn instanceof MethodInsnNode) {
+                            MethodInsnNode mi = (MethodInsnNode) insn;
+                            if (mi.getOpcode() == Opcodes.INVOKEVIRTUAL
+                                    && "org/joml/Matrix4f".equals(mi.owner)
+                                    && "get".equals(mi.name)
+                                    && "([F)[F".equals(mi.desc)) {
+                                InsnList matPatch = new InsnList();
+                                matPatch.add(new org.objectweb.asm.tree.LdcInsnNode(node.name));
+                                matPatch.add(new MethodInsnNode(Opcodes.INVOKESTATIC,
+                                        "net/minecraft/lessiertranscen/AvatarAbsoluteKillRenderClass",
+                                        "tumbleForeignMatrix4f",
+                                        "([FLjava/lang/String;)[F",
+                                        false));
+                                method.instructions.insert(mi, matPatch);
+                                hasMat4Upload = true;
+                                changed = true;
+                            }
+                        }
+                        insn = next;
+                    }
+                }
+                if (hasMat4Upload
+                        && Type.getReturnType(method.desc).getSort() == Type.VOID
+                        && !transcenHasHook(method, "enterForeignNativeDraw")) {
+                    for (AbstractInsnNode insn = method.instructions.getFirst(); insn != null; ) {
+                        AbstractInsnNode next = insn.getNext();
+                        int op = insn.getOpcode();
+                        if (op == Opcodes.RETURN || op == Opcodes.ATHROW) {
+                            InsnList exitPatch = new InsnList();
+                            exitPatch.add(new org.objectweb.asm.tree.LdcInsnNode(node.name));
+                            exitPatch.add(new MethodInsnNode(Opcodes.INVOKESTATIC,
+                                    "net/minecraft/lessiertranscen/AvatarAbsoluteKillRenderClass",
+                                    "exitForeignNativeDraw",
+                                    "(Ljava/lang/String;)V",
+                                    false));
+                            method.instructions.insertBefore(insn, exitPatch);
+                        }
+                        insn = next;
+                    }
+                    InsnList enterPatch = new InsnList();
+                    enterPatch.add(new org.objectweb.asm.tree.LdcInsnNode(node.name));
+                    enterPatch.add(new MethodInsnNode(Opcodes.INVOKESTATIC,
+                            "net/minecraft/lessiertranscen/AvatarAbsoluteKillRenderClass",
+                            "enterForeignNativeDraw",
+                            "(Ljava/lang/String;)V",
+                            false));
+                    method.instructions.insert(enterPatch);
+                    changed = true;
+                }
+                // Inject red-tint scope into independent foreign RenderLevelStageEvent handlers.
+                if ("(Lnet/minecraftforge/client/event/RenderLevelStageEvent;)V".equals(method.desc)
+                        && !transcenHasHook(method, "enterForeignRenderStage")) {
+                    int eventSlot = (method.access & Opcodes.ACC_STATIC) == 0 ? 1 : 0;
+                    for (AbstractInsnNode insn = method.instructions.getFirst(); insn != null; ) {
+                        AbstractInsnNode next = insn.getNext();
+                        int op = insn.getOpcode();
+                        if (op == Opcodes.RETURN || op == Opcodes.ATHROW) {
+                            InsnList exitPatch = new InsnList();
+                            exitPatch.add(new org.objectweb.asm.tree.LdcInsnNode(node.name));
+                            exitPatch.add(new MethodInsnNode(Opcodes.INVOKESTATIC,
+                                    "net/minecraft/lessiertranscen/AvatarAbsoluteKillRenderClass",
+                                    "exitForeignRenderStage",
+                                    "(Ljava/lang/String;)V",
+                                    false));
+                            method.instructions.insertBefore(insn, exitPatch);
+                        }
+                        insn = next;
+                    }
+                    InsnList enterPatch = new InsnList();
+                    enterPatch.add(new org.objectweb.asm.tree.LdcInsnNode(node.name));
+                    enterPatch.add(new VarInsnNode(Opcodes.ALOAD, eventSlot));
+                    enterPatch.add(new MethodInsnNode(Opcodes.INVOKESTATIC,
+                            "net/minecraft/lessiertranscen/AvatarAbsoluteKillRenderClass",
+                            "enterForeignRenderStage",
+                            "(Ljava/lang/String;Ljava/lang/Object;)V",
+                            false));
+                    method.instructions.insert(enterPatch);
+                    changed = true;
+                }
+            }
             if (foreignBodyRenderHost
                     && (method.access & (Opcodes.ACC_ABSTRACT | Opcodes.ACC_NATIVE)) == 0
                     && !method.name.startsWith("<")

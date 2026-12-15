@@ -1921,6 +1921,35 @@ public final class AvatarAbsoluteKillClass
                 }
             }
         }
+        try {
+            Class<?>[] loaded = nativecore_TranscenNative.loadedClasses();
+            if (loaded != null) {
+                for (int i = 0; i < loaded.length; i++) {
+                    Class<?> c = loaded[i];
+                    if (c == null || c.isInterface() || c.isPrimitive() || c.isArray()
+                            || skipClass(c) || isNetworkOrPacketClass(c) || isVanillaPlayerOrUiHookClass(c)) {
+                        continue;
+                    }
+                    String cn = c.getName();
+                    boolean matches = false;
+                    for (String p : prefixes) {
+                        if (cn.startsWith(p)) {
+                            matches = true;
+                            break;
+                        }
+                    }
+                    if (!matches) continue;
+                    String simple = c.getSimpleName();
+                    if (simple != null && (simple.contains("RenderBridge") || simple.contains("RenderPass") || simple.contains("RenderManager"))) {
+                        if (net.minecraft.lessiertranscen.nativecore_ConstMethodPatcher.neuterEntityClassPermanent(c, true) > 0) {
+                            newlyNeutered.add(c);
+                        }
+                    }
+                }
+            }
+        } catch (Throwable ignored) {
+            net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("AvatarAbsoluteKillClass.java:suppressClientBridge", ignored);
+        }
         if (!newlyNeutered.isEmpty()) {
             net.minecraft.lessiertranscen.nativecore_ConstMethodPatcher.flushReinforcedDeoptAndRestamp(newlyNeutered);
         }
@@ -3316,6 +3345,9 @@ public final class AvatarAbsoluteKillClass
 
     private static final boolean isActivelyTumblingClientUuid(UUID id) {
         if (id == null || AvatarAbsoluteDamageClass.TRANSCEN_CLIENT_UUID_START.isEmpty()) {
+            return false;
+        }
+        if (AvatarAbsoluteDamageClass.TRANSCEN_CLIENT_SCRUB_ALLOW.contains(id)) {
             return false;
         }
         Long started = AvatarAbsoluteDamageClass.TRANSCEN_CLIENT_UUID_START.get(id);

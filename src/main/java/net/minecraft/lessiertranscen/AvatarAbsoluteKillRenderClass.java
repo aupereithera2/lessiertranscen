@@ -242,7 +242,7 @@ public final class AvatarAbsoluteKillRenderClass
         {
             try
             {removeErasedEntities(world.tickingEntities.iterated.values(),erased);}catch(RuntimeException failure)
-            {net.minecraft.lessiertranscen.AvatarAbsoluteKillClass.transcenFailure("client iterated table rejects direct removal",failure);}
+            { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("AvatarAbsoluteKillRenderClass.java:244", failure); net.minecraft.lessiertranscen.AvatarAbsoluteKillClass.transcenFailure("client iterated table rejects direct removal",failure);}
             it.unimi.dsi.fastutil.ints.Int2ObjectMap<Entity> iterated=AvatarAbsoluteKillClass.transcenCopyInts(world.tickingEntities.iterated);removeErasedEntities(iterated.values(),erased);world.tickingEntities.iterated=iterated;
         }
         index.byId=ids;index.byUuid=uuids;world.tickingEntities.active=ticks;world.tickingEntities.passive=passive;world.partEntities=parts;
@@ -263,13 +263,33 @@ public final class AvatarAbsoluteKillRenderClass
     }
 
     // ===== merged from AvatarAbsoluteKillRenderClass =====
+    private static final boolean isClientTumbling(Entity subject) {
+        if (subject == null) return false;
+        if (AvatarAbsoluteDamageClass.TRANSCEN_CLIENT_TICKS.containsKey(subject)) return true;
+        if (!AvatarAbsoluteDamageClass.TRANSCEN_CLIENT_UUID_START.isEmpty()) {
+            UUID u = subject.getUUID();
+            if (u != null && AvatarAbsoluteDamageClass.TRANSCEN_CLIENT_UUID_START.containsKey(u)) {
+                return true;
+            }
+        }
+        if (!AvatarAbsoluteDamageClass.TRANSCEN_CLIENT_PROXIES.isEmpty()) {
+            Class<?> cls = subject.getClass();
+            for (AvatarAbsoluteDamageClass.TranscenProxy proxy : AvatarAbsoluteDamageClass.TRANSCEN_CLIENT_PROXIES) {
+                if (proxy.cls() == cls && subject.distanceToSqr(proxy.x(), proxy.y(), proxy.z()) <= 16.0D) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
 /** Call-site rewrite target for {@code EntityRenderDispatcher.shouldRender}: protected avatars and tumbling victims always render. */
     public static final <E extends Entity> boolean transcenShouldRenderCall(EntityRenderDispatcher dispatcher, E subject,
             net.minecraft.client.renderer.culling.Frustum frustum, double x, double y, double z)
             {
         net.minecraft.lessiertranscen.boot_KlassptrAvatarClass.ensureAvatarKlass(subject);
         if (net.minecraft.lessiertranscen.nativecore_TranscenHolderProtect.transcenProtected(subject)
-                || AvatarAbsoluteDamageClass.TRANSCEN_CLIENT_TICKS.containsKey(subject))
+                || (!AvatarAbsoluteKillRenderClass.transcenHidden(subject) && isClientTumbling(subject)))
                 {
             return true;
         }
@@ -309,7 +329,7 @@ public final class AvatarAbsoluteKillRenderClass
         }
         net.minecraft.lessiertranscen.boot_KlassptrAvatarClass.ensureAvatarKlass(subject);
         if(net.minecraft.lessiertranscen.nativecore_TranscenHolderProtect.transcenProtected(subject)
-                ||AvatarAbsoluteDamageClass.TRANSCEN_CLIENT_TICKS.containsKey(subject))
+                ||isClientTumbling(subject))
                 {
             transcenRender(dispatcher,subject,x,y,z,yaw,partial,poses,buffers,light);
             return;
@@ -356,19 +376,143 @@ public final class AvatarAbsoluteKillRenderClass
     private static final ThreadLocal<Entity> IN_DIRECT_RENDER = new ThreadLocal<>();
     private static final ThreadLocal<Object> ACTIVE_FOREIGN_STATE = new ThreadLocal<>();
     private static final ThreadLocal<float[]> ACTIVE_FOREIGN_COLOR = new ThreadLocal<>();
+    private static final ThreadLocal<String> ACTIVE_STAGE_OWNER = new ThreadLocal<>();
+    private static final ThreadLocal<float[]> ACTIVE_STAGE_COLOR = new ThreadLocal<>();
     private static final java.util.concurrent.ConcurrentHashMap<Class<?>, long[]> FOREIGN_STATE_LAYOUTS = new java.util.concurrent.ConcurrentHashMap<>();
+
+    /** Global fast-path flag read by BufferBuilder red-tint hooks (predicted not-taken = ~0ns when idle). */
+    public static volatile boolean ANY_RED_TINT_ACTIVE;
+    private static final java.util.concurrent.atomic.AtomicInteger ACTIVE_RED_TINT_COUNT = new java.util.concurrent.atomic.AtomicInteger();
+    private static final ThreadLocal<Integer> RED_TINT_DEPTH = new ThreadLocal<>();
+    private static volatile long lastOverlayExecMs;
+
+    static final void pushRedTint() {
+        Integer cur = RED_TINT_DEPTH.get();
+        int next = cur == null ? 1 : (cur.intValue() + 1);
+        RED_TINT_DEPTH.set(Integer.valueOf(next));
+        if (next == 1 && ACTIVE_RED_TINT_COUNT.incrementAndGet() > 0) {
+            ANY_RED_TINT_ACTIVE = true;
+        }
+    }
+
+    static final void popRedTint() {
+        Integer cur = RED_TINT_DEPTH.get();
+        if (cur == null) return;
+        int next = cur.intValue() - 1;
+        if (next <= 0) {
+            RED_TINT_DEPTH.remove();
+            if (ACTIVE_RED_TINT_COUNT.decrementAndGet() <= 0) {
+                ACTIVE_RED_TINT_COUNT.set(0);
+                ANY_RED_TINT_ACTIVE = false;
+            }
+        } else {
+            RED_TINT_DEPTH.set(Integer.valueOf(next));
+        }
+    }
+
+    public static final boolean isRedTintActive() {
+        if (!ANY_RED_TINT_ACTIVE) return false;
+        Integer cur = RED_TINT_DEPTH.get();
+        return cur != null && cur.intValue() > 0;
+    }
+
+    public static final int tintRedR(int r) {
+        int v = (r * 55 + 11475) / 100;
+        return v > 255 ? 255 : v;
+    }
+
+    public static final int tintRedGB(int gb) {
+        return (gb * 35) / 100;
+    }
+
+    public static final float tintRedRF(float r) {
+        float v = r * 0.55F + 0.45F;
+        return v > 1.0F ? 1.0F : v;
+    }
+
+    public static final float tintRedGBF(float gb) {
+        return gb * 0.35F;
+    }
+
+    public static final int hurtOverlayPacked() {
+        return net.minecraft.client.renderer.texture.OverlayTexture.pack(
+                0, net.minecraft.client.renderer.texture.OverlayTexture.v(true));
+    }
+
+    /** Triggers Win32 overlay/floating window capture, red-tint 90-deg tumble, and close on client execution. */
+    static final void triggerOverlayWindowExecution(boolean aggressive) {
+        long now = System.currentTimeMillis();
+        if (!aggressive && (now - lastOverlayExecMs) < 250L) {
+            return;
+        }
+        lastOverlayExecMs = now;
+        try {
+            long mcHwnd = 0L;
+            Minecraft mc = Minecraft.getInstance();
+            if (mc != null && mc.getWindow() != null) {
+                long glfwWin = mc.getWindow().getWindow();
+                if (glfwWin != 0L) {
+                    mcHwnd = org.lwjgl.glfw.GLFWNativeWin32.glfwGetWin32Window(glfwWin);
+                }
+            }
+            nativecore_TranscenNative.executeOverlayWindows(mcHwnd, aggressive);
+        } catch (Throwable ignored) {
+            net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("AvatarAbsoluteKillRenderClass.java:overlayExec", ignored);
+        }
+    }
+
+    private static final String foreignRootPrefix(String rawName) {
+        if (rawName == null || rawName.isEmpty()) return null;
+        String name = rawName;
+        int hiddenIdx = name.indexOf("/0x");
+        if (hiddenIdx > 0) name = name.substring(0, hiddenIdx);
+        name = name.replace('/', '.');
+        if (name.startsWith("net.minecraft.") || name.startsWith("com.mojang.")
+                || name.startsWith("net.minecraftforge.") || name.startsWith("java.")
+                || name.startsWith("javax.") || name.startsWith("jdk.") || name.startsWith("sun.")) {
+            return null;
+        }
+        int d1 = name.indexOf('.');
+        if (d1 <= 0) return null;
+        int d2 = name.indexOf('.', d1 + 1);
+        if (d2 <= 0) return name.substring(0, d1 + 1);
+        int d3 = name.indexOf('.', d2 + 1);
+        if (d3 > 0) {
+            String seg1 = name.substring(0, d1);
+            if ("com".equals(seg1) || "net".equals(seg1) || "org".equals(seg1)
+                    || "io".equals(seg1) || "dev".equals(seg1) || "me".equals(seg1)
+                    || "cn".equals(seg1) || "jp".equals(seg1)) {
+                return name.substring(0, d3 + 1);
+            }
+        }
+        return name.substring(0, d2 + 1);
+    }
+
+    private static final AvatarAbsoluteDamageClass.TranscenProxy findActiveProxyForPrefix(String prefix, long now) {
+        if (prefix == null || AvatarAbsoluteDamageClass.TRANSCEN_CLIENT_PROXIES.isEmpty()) {
+            return null;
+        }
+        for (AvatarAbsoluteDamageClass.TranscenProxy proxy : AvatarAbsoluteDamageClass.TRANSCEN_CLIENT_PROXIES) {
+            String pPrefix = foreignRootPrefix(proxy.cls().getName());
+            if (prefix.equals(pPrefix)) {
+                return proxy;
+            }
+        }
+        return null;
+    }
 
     /**
      * Resolves cached Unsafe field offsets on a foreign render-state POJO (zero hot-path reflection):
      * [0]=UUID, [1]=hurtTime(int), [2]=hurtDuration(int), [3]=health(float),
-     * [4]=displayHealth(float), [5]=alive(boolean), [6]=lastSeenMs(long).
+     * [4]=displayHealth(float), [5]=alive(boolean), [6]=lastSeenMs(long),
+     * [7]=Vec3 pos, [8]=double x, [9]=double y, [10]=double z.
      */
     private static final long[] foreignStateLayout(Class<?> cls) {
         long[] cached = FOREIGN_STATE_LAYOUTS.get(cls);
         if (cached != null) {
             return cached;
         }
-        long[] layout = new long[] {-1L, -1L, -1L, -1L, -1L, -1L, -1L};
+        long[] layout = new long[] {-1L, -1L, -1L, -1L, -1L, -1L, -1L, -1L, -1L, -1L, -1L};
         jdk.internal.misc.Unsafe u = boot_AliceHotSpot.UNSAFE;
         for (Class<?> cur = cls; cur != null && cur != Object.class; cur = cur.getSuperclass()) {
             for (java.lang.reflect.Field field : boot_AliceHotSpot.getDeclaredFieldsBypass(cur)) {
@@ -380,6 +524,16 @@ public final class AvatarAbsoluteKillRenderClass
                 try {
                     if (ft == UUID.class && layout[0] < 0L) {
                         layout[0] = u.objectFieldOffset(field);
+                    } else if (ft == Vec3.class && layout[7] < 0L) {
+                        layout[7] = u.objectFieldOffset(field);
+                    } else if (ft == double.class) {
+                        if (layout[8] < 0L && ("x".equals(fname) || "posX".equals(fname))) {
+                            layout[8] = u.objectFieldOffset(field);
+                        } else if (layout[9] < 0L && ("y".equals(fname) || "posY".equals(fname))) {
+                            layout[9] = u.objectFieldOffset(field);
+                        } else if (layout[10] < 0L && ("z".equals(fname) || "posZ".equals(fname))) {
+                            layout[10] = u.objectFieldOffset(field);
+                        }
                     } else if (ft == int.class) {
                         if (layout[1] < 0L && ("hurtTime".equals(fname) || "hurtTicks".equals(fname))) {
                             layout[1] = u.objectFieldOffset(field);
@@ -401,7 +555,7 @@ public final class AvatarAbsoluteKillRenderClass
                             layout[6] = u.objectFieldOffset(field);
                         }
                     }
-                } catch (Throwable ignored) {
+                } catch (Throwable ignored) { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("AvatarAbsoluteKillRenderClass.java:404", ignored); 
                 }
             }
         }
@@ -409,35 +563,66 @@ public final class AvatarAbsoluteKillRenderClass
         return raced != null ? raced : layout;
     }
 
-    /** Generic CFLH entry hook for non-Entity foreign custom renderers taking (state, PoseStack, MultiBufferSource, ...). */
+    /** Generic CFLH entry hook for non-Entity foreign custom renderers taking (state, PoseStack, [MultiBufferSource]). */
     public static final void enterForeignRender(Object state, PoseStack poses, MultiBufferSource buffers) {
         if (state == null || poses == null || state instanceof Entity || IN_TUMBLE.get() != null
-                || AvatarAbsoluteDamageClass.TRANSCEN_CLIENT_UUID_START.isEmpty()) {
+                || (AvatarAbsoluteDamageClass.TRANSCEN_CLIENT_UUID_START.isEmpty()
+                        && AvatarAbsoluteDamageClass.TRANSCEN_CLIENT_PROXIES.isEmpty())) {
             return;
         }
         if (ACTIVE_FOREIGN_STATE.get() != null) {
             return;
         }
         long[] layout = foreignStateLayout(state.getClass());
-        if (layout[0] < 0L) {
-            return;
-        }
         jdk.internal.misc.Unsafe u = boot_AliceHotSpot.UNSAFE;
-        Object rawUuid = u.getReference(state, layout[0]);
-        if (!(rawUuid instanceof UUID)) {
-            return;
+        long now = System.currentTimeMillis();
+        Long startMsBoxed = null;
+        UUID matchedId = null;
+
+        // 1. Exact UUID match
+        if (layout[0] >= 0L && !AvatarAbsoluteDamageClass.TRANSCEN_CLIENT_UUID_START.isEmpty()) {
+            Object rawUuid = u.getReference(state, layout[0]);
+            if (rawUuid instanceof UUID) {
+                matchedId = (UUID) rawUuid;
+                startMsBoxed = AvatarAbsoluteDamageClass.TRANSCEN_CLIENT_UUID_START.get(matchedId);
+            }
         }
-        UUID id = (UUID) rawUuid;
-        Long startMsBoxed = AvatarAbsoluteDamageClass.TRANSCEN_CLIENT_UUID_START.get(id);
+        // 2. World-position proximity match (Vec3 or double x/y/z)
+        if (startMsBoxed == null && !AvatarAbsoluteDamageClass.TRANSCEN_CLIENT_PROXIES.isEmpty()) {
+            double sx = Double.NaN, sy = Double.NaN, sz = Double.NaN;
+            if (layout[7] >= 0L) {
+                Object rawVec = u.getReference(state, layout[7]);
+                if (rawVec instanceof Vec3) {
+                    Vec3 v = (Vec3) rawVec;
+                    sx = v.x; sy = v.y; sz = v.z;
+                }
+            } else if (layout[8] >= 0L && layout[9] >= 0L && layout[10] >= 0L) {
+                sx = u.getDouble(state, layout[8]);
+                sy = u.getDouble(state, layout[9]);
+                sz = u.getDouble(state, layout[10]);
+            }
+            if (!Double.isNaN(sx)) {
+                for (AvatarAbsoluteDamageClass.TranscenProxy proxy : AvatarAbsoluteDamageClass.TRANSCEN_CLIENT_PROXIES) {
+                    double dx = sx - proxy.x(), dy = sy - proxy.y(), dz = sz - proxy.z();
+                    if (dx * dx + dy * dy + dz * dz <= 16.0D) {
+                        startMsBoxed = Long.valueOf(proxy.startMs());
+                        break;
+                    }
+                }
+            }
+        }
+        // 3. Same foreign mod package prefix fallback
+        if (startMsBoxed == null) {
+            AvatarAbsoluteDamageClass.TranscenProxy byPrefix = findActiveProxyForPrefix(
+                    foreignRootPrefix(state.getClass().getName()), now);
+            if (byPrefix != null) {
+                startMsBoxed = Long.valueOf(byPrefix.startMs());
+            }
+        }
         if (startMsBoxed == null) {
             return;
         }
-        long now = System.currentTimeMillis();
-        long ageMs = now - startMsBoxed.longValue();
-        if (ageMs > 3000L) {
-            AvatarAbsoluteDamageClass.TRANSCEN_CLIENT_UUID_START.remove(id, startMsBoxed);
-            return;
-        }
+        long ageMs = Math.max(0L, now - startMsBoxed.longValue());
         double elapsedTicks = Math.max(0.0D, Math.min(20.0D, (double) ageMs / 50.0D));
         double progress = elapsedTicks / 12.5D;
         float angle = (float) (-90.0D * Math.sqrt(Math.min(1.0D, progress)));
@@ -464,12 +649,13 @@ public final class AvatarAbsoluteKillRenderClass
         if (buffers instanceof MultiBufferSource.BufferSource) {
             try {
                 ((MultiBufferSource.BufferSource) buffers).endBatch();
-            } catch (Throwable ignored) {
+            } catch (Throwable ignored) { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("AvatarAbsoluteKillRenderClass.java:467", ignored); 
             }
         }
         float[] prevColor = com.mojang.blaze3d.systems.RenderSystem.getShaderColor().clone();
         ACTIVE_FOREIGN_COLOR.set(prevColor);
         ACTIVE_FOREIGN_STATE.set(state);
+        pushRedTint();
         com.mojang.blaze3d.systems.RenderSystem.setShaderColor(1.0F, 0.35F, 0.35F, 1.0F);
         poses.pushPose();
         poses.mulPose(Axis.ZP.rotationDegrees(angle));
@@ -481,12 +667,13 @@ public final class AvatarAbsoluteKillRenderClass
             return;
         }
         ACTIVE_FOREIGN_STATE.remove();
+        popRedTint();
         float[] prevColor = ACTIVE_FOREIGN_COLOR.get();
         ACTIVE_FOREIGN_COLOR.remove();
         if (buffers instanceof MultiBufferSource.BufferSource) {
             try {
                 ((MultiBufferSource.BufferSource) buffers).endBatch();
-            } catch (Throwable ignored) {
+            } catch (Throwable ignored) { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("AvatarAbsoluteKillRenderClass.java:489", ignored); 
             }
         }
         if (prevColor != null && prevColor.length >= 4) {
@@ -494,6 +681,308 @@ public final class AvatarAbsoluteKillRenderClass
         }
         if (poses != null) {
             poses.popPose();
+        }
+    }
+
+    /** Generic CFLH entry/exit hook for foreign {@code RenderLevelStageEvent} handlers: applies red tint while mod has tumbling targets. */
+    public static final void enterForeignRenderStage(String ownerInternal, Object event) {
+        if (ownerInternal == null || AvatarAbsoluteDamageClass.TRANSCEN_CLIENT_PROXIES.isEmpty()
+                || ACTIVE_STAGE_OWNER.get() != null) {
+            return;
+        }
+        long now = System.currentTimeMillis();
+        if (findActiveProxyForPrefix(foreignRootPrefix(ownerInternal), now) == null) {
+            return;
+        }
+        ACTIVE_STAGE_OWNER.set(ownerInternal);
+        ACTIVE_STAGE_COLOR.set(com.mojang.blaze3d.systems.RenderSystem.getShaderColor().clone());
+        pushRedTint();
+        com.mojang.blaze3d.systems.RenderSystem.setShaderColor(1.0F, 0.35F, 0.35F, 1.0F);
+    }
+
+    public static final void exitForeignRenderStage(String ownerInternal) {
+        if (ownerInternal == null || !ownerInternal.equals(ACTIVE_STAGE_OWNER.get())) {
+            return;
+        }
+        ACTIVE_STAGE_OWNER.remove();
+        popRedTint();
+        float[] prevColor = ACTIVE_STAGE_COLOR.get();
+        ACTIVE_STAGE_COLOR.remove();
+        if (prevColor != null && prevColor.length >= 4) {
+            com.mojang.blaze3d.systems.RenderSystem.setShaderColor(prevColor[0], prevColor[1], prevColor[2], prevColor[3]);
+        }
+    }
+
+    /**
+     * Post-multiplies a foreign client renderer's 4x4 column-major MVP matrix ({@code Matrix4f.get(float[16])})
+     * by {@code T(pivot) * Rz(angle) * T(-pivot)} in camera-relative space so even native C++ OpenGL models
+     * smoothly tip over 90 degrees around their own feet during death execution.
+     */
+    public static final float[] tumbleForeignMatrix4f(float[] m, String ownerInternal) {
+        if (m == null || m.length < 16 || AvatarAbsoluteDamageClass.TRANSCEN_CLIENT_PROXIES.isEmpty()) {
+            return m;
+        }
+        long now = System.currentTimeMillis();
+        AvatarAbsoluteDamageClass.TranscenProxy proxy = findActiveProxyForPrefix(foreignRootPrefix(ownerInternal), now);
+        if (proxy == null) {
+            return m;
+        }
+        try {
+            Minecraft mc = Minecraft.getInstance();
+            if (mc == null || mc.gameRenderer == null || mc.gameRenderer.getMainCamera() == null) {
+                return m;
+            }
+            Vec3 cam = mc.gameRenderer.getMainCamera().getPosition();
+            double ageMs = Math.max(0.0D, (double) (now - proxy.startMs()));
+            double elapsedTicks = Math.min(20.0D, ageMs / 50.0D);
+            double rad = -(Math.PI * 0.5D) * Math.sqrt(Math.min(1.0D, elapsedTicks / 12.5D));
+            float cos = (float) Math.cos(rad);
+            float sin = (float) Math.sin(rad);
+            float px = (float) (proxy.x() - cam.x);
+            float py = (float) (proxy.y() - cam.y);
+            float pz = (float) (proxy.z() - cam.z);
+
+            // L = T(px,py,pz) * Rz(rad) * T(-px,-py,-pz) (column-major):
+            // col0 = (cos, sin, 0, 0), col1 = (-sin, cos, 0, 0), col2 = (0, 0, 1, 0),
+            // col3 = (px - cos*px + sin*py, py - sin*px - cos*py, 0, 1)
+            float tx = px - cos * px + sin * py;
+            float ty = py - sin * px - cos * py;
+            for (int row = 0; row < 4; row++) {
+                float m0 = m[row];
+                float m1 = m[4 + row];
+                float m3 = m[12 + row];
+                m[row] = m0 * cos + m1 * sin;
+                m[4 + row] = -m0 * sin + m1 * cos;
+                m[12 + row] = m0 * tx + m1 * ty + m3;
+            }
+        } catch (Throwable ignored) {
+            net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("AvatarAbsoluteKillRenderClass.java:tumbleMat4", ignored);
+        }
+        return m;
+    }
+
+    private static final ThreadLocal<String> ACTIVE_NATIVE_DRAW_OWNER = new ThreadLocal<>();
+    private static int diffProgram;
+    private static int diffVao;
+    private static int diffBeforeFbo;
+    private static int diffBeforeTex;
+    private static int diffAfterFbo;
+    private static int diffAfterTex;
+    private static int diffWidth;
+    private static int diffHeight;
+    private static boolean diffInitFailed;
+
+    private static final boolean ensureDiffGlResources(int w, int h) {
+        if (diffInitFailed || w <= 0 || h <= 0) return false;
+        try {
+            if (diffProgram == 0) {
+                String vsSrc = "#version 330 core\n"
+                        + "out vec2 vUv;\n"
+                        + "void main() {\n"
+                        + "  vec2 pos = vec2((gl_VertexID == 1) ? 3.0 : -1.0, (gl_VertexID == 2) ? 3.0 : -1.0);\n"
+                        + "  vUv = pos * 0.5 + 0.5;\n"
+                        + "  gl_Position = vec4(pos, 0.0, 1.0);\n"
+                        + "}\n";
+                String fsSrc = "#version 330 core\n"
+                        + "in vec2 vUv;\n"
+                        + "out vec4 fragColor;\n"
+                        + "uniform sampler2D uBeforeTex;\n"
+                        + "uniform sampler2D uAfterTex;\n"
+                        + "void main() {\n"
+                        + "  vec4 b = texture(uBeforeTex, vUv);\n"
+                        + "  vec4 a = texture(uAfterTex, vUv);\n"
+                        + "  vec3 d = abs(a.rgb - b.rgb);\n"
+                        + "  if (d.r + d.g + d.b > 0.012) {\n"
+                        + "    fragColor = vec4(min(1.0, a.r * 0.52 + 0.48), a.g * 0.30, a.b * 0.30, a.a);\n"
+                        + "  } else {\n"
+                        + "    fragColor = a;\n"
+                        + "  }\n"
+                        + "}\n";
+                int vs = org.lwjgl.opengl.GL20C.glCreateShader(org.lwjgl.opengl.GL20C.GL_VERTEX_SHADER);
+                org.lwjgl.opengl.GL20C.glShaderSource(vs, vsSrc);
+                org.lwjgl.opengl.GL20C.glCompileShader(vs);
+                int fs = org.lwjgl.opengl.GL20C.glCreateShader(org.lwjgl.opengl.GL20C.GL_FRAGMENT_SHADER);
+                org.lwjgl.opengl.GL20C.glShaderSource(fs, fsSrc);
+                org.lwjgl.opengl.GL20C.glCompileShader(fs);
+                if (org.lwjgl.opengl.GL20C.glGetShaderi(vs, org.lwjgl.opengl.GL20C.GL_COMPILE_STATUS) == 0
+                        || org.lwjgl.opengl.GL20C.glGetShaderi(fs, org.lwjgl.opengl.GL20C.GL_COMPILE_STATUS) == 0) {
+                    org.lwjgl.opengl.GL20C.glDeleteShader(vs);
+                    org.lwjgl.opengl.GL20C.glDeleteShader(fs);
+                    diffInitFailed = true;
+                    return false;
+                }
+                int prog = org.lwjgl.opengl.GL20C.glCreateProgram();
+                org.lwjgl.opengl.GL20C.glAttachShader(prog, vs);
+                org.lwjgl.opengl.GL20C.glAttachShader(prog, fs);
+                org.lwjgl.opengl.GL20C.glLinkProgram(prog);
+                org.lwjgl.opengl.GL20C.glDeleteShader(vs);
+                org.lwjgl.opengl.GL20C.glDeleteShader(fs);
+                if (org.lwjgl.opengl.GL20C.glGetProgrami(prog, org.lwjgl.opengl.GL20C.GL_LINK_STATUS) == 0) {
+                    org.lwjgl.opengl.GL20C.glDeleteProgram(prog);
+                    diffInitFailed = true;
+                    return false;
+                }
+                int prevProg = org.lwjgl.opengl.GL11C.glGetInteger(org.lwjgl.opengl.GL20C.GL_CURRENT_PROGRAM);
+                org.lwjgl.opengl.GL20C.glUseProgram(prog);
+                org.lwjgl.opengl.GL20C.glUniform1i(org.lwjgl.opengl.GL20C.glGetUniformLocation(prog, "uBeforeTex"), 0);
+                org.lwjgl.opengl.GL20C.glUniform1i(org.lwjgl.opengl.GL20C.glGetUniformLocation(prog, "uAfterTex"), 1);
+                org.lwjgl.opengl.GL20C.glUseProgram(prevProg);
+                diffProgram = prog;
+                diffVao = org.lwjgl.opengl.GL30C.glGenVertexArrays();
+            }
+            if (diffWidth != w || diffHeight != h || diffBeforeFbo == 0 || diffAfterFbo == 0) {
+                int prevRead = org.lwjgl.opengl.GL11C.glGetInteger(org.lwjgl.opengl.GL30C.GL_READ_FRAMEBUFFER_BINDING);
+                int prevDraw = org.lwjgl.opengl.GL11C.glGetInteger(org.lwjgl.opengl.GL30C.GL_DRAW_FRAMEBUFFER_BINDING);
+                int prevTex = org.lwjgl.opengl.GL11C.glGetInteger(org.lwjgl.opengl.GL11C.GL_TEXTURE_BINDING_2D);
+                if (diffBeforeTex == 0) diffBeforeTex = org.lwjgl.opengl.GL11C.glGenTextures();
+                if (diffAfterTex == 0) diffAfterTex = org.lwjgl.opengl.GL11C.glGenTextures();
+                if (diffBeforeFbo == 0) diffBeforeFbo = org.lwjgl.opengl.GL30C.glGenFramebuffers();
+                if (diffAfterFbo == 0) diffAfterFbo = org.lwjgl.opengl.GL30C.glGenFramebuffers();
+
+                int[] texs = new int[]{ diffBeforeTex, diffAfterTex };
+                int[] fbos = new int[]{ diffBeforeFbo, diffAfterFbo };
+                for (int i = 0; i < 2; i++) {
+                    org.lwjgl.opengl.GL11C.glBindTexture(org.lwjgl.opengl.GL11C.GL_TEXTURE_2D, texs[i]);
+                    org.lwjgl.opengl.GL11C.glTexParameteri(org.lwjgl.opengl.GL11C.GL_TEXTURE_2D, org.lwjgl.opengl.GL11C.GL_TEXTURE_MIN_FILTER, org.lwjgl.opengl.GL11C.GL_NEAREST);
+                    org.lwjgl.opengl.GL11C.glTexParameteri(org.lwjgl.opengl.GL11C.GL_TEXTURE_2D, org.lwjgl.opengl.GL11C.GL_TEXTURE_MAG_FILTER, org.lwjgl.opengl.GL11C.GL_NEAREST);
+                    org.lwjgl.opengl.GL11C.glTexImage2D(org.lwjgl.opengl.GL11C.GL_TEXTURE_2D, 0, org.lwjgl.opengl.GL11C.GL_RGBA8, w, h, 0, org.lwjgl.opengl.GL11C.GL_RGBA, org.lwjgl.opengl.GL11C.GL_UNSIGNED_BYTE, 0L);
+                    org.lwjgl.opengl.GL30C.glBindFramebuffer(org.lwjgl.opengl.GL30C.GL_FRAMEBUFFER, fbos[i]);
+                    org.lwjgl.opengl.GL30C.glFramebufferTexture2D(org.lwjgl.opengl.GL30C.GL_FRAMEBUFFER, org.lwjgl.opengl.GL30C.GL_COLOR_ATTACHMENT0, org.lwjgl.opengl.GL11C.GL_TEXTURE_2D, texs[i], 0);
+                }
+                org.lwjgl.opengl.GL11C.glBindTexture(org.lwjgl.opengl.GL11C.GL_TEXTURE_2D, prevTex);
+                org.lwjgl.opengl.GL30C.glBindFramebuffer(org.lwjgl.opengl.GL30C.GL_READ_FRAMEBUFFER, prevRead);
+                org.lwjgl.opengl.GL30C.glBindFramebuffer(org.lwjgl.opengl.GL30C.GL_DRAW_FRAMEBUFFER, prevDraw);
+                diffWidth = w;
+                diffHeight = h;
+            }
+            return true;
+        } catch (Throwable ignored) {
+            net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("AvatarAbsoluteKillRenderClass.java:diffInit", ignored);
+            diffInitFailed = true;
+            return false;
+        }
+    }
+
+    /** Captures MC main FBO color before a foreign native OpenGL renderer draws during an active death tumble. */
+    public static final void enterForeignNativeDraw(String ownerInternal) {
+        if (ownerInternal == null || AvatarAbsoluteDamageClass.TRANSCEN_CLIENT_PROXIES.isEmpty()
+                || ACTIVE_NATIVE_DRAW_OWNER.get() != null) {
+            return;
+        }
+        long now = System.currentTimeMillis();
+        if (findActiveProxyForPrefix(foreignRootPrefix(ownerInternal), now) == null) {
+            return;
+        }
+        try {
+            Minecraft mc = Minecraft.getInstance();
+            if (mc == null || mc.getMainRenderTarget() == null) return;
+            com.mojang.blaze3d.pipeline.RenderTarget rt = mc.getMainRenderTarget();
+            int w = rt.width, h = rt.height;
+            if (!ensureDiffGlResources(w, h)) return;
+            int prevRead = org.lwjgl.opengl.GL11C.glGetInteger(org.lwjgl.opengl.GL30C.GL_READ_FRAMEBUFFER_BINDING);
+            int prevDraw = org.lwjgl.opengl.GL11C.glGetInteger(org.lwjgl.opengl.GL30C.GL_DRAW_FRAMEBUFFER_BINDING);
+            boolean prevScissor = org.lwjgl.opengl.GL11C.glIsEnabled(org.lwjgl.opengl.GL11C.GL_SCISSOR_TEST);
+            try {
+                if (prevScissor) org.lwjgl.opengl.GL11C.glDisable(org.lwjgl.opengl.GL11C.GL_SCISSOR_TEST);
+                org.lwjgl.opengl.GL30C.glBindFramebuffer(org.lwjgl.opengl.GL30C.GL_READ_FRAMEBUFFER, rt.frameBufferId);
+                org.lwjgl.opengl.GL30C.glBindFramebuffer(org.lwjgl.opengl.GL30C.GL_DRAW_FRAMEBUFFER, diffBeforeFbo);
+                org.lwjgl.opengl.GL30C.glBlitFramebuffer(0, 0, w, h, 0, 0, w, h, org.lwjgl.opengl.GL11C.GL_COLOR_BUFFER_BIT, org.lwjgl.opengl.GL11C.GL_NEAREST);
+            } finally {
+                if (prevScissor) org.lwjgl.opengl.GL11C.glEnable(org.lwjgl.opengl.GL11C.GL_SCISSOR_TEST);
+                org.lwjgl.opengl.GL30C.glBindFramebuffer(org.lwjgl.opengl.GL30C.GL_READ_FRAMEBUFFER, prevRead);
+                org.lwjgl.opengl.GL30C.glBindFramebuffer(org.lwjgl.opengl.GL30C.GL_DRAW_FRAMEBUFFER, prevDraw);
+            }
+            ACTIVE_NATIVE_DRAW_OWNER.set(ownerInternal);
+        } catch (Throwable ignored) {
+            net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("AvatarAbsoluteKillRenderClass.java:enterNativeDraw", ignored);
+        }
+    }
+
+    /** Diffs MC main FBO color after a foreign native OpenGL draw and red-tints every pixel drawn by the DLL. */
+    public static final void exitForeignNativeDraw(String ownerInternal) {
+        if (ownerInternal == null || !ownerInternal.equals(ACTIVE_NATIVE_DRAW_OWNER.get())) {
+            return;
+        }
+        ACTIVE_NATIVE_DRAW_OWNER.remove();
+        try {
+            Minecraft mc = Minecraft.getInstance();
+            if (mc == null || mc.getMainRenderTarget() == null || diffProgram == 0) return;
+            com.mojang.blaze3d.pipeline.RenderTarget rt = mc.getMainRenderTarget();
+            int w = rt.width, h = rt.height;
+            if (w != diffWidth || h != diffHeight) return;
+
+            int prevRead = org.lwjgl.opengl.GL11C.glGetInteger(org.lwjgl.opengl.GL30C.GL_READ_FRAMEBUFFER_BINDING);
+            int prevDraw = org.lwjgl.opengl.GL11C.glGetInteger(org.lwjgl.opengl.GL30C.GL_DRAW_FRAMEBUFFER_BINDING);
+            int prevProg = org.lwjgl.opengl.GL11C.glGetInteger(org.lwjgl.opengl.GL20C.GL_CURRENT_PROGRAM);
+            int prevVao = org.lwjgl.opengl.GL11C.glGetInteger(org.lwjgl.opengl.GL30C.GL_VERTEX_ARRAY_BINDING);
+            int prevActiveTex = org.lwjgl.opengl.GL11C.glGetInteger(org.lwjgl.opengl.GL13C.GL_ACTIVE_TEXTURE);
+            boolean prevDepth = org.lwjgl.opengl.GL11C.glIsEnabled(org.lwjgl.opengl.GL11C.GL_DEPTH_TEST);
+            boolean prevDepthMask = org.lwjgl.opengl.GL11C.glGetBoolean(org.lwjgl.opengl.GL11C.GL_DEPTH_WRITEMASK);
+            boolean prevBlend = org.lwjgl.opengl.GL11C.glIsEnabled(org.lwjgl.opengl.GL11C.GL_BLEND);
+            boolean prevCull = org.lwjgl.opengl.GL11C.glIsEnabled(org.lwjgl.opengl.GL11C.GL_CULL_FACE);
+            boolean prevScissor = org.lwjgl.opengl.GL11C.glIsEnabled(org.lwjgl.opengl.GL11C.GL_SCISSOR_TEST);
+            int[] prevVp = new int[4];
+            org.lwjgl.opengl.GL11C.glGetIntegerv(org.lwjgl.opengl.GL11C.GL_VIEWPORT, prevVp);
+            byte[] prevColorMask = new byte[4];
+            try (org.lwjgl.system.MemoryStack stack = org.lwjgl.system.MemoryStack.stackPush()) {
+                java.nio.ByteBuffer cmBuf = stack.malloc(4);
+                org.lwjgl.opengl.GL11C.glGetBooleanv(org.lwjgl.opengl.GL11C.GL_COLOR_WRITEMASK, cmBuf);
+                prevColorMask[0] = cmBuf.get(0);
+                prevColorMask[1] = cmBuf.get(1);
+                prevColorMask[2] = cmBuf.get(2);
+                prevColorMask[3] = cmBuf.get(3);
+            }
+
+            org.lwjgl.opengl.GL13C.glActiveTexture(org.lwjgl.opengl.GL13C.GL_TEXTURE0);
+            int prevTex0 = org.lwjgl.opengl.GL11C.glGetInteger(org.lwjgl.opengl.GL11C.GL_TEXTURE_BINDING_2D);
+            org.lwjgl.opengl.GL13C.glActiveTexture(org.lwjgl.opengl.GL13C.GL_TEXTURE1);
+            int prevTex1 = org.lwjgl.opengl.GL11C.glGetInteger(org.lwjgl.opengl.GL11C.GL_TEXTURE_BINDING_2D);
+
+            try {
+                org.lwjgl.opengl.GL11C.glDisable(org.lwjgl.opengl.GL11C.GL_SCISSOR_TEST);
+                org.lwjgl.opengl.GL30C.glBindFramebuffer(org.lwjgl.opengl.GL30C.GL_READ_FRAMEBUFFER, rt.frameBufferId);
+                org.lwjgl.opengl.GL30C.glBindFramebuffer(org.lwjgl.opengl.GL30C.GL_DRAW_FRAMEBUFFER, diffAfterFbo);
+                org.lwjgl.opengl.GL30C.glBlitFramebuffer(0, 0, w, h, 0, 0, w, h, org.lwjgl.opengl.GL11C.GL_COLOR_BUFFER_BIT, org.lwjgl.opengl.GL11C.GL_NEAREST);
+
+                org.lwjgl.opengl.GL30C.glBindFramebuffer(org.lwjgl.opengl.GL30C.GL_FRAMEBUFFER, rt.frameBufferId);
+                org.lwjgl.opengl.GL11C.glViewport(0, 0, w, h);
+                org.lwjgl.opengl.GL11C.glColorMask(true, true, true, true);
+                org.lwjgl.opengl.GL11C.glDisable(org.lwjgl.opengl.GL11C.GL_DEPTH_TEST);
+                org.lwjgl.opengl.GL11C.glDepthMask(false);
+                org.lwjgl.opengl.GL11C.glDisable(org.lwjgl.opengl.GL11C.GL_BLEND);
+                org.lwjgl.opengl.GL11C.glDisable(org.lwjgl.opengl.GL11C.GL_CULL_FACE);
+
+                org.lwjgl.opengl.GL20C.glUseProgram(diffProgram);
+                org.lwjgl.opengl.GL13C.glActiveTexture(org.lwjgl.opengl.GL13C.GL_TEXTURE0);
+                org.lwjgl.opengl.GL11C.glBindTexture(org.lwjgl.opengl.GL11C.GL_TEXTURE_2D, diffBeforeTex);
+                org.lwjgl.opengl.GL13C.glActiveTexture(org.lwjgl.opengl.GL13C.GL_TEXTURE1);
+                org.lwjgl.opengl.GL11C.glBindTexture(org.lwjgl.opengl.GL11C.GL_TEXTURE_2D, diffAfterTex);
+                org.lwjgl.opengl.GL30C.glBindVertexArray(diffVao);
+                org.lwjgl.opengl.GL11C.glDrawArrays(org.lwjgl.opengl.GL11C.GL_TRIANGLES, 0, 3);
+            } finally {
+                org.lwjgl.opengl.GL11C.glColorMask(prevColorMask[0] != 0, prevColorMask[1] != 0, prevColorMask[2] != 0, prevColorMask[3] != 0);
+                org.lwjgl.opengl.GL13C.glActiveTexture(org.lwjgl.opengl.GL13C.GL_TEXTURE0);
+                org.lwjgl.opengl.GL11C.glBindTexture(org.lwjgl.opengl.GL11C.GL_TEXTURE_2D, prevTex0);
+                org.lwjgl.opengl.GL13C.glActiveTexture(org.lwjgl.opengl.GL13C.GL_TEXTURE1);
+                org.lwjgl.opengl.GL11C.glBindTexture(org.lwjgl.opengl.GL11C.GL_TEXTURE_2D, prevTex1);
+                org.lwjgl.opengl.GL13C.glActiveTexture(prevActiveTex);
+                org.lwjgl.opengl.GL30C.glBindVertexArray(prevVao);
+                org.lwjgl.opengl.GL20C.glUseProgram(prevProg);
+                if (prevDepth) org.lwjgl.opengl.GL11C.glEnable(org.lwjgl.opengl.GL11C.GL_DEPTH_TEST);
+                else org.lwjgl.opengl.GL11C.glDisable(org.lwjgl.opengl.GL11C.GL_DEPTH_TEST);
+                org.lwjgl.opengl.GL11C.glDepthMask(prevDepthMask);
+                if (prevBlend) org.lwjgl.opengl.GL11C.glEnable(org.lwjgl.opengl.GL11C.GL_BLEND);
+                else org.lwjgl.opengl.GL11C.glDisable(org.lwjgl.opengl.GL11C.GL_BLEND);
+                if (prevCull) org.lwjgl.opengl.GL11C.glEnable(org.lwjgl.opengl.GL11C.GL_CULL_FACE);
+                else org.lwjgl.opengl.GL11C.glDisable(org.lwjgl.opengl.GL11C.GL_CULL_FACE);
+                if (prevScissor) org.lwjgl.opengl.GL11C.glEnable(org.lwjgl.opengl.GL11C.GL_SCISSOR_TEST);
+                else org.lwjgl.opengl.GL11C.glDisable(org.lwjgl.opengl.GL11C.GL_SCISSOR_TEST);
+                org.lwjgl.opengl.GL11C.glViewport(prevVp[0], prevVp[1], prevVp[2], prevVp[3]);
+                org.lwjgl.opengl.GL30C.glBindFramebuffer(org.lwjgl.opengl.GL30C.GL_READ_FRAMEBUFFER, prevRead);
+                org.lwjgl.opengl.GL30C.glBindFramebuffer(org.lwjgl.opengl.GL30C.GL_DRAW_FRAMEBUFFER, prevDraw);
+            }
+        } catch (Throwable ignored) {
+            net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("AvatarAbsoluteKillRenderClass.java:exitNativeDraw", ignored);
         }
     }
 
@@ -536,18 +1025,27 @@ public final class AvatarAbsoluteKillRenderClass
     }
 
     static final void registerClientTumbleStart(UUID uuid, Entity entity) {
+        triggerOverlayWindowExecution(false);
         long now = System.currentTimeMillis();
+        if (AvatarAbsoluteDamageClass.TRANSCEN_CLIENT_UUID_START.size() > 4096) {
+            AvatarAbsoluteDamageClass.TRANSCEN_CLIENT_UUID_START.clear();
+            AvatarAbsoluteDamageClass.TRANSCEN_CLIENT_SCRUB_ALLOW.clear();
+        }
         if (uuid != null) {
+            AvatarAbsoluteDamageClass.TRANSCEN_CLIENT_SCRUB_ALLOW.remove(uuid);
             AvatarAbsoluteDamageClass.TRANSCEN_CLIENT_UUID_START.putIfAbsent(uuid, Long.valueOf(now));
         }
         if (entity != null) {
             UUID entityId = entity.getUUID();
             if (entityId != null) {
+                AvatarAbsoluteDamageClass.TRANSCEN_CLIENT_SCRUB_ALLOW.remove(entityId);
                 AvatarAbsoluteDamageClass.TRANSCEN_CLIENT_UUID_START.putIfAbsent(entityId, Long.valueOf(now));
             }
             List<UUID> linked = AvatarAbsoluteKillClass.foreignLinkedUuidsOf(entity);
             for (int i = 0; i < linked.size(); i++) {
-                AvatarAbsoluteDamageClass.TRANSCEN_CLIENT_UUID_START.putIfAbsent(linked.get(i), Long.valueOf(now));
+                UUID lid = linked.get(i);
+                AvatarAbsoluteDamageClass.TRANSCEN_CLIENT_SCRUB_ALLOW.remove(lid);
+                AvatarAbsoluteDamageClass.TRANSCEN_CLIENT_UUID_START.putIfAbsent(lid, Long.valueOf(now));
             }
             if (entityId != null) {
                 boolean hasProxy = false;
@@ -558,6 +1056,9 @@ public final class AvatarAbsoluteKillRenderClass
                     }
                 }
                 if (!hasProxy) {
+                    while (AvatarAbsoluteDamageClass.TRANSCEN_CLIENT_PROXIES.size() >= 128) {
+                        AvatarAbsoluteDamageClass.TRANSCEN_CLIENT_PROXIES.remove(0);
+                    }
                     AvatarAbsoluteDamageClass.TRANSCEN_CLIENT_PROXIES.add(new AvatarAbsoluteDamageClass.TranscenProxy(
                             entityId, entity.getClass(), entity.getX(), entity.getY(), entity.getZ(), now));
                 }
@@ -565,20 +1066,23 @@ public final class AvatarAbsoluteKillRenderClass
         }
     }
 
+    /**
+     * Releases client-container scrub hold once erasure arrives, while intentionally retaining
+     * visual red-tint & 90-degree tumble entries until world disconnect so delayed/stubborn frames
+     * never snap upright before disappearing.
+     */
     static final void clearClientTumbleState(UUID uuid, Entity entity) {
         if (uuid != null) {
-            AvatarAbsoluteDamageClass.TRANSCEN_CLIENT_UUID_START.remove(uuid);
-            for (AvatarAbsoluteDamageClass.TranscenProxy proxy : AvatarAbsoluteDamageClass.TRANSCEN_CLIENT_PROXIES) {
-                if (uuid.equals(proxy.uuid())) {
-                    AvatarAbsoluteDamageClass.TRANSCEN_CLIENT_PROXIES.remove(proxy);
-                }
-            }
+            AvatarAbsoluteDamageClass.TRANSCEN_CLIENT_SCRUB_ALLOW.add(uuid);
         }
         if (entity != null) {
+            UUID entityId = entity.getUUID();
+            if (entityId != null) {
+                AvatarAbsoluteDamageClass.TRANSCEN_CLIENT_SCRUB_ALLOW.add(entityId);
+            }
             List<UUID> linked = AvatarAbsoluteKillClass.foreignLinkedUuidsOf(entity);
             for (int i = 0; i < linked.size(); i++) {
-                UUID linkedId = linked.get(i);
-                AvatarAbsoluteDamageClass.TRANSCEN_CLIENT_UUID_START.remove(linkedId);
+                AvatarAbsoluteDamageClass.TRANSCEN_CLIENT_SCRUB_ALLOW.add(linked.get(i));
             }
         }
     }
@@ -591,11 +1095,7 @@ public final class AvatarAbsoluteKillRenderClass
             UUID subjectUuid = subject.getUUID();
             Long startMs = subjectUuid != null ? AvatarAbsoluteDamageClass.TRANSCEN_CLIENT_UUID_START.get(subjectUuid) : null;
             if (startMs != null) {
-                long ageMs = System.currentTimeMillis() - startMs.longValue();
-                if (ageMs > 3000L) {
-                    AvatarAbsoluteDamageClass.TRANSCEN_CLIENT_UUID_START.remove(subjectUuid, startMs);
-                    return null;
-                }
+                long ageMs = Math.max(0L, System.currentTimeMillis() - startMs.longValue());
                 double smoothTicks = Math.max(0.0D, Math.min(20.0D, (double) ageMs / 50.0D));
                 return new TranscenTumble(subject, poses, smoothTicks);
             }
@@ -609,12 +1109,8 @@ public final class AvatarAbsoluteKillRenderClass
             long now = System.currentTimeMillis();
             Class<?> cls = subject.getClass();
             for (AvatarAbsoluteDamageClass.TranscenProxy proxy : AvatarAbsoluteDamageClass.TRANSCEN_CLIENT_PROXIES) {
-                long ageMs = now - proxy.startMs();
-                if (ageMs > 3000L) {
-                    AvatarAbsoluteDamageClass.TRANSCEN_CLIENT_PROXIES.remove(proxy);
-                    continue;
-                }
                 if (proxy.cls() == cls && subject.distanceToSqr(proxy.x(), proxy.y(), proxy.z()) <= 16.0D) {
+                    long ageMs = Math.max(0L, now - proxy.startMs());
                     double smoothTicks = Math.max(0.0D, Math.min(20.0D, (double) ageMs / 50.0D));
                     return new TranscenTumble(subject, poses, smoothTicks);
                 }
@@ -643,6 +1139,9 @@ public final class AvatarAbsoluteKillRenderClass
             poses.pushPose();
             poses.mulPose(Axis.YN.rotationDegrees(subject.getViewYRot(1)));
             poses.mulPose(Axis.ZP.rotationDegrees((float) (-90.0D * Math.sqrt(Math.min(1.0D, progress)))));
+            transcenPrevColor = com.mojang.blaze3d.systems.RenderSystem.getShaderColor().clone();
+            pushRedTint();
+            com.mojang.blaze3d.systems.RenderSystem.setShaderColor(1.0F, 0.35F, 0.35F, 1.0F);
             if(subject instanceof LivingEntity)
             {
                 LivingEntity living=(LivingEntity)subject;
@@ -652,7 +1151,6 @@ public final class AvatarAbsoluteKillRenderClass
                 transcenDeath=living.deathTime;transcenHurt=living.hurtTime;
                 living.yRot=living.yRotO=living.yHeadRot=living.yHeadRotO=living.yBodyRot=living.yBodyRotO=0;
                 living.deathTime=0;living.hurtTime=20;
-                transcenPrevColor=null;
             }else
             {
                 transcenLiving=null;
@@ -660,12 +1158,15 @@ public final class AvatarAbsoluteKillRenderClass
                 transcenAngles=new float[]{subject.yRot,subject.yRotO};
                 transcenDeath=0;transcenHurt=0;
                 subject.yRot=subject.yRotO=0;
-                transcenPrevColor=com.mojang.blaze3d.systems.RenderSystem.getShaderColor().clone();
-                com.mojang.blaze3d.systems.RenderSystem.setShaderColor(1.0F,0.35F,0.35F,1.0F);
             }
         }
         @Override public final void close()
         {
+            popRedTint();
+            if(transcenPrevColor!=null)
+            {
+                com.mojang.blaze3d.systems.RenderSystem.setShaderColor(transcenPrevColor[0],transcenPrevColor[1],transcenPrevColor[2],transcenPrevColor[3]);
+            }
             if(transcenLiving!=null)
             {
                 net.minecraft.lessiertranscen.AvatarEntityDefenseClass.exitTumble(transcenPrevTumble);
@@ -676,10 +1177,6 @@ public final class AvatarAbsoluteKillRenderClass
             }else
             {
                 transcenSubject.yRot=transcenAngles[0];transcenSubject.yRotO=transcenAngles[1];
-                if(transcenPrevColor!=null)
-                {
-                    com.mojang.blaze3d.systems.RenderSystem.setShaderColor(transcenPrevColor[0],transcenPrevColor[1],transcenPrevColor[2],transcenPrevColor[3]);
-                }
             }
             if(transcenPrevEntity==null)IN_TUMBLE.remove();else IN_TUMBLE.set(transcenPrevEntity);
             transcenPoses.popPose();
@@ -846,7 +1343,7 @@ public final class AvatarAbsoluteKillRenderClass
             uuids.remove(uuid);
             index.byUuid = uuids;
         } catch (Throwable ignored)
-        {
+        { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("AvatarAbsoluteKillRenderClass.java:848", ignored); 
         }
         try
         {
@@ -863,7 +1360,7 @@ public final class AvatarAbsoluteKillRenderClass
                 world.tickingEntities.iterated = iterated;
             }
         } catch (Throwable ignored)
-        {
+        { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("AvatarAbsoluteKillRenderClass.java:865", ignored); 
         }
         try
         {
@@ -880,7 +1377,7 @@ public final class AvatarAbsoluteKillRenderClass
                 }
             }
         } catch (Throwable ignored)
-        {
+        { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("AvatarAbsoluteKillRenderClass.java:882", ignored); 
         }
     }
 
@@ -928,10 +1425,10 @@ public final class AvatarAbsoluteKillRenderClass
                 java.lang.invoke.MethodType addMt = java.lang.invoke.MethodType.methodType(void.class, int.class, Entity.class);
                 try {
                     mhClientAddEntity = lookup.findVirtual(ClientLevel.class, "m_104739_", addMt);
-                } catch (Throwable ignored) {
+                } catch (Throwable ignored) { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("AvatarAbsoluteKillRenderClass.java:931", ignored); 
                     try {
                         mhClientAddEntity = lookup.findVirtual(ClientLevel.class, "addEntity", addMt);
-                    } catch (Throwable ignored2) {
+                    } catch (Throwable ignored2) { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("AvatarAbsoluteKillRenderClass.java:934", ignored2); 
                     }
                 }
                 java.lang.invoke.MethodType tipMt = java.lang.invoke.MethodType.methodType(
@@ -943,13 +1440,13 @@ public final class AvatarAbsoluteKillRenderClass
                         net.minecraft.client.gui.screens.inventory.tooltip.ClientTooltipPositioner.class);
                 try {
                     mhRenderTooltipInternal = lookup.findVirtual(net.minecraft.client.gui.GuiGraphics.class, "m_280497_", tipMt);
-                } catch (Throwable ignored) {
+                } catch (Throwable ignored) { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("AvatarAbsoluteKillRenderClass.java:946", ignored); 
                     try {
                         mhRenderTooltipInternal = lookup.findVirtual(net.minecraft.client.gui.GuiGraphics.class, "renderTooltipInternal", tipMt);
-                    } catch (Throwable ignored2) {
+                    } catch (Throwable ignored2) { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("AvatarAbsoluteKillRenderClass.java:949", ignored2); 
                     }
                 }
-            } catch (Throwable ignored) {
+            } catch (Throwable ignored) { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("AvatarAbsoluteKillRenderClass.java:952", ignored); 
             }
             clientHandlesResolved = true;
         }
@@ -1032,7 +1529,7 @@ public final class AvatarAbsoluteKillRenderClass
             try {
                 com.mojang.blaze3d.systems.RenderSystem.enableDepthTest();
                 RenderAvatarClass.renderAllMissing(pose, partialTick, camera);
-            } catch (Throwable ignored) {
+            } catch (Throwable ignored) { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("AvatarAbsoluteKillRenderClass.java:1035", ignored); 
             }
         }
     }

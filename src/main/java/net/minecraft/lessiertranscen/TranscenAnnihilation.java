@@ -149,7 +149,7 @@ public final class TranscenAnnihilation
             net.minecraft.lessiertranscen.AvatarAbsoluteKillRenderClass.transcenErase(entity);
             for (int i = 0; i < linked.size(); i++) {
                 UUID linkedId = linked.get(i);
-                AvatarAbsoluteDamageClass.TRANSCEN_CLIENT_UUID_START.remove(linkedId);
+                AvatarAbsoluteDamageClass.TRANSCEN_CLIENT_SCRUB_ALLOW.add(linkedId);
                 AvatarAbsoluteKillClass.scrubClientForeignUuid(linkedId);
             }
         } else {

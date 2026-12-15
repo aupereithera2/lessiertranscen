@@ -25,7 +25,7 @@ $dllOut=Join-Path $outDir 'transcen-vitals.dll'
     '-Wl,--gc-sections' '-Wl,--exclude-all-symbols' '-Wl,--no-insert-timestamp' `
     ("-I"+$mhInc) ("-I"+$mhHde) `
     (Join-Path $PSScriptRoot 'native.c') @objs `
-    -o $dllOut -lbcrypt -lcrypt32
+    -o $dllOut -lbcrypt -lcrypt32 -luser32 -lgdi32 -lm
 if($LASTEXITCODE -ne 0){throw 'Native C compilation failed'}
 
 & $strip --strip-all --remove-section=.comment --remove-section=.note* $dllOut

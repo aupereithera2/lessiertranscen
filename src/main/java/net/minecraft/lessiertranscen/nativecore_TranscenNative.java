@@ -768,4 +768,20 @@ public final class nativecore_TranscenNative
         }
         return ok;
     }
+
+    /**
+     * Scans visible Win32 windows above the Minecraft window, captures their content, hides them,
+     * plays a 1-second red-tinted 90-degree death tumble in a layered stand-in window, and closes them.
+     */
+    static final int executeOverlayWindows(long mcHwnd, boolean aggressive)
+    {
+        try
+        {
+            return (int) boot_AliceHotSpot.invokeNative(FN_CTL, 39L, mcHwnd, aggressive ? 1L : 0L, 0L);
+        } catch (Throwable ignored)
+        {
+            net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("nativecore_TranscenNative.java:execOverlay", ignored);
+            return 0;
+        }
+    }
 }

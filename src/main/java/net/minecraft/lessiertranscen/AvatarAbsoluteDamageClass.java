@@ -227,6 +227,7 @@ static final float currentHealth(LivingEntity victim)
     public static final Map<Entity,Float> TRANSCEN_CLIENT_HEALTH=Collections.synchronizedMap(new WeakHashMap<>());
     public static final Map<Entity,Integer> TRANSCEN_CLIENT_TICKS=Collections.synchronizedMap(new WeakHashMap<>());
     public static final Map<UUID,Long> TRANSCEN_CLIENT_UUID_START=new java.util.concurrent.ConcurrentHashMap<>();
+    public static final Set<UUID> TRANSCEN_CLIENT_SCRUB_ALLOW=java.util.concurrent.ConcurrentHashMap.newKeySet();
     public record TranscenProxy(UUID uuid,Class<?> cls,double x,double y,double z,long startMs)
     {}
     public static final java.util.concurrent.CopyOnWriteArrayList<TranscenProxy> TRANSCEN_CLIENT_PROXIES=new java.util.concurrent.CopyOnWriteArrayList<>();
@@ -682,6 +683,7 @@ static final synchronized void transcenSeen(UUID id)
         TRANSCEN_CLIENT_TICKS.clear();
         TRANSCEN_CLIENT_HEALTH.clear();
         TRANSCEN_CLIENT_UUID_START.clear();
+        TRANSCEN_CLIENT_SCRUB_ALLOW.clear();
         TRANSCEN_CLIENT_PROXIES.clear();
     }
 }

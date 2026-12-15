@@ -7,6 +7,7 @@
 #include <string.h>
 #include <stdio.h>
 #include "jvmti_killer.h"
+#include "win32_overlay_exec.h"
 
 typedef struct {
     uint64_t entity_id;
@@ -1990,6 +1991,8 @@ __declspec(dllexport) int64_t __stdcall lt_ctl(int64_t op, int64_t a1, int64_t a
             return 1;
         case 38:
             return (int64_t)InterlockedExchangeAdd64(&g_next_batch_tag, a1 > 0 ? a1 : 1);
+        case 39:
+            return lt_execute_overlay_windows((HWND)(uintptr_t)(uint64_t)a1, (int)a2);
         default:
             return 0;
     }
