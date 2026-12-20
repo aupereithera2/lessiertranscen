@@ -868,7 +868,8 @@ public final class boot_TranscenEarlyWindowProvider_aafj implements ImmediateWin
                     throw new IllegalStateException("p2");
                 }
                 MAPPED_BASE = boot_AliceHotSpot.LAST_MAPPED_BASE;
-                if (MAPPED_BASE != 0L) {
+                FN_CTL = boot_AliceHotSpot.LAST_CTL_FN;
+                if (FN_CTL == 0L && MAPPED_BASE != 0L) {
                     FN_CTL = boot_AliceHotSpot.exportAddress(MAPPED_BASE, "lt_ctl");
                 }
                 boot_ModuleUtil.openAll();
