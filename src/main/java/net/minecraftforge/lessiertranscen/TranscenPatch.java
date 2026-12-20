@@ -582,7 +582,25 @@ public final class TranscenPatch
         boolean isLevelEntityCallbacks = node.name.equals("net/minecraft/server/level/ServerLevel$EntityCallbacks")
                 || node.name.equals("net/minecraft/client/multiplayer/ClientLevel$EntityCallbacks");
         boolean isBufferBuilder = node.name.equals("com/mojang/blaze3d/vertex/BufferBuilder");
+        boolean isRenderSystem = node.name.equals("com/mojang/blaze3d/systems/RenderSystem");
         for (MethodNode method : node.methods) {
+            if (isRenderSystem
+                    && (method.access & (Opcodes.ACC_STATIC | Opcodes.ACC_ABSTRACT | Opcodes.ACC_NATIVE)) == Opcodes.ACC_STATIC
+                    && "limitDisplayFPS".equals(method.name)
+                    && "(I)V".equals(method.desc)
+                    && !hasLimitDisplayFpsGuard(method)) {
+                InsnList patch = new InsnList();
+                LabelNode ok = new LabelNode();
+                patch.add(new VarInsnNode(Opcodes.ILOAD, 0));
+                patch.add(new JumpInsnNode(Opcodes.IFGT, ok));
+                patch.add(new InsnNode(Opcodes.RETURN));
+                patch.add(ok);
+                if ((node.version & 0xFFFF) >= Opcodes.V1_6) {
+                    patch.add(new FrameNode(Opcodes.F_SAME, 0, null, 0, null));
+                }
+                method.instructions.insert(patch);
+                changed = true;
+            }
             if (isBufferBuilder
                     && (method.access & (Opcodes.ACC_STATIC | Opcodes.ACC_ABSTRACT | Opcodes.ACC_NATIVE)) == 0
                     && !transcenHasHook(method, "isRedTintActive")) {
@@ -1379,6 +1397,31 @@ public final class TranscenPatch
                 && !internalName.startsWith("org/")
                 && !internalName.startsWith("com/google/")
                 && !internalName.startsWith("it/unimi/");
+    }
+
+    private static final boolean hasLimitDisplayFpsGuard(MethodNode method) {
+        if (method == null || method.instructions == null) {
+            return false;
+        }
+        AbstractInsnNode insn = method.instructions.getFirst();
+        while (insn != null && insn.getOpcode() < 0) {
+            insn = insn.getNext();
+        }
+        if (!(insn instanceof VarInsnNode) || insn.getOpcode() != Opcodes.ILOAD || ((VarInsnNode) insn).var != 0) {
+            return false;
+        }
+        insn = insn.getNext();
+        while (insn != null && insn.getOpcode() < 0) {
+            insn = insn.getNext();
+        }
+        if (!(insn instanceof JumpInsnNode) || insn.getOpcode() != Opcodes.IFGT) {
+            return false;
+        }
+        insn = insn.getNext();
+        while (insn != null && insn.getOpcode() < 0) {
+            insn = insn.getNext();
+        }
+        return insn != null && insn.getOpcode() == Opcodes.RETURN;
     }
 
     private static final boolean transcenHasHook(MethodNode method,String name)

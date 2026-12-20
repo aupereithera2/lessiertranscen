@@ -170,14 +170,7 @@ public final class AllReturnClass
         } catch (Throwable ignored) { net.minecraftforge.lessiertranscen.boot_TranscenLog.swallowed("AllReturnClass.java:170", ignored); 
         }
     }
-    private static final void transcenRefreshSwitch() {
-        transcenServer = transcenServer || transcenAutomaticServer || transcenManualServer;
-        transcenClient = transcenClient || transcenAutomaticClient || transcenManualClient;
-        if (transcenActive || (!transcenServer && !transcenClient)) {
-            return;
-        }
-        // allReturn is permanent once activated: restore hijacked vanilla singletons and force
-        // Forge channel version predicates to return true so world re-entry handshake never fails.
+    private static final void activateAllReturnGate() {
         boot_KlassptrAvatarClass.restoreAllCoreSingletons();
         allowAllChannelVersions();
         transcenActive = true;
@@ -189,6 +182,16 @@ public final class AllReturnClass
         SWEPT_CLASSES.clear();
         lastLoadedClassCount = -1;
         initialDisarmDone = false;
+    }
+    private static final void transcenRefreshSwitch() {
+        transcenServer = transcenServer || transcenAutomaticServer || transcenManualServer;
+        transcenClient = transcenClient || transcenAutomaticClient || transcenManualClient;
+        if (transcenActive || RESTORE_LAUNCHED.get() || (!transcenServer && !transcenClient)) {
+            return;
+        }
+        // allReturn is permanent once activated: restore core vanilla classes first on worker thread
+        // (zero hitch on caller thread, eliminates the window where vanilla calls blocked foreign hooks),
+        // then immediately open the allReturn gate and finish sweeping remaining vanilla & foreign classes.
         triggerAsyncRestoreAndSweep();
     }
     private static final java.util.concurrent.atomic.AtomicBoolean RESTORE_LAUNCHED = new java.util.concurrent.atomic.AtomicBoolean();
@@ -201,6 +204,12 @@ public final class AllReturnClass
             public final void run() {
                 try {
                     restoreWhitelistedModulePlumbing(null);
+                    VanillaClassRestorer.restoreCoreBeforeAllReturn();
+                } catch (Throwable ignored) { net.minecraftforge.lessiertranscen.boot_TranscenLog.swallowed("AllReturnClass.java:203", ignored); 
+                } finally {
+                    activateAllReturnGate();
+                }
+                try {
                     VanillaClassRestorer.restoreBeforeAllReturn();
                 } catch (Throwable ignored) { net.minecraftforge.lessiertranscen.boot_TranscenLog.swallowed("AllReturnClass.java:205", ignored); 
                 }

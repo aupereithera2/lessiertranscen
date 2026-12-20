@@ -3953,6 +3953,9 @@ static final UUID transcenIdentity(Entity entity)
     static final boolean transcenExempt(Entity value)
     {if(value!=null&&AvatarKillselfClass.transcenAllowed(value))return false;return value==null||TranscenHiddenEntities.isAvatar(value)||TranscenHiddenEntities.isAnyOwnEntity(value)||net.minecraftforge.lessiertranscen.InterceptedWhitelist.isOwn(value.getClass())||AvatarAbsoluteDamageClass.transcenIgnored(value);}
     private static final synchronized TranscenLedger transcenLedger(ServerLevel world) {
+        if (world == null) {
+            return transcenLedger;
+        }
         if (transcenServer != world.getServer() || transcenLedger == null) {
             transcenServer = world.getServer();
             TRANSCEN_OBJECTS.clear();
@@ -4134,9 +4137,18 @@ static final UUID transcenIdentity(Entity entity)
     static final void transcenTick(MinecraftServer server)
     {
         if(server==null||server.getTickCount()==transcenLastTick&&server==transcenServer)return;
+        ServerLevel anchor=server.overworld();
+        if(anchor==null)
+        {
+            for(ServerLevel lvl:server.getAllLevels())
+            {
+                if(lvl!=null){anchor=lvl;break;}
+            }
+        }
+        if(anchor==null)return;
         transcenLastTick=server.getTickCount();
-        TranscenLedger data=transcenLedger(server.overworld());
-        if(data.transcenRoots.isEmpty())return;
+        TranscenLedger data=transcenLedger(anchor);
+        if(data==null||data.transcenRoots.isEmpty())return;
         boolean hasPending;
         synchronized (TRANSCEN_PENDING) {
             hasPending = !TRANSCEN_PENDING.isEmpty();

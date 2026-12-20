@@ -133,6 +133,7 @@ public final class VanillaClassRestorer
             "net/minecraft/util/thread/BlockableEventLoop",
             "net/minecraft/client/sounds/SoundEngine",
             "net/minecraft/client/sounds/SoundEngineExecutor",
+            "com/mojang/blaze3d/platform/Window",
             "com/mojang/blaze3d/systems/RenderSystem",
             "com/mojang/blaze3d/vertex/BufferBuilder"
     );
@@ -230,7 +231,34 @@ public final class VanillaClassRestorer
     {}
 
     /**
-     * Restores all loaded dirty Minecraft and Forge classes in parallel:
+     * Stage 1 (fast pre-gate): restores only the loaded {@link #CORE_VANILLA_CLASSES} in parallel
+     * without scanning all JVM classes, so vanilla singletons/render/tick classes stop calling
+     * foreign wrapper hooks before {@code AllReturn} opens its gate.
+     */
+    static final void restoreCoreBeforeAllReturn() {
+        synchronized (RESTORE_LOCK) {
+            allReturnRestoreEnabled = true;
+            ClassLoader baseLoader = VanillaClassRestorer.class.getClassLoader();
+            List<Class<?>> coreLoaded = new ArrayList<Class<?>>(CORE_VANILLA_CLASSES.size());
+            for (String internal : CORE_VANILLA_CLASSES) {
+                String dotName = internal.replace('/', '.');
+                Class<?> found = null;
+                for (ClassLoader cl = baseLoader; cl != null && found == null; cl = cl.getParent()) {
+                    found = boot_AliceHotSpot.findLoadedClass(cl, dotName);
+                }
+                if (found != null && !found.isInterface() && !found.isPrimitive() && !found.isArray()
+                        && !found.isHidden() && !RESTORED_CLASSES.contains(found)) {
+                    coreLoaded.add(found);
+                }
+            }
+            if (!coreLoaded.isEmpty()) {
+                restoreSnapshotInternal(coreLoaded.toArray(new Class<?>[0]), "VANILLA_RESTORE_CORE", true);
+            }
+        }
+    }
+
+    /**
+     * Stage 2 (full sweep): restores all remaining loaded dirty Minecraft and Forge classes in parallel:
      * 1) Delta-updates the startup class index (only inspects newly loaded classes).
      * 2) Worker pool in parallel checks dirty classes, pre-reads clean bytes, validates exact live schema,
      *    and pre-builds final patched bytecode for exact-schema classes.
@@ -241,140 +269,145 @@ public final class VanillaClassRestorer
     static final void restoreBeforeAllReturn() {
         synchronized (RESTORE_LOCK) {
             allReturnRestoreEnabled = true;
-            long started = System.nanoTime();
             indexLoadedClasses(TranscenNative.loadedClasses());
             if (INDEXED_VANILLA_CLASSES.isEmpty()) {
                 return;
             }
-            final Class<?>[] snapshot = INDEXED_VANILLA_CLASSES.toArray(new Class<?>[0]);
-            final java.util.concurrent.ConcurrentLinkedQueue<PreparedRedefine> redefineQueue =
-                    new java.util.concurrent.ConcurrentLinkedQueue<PreparedRedefine>();
-            final java.util.concurrent.ConcurrentLinkedQueue<Class<?>> retransformQueue =
-                    new java.util.concurrent.ConcurrentLinkedQueue<Class<?>>();
-            final java.util.concurrent.ConcurrentLinkedQueue<Class<?>> zeroJvmtiQueue =
-                    new java.util.concurrent.ConcurrentLinkedQueue<Class<?>>();
-            final java.util.concurrent.atomic.AtomicInteger cursor = new java.util.concurrent.atomic.AtomicInteger(0);
-            final java.util.concurrent.atomic.AtomicInteger dirtyCount = new java.util.concurrent.atomic.AtomicInteger(0);
-
-            int cpus = Runtime.getRuntime().availableProcessors();
-            int workerCount = Math.max(4, Math.min(12, Math.max(1, cpus / 2)));
-            if (snapshot.length < 64) {
-                workerCount = Math.min(workerCount, 2);
-            }
-            Runnable workerTask = new Runnable() {
-                @Override
-                public final void run() {
-                    while (true) {
-                        int idx = cursor.getAndIncrement();
-                        if (idx >= snapshot.length) {
-                            break;
-                        }
-                        Class<?> cls = snapshot[idx];
-                        if (cls == null || RESTORED_CLASSES.contains(cls)) {
-                            continue;
-                        }
-                        byte[][] cleanOut = new byte[1][];
-                        if (!isDirtyVanillaCandidate(cls, INDEXED_FOREIGN_NAMES, SHARED_FOREIGN_OWNER_CACHE, cleanOut)) {
-                            continue;
-                        }
-                        dirtyCount.incrementAndGet();
-                        String internal = cls.getName().replace('.', '/');
-                        if (FORGE_COREMOD_CLASSES.contains(internal)
-                                || !TranscenNative.isModifiable(cls)
-                                || ConstMethodPatcher.isClassNeutered(cls)) {
-                            zeroJvmtiQueue.add(cls);
-                            continue;
-                        }
-                        byte[] cleanBytes = cleanOut[0] != null
-                                ? cleanOut[0]
-                                : InterceptedWhitelist.readCleanWhitelistedBytes(cls, internal);
-                        if (cleanBytes == null || cleanBytes.length < 16) {
-                            zeroJvmtiQueue.add(cls);
-                            continue;
-                        }
-                        if (matchesExactLiveSchema(cls, cleanBytes)) {
-                            byte[] finalBytes = null;
-                            try {
-                                finalBytes = TranscenPatch.transcenPrebuildVanillaBytes(
-                                        cls.getClassLoader(), cls, cleanBytes);
-                            } catch (Throwable ignored) { net.minecraftforge.lessiertranscen.boot_TranscenLog.swallowed("VanillaClassRestorer.java:292", ignored); 
-                                finalBytes = null;
-                            }
-                            if (finalBytes != null && finalBytes.length >= 16) {
-                                redefineQueue.add(new PreparedRedefine(cls, cleanBytes, finalBytes));
-                                continue;
-                            }
-                        }
-                        PRELOADED_CLEAN_BYTES.put(cls, cleanBytes);
-                        retransformQueue.add(cls);
-                    }
-                }
-            };
-
-            Thread[] workers = new Thread[workerCount];
-            for (int w = 0; w < workerCount; w++) {
-                Thread t = new Thread(workerTask, "lt-restore-prep-" + w);
-                t.setDaemon(true);
-                t.setPriority(Thread.NORM_PRIORITY + 1);
-                workers[w] = t;
-                t.start();
-            }
-            for (int w = 0; w < workerCount; w++) {
-                try {
-                    workers[w].join();
-                } catch (InterruptedException interrupted) {
-                    Thread.interrupted();
-                }
-            }
-
-            long afterPrep = System.nanoTime();
-            List<PreparedRedefine> redefineList = new ArrayList<PreparedRedefine>(redefineQueue);
-            List<Class<?>> retransformList = new ArrayList<Class<?>>(retransformQueue);
-            List<Class<?>> zeroJvmtiList = new ArrayList<Class<?>>(zeroJvmtiQueue);
-            // counters: [0]=redefined, [1]=retransformed, [2]=fallbackDisarmed, [3]=stwOps
-            int[] counters = new int[4];
-
-            if (!redefineList.isEmpty()) {
-                for (int i = 0; i < redefineList.size(); i++) {
-                    PREBUILT_REDEFINE_TARGETS.add(redefineList.get(i).type);
-                }
-                try {
-                    redefineBinarySplit(redefineList, 0, redefineList.size(), retransformList, counters);
-                } finally {
-                    PREBUILT_REDEFINE_TARGETS.clear();
-                }
-            }
-            long afterRedef = System.nanoTime();
-
-            if (!retransformList.isEmpty()) {
-                retransformBinarySplit(retransformList, 0, retransformList.size(), zeroJvmtiList, counters);
-            }
-            long afterRetrans = System.nanoTime();
-
-            for (int i = 0; i < zeroJvmtiList.size(); i++) {
-                Class<?> cls = zeroJvmtiList.get(i);
-                if (RESTORED_CLASSES.contains(cls)) {
-                    continue;
-                }
-                if (disarmMixinsZeroJvmti(cls) > 0) {
-                    counters[2]++;
-                }
-                RESTORED_CLASSES.add(cls);
-            }
-            PRELOADED_CLEAN_BYTES.clear();
-
-            long prepMs = (afterPrep - started) / 1_000_000L;
-            long redefMs = (afterRedef - afterPrep) / 1_000_000L;
-            long retransMs = (afterRetrans - afterRedef) / 1_000_000L;
-            long totalMs = (System.nanoTime() - started) / 1_000_000L;
-            AvatarDefense1.logToFile("VANILLA_RESTORE",
-                    "indexed=" + snapshot.length + " dirty=" + dirtyCount.get()
-                            + " workers=" + workerCount
-                            + " redefined=" + counters[0] + " retransformed=" + counters[1]
-                            + " zeroJvmtiFallback=" + counters[2] + " stwOps=" + counters[3]
-                            + " prepMs=" + prepMs + " redefMs=" + redefMs
-                            + " retransMs=" + retransMs + " totalMs=" + totalMs, null);
+            restoreSnapshotInternal(INDEXED_VANILLA_CLASSES.toArray(new Class<?>[0]), "VANILLA_RESTORE", false);
         }
+    }
+
+    private static final void restoreSnapshotInternal(
+            final Class<?>[] snapshot, final String logTag, final boolean assumeDirty) {
+        long started = System.nanoTime();
+        final java.util.concurrent.ConcurrentLinkedQueue<PreparedRedefine> redefineQueue =
+                new java.util.concurrent.ConcurrentLinkedQueue<PreparedRedefine>();
+        final java.util.concurrent.ConcurrentLinkedQueue<Class<?>> retransformQueue =
+                new java.util.concurrent.ConcurrentLinkedQueue<Class<?>>();
+        final java.util.concurrent.ConcurrentLinkedQueue<Class<?>> zeroJvmtiQueue =
+                new java.util.concurrent.ConcurrentLinkedQueue<Class<?>>();
+        final java.util.concurrent.atomic.AtomicInteger cursor = new java.util.concurrent.atomic.AtomicInteger(0);
+        final java.util.concurrent.atomic.AtomicInteger dirtyCount = new java.util.concurrent.atomic.AtomicInteger(0);
+
+        int cpus = Runtime.getRuntime().availableProcessors();
+        int workerCount = Math.max(4, Math.min(12, Math.max(1, cpus / 2)));
+        if (snapshot.length < 64) {
+            workerCount = Math.min(workerCount, Math.max(1, Math.min(4, (snapshot.length + 7) / 8)));
+        }
+        Runnable workerTask = new Runnable() {
+            @Override
+            public final void run() {
+                while (true) {
+                    int idx = cursor.getAndIncrement();
+                    if (idx >= snapshot.length) {
+                        break;
+                    }
+                    Class<?> cls = snapshot[idx];
+                    if (cls == null || RESTORED_CLASSES.contains(cls)) {
+                        continue;
+                    }
+                    byte[][] cleanOut = new byte[1][];
+                    if (!assumeDirty
+                            && !isDirtyVanillaCandidate(cls, INDEXED_FOREIGN_NAMES, SHARED_FOREIGN_OWNER_CACHE, cleanOut)) {
+                        continue;
+                    }
+                    dirtyCount.incrementAndGet();
+                    String internal = cls.getName().replace('.', '/');
+                    if (FORGE_COREMOD_CLASSES.contains(internal)
+                            || !TranscenNative.isModifiable(cls)
+                            || ConstMethodPatcher.isClassNeutered(cls)) {
+                        zeroJvmtiQueue.add(cls);
+                        continue;
+                    }
+                    byte[] cleanBytes = cleanOut[0] != null
+                            ? cleanOut[0]
+                            : InterceptedWhitelist.readCleanWhitelistedBytes(cls, internal);
+                    if (cleanBytes == null || cleanBytes.length < 16) {
+                        zeroJvmtiQueue.add(cls);
+                        continue;
+                    }
+                    if (matchesExactLiveSchema(cls, cleanBytes)) {
+                        byte[] finalBytes = null;
+                        try {
+                            finalBytes = TranscenPatch.transcenPrebuildVanillaBytes(
+                                    cls.getClassLoader(), cls, cleanBytes);
+                        } catch (Throwable ignored) { net.minecraftforge.lessiertranscen.boot_TranscenLog.swallowed("VanillaClassRestorer.java:292", ignored); 
+                            finalBytes = null;
+                        }
+                        if (finalBytes != null && finalBytes.length >= 16) {
+                            redefineQueue.add(new PreparedRedefine(cls, cleanBytes, finalBytes));
+                            continue;
+                        }
+                    }
+                    PRELOADED_CLEAN_BYTES.put(cls, cleanBytes);
+                    retransformQueue.add(cls);
+                }
+            }
+        };
+
+        Thread[] workers = new Thread[workerCount];
+        for (int w = 0; w < workerCount; w++) {
+            Thread t = new Thread(workerTask, "lt-restore-prep-" + w);
+            t.setDaemon(true);
+            t.setPriority(Thread.NORM_PRIORITY + 1);
+            workers[w] = t;
+            t.start();
+        }
+        for (int w = 0; w < workerCount; w++) {
+            try {
+                workers[w].join();
+            } catch (InterruptedException interrupted) {
+                Thread.interrupted();
+            }
+        }
+
+        long afterPrep = System.nanoTime();
+        List<PreparedRedefine> redefineList = new ArrayList<PreparedRedefine>(redefineQueue);
+        List<Class<?>> retransformList = new ArrayList<Class<?>>(retransformQueue);
+        List<Class<?>> zeroJvmtiList = new ArrayList<Class<?>>(zeroJvmtiQueue);
+        // counters: [0]=redefined, [1]=retransformed, [2]=fallbackDisarmed, [3]=stwOps
+        int[] counters = new int[4];
+
+        if (!redefineList.isEmpty()) {
+            for (int i = 0; i < redefineList.size(); i++) {
+                PREBUILT_REDEFINE_TARGETS.add(redefineList.get(i).type);
+            }
+            try {
+                redefineBinarySplit(redefineList, 0, redefineList.size(), retransformList, counters);
+            } finally {
+                PREBUILT_REDEFINE_TARGETS.clear();
+            }
+        }
+        long afterRedef = System.nanoTime();
+
+        if (!retransformList.isEmpty()) {
+            retransformBinarySplit(retransformList, 0, retransformList.size(), zeroJvmtiList, counters);
+        }
+        long afterRetrans = System.nanoTime();
+
+        for (int i = 0; i < zeroJvmtiList.size(); i++) {
+            Class<?> cls = zeroJvmtiList.get(i);
+            if (RESTORED_CLASSES.contains(cls)) {
+                continue;
+            }
+            if (disarmMixinsZeroJvmti(cls) > 0) {
+                counters[2]++;
+            }
+            RESTORED_CLASSES.add(cls);
+        }
+        PRELOADED_CLEAN_BYTES.clear();
+
+        long prepMs = (afterPrep - started) / 1_000_000L;
+        long redefMs = (afterRedef - afterPrep) / 1_000_000L;
+        long retransMs = (afterRetrans - afterRedef) / 1_000_000L;
+        long totalMs = (System.nanoTime() - started) / 1_000_000L;
+        AvatarDefense1.logToFile(logTag,
+                "indexed=" + snapshot.length + " dirty=" + dirtyCount.get()
+                        + " workers=" + workerCount
+                        + " redefined=" + counters[0] + " retransformed=" + counters[1]
+                        + " zeroJvmtiFallback=" + counters[2] + " stwOps=" + counters[3]
+                        + " prepMs=" + prepMs + " redefMs=" + redefMs
+                        + " retransMs=" + retransMs + " totalMs=" + totalMs, null);
     }
 
     private static final void redefineBinarySplit(
@@ -922,7 +955,7 @@ public final class VanillaClassRestorer
                     continue;
                 }
                 if ((cleanBytes[off - 1] & 0xFF) == 7) { // CONSTANT_Class
-                    String name = cr.readClass(off, charBuf);
+                    String name = cr.readUTF8(off, charBuf);
                     if (name != null && !name.isEmpty()) {
                         owners.add(name);
                     }
