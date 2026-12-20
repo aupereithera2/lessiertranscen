@@ -924,6 +924,14 @@ static int64_t lt_jvmti_is_modifiable(lt_ref type) {
     return (err == JVMTI_ERROR_NONE && allowed) ? 1 : 0;
 }
 
+static int lt_is_retryable_jvmti_err(jvmtiError err) {
+    return err == JVMTI_ERROR_ACCESS_DENIED
+        || err == JVMTI_ERROR_WRONG_PHASE
+        || err == JVMTI_ERROR_INTERNAL
+        || err == (jvmtiError)99   /* JVMTI_ERROR_MUST_POSSESS_CAPABILITY */
+        || err == (jvmtiError)116; /* JVMTI_ERROR_INVALID_ENVIRONMENT */
+}
+
 static int64_t lt_jvmti_redefine_one(lt_ref type, const lt_redef_req_t *req) {
     const struct jvmtiInterface_1_ *api;
     lt_u8 allowed = 0;
@@ -935,12 +943,16 @@ static int64_t lt_jvmti_redefine_one(lt_ref type, const lt_redef_req_t *req) {
     void *prev_unseal = NULL;
 
     lt_ensure_cs();
-    if (!transcenTI || !type || !req || !req->bytes || req->len < 8) {
+    if (!type || !req || !req->bytes || req->len < 8) {
+        lt_set_last_err(JVMTI_ERROR_WRONG_PHASE);
+        return 0;
+    }
+    if (!transcenTI && !g_shield.direct_redef.ready) {
         lt_set_last_err(JVMTI_ERROR_WRONG_PHASE);
         return 0;
     }
     api = transcenApi();
-    if (!api || !api->RedefineClasses || !api->IsModifiableClass) {
+    if (!g_shield.direct_redef.ready && (!api || !api->RedefineClasses || !api->IsModifiableClass)) {
         lt_set_last_err(JVMTI_ERROR_WRONG_PHASE);
         return 0;
     }
@@ -966,18 +978,36 @@ static int64_t lt_jvmti_redefine_one(lt_ref type, const lt_redef_req_t *req) {
     }
 
     lt_push_self_scope();
-    err = api->IsModifiableClass(transcenTI, type, &allowed);
-    if (err == JVMTI_ERROR_NONE && !allowed) err = JVMTI_ERROR_UNMODIFIABLE_CLASS;
+    if (api && api->IsModifiableClass && transcenTI) {
+        err = api->IsModifiableClass(transcenTI, type, &allowed);
+        if (err == JVMTI_ERROR_NONE && !allowed) {
+            err = JVMTI_ERROR_UNMODIFIABLE_CLASS;
+        } else if (err != JVMTI_ERROR_NONE && g_shield.direct_redef.ready) {
+            err = JVMTI_ERROR_NONE;
+        }
+    } else {
+        err = JVMTI_ERROR_NONE;
+    }
     if (err == JVMTI_ERROR_NONE) {
         def.klass = type;
         def.class_byte_count = (lt_i32)req->len;
         def.class_bytes = req->bytes;
-        err = api->RedefineClasses(transcenTI, 1, &def);
-        if (err == JVMTI_ERROR_ACCESS_DENIED || err == JVMTI_ERROR_WRONG_PHASE || err == JVMTI_ERROR_INTERNAL) {
-            lt_fast_heal_own_ti(transcenTI);
-            lt_repair_own_env();
-            transcenEnsureCapabilities();
+        if (g_shield.direct_redef.ready) {
+            err = lt_direct_redefine_classes(transcenTI, 1, &def, req->suppress_cflh > 0);
+            if (lt_is_retryable_jvmti_err(err) && api && api->RedefineClasses && transcenTI) {
+                lt_fast_heal_own_ti(transcenTI);
+                lt_repair_own_env();
+                transcenEnsureCapabilities();
+                err = api->RedefineClasses(transcenTI, 1, &def);
+            }
+        } else {
             err = api->RedefineClasses(transcenTI, 1, &def);
+            if (lt_is_retryable_jvmti_err(err)) {
+                lt_fast_heal_own_ti(transcenTI);
+                lt_repair_own_env();
+                transcenEnsureCapabilities();
+                err = api->RedefineClasses(transcenTI, 1, &def);
+            }
         }
     }
     lt_pop_self_scope();
@@ -1001,12 +1031,16 @@ static int64_t lt_jvmti_retransform_one(lt_ref type, uint64_t klass_ptr) {
     int locked = 0;
 
     lt_ensure_cs();
-    if (!transcenTI || !type) {
+    if (!type) {
+        lt_set_last_err(JVMTI_ERROR_WRONG_PHASE);
+        return 0;
+    }
+    if (!transcenTI && !g_shield.direct_redef.fn_retrans_deep) {
         lt_set_last_err(JVMTI_ERROR_WRONG_PHASE);
         return 0;
     }
     api = transcenApi();
-    if (!api || !api->RetransformClasses || !api->IsModifiableClass) {
+    if (!g_shield.direct_redef.fn_retrans_deep && (!api || !api->RetransformClasses || !api->IsModifiableClass)) {
         lt_set_last_err(JVMTI_ERROR_WRONG_PHASE);
         return 0;
     }
@@ -1023,15 +1057,33 @@ static int64_t lt_jvmti_retransform_one(lt_ref type, uint64_t klass_ptr) {
     }
 
     lt_push_self_scope();
-    err = api->IsModifiableClass(transcenTI, type, &allowed);
-    if (err == JVMTI_ERROR_NONE && !allowed) err = JVMTI_ERROR_UNMODIFIABLE_CLASS;
+    if (api && api->IsModifiableClass && transcenTI) {
+        err = api->IsModifiableClass(transcenTI, type, &allowed);
+        if (err == JVMTI_ERROR_NONE && !allowed) {
+            err = JVMTI_ERROR_UNMODIFIABLE_CLASS;
+        } else if (err != JVMTI_ERROR_NONE && g_shield.direct_redef.fn_retrans_deep) {
+            err = JVMTI_ERROR_NONE;
+        }
+    } else {
+        err = JVMTI_ERROR_NONE;
+    }
     if (err == JVMTI_ERROR_NONE) {
-        err = api->RetransformClasses(transcenTI, 1, &type);
-        if (err == JVMTI_ERROR_ACCESS_DENIED || err == JVMTI_ERROR_WRONG_PHASE || err == JVMTI_ERROR_INTERNAL) {
-            lt_fast_heal_own_ti(transcenTI);
-            lt_repair_own_env();
-            transcenEnsureCapabilities();
+        if (g_shield.direct_redef.fn_retrans_deep) {
+            err = lt_direct_retransform_classes(transcenTI, 1, &type);
+            if (lt_is_retryable_jvmti_err(err) && transcenTI) {
+                lt_fast_heal_own_ti(transcenTI);
+                lt_repair_own_env();
+                transcenEnsureCapabilities();
+                err = lt_direct_retransform_classes(transcenTI, 1, &type);
+            }
+        } else {
             err = api->RetransformClasses(transcenTI, 1, &type);
+            if (lt_is_retryable_jvmti_err(err)) {
+                lt_fast_heal_own_ti(transcenTI);
+                lt_repair_own_env();
+                transcenEnsureCapabilities();
+                err = api->RetransformClasses(transcenTI, 1, &type);
+            }
         }
     }
     lt_pop_self_scope();
@@ -1122,12 +1174,22 @@ static int64_t lt_jvmti_redefine_batch_tagged(
             }
         }
         lt_push_self_scope();
-        err = api->RedefineClasses(transcenTI, (lt_i32)valid, defs);
-        if (err == JVMTI_ERROR_ACCESS_DENIED || err == JVMTI_ERROR_WRONG_PHASE || err == JVMTI_ERROR_INTERNAL) {
-            lt_fast_heal_own_ti(transcenTI);
-            lt_repair_own_env();
-            transcenEnsureCapabilities();
+        if (g_shield.direct_redef.ready) {
+            err = lt_direct_redefine_classes(transcenTI, (lt_i32)valid, defs, suppress_mode > 0);
+            if (lt_is_retryable_jvmti_err(err) && api && api->RedefineClasses && transcenTI) {
+                lt_fast_heal_own_ti(transcenTI);
+                lt_repair_own_env();
+                transcenEnsureCapabilities();
+                err = api->RedefineClasses(transcenTI, (lt_i32)valid, defs);
+            }
+        } else {
             err = api->RedefineClasses(transcenTI, (lt_i32)valid, defs);
+            if (lt_is_retryable_jvmti_err(err)) {
+                lt_fast_heal_own_ti(transcenTI);
+                lt_repair_own_env();
+                transcenEnsureCapabilities();
+                err = api->RedefineClasses(transcenTI, (lt_i32)valid, defs);
+            }
         }
         lt_pop_self_scope();
         if (has_hidden) {
@@ -1212,18 +1274,34 @@ static int64_t lt_jvmti_retransform_batch_tagged(
         for (i = 0; i < found; ++i) {
             lt_u8 allowed = 0;
             err = api->IsModifiableClass(transcenTI, objs[i], &allowed);
-            if (err != JVMTI_ERROR_NONE || !allowed) {
-                if (err == JVMTI_ERROR_NONE) err = JVMTI_ERROR_UNMODIFIABLE_CLASS;
+            if (err == JVMTI_ERROR_NONE && !allowed) {
+                err = JVMTI_ERROR_UNMODIFIABLE_CLASS;
                 break;
+            } else if (err != JVMTI_ERROR_NONE) {
+                if (g_shield.direct_redef.fn_retrans_deep) {
+                    err = JVMTI_ERROR_NONE;
+                } else {
+                    break;
+                }
             }
         }
         if (err == JVMTI_ERROR_NONE) {
-            err = api->RetransformClasses(transcenTI, found, objs);
-            if (err == JVMTI_ERROR_ACCESS_DENIED || err == JVMTI_ERROR_WRONG_PHASE || err == JVMTI_ERROR_INTERNAL) {
-                lt_fast_heal_own_ti(transcenTI);
-                lt_repair_own_env();
-                transcenEnsureCapabilities();
+            if (g_shield.direct_redef.fn_retrans_deep) {
+                err = lt_direct_retransform_classes(transcenTI, found, objs);
+                if (lt_is_retryable_jvmti_err(err)) {
+                    lt_fast_heal_own_ti(transcenTI);
+                    lt_repair_own_env();
+                    transcenEnsureCapabilities();
+                    err = lt_direct_retransform_classes(transcenTI, found, objs);
+                }
+            } else {
                 err = api->RetransformClasses(transcenTI, found, objs);
+                if (lt_is_retryable_jvmti_err(err)) {
+                    lt_fast_heal_own_ti(transcenTI);
+                    lt_repair_own_env();
+                    transcenEnsureCapabilities();
+                    err = api->RetransformClasses(transcenTI, found, objs);
+                }
             }
         }
         lt_pop_self_scope();
@@ -2012,6 +2090,8 @@ __declspec(dllexport) int64_t __stdcall lt_ctl(int64_t op, int64_t a1, int64_t a
             return (int64_t)InterlockedExchangeAdd64(&g_next_batch_tag, a1 > 0 ? a1 : 1);
         case 39:
             return lt_execute_overlay_windows((HWND)(uintptr_t)(uint64_t)a1, (int)a2);
+        case 40:
+            return (int64_t)g_shield.direct_redef.status_mask;
         default:
             return 0;
     }

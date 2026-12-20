@@ -31,9 +31,15 @@ typedef struct {
 
 typedef struct {
     void *ctor;
+    void *vftable;
     void *doit;
     void *doit_prologue;
+    void *doit_epilogue;
     void *vmthread_execute;
+    void *redefine_single_class;
+    void *load_new_class_versions;
+    void *create_from_stream;
+    uintptr_t should_post_cflh_flag;
 } lt_vm_redef_targets_t;
 
 static int lt_mem_readable(const void *addr, size_t len) {
@@ -545,7 +551,7 @@ static int lt_unwind_chains_to_range(const lt_disk_jvm_t *img, uint32_t unwind_r
         uint8_t flags, code_count;
         size_t chain_off;
         IMAGE_RUNTIME_FUNCTION_ENTRY chain;
-        if ((size_t)u_rva + 4u > img->image_size) return 0;
+        if ((u_rva & 1u) != 0 || (size_t)u_rva + 4u > img->image_size) return 0;
         ui = img->mapped + u_rva;
         flags = (uint8_t)((ui[0] >> 3) & 0x1Fu);
         if ((flags & 0x04u) == 0) return 0;
@@ -855,12 +861,232 @@ static int lt_probe_vm_redef_ctor(const lt_disk_jvm_t *img, uintptr_t cand_ctor,
                 if (code_ok == 9 && type_fn && type_fn[0] == 0xB8 && type_fn[2] == 0x00 &&
                     type_fn[3] == 0x00 && type_fn[4] == 0x00 && type_fn[5] == 0xC3) {
                     out->ctor = (void *)cand_ctor;
+                    out->vftable = (void *)vft_addr;
                     out->doit = (void *)slots[0];
                     out->doit_prologue = (void *)slots[1];
+                    out->doit_epilogue = (void *)slots[2];
                     out->vmthread_execute = (void *)cand_exec;
                     return 1;
                 }
             }
+        }
+        pos += ilen;
+    }
+    return 0;
+}
+
+static int lt_lookup_pdata_span(const lt_disk_jvm_t *img, uint32_t rva, uint32_t *out_begin, uint32_t *out_end) {
+    const IMAGE_DOS_HEADER *dos;
+    const IMAGE_NT_HEADERS64 *nt;
+    const IMAGE_DATA_DIRECTORY *dir;
+    const RUNTIME_FUNCTION *rf;
+    uint32_t count, lo = 0, hi, idx = 0;
+    int found = 0;
+    if (!img || !img->mapped || !img->image_size) return 0;
+    dos = (const IMAGE_DOS_HEADER *)img->mapped;
+    if (dos->e_magic != IMAGE_DOS_SIGNATURE) return 0;
+    nt = (const IMAGE_NT_HEADERS64 *)(img->mapped + (size_t)dos->e_lfanew);
+    if (nt->Signature != IMAGE_NT_SIGNATURE) return 0;
+    dir = &nt->OptionalHeader.DataDirectory[IMAGE_DIRECTORY_ENTRY_EXCEPTION];
+    if (!dir->VirtualAddress || !dir->Size) return 0;
+    if ((size_t)dir->VirtualAddress + (size_t)dir->Size > img->image_size) return 0;
+    rf = (const RUNTIME_FUNCTION *)(img->mapped + dir->VirtualAddress);
+    count = dir->Size / (uint32_t)sizeof(RUNTIME_FUNCTION);
+    hi = count;
+    while (lo < hi) {
+        uint32_t mid = lo + (hi - lo) / 2u;
+        if (rva < rf[mid].BeginAddress) {
+            hi = mid;
+        } else if (rva >= rf[mid].EndAddress) {
+            lo = mid + 1u;
+        } else {
+            idx = mid;
+            found = 1;
+            break;
+        }
+    }
+    if (!found) return 0;
+    {
+        uint32_t b = rf[idx].BeginAddress;
+        uint32_t e = rf[idx].EndAddress;
+        /* Merge contiguous MSVC UNW_FLAG_CHAININFO (0x04) PDATA chunks whose parent chains back to [b, e). */
+        if (rva == b) {
+            while (idx + 1u < count && rf[idx + 1u].BeginAddress == e) {
+                uint32_t uw_rva = rf[idx + 1u].UnwindData;
+                if (!lt_unwind_chains_to_range(img, uw_rva, b, e)) break;
+                idx++;
+                e = rf[idx].EndAddress;
+            }
+        }
+        if (out_begin) *out_begin = b;
+        if (out_end) *out_end = e;
+    }
+    return 1;
+}
+
+static uint32_t lt_fn_pdata_size(const lt_disk_jvm_t *img, uintptr_t addr) {
+    uint32_t rva, b = 0, e = 0;
+    if (!img || !img->mapped || !lt_in_jvm(img, addr)) return 0;
+    rva = (uint32_t)(addr - img->base);
+    if (!lt_lookup_pdata_span(img, rva, &b, &e) || b != rva || e <= b) return 0;
+    return e - b;
+}
+
+static size_t lt_scan_fn_calls_full(const lt_disk_jvm_t *img, void *fn,
+                                    lt_call_site_t *out, size_t max_out) {
+    uintptr_t fn_addr;
+    uint32_t fn_size;
+    const uint8_t *p;
+    size_t pos = 0, count = 0;
+    if (!img || !img->mapped || !fn || !out || max_out == 0) return 0;
+    fn_addr = (uintptr_t)fn;
+    fn_size = lt_fn_pdata_size(img, fn_addr);
+    if (fn_size == 0 || fn_size > 16384u) return 0;
+    p = lt_clean_ptr(img, fn_addr, fn_size);
+    if (!p) return 0;
+    while (pos < fn_size && count < max_out) {
+        hde64s hs;
+        unsigned int ilen = hde64_disasm(p + pos, &hs);
+        if (!ilen || pos + ilen > fn_size) break;
+        if ((hs.opcode == 0xE8 || hs.opcode == 0xE9) && (hs.flags & F_IMM32)) {
+            uintptr_t tgt = fn_addr + pos + ilen + (intptr_t)(int32_t)hs.imm.imm32;
+            if (lt_in_jvm(img, tgt) && (tgt < fn_addr || tgt >= fn_addr + fn_size)) {
+                out[count].offset = pos;
+                out[count].target = tgt;
+                out[count].is_jmp = (hs.opcode == 0xE9) ? 1 : 0;
+                count++;
+            }
+        }
+        pos += ilen;
+    }
+    return count;
+}
+
+static void *lt_find_largest_pdata_callee(const lt_disk_jvm_t *img, void *fn, uint32_t min_size) {
+    lt_call_site_t sites[128];
+    size_t n = lt_scan_fn_calls_full(img, fn, sites, 128);
+    size_t i;
+    uintptr_t best = 0;
+    uint32_t best_sz = 0;
+    for (i = 0; i < n; ++i) {
+        uint32_t sz = lt_fn_pdata_size(img, sites[i].target);
+        if (sz >= min_size && sz > best_sz) {
+            best_sz = sz;
+            best = sites[i].target;
+        }
+    }
+    return (void *)best;
+}
+
+static int lt_find_create_from_stream_and_cflh_flag(const lt_disk_jvm_t *img,
+                                                    void *load_new_fn,
+                                                    void **out_create,
+                                                    uintptr_t *out_flag) {
+    lt_call_site_t load_calls[128];
+    size_t n_load, i;
+    uintptr_t data_lo, data_hi;
+    if (out_create) *out_create = NULL;
+    if (out_flag) *out_flag = 0;
+    if (!img || !img->mapped || !load_new_fn || !img->data_rva || !img->data_size) return 0;
+    data_lo = img->base + img->data_rva;
+    data_hi = data_lo + img->data_size;
+    n_load = lt_scan_fn_calls_full(img, load_new_fn, load_calls, 128);
+    for (i = 1; i < n_load; ++i) {
+        uintptr_t cand = load_calls[i].target;
+        uint32_t fsz = lt_fn_pdata_size(img, cand);
+        const uint8_t *code;
+        lt_call_site_t inner[64];
+        size_t n_inner, k;
+        int has_shared_cfs = 0;
+        if (fsz < 400u || fsz > 2500u) continue;
+        n_inner = lt_scan_fn_calls_full(img, (void *)cand, inner, 64);
+        for (k = 0; k < n_inner && !has_shared_cfs; ++k) {
+            size_t prev;
+            for (prev = 0; prev < i; ++prev) {
+                if (load_calls[prev].target == inner[k].target) {
+                    has_shared_cfs = 1;
+                    break;
+                }
+            }
+        }
+        if (!has_shared_cfs) continue;
+        code = lt_clean_ptr(img, cand, fsz);
+        if (!code) continue;
+        for (size_t pos = 0; pos < fsz; ) {
+            hde64s hs;
+            unsigned int ilen = hde64_disasm(code + pos, &hs);
+            if (!ilen || pos + ilen > fsz) break;
+            if ((hs.flags & F_MODRM) && hs.modrm_mod == 0 && hs.modrm_rm == 5 &&
+                    (hs.opcode == 0x38 || hs.opcode == 0x3A ||
+                     (hs.opcode == 0x80 && hs.modrm_reg == 7 && (hs.flags & F_IMM8) && hs.imm.imm8 == 0))) {
+                uint32_t imm_bytes = (hs.flags & F_IMM8) ? 1u : 0u;
+                if (ilen >= imm_bytes + 5u) {
+                    int32_t disp = 0;
+                    uintptr_t flag_addr;
+                    memcpy(&disp, code + pos + (ilen - imm_bytes - 4u), 4);
+                    flag_addr = cand + pos + ilen + (intptr_t)disp;
+                    if (flag_addr >= data_lo && flag_addr < data_hi) {
+                        size_t look = pos + ilen;
+                        size_t look_lim = look + 24u;
+                        if (look_lim > fsz) look_lim = fsz;
+                        while (look < look_lim) {
+                            hde64s hs2;
+                            unsigned int ilen2 = hde64_disasm(code + look, &hs2);
+                            if (!ilen2 || look + ilen2 > fsz) break;
+                            if ((hs2.opcode == 0x74 && (hs2.flags & F_IMM8)) ||
+                                    (hs2.opcode == 0x0F && hs2.opcode2 == 0x84 && (hs2.flags & F_IMM32))) {
+                                intptr_t rel = (hs2.opcode == 0x74)
+                                        ? (intptr_t)(int8_t)hs2.imm.imm8
+                                        : (intptr_t)(int32_t)hs2.imm.imm32;
+                                uintptr_t jtgt = cand + look + ilen2 + rel;
+                                if (jtgt > cand + look + ilen2 && jtgt < cand + fsz) {
+                                    size_t joff = (size_t)(jtgt - cand);
+                                    int has_call_in_branch = 0;
+                                    for (k = 0; k < n_inner; ++k) {
+                                        if (inner[k].offset > look && inner[k].offset < joff) {
+                                            has_call_in_branch = 1;
+                                            break;
+                                        }
+                                    }
+                                    if (has_call_in_branch) {
+                                        if (out_create) *out_create = (void *)cand;
+                                        if (out_flag) *out_flag = flag_addr;
+                                        return 1;
+                                    }
+                                }
+                            }
+                            look += ilen2;
+                        }
+                    }
+                }
+            }
+            pos += ilen;
+        }
+    }
+    return 0;
+}
+
+static size_t lt_find_caps_offset_in_wrapper(const lt_disk_jvm_t *img, void *w_redef) {
+    uint32_t fsz;
+    const uint8_t *code;
+    size_t pos = 0;
+    if (!img || !img->mapped || !w_redef) return 0;
+    fsz = lt_fn_pdata_size(img, (uintptr_t)w_redef);
+    if (fsz == 0 || fsz > 1024u) return 0;
+    code = lt_clean_ptr(img, (uintptr_t)w_redef, fsz);
+    if (!code) return 0;
+    while (pos < fsz) {
+        hde64s hs;
+        unsigned int ilen = hde64_disasm(code + pos, &hs);
+        if (!ilen || pos + ilen > fsz) break;
+        if (hs.opcode == 0xF7 && (hs.flags & F_MODRM) && hs.modrm_reg == 0 &&
+                hs.modrm_mod == 2 && (hs.flags & F_IMM32) && hs.imm.imm32 == 0x200u) {
+            uint32_t off = hs.disp.disp32;
+            if (off >= 0x100u && off <= 0x220u) return (size_t)off;
+        } else if (hs.opcode == 0xF6 && (hs.flags & F_MODRM) && hs.modrm_reg == 0 &&
+                hs.modrm_mod == 2 && (hs.flags & F_IMM8) && hs.imm.imm8 == 0x02u) {
+            uint32_t off = hs.disp.disp32;
+            if (off >= 0x101u && off <= 0x221u) return (size_t)(off - 1u);
         }
         pos += ilen;
     }
@@ -874,6 +1100,7 @@ static int lt_find_vm_redefine_targets(const lt_disk_jvm_t *img,
     lt_call_site_t rc[64], rt[96];
     size_t nrc, nrt, i, j;
     if (!internal_redefine || !internal_retransform || !out) return 0;
+    memset(out, 0, sizeof(*out));
     nrc = lt_scan_clean_calls(img, internal_redefine, 640, rc, 64);
     nrt = lt_scan_clean_calls(img, internal_retransform, 1400, rt, 96);
 
@@ -884,6 +1111,13 @@ static int lt_find_vm_redefine_targets(const lt_disk_jvm_t *img,
             if (rt[j].target == rc[i].target && rt[j + 1].target == rc[i + 1].target &&
                 rt[j + 1].offset - rt[j].offset <= 32) {
                 if (lt_probe_vm_redef_ctor(img, rc[i].target, rc[i + 1].target, out)) {
+                    out->redefine_single_class = lt_find_largest_pdata_callee(img, out->doit, 1000u);
+                    out->load_new_class_versions = lt_find_largest_pdata_callee(img, out->doit_prologue, 1000u);
+                    if (out->load_new_class_versions) {
+                        lt_find_create_from_stream_and_cflh_flag(
+                                img, out->load_new_class_versions,
+                                &out->create_from_stream, &out->should_post_cflh_flag);
+                    }
                     return 1;
                 }
             }
@@ -906,7 +1140,40 @@ static int lt_find_vm_redefine_targets(const lt_disk_jvm_t *img,
 #include <stdlib.h>
 
 #define LT_JVMTI_ENV_MAGIC 0x71EEu
-#define LT_SLAB_SIZE (256u * 1024u)
+#define LT_SLAB_SIZE (512u * 1024u)
+
+typedef struct {
+    uintptr_t from;
+    uintptr_t to;
+} lt_clone_redir_t;
+
+typedef struct {
+    jvmtiError (LT_CALL *fn_redef_normal)(jvmtiEnv *, lt_i32, const jvmtiClassDefinition *);
+    jvmtiError (LT_CALL *fn_redef_nocflh)(jvmtiEnv *, lt_i32, const jvmtiClassDefinition *);
+    jvmtiError (LT_CALL *fn_retrans_deep)(jvmtiEnv *, lt_i32, const lt_ref *);
+    void *c_i_redef_normal;
+    void *c_i_redef_nocflh;
+    void *c_i_retrans_deep;
+    void *c_ctor_normal;
+    void *c_ctor_nocflh;
+    void *c_vm_exec;
+    void *c_doit;
+    void *c_prologue_normal;
+    void *c_prologue_nocflh;
+    void *c_epilogue;
+    void *c_redef_single;
+    void *c_load_normal;
+    void *c_load_nocflh;
+    void *c_create_normal;
+    void *c_create_nocflh;
+    uint8_t *slab_zero_byte;
+    uintptr_t *slab_vft_normal;
+    uintptr_t *slab_vft_nocflh;
+    size_t caps_off;
+    uint32_t status_mask;
+    int ready;
+    int nocflh_ready;
+} lt_direct_redef_state_t;
 
 typedef struct {
     size_t env_size;
@@ -979,6 +1246,8 @@ typedef struct {
     void *fn_get_jvmti_interface;
     void *fn_create_a_jvmti;
     lt_vm_redef_targets_t vm_redef;
+    lt_direct_redef_state_t direct_redef;
+    uint8_t direct_redef_env[0x240];
 
     lt_i32 (LT_CALL *orig_vm_get_env)(lt_vm_t *, void **, lt_i32);
     lt_i32 (LT_CALL *orig_get_jvmti_interface)(lt_vm_t *, void **, lt_i32);
@@ -1043,6 +1312,7 @@ static void lt_pop_self_scope(void) {
 static int lt_is_own_env_ptr(const void *ptr) {
     uintptr_t p, o;
     if (!ptr) return 0;
+    if (ptr == (const void *)g_shield.direct_redef_env) return 1;
     if (g_shield.shadow_ti && ptr == (const void *)g_shield.shadow_ti) return 1;
     if (!g_shield.own_ti) return 0;
     p = (uintptr_t)ptr;
@@ -1074,6 +1344,8 @@ static void LT_CALL lt_probe_cflh_sentinel(
     (void)name; (void)protection_domain; (void)class_data_len; (void)class_data;
     (void)new_class_data_len; (void)new_class_data;
 }
+
+static void lt_refresh_direct_redef_env(void);
 
 static void lt_discover_env_layout(jvmtiEnv *sample, const jvmtiCapabilities *caps, int allow_probe_cb) {
     const uint8_t *p;
@@ -1134,6 +1406,7 @@ static void lt_discover_env_layout(jvmtiEnv *sample, const jvmtiCapabilities *ca
         lt_pop_self_scope();
     }
     g_shield.layout.valid = 1;
+    lt_refresh_direct_redef_env();
 }
 
 static jvmtiEnv *volatile *lt_find_head_slot_via_chain(jvmtiEnv *needle) {
@@ -1702,18 +1975,65 @@ static void lt_seal_slab_ro(void) {
     }
 }
 
-static void *lt_clone_fn_redirect(const lt_disk_jvm_t *img, void *fn_addr,
-                                  void *redirect_from, void *redirect_to) {
-    uint32_t rva, begin_rva = 0, end_rva = 0, fn_size, pos = 0;
+static void *lt_alloc_slab_data(const void *init_data, size_t size, size_t align) {
+    size_t aligned;
+    uint8_t *dst;
+    if (!g_shield.exec_slab || g_shield.slab_sealed || size == 0) return NULL;
+    if (align < 1u) align = 1u;
+    aligned = (g_shield.slab_used + align - 1u) & ~(align - 1u);
+    if (aligned + size > g_shield.slab_cap) return NULL;
+    dst = g_shield.exec_slab + aligned;
+    if (init_data) memcpy(dst, init_data, size);
+    else memset(dst, 0, size);
+    g_shield.slab_used = aligned + size;
+    return (void *)dst;
+}
+
+static uint32_t lt_measure_leaf_fn_size(const lt_disk_jvm_t *img, uintptr_t fn_addr) {
+    const uint8_t *p = lt_clean_ptr(img, fn_addr, 256);
+    size_t pos = 0, max_branch_target = 0;
+    if (!p) return 0;
+    while (pos < 240u) {
+        hde64s hs;
+        unsigned int ilen = hde64_disasm(p + pos, &hs);
+        if (!ilen || pos + ilen > 240u) return 0;
+        if ((hs.flags & F_RELATIVE) && (hs.flags & F_IMM8)) {
+            intptr_t tgt = (intptr_t)pos + (intptr_t)ilen + (intptr_t)(int8_t)hs.imm.imm8;
+            if (tgt < 0) return 0;
+            if ((size_t)tgt > max_branch_target) max_branch_target = (size_t)tgt;
+        } else if ((hs.flags & F_RELATIVE) && (hs.flags & F_IMM32) && hs.opcode != 0xE8) {
+            intptr_t tgt = (intptr_t)pos + (intptr_t)ilen + (intptr_t)(int32_t)hs.imm.imm32;
+            if (tgt >= 0 && tgt < 240 && (size_t)tgt > max_branch_target) {
+                max_branch_target = (size_t)tgt;
+            }
+        }
+        if (hs.opcode == 0xC3 && pos + ilen > max_branch_target) {
+            return (uint32_t)(pos + ilen);
+        }
+        pos += ilen;
+    }
+    return 0;
+}
+
+static void *lt_clone_fn_multi(const lt_disk_jvm_t *img, void *fn_addr, int allow_leaf,
+                               const lt_clone_redir_t *redirs, size_t n_redirs) {
+    uint32_t rva, begin_rva = 0, end_rva = 0, fn_size = 0, pos = 0;
     size_t aligned;
     uint8_t *dst;
     uintptr_t orig_start, orig_end;
     if (!img || !img->mapped || !lt_in_jvm_ptr(img, fn_addr)) return NULL;
     if (g_shield.slab_sealed || !lt_alloc_near_slab(img)) return NULL;
     rva = (uint32_t)((uintptr_t)fn_addr - img->base);
-    if (!lt_lookup_pdata(img, rva, &begin_rva, &end_rva) || begin_rva != rva) return NULL;
-    fn_size = end_rva - begin_rva;
-    if (fn_size == 0 || fn_size > 8192u) return NULL;
+    if (lt_lookup_pdata_span(img, rva, &begin_rva, &end_rva) && begin_rva == rva) {
+        fn_size = end_rva - begin_rva;
+    } else if (allow_leaf) {
+        fn_size = lt_measure_leaf_fn_size(img, (uintptr_t)fn_addr);
+        begin_rva = rva;
+        end_rva = rva + fn_size;
+    } else {
+        return NULL;
+    }
+    if (fn_size == 0 || fn_size > 16384u) return NULL;
 
     aligned = (g_shield.slab_used + 15u) & ~(size_t)15u;
     if (aligned + fn_size > g_shield.slab_cap) return NULL;
@@ -1748,10 +2068,17 @@ static void *lt_clone_fn_redirect(const lt_disk_jvm_t *img, void *fn_addr,
             int32_t old_disp = 0, d32;
             uintptr_t target;
             intptr_t new_disp;
+            size_t r;
             if (ilen < imm_bytes + 5u) return NULL;
             disp_off = ilen - imm_bytes - 4u;
             memcpy(&old_disp, dst + pos + disp_off, 4);
             target = orig_next + (intptr_t)old_disp;
+            for (r = 0; r < n_redirs; ++r) {
+                if (redirs[r].from && redirs[r].to && target == redirs[r].from) {
+                    target = redirs[r].to;
+                    break;
+                }
+            }
             new_disp = (intptr_t)target - (intptr_t)dst_next;
             if (new_disp < INT32_MIN || new_disp > INT32_MAX) return NULL;
             d32 = (int32_t)new_disp;
@@ -1771,8 +2098,12 @@ static void *lt_clone_fn_redirect(const lt_disk_jvm_t *img, void *fn_addr,
                 if (target < orig_start || target >= orig_end) {
                     intptr_t new_rel;
                     int32_t r32;
-                    if (redirect_from && redirect_to && target == (uintptr_t)redirect_from) {
-                        target = (uintptr_t)redirect_to;
+                    size_t r;
+                    for (r = 0; r < n_redirs; ++r) {
+                        if (redirs[r].from && redirs[r].to && target == redirs[r].from) {
+                            target = redirs[r].to;
+                            break;
+                        }
                     }
                     new_rel = (intptr_t)target - (intptr_t)dst_next;
                     if (new_rel < INT32_MIN || new_rel > INT32_MAX) return NULL;
@@ -1787,6 +2118,15 @@ static void *lt_clone_fn_redirect(const lt_disk_jvm_t *img, void *fn_addr,
     g_shield.slab_used = aligned + fn_size;
     FlushInstructionCache(GetCurrentProcess(), dst, fn_size);
     return (void *)dst;
+}
+
+static void *lt_clone_fn_redirect(const lt_disk_jvm_t *img, void *fn_addr,
+                                  void *redirect_from, void *redirect_to) {
+    lt_clone_redir_t r;
+    r.from = (uintptr_t)redirect_from;
+    r.to = (uintptr_t)redirect_to;
+    return lt_clone_fn_multi(img, fn_addr, 0, (redirect_from && redirect_to) ? &r : NULL,
+                             (redirect_from && redirect_to) ? 1u : 0u);
 }
 
 static void *lt_clone_fn(const lt_disk_jvm_t *img, void *fn_addr) {
@@ -2273,6 +2613,228 @@ static jvmtiError LT_CALL lt_priv_RetransformClasses(jvmtiEnv *env, lt_i32 cnt, 
     return err;
 }
 
+static void lt_refresh_direct_redef_env(void) {
+    size_t caps_off = g_shield.direct_redef.caps_off;
+    size_t off_magic = g_shield.layout.valid ? g_shield.layout.off_magic : 8u;
+    size_t off_ver = g_shield.layout.valid ? g_shield.layout.off_version : 12u;
+    size_t off_retrans = g_shield.layout.valid ? g_shield.layout.off_is_retransformable : 0x18u;
+    if (caps_off == 0) {
+        caps_off = (g_shield.layout.valid && g_shield.layout.off_caps) ? g_shield.layout.off_caps : 0x178u;
+    }
+    memset(g_shield.direct_redef_env, 0, sizeof(g_shield.direct_redef_env));
+    *(void **)(g_shield.direct_redef_env + 0) = (void *)&g_shield.private_vtable;
+    if (off_magic + 4u <= sizeof(g_shield.direct_redef_env)) {
+        *(uint32_t *)(g_shield.direct_redef_env + off_magic) = LT_JVMTI_ENV_MAGIC;
+    }
+    if (off_ver + 4u <= sizeof(g_shield.direct_redef_env)) {
+        *(uint32_t *)(g_shield.direct_redef_env + off_ver) = JVMTI_VERSION_1_2;
+    }
+    if (off_retrans < sizeof(g_shield.direct_redef_env)) {
+        g_shield.direct_redef_env[off_retrans] = 1;
+    }
+    if (caps_off + sizeof(jvmtiCapabilities) <= sizeof(g_shield.direct_redef_env)) {
+        jvmtiCapabilities dc;
+        memset(&dc, 0, sizeof(dc));
+        dc.can_redefine_classes = 1;
+        dc.can_redefine_any_class = 1;
+        dc.can_retransform_classes = 1;
+        dc.can_retransform_any_class = 1;
+        memcpy(g_shield.direct_redef_env + caps_off, &dc, sizeof(dc));
+    }
+}
+
+static void lt_init_direct_redefine(const lt_disk_jvm_t *img,
+                                    void *w_redef, void *i_redef, void *i_retrans,
+                                    void **out_c_w_redef, void **out_c_i_retrans) {
+    lt_direct_redef_state_t *dr = &g_shield.direct_redef;
+    const lt_vm_redef_targets_t *vt;
+    uintptr_t clean_vft[9];
+    uint8_t zero_init = 0;
+
+    if (out_c_w_redef) *out_c_w_redef = NULL;
+    if (out_c_i_retrans) *out_c_i_retrans = NULL;
+    if (dr->ready) {
+        if (out_c_w_redef) *out_c_w_redef = (void *)dr->fn_redef_normal;
+        if (out_c_i_retrans) *out_c_i_retrans = dr->c_i_retrans_deep;
+        return;
+    }
+    if (!img || !img->mapped || g_shield.slab_sealed || !lt_alloc_near_slab(img)) return;
+    if (!i_redef || !i_retrans) return;
+    if (!lt_find_vm_redefine_targets(img, i_redef, i_retrans, &g_shield.vm_redef)) return;
+    vt = &g_shield.vm_redef;
+    if (!vt->ctor || !vt->vftable || !vt->doit || !vt->doit_prologue || !vt->doit_epilogue ||
+            !vt->vmthread_execute) {
+        return;
+    }
+    if (!lt_read_clean(img, (uintptr_t)vt->vftable, clean_vft, sizeof(clean_vft))) return;
+
+    dr->c_redef_single = vt->redefine_single_class
+            ? lt_clone_fn_multi(img, vt->redefine_single_class, 0, NULL, 0) : NULL;
+    dr->c_epilogue = lt_clone_fn_multi(img, vt->doit_epilogue, 0, NULL, 0);
+    dr->c_vm_exec = lt_clone_fn_multi(img, vt->vmthread_execute, 0, NULL, 0);
+    if (dr->c_redef_single) {
+        lt_clone_redir_t r = { (uintptr_t)vt->redefine_single_class, (uintptr_t)dr->c_redef_single };
+        dr->c_doit = lt_clone_fn_multi(img, vt->doit, 0, &r, 1u);
+    } else {
+        dr->c_doit = lt_clone_fn_multi(img, vt->doit, 0, NULL, 0);
+    }
+
+    dr->c_create_normal = vt->create_from_stream
+            ? lt_clone_fn_multi(img, vt->create_from_stream, 0, NULL, 0) : NULL;
+    if (vt->load_new_class_versions) {
+        if (dr->c_create_normal) {
+            lt_clone_redir_t r_cfs_n = { (uintptr_t)vt->create_from_stream, (uintptr_t)dr->c_create_normal };
+            dr->c_load_normal = lt_clone_fn_multi(img, vt->load_new_class_versions, 0, &r_cfs_n, 1u);
+        } else {
+            dr->c_load_normal = lt_clone_fn_multi(img, vt->load_new_class_versions, 0, NULL, 0);
+        }
+    }
+    if (dr->c_load_normal) {
+        lt_clone_redir_t r = { (uintptr_t)vt->load_new_class_versions, (uintptr_t)dr->c_load_normal };
+        dr->c_prologue_normal = lt_clone_fn_multi(img, vt->doit_prologue, 0, &r, 1u);
+    } else {
+        dr->c_prologue_normal = lt_clone_fn_multi(img, vt->doit_prologue, 0, NULL, 0);
+    }
+    if (dr->c_doit && dr->c_prologue_normal && dr->c_epilogue) {
+        uintptr_t vft_n[9];
+        memcpy(vft_n, clean_vft, sizeof(vft_n));
+        vft_n[0] = (uintptr_t)dr->c_doit;
+        vft_n[1] = (uintptr_t)dr->c_prologue_normal;
+        vft_n[2] = (uintptr_t)dr->c_epilogue;
+        dr->slab_vft_normal = (uintptr_t *)lt_alloc_slab_data(vft_n, sizeof(vft_n), 8u);
+        if (dr->slab_vft_normal) {
+            lt_clone_redir_t r = { (uintptr_t)vt->vftable, (uintptr_t)dr->slab_vft_normal };
+            dr->c_ctor_normal = lt_clone_fn_multi(img, vt->ctor, 1, &r, 1u);
+        }
+    }
+    if (dr->c_ctor_normal && dr->c_vm_exec) {
+        lt_clone_redir_t r_exec[2] = {
+            { (uintptr_t)vt->ctor, (uintptr_t)dr->c_ctor_normal },
+            { (uintptr_t)vt->vmthread_execute, (uintptr_t)dr->c_vm_exec }
+        };
+        dr->c_i_redef_normal = lt_clone_fn_multi(img, i_redef, 0, r_exec, 2u);
+        dr->c_i_retrans_deep = lt_clone_fn_multi(img, i_retrans, 0, r_exec, 2u);
+        if (w_redef && dr->c_i_redef_normal) {
+            lt_clone_redir_t r_w = { (uintptr_t)i_redef, (uintptr_t)dr->c_i_redef_normal };
+            dr->fn_redef_normal = (jvmtiError (LT_CALL *)(jvmtiEnv *, lt_i32, const jvmtiClassDefinition *))
+                    lt_clone_fn_multi(img, w_redef, 0, &r_w, 1u);
+        }
+        if (g_shield.true_vtable.RetransformClasses && dr->c_i_retrans_deep) {
+            void *w_retrans = (void *)g_shield.true_vtable.RetransformClasses;
+            lt_clone_redir_t r_rt = { (uintptr_t)i_retrans, (uintptr_t)dr->c_i_retrans_deep };
+            dr->fn_retrans_deep = (jvmtiError (LT_CALL *)(jvmtiEnv *, lt_i32, const lt_ref *))
+                    lt_clone_fn_multi(img, w_retrans, 0, &r_rt, 1u);
+        }
+    }
+
+    if (vt->create_from_stream && vt->should_post_cflh_flag && dr->c_doit && dr->c_epilogue && dr->c_vm_exec) {
+        dr->slab_zero_byte = (uint8_t *)lt_alloc_slab_data(&zero_init, 1u, 8u);
+        if (dr->slab_zero_byte) {
+            lt_clone_redir_t r_cfs = { vt->should_post_cflh_flag, (uintptr_t)dr->slab_zero_byte };
+            dr->c_create_nocflh = lt_clone_fn_multi(img, vt->create_from_stream, 0, &r_cfs, 1u);
+            if (dr->c_create_nocflh) {
+                lt_clone_redir_t r_load = { (uintptr_t)vt->create_from_stream, (uintptr_t)dr->c_create_nocflh };
+                dr->c_load_nocflh = lt_clone_fn_multi(img, vt->load_new_class_versions, 0, &r_load, 1u);
+            }
+            if (dr->c_load_nocflh) {
+                lt_clone_redir_t r_pro = { (uintptr_t)vt->load_new_class_versions, (uintptr_t)dr->c_load_nocflh };
+                dr->c_prologue_nocflh = lt_clone_fn_multi(img, vt->doit_prologue, 0, &r_pro, 1u);
+            }
+            if (dr->c_prologue_nocflh) {
+                uintptr_t vft_nc[9];
+                memcpy(vft_nc, clean_vft, sizeof(vft_nc));
+                vft_nc[0] = (uintptr_t)dr->c_doit;
+                vft_nc[1] = (uintptr_t)dr->c_prologue_nocflh;
+                vft_nc[2] = (uintptr_t)dr->c_epilogue;
+                dr->slab_vft_nocflh = (uintptr_t *)lt_alloc_slab_data(vft_nc, sizeof(vft_nc), 8u);
+                if (dr->slab_vft_nocflh) {
+                    lt_clone_redir_t r_ctor = { (uintptr_t)vt->vftable, (uintptr_t)dr->slab_vft_nocflh };
+                    dr->c_ctor_nocflh = lt_clone_fn_multi(img, vt->ctor, 1, &r_ctor, 1u);
+                }
+            }
+            if (dr->c_ctor_nocflh) {
+                lt_clone_redir_t r_nc[2] = {
+                    { (uintptr_t)vt->ctor, (uintptr_t)dr->c_ctor_nocflh },
+                    { (uintptr_t)vt->vmthread_execute, (uintptr_t)dr->c_vm_exec }
+                };
+                dr->c_i_redef_nocflh = lt_clone_fn_multi(img, i_redef, 0, r_nc, 2u);
+                if (w_redef && dr->c_i_redef_nocflh) {
+                    lt_clone_redir_t r_w = { (uintptr_t)i_redef, (uintptr_t)dr->c_i_redef_nocflh };
+                    dr->fn_redef_nocflh = (jvmtiError (LT_CALL *)(jvmtiEnv *, lt_i32, const jvmtiClassDefinition *))
+                            lt_clone_fn_multi(img, w_redef, 0, &r_w, 1u);
+                }
+            }
+        }
+    }
+
+    dr->caps_off = lt_find_caps_offset_in_wrapper(img, w_redef);
+    lt_refresh_direct_redef_env();
+
+    dr->nocflh_ready = (dr->fn_redef_nocflh != NULL);
+    dr->ready = (dr->fn_redef_normal != NULL);
+    dr->status_mask =
+        (dr->ready ? 1u : 0u) |
+        (dr->c_ctor_normal ? 2u : 0u) |
+        (dr->c_vm_exec ? 4u : 0u) |
+        (dr->c_doit ? 8u : 0u) |
+        (dr->c_prologue_normal ? 16u : 0u) |
+        (dr->c_epilogue ? 32u : 0u) |
+        (dr->c_redef_single ? 64u : 0u) |
+        (dr->c_load_normal ? 128u : 0u) |
+        (dr->nocflh_ready ? 256u : 0u);
+    if (out_c_w_redef) *out_c_w_redef = (void *)dr->fn_redef_normal;
+    if (out_c_i_retrans) *out_c_i_retrans = dr->c_i_retrans_deep;
+    if (getenv("LT_DEBUG")) {
+        fprintf(stderr, "[lt-direct-redef] ok=%d nocflh=%d mask=0x%x slab=%zu/%zu\n",
+                dr->ready, dr->nocflh_ready, dr->status_mask, g_shield.slab_used, g_shield.slab_cap);
+        fflush(stderr);
+    }
+}
+
+static jvmtiError lt_direct_redefine_classes(jvmtiEnv *env_or_null, lt_i32 cnt,
+                                            const jvmtiClassDefinition *defs, int bypass_cflh) {
+    jvmtiEnv *priv_env = (jvmtiEnv *)g_shield.direct_redef_env;
+    if (g_shield.direct_redef.ready) {
+        lt_refresh_direct_redef_env();
+    }
+    if (bypass_cflh && g_shield.direct_redef.nocflh_ready && g_shield.direct_redef.fn_redef_nocflh) {
+        return g_shield.direct_redef.fn_redef_nocflh(priv_env, cnt, defs);
+    }
+    if (g_shield.direct_redef.ready && g_shield.direct_redef.fn_redef_normal) {
+        lt_wrap_all_foreign_cflh();
+        return g_shield.direct_redef.fn_redef_normal(priv_env, cnt, defs);
+    }
+    if (g_shield.private_vtable_ready && g_shield.raw_private_vtable.RedefineClasses) {
+        jvmtiEnv *use_env = lt_resolve_priv_env(env_or_null ? env_or_null : g_shield.own_ti);
+        if (use_env) {
+            lt_link_env_to_head(use_env);
+            lt_wrap_all_foreign_cflh();
+            return g_shield.raw_private_vtable.RedefineClasses(use_env, cnt, defs);
+        }
+    }
+    return JVMTI_ERROR_WRONG_PHASE;
+}
+
+static jvmtiError lt_direct_retransform_classes(jvmtiEnv *env_or_null, lt_i32 cnt, const lt_ref *classes) {
+    jvmtiEnv *use_env = lt_resolve_priv_env(env_or_null ? env_or_null : g_shield.own_ti);
+    if (use_env) {
+        lt_link_env_to_head(use_env);
+    } else if (g_shield.direct_redef.fn_retrans_deep) {
+        lt_refresh_direct_redef_env();
+        use_env = (jvmtiEnv *)g_shield.direct_redef_env;
+    }
+    if (!use_env) return JVMTI_ERROR_WRONG_PHASE;
+    if (g_shield.direct_redef.fn_retrans_deep) {
+        lt_wrap_all_foreign_cflh();
+        return g_shield.direct_redef.fn_retrans_deep(use_env, cnt, classes);
+    }
+    if (g_shield.private_vtable_ready && g_shield.raw_private_vtable.RetransformClasses) {
+        lt_wrap_all_foreign_cflh();
+        return g_shield.raw_private_vtable.RetransformClasses(use_env, cnt, classes);
+    }
+    return JVMTI_ERROR_WRONG_PHASE;
+}
+
 static int lt_init_private_vtable(jvmtiEnv *sample_ti) {
     size_t nslots = sizeof(struct jvmtiInterface_1_) / sizeof(void *);
     void **priv;
@@ -2301,16 +2863,30 @@ static int lt_init_private_vtable(jvmtiEnv *sample_ti) {
         void *i_redef = w_redef ? lt_find_internal_jvmti_method(&g_shield.disk_jvm, w_redef, sh_helpers, n_sh) : NULL;
         void *i_retrans = w_retrans ? lt_find_internal_jvmti_method(&g_shield.disk_jvm, w_retrans, sh_helpers, n_sh) : NULL;
         void *i_loaded = w_loaded ? lt_find_internal_jvmti_method(&g_shield.disk_jvm, w_loaded, sh_helpers, n_sh) : NULL;
-        void *c_i_redef = i_redef ? lt_clone_fn(&g_shield.disk_jvm, i_redef) : NULL;
-        void *c_i_retrans = i_retrans ? lt_clone_fn(&g_shield.disk_jvm, i_retrans) : NULL;
+        void *c_w_redef_direct = NULL;
+        void *c_i_retrans_direct = NULL;
+        void *c_i_redef = NULL;
+        void *c_i_retrans = NULL;
         void *c_i_loaded = i_loaded ? lt_clone_fn(&g_shield.disk_jvm, i_loaded) : NULL;
+        lt_init_direct_redefine(&g_shield.disk_jvm, w_redef, i_redef, i_retrans,
+                                &c_w_redef_direct, &c_i_retrans_direct);
+        c_i_redef = g_shield.direct_redef.c_i_redef_normal
+                ? g_shield.direct_redef.c_i_redef_normal
+                : (i_redef ? lt_clone_fn(&g_shield.disk_jvm, i_redef) : NULL);
+        c_i_retrans = c_i_retrans_direct
+                ? c_i_retrans_direct
+                : (i_retrans ? lt_clone_fn(&g_shield.disk_jvm, i_retrans) : NULL);
 
         priv = (void **)&g_shield.raw_private_vtable;
         for (i = 0; i < nslots; ++i) {
             if (priv[i] && lt_in_jvm_ptr(&g_shield.disk_jvm, priv[i])) {
                 void *cloned = NULL;
-                if (priv[i] == w_redef && c_i_redef) {
+                if (priv[i] == w_redef && c_w_redef_direct) {
+                    cloned = c_w_redef_direct;
+                } else if (priv[i] == w_redef && c_i_redef) {
                     cloned = lt_clone_fn_redirect(&g_shield.disk_jvm, priv[i], i_redef, c_i_redef);
+                } else if (priv[i] == w_retrans && g_shield.direct_redef.fn_retrans_deep) {
+                    cloned = (void *)g_shield.direct_redef.fn_retrans_deep;
                 } else if (priv[i] == w_retrans && c_i_retrans) {
                     cloned = lt_clone_fn_redirect(&g_shield.disk_jvm, priv[i], i_retrans, c_i_retrans);
                 } else if (priv[i] == w_loaded && c_i_loaded) {
@@ -3102,7 +3678,7 @@ static void lt_init_early_jvmti(jvmtiEnv **out_ti) {
         want_caps.can_get_bytecodes = 1;
         lt_acquire_jvmti_resilient(g_shield.vm, out_ti, &want_caps);
     }
-    if (!g_shield.private_vtable_ready && g_shield.own_ti) {
+    if (!g_shield.private_vtable_ready) {
         lt_init_private_vtable(g_shield.own_ti);
     }
     if (g_shield.private_vtable_ready && g_shield.own_ti && lt_mem_writable(g_shield.own_ti, sizeof(void *))) {
@@ -3228,7 +3804,7 @@ static void lt_install_shield(lt_vm_t *vm, jvmtiEnv **out_ti) {
         void *i_bc = disk_ok ? lt_find_internal_jvmti_method(&g_shield.disk_jvm, (void *)vt->GetBytecodes, shared_helpers, n_shared) : NULL;
         void *i_cp = disk_ok ? lt_find_internal_jvmti_method(&g_shield.disk_jvm, (void *)vt->GetConstantPool, shared_helpers, n_shared) : NULL;
 
-        if (disk_ok && i_redef && i_retrans) {
+        if (disk_ok && i_redef && i_retrans && !g_shield.direct_redef.ready) {
             lt_find_vm_redefine_targets(&g_shield.disk_jvm, i_redef, i_retrans, &g_shield.vm_redef);
         }
 
