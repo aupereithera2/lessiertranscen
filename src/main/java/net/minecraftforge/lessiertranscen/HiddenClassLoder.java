@@ -276,7 +276,7 @@ public final class HiddenClassLoder
     }
 
     private static final byte[] readPayload(Class<?> lookupHost, String simpleName, String internalName) {
-        String sealedPath = TranscenMod.ATLAS_PREFIX + "h_" + simpleName + ".png";
+        String sealedPath = boot_VaultKey.ATLAS_PREFIX + "h_" + simpleName + ".png";
         byte[] directSealed = boot_Boot2.readCleanOwnEntryBytes(sealedPath);
         if (directSealed != null) {
             return unseal(directSealed, internalName, sealedPath);
@@ -306,7 +306,7 @@ public final class HiddenClassLoder
 
     private static final byte[] unseal(byte[] sealed, String aadLabel, String source) {
         try {
-            return TranscenMod.unsealSuperPngPayload(sealed, aadLabel);
+            return boot_VaultKey.unsealSuperPngPayload(sealed, aadLabel);
         } catch (Throwable failure) {
             throw new IllegalStateException("Cannot unseal hidden entity payload: " + source, failure);
         }

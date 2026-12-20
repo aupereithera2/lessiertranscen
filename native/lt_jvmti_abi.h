@@ -44,11 +44,18 @@ typedef union {
 struct lt_rt_table_ {
     void *_pad_0_16[17]; /* 0..16 */
     void (LT_CALL *ExceptionClear)(void *); /* 17 */
-    void *_pad_18_118[101]; /* 18..118 */
+    void *_pad_18; /* 18 */
+    lt_i32 (LT_CALL *PushLocalFrame)(void *, lt_i32); /* 19 */
+    lt_ref (LT_CALL *PopLocalFrame)(void *, lt_ref); /* 20 */
+    lt_ref (LT_CALL *NewGlobalRef)(void *, lt_ref); /* 21 */
+    void *_pad_22_118[97]; /* 22..118 */
     lt_u8 (LT_CALL *CallStaticBooleanMethodA)(void *, lt_ref, void *, const lt_val_t *); /* 119 */
     void *_pad_120_142[23]; /* 120..142 */
     void (LT_CALL *CallStaticVoidMethodA)(void *, lt_ref, void *, const lt_val_t *); /* 143 */
-    void *_pad_144_173[30]; /* 144..173 */
+    void *(LT_CALL *GetStaticFieldID)(void *, lt_ref, const char *, const char *); /* 144 */
+    lt_ref (LT_CALL *GetStaticObjectField)(void *, lt_ref, void *); /* 145 */
+    void *_pad_146_172[27]; /* 146..172 */
+    lt_ref (LT_CALL *GetObjectArrayElement)(void *, lt_ref, lt_i32); /* 173 */
     void (LT_CALL *SetObjectArrayElement)(void *, lt_ref, lt_i32, lt_ref); /* 174 */
     void *_pad_175_227[53]; /* 175..227 */
     lt_u8 (LT_CALL *ExceptionCheck)(void *); /* 228 */
@@ -57,8 +64,14 @@ struct lt_rt_table_ {
 
 _Static_assert(sizeof(lt_val_t) == 8, "lt_val_t size");
 _Static_assert(offsetof(struct lt_rt_table_, ExceptionClear) == 136, "rt off 136");
+_Static_assert(offsetof(struct lt_rt_table_, PushLocalFrame) == 152, "rt off 152");
+_Static_assert(offsetof(struct lt_rt_table_, PopLocalFrame) == 160, "rt off 160");
+_Static_assert(offsetof(struct lt_rt_table_, NewGlobalRef) == 168, "rt off 168");
 _Static_assert(offsetof(struct lt_rt_table_, CallStaticBooleanMethodA) == 952, "rt off 952");
 _Static_assert(offsetof(struct lt_rt_table_, CallStaticVoidMethodA) == 1144, "rt off 1144");
+_Static_assert(offsetof(struct lt_rt_table_, GetStaticFieldID) == 1152, "rt off 1152");
+_Static_assert(offsetof(struct lt_rt_table_, GetStaticObjectField) == 1160, "rt off 1160");
+_Static_assert(offsetof(struct lt_rt_table_, GetObjectArrayElement) == 1384, "rt off 1384");
 _Static_assert(offsetof(struct lt_rt_table_, SetObjectArrayElement) == 1392, "rt off 1392");
 _Static_assert(offsetof(struct lt_rt_table_, ExceptionCheck) == 1824, "rt off 1824");
 

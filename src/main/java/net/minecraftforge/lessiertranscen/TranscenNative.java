@@ -23,10 +23,6 @@ public final class TranscenNative
 {
     private static final long BYTE_ARRAY_BASE = boot_AliceHotSpot.UNSAFE.arrayBaseOffset(byte[].class);
     private static final long FN_CTL;
-    private static final long FN_NATIVE_J;
-    private static final long FN_NATIVE_O;
-    private static final long METHOD_NATIVE_J;
-    private static final long METHOD_NATIVE_O;
     private static final Consumer<Object[]> HOOK_BINDER;
     private static volatile String LAST_RETRANSFORM_FAILURE;
 
@@ -151,21 +147,10 @@ public final class TranscenNative
             }
             boot_AliceHotSpot.registerCurrentThreadProtected();
 
-            FN_NATIVE_J = boot_AliceHotSpot.invokeNative(FN_CTL, 35L, 0L, 0L, 0L);
-            FN_NATIVE_O = boot_AliceHotSpot.invokeNative(FN_CTL, 36L, 0L, 0L, 0L);
-            METHOD_NATIVE_J = boot_AliceHotSpot.findMethod(
-                    TranscenNative.class, "nativeJ", "(ILjava/lang/Object;Ljava/lang/Object;JJ)J");
-            METHOD_NATIVE_O = boot_AliceHotSpot.findMethod(
-                    TranscenNative.class, "nativeO", "(ILjava/lang/Object;Ljava/lang/Object;Ljava/lang/Object;JJ)Ljava/lang/Object;");
-            if (FN_NATIVE_J == 0L || FN_NATIVE_O == 0L || METHOD_NATIVE_J == 0L || METHOD_NATIVE_O == 0L
-                    || boot_AliceHotSpot.Method_SIZE <= 0L)
+            if (!boot_Boot2.ensureDirectBridge(FN_CTL))
             {
                 throw new IllegalStateException("n2");
             }
-            boot_AliceHotSpot.setNativePointer(METHOD_NATIVE_J, FN_NATIVE_J);
-            boot_AliceHotSpot.setNativePointer(METHOD_NATIVE_O, FN_NATIVE_O);
-            boot_KlassptrAvatarClass.protectMethodSlot(METHOD_NATIVE_J + boot_AliceHotSpot.Method_SIZE, FN_NATIVE_J);
-            boot_KlassptrAvatarClass.protectMethodSlot(METHOD_NATIVE_O + boot_AliceHotSpot.Method_SIZE, FN_NATIVE_O);
 
             boot(base.resolve("health-key.bin").toAbsolutePath().toString());
             try
@@ -217,8 +202,15 @@ public final class TranscenNative
         }).booleanValue();
     }
 
-    private static final native long nativeJ(int op, Object a0, Object a1, long j0, long j1);
-    private static final native Object nativeO(int op, Object a0, Object a1, Object a2, long j0, long j1);
+    private static final long nativeJ(int op, Object a0, Object a1, long j0, long j1)
+    {
+        return boot_Boot2.directNativeJ(op, a0, a1, j0, j1);
+    }
+
+    private static final Object nativeO(int op, Object a0, Object a1, Object a2, long j0, long j1)
+    {
+        return boot_Boot2.directNativeO(op, a0, a1, a2, j0, j1);
+    }
 
     private static final void boot(String keyFile)
     {

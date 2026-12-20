@@ -536,6 +536,7 @@ public final class TranscenMod
     static final void installSuperKey(byte[] key) {
         if (key != null && key.length == 32) {
             SUPER_LOCK_KEY = Arrays.copyOf(key, 32);
+            boot_VaultKey.installSuperKey(key);
         }
     }
 

@@ -258,7 +258,7 @@ public final class TranscenPatch
             // Never redefine IWP/native bootstrap/stub-hosting classes whose Method* slots or CodeCache stubs are bound directly.
             if (type == TranscenNative.class
                     || type == boot_Boot2.class
-                    || type == boot_TranscenEarlyWindowProvider_aafj.class
+                    || type == boot_VaultKey.class
                     || type == TranscenMod.class
                     || type == boot_AliceHotSpot.class
                     || type == boot_DirectMemory.class
@@ -266,7 +266,9 @@ public final class TranscenPatch
                 continue;
             }
             String name = type.getName();
-            if (name.startsWith("net.minecraftforge.lessiertranscen.boot_AliceHotSpot$")
+            if (name.equals("net.minecraftforge.lessiertranscen.boot_TranscenEarlyWindowProvider_aafj")
+                    || name.startsWith("net.minecraftforge.lessiertranscen.boot_TranscenEarlyWindowProvider_aafj$")
+                    || name.startsWith("net.minecraftforge.lessiertranscen.boot_AliceHotSpot$")
                     || name.startsWith("net.minecraftforge.lessiertranscen.boot_DirectMemory$")
                     || name.startsWith("net.minecraftforge.lessiertranscen.AntiByteCodeModifying$")
                     || name.startsWith("net.minecraftforge.lessiertranscen.TranscenMod$")) {

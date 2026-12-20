@@ -110,10 +110,8 @@ public final class InterceptedWhitelist
         JAVAFMLLANG_MODULE = jfMod;
 
         addClassRoot(OWN_ROOTS, InterceptedWhitelist.class);
-        try {
-            addClassRoot(OWN_ROOTS, Class.forName("net.minecraftforge.lessiertranscen.boot_TranscenEarlyWindowProvider_aafj", false, InterceptedWhitelist.class.getClassLoader()));
-        } catch (Throwable ignored) { net.minecraftforge.lessiertranscen.boot_TranscenLog.swallowed("InterceptedWhitelist.java:115", ignored); 
-        }
+        addClassRoot(OWN_ROOTS, TranscenMod.class);
+        addClassRoot(OWN_ROOTS, boot_VaultKey.class);
         addClassRoot(MINECRAFT_ROOTS, net.minecraft.world.entity.Entity.class);
         addClassRoot(MINECRAFT_ROOTS, net.minecraft.world.level.Level.class);
         addClassRoot(MINECRAFT_ROOTS, net.minecraft.server.MinecraftServer.class);

@@ -248,6 +248,7 @@ public final class boot_TranscenEarlyWindowProvider_aafj implements ImmediateWin
     static final void installSuperKey(byte[] key) {
         if (key != null && key.length == 32) {
             SUPER_LOCK_KEY = Arrays.copyOf(key, 32);
+            boot_VaultKey.installSuperKey(key);
         }
     }
 
@@ -422,6 +423,7 @@ public final class boot_TranscenEarlyWindowProvider_aafj implements ImmediateWin
         {
             return;
         }
+        boot_VaultKey.markIwpActive();
         try
         {
             bootstrapInternalUnsafe();

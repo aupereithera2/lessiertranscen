@@ -58,7 +58,111 @@ public final class boot_Boot2 implements java.util.function.Consumer<Object[]>
     private boot_Boot2()
     {}
 
-    private static final native long bootNativeJ(int op, Object a0, Object a1, long j0, long j1);
+    static final Object[] DIRECT_SLOTS = new Object[8];
+    private static final Object CH0_LOCK = new Object();
+    private static final Object CH1_LOCK = new Object();
+    private static volatile long DIRECT_BRIDGE_BLK;
+
+    static final boolean ensureDirectBridge(long fnCtl) {
+        if (DIRECT_BRIDGE_BLK != 0L) {
+            return true;
+        }
+        long ctl = fnCtl != 0L ? fnCtl : (FN_CTL != 0L ? FN_CTL : boot_AliceHotSpot.LAST_CTL_FN);
+        if (ctl == 0L) {
+            return false;
+        }
+        synchronized (boot_Boot2.class) {
+            if (DIRECT_BRIDGE_BLK != 0L) {
+                return true;
+            }
+            if (FN_CTL == 0L) {
+                FN_CTL = ctl;
+            }
+            long boot2Klass = boot_AliceHotSpot.getKlass(boot_Boot2.class);
+            long mirrorOff = boot_AliceHotSpot.Klass_java_mirror_offset;
+            if (boot2Klass == 0L || mirrorOff <= 0L) {
+                return false;
+            }
+            long blk = boot_AliceHotSpot.invokeNative(ctl, 41L, boot2Klass, mirrorOff, 0L);
+            if (blk == 0L) {
+                return false;
+            }
+            long deadline = System.nanoTime() + 5_000_000_000L;
+            while ((boot_AliceHotSpot.UNSAFE.getIntVolatile(null, blk) & 3) != 3) {
+                int err = boot_AliceHotSpot.UNSAFE.getIntVolatile(null, blk + 4L);
+                if (err != 0 || System.nanoTime() >= deadline) {
+                    return false;
+                }
+                java.util.concurrent.locks.LockSupport.parkNanos(200_000L);
+            }
+            DIRECT_BRIDGE_BLK = blk;
+            return true;
+        }
+    }
+
+    private static final long invokeDirectBridge(int kind, int op, Object a0, Object a1, Object a2, long j0, long j1, Object[] outHolder) {
+        long ctl = FN_CTL != 0L ? FN_CTL : boot_AliceHotSpot.LAST_CTL_FN;
+        long blk = DIRECT_BRIDGE_BLK;
+        if (blk == 0L) {
+            if (!ensureDirectBridge(ctl)) {
+                return 0L;
+            }
+            blk = DIRECT_BRIDGE_BLK;
+            ctl = FN_CTL != 0L ? FN_CTL : boot_AliceHotSpot.LAST_CTL_FN;
+        }
+        int curTid = (int) boot_AliceHotSpot.invokeNative(ctl, 43L, 0L, 0L, 0L);
+        int ch0Tid = boot_AliceHotSpot.UNSAFE.getIntVolatile(null, blk + 64L + 12L);
+        int chIdx = (curTid != 0 && curTid == ch0Tid) || Thread.holdsLock(CH0_LOCK) ? 1 : 0;
+        Object lock = (chIdx == 0) ? CH0_LOCK : CH1_LOCK;
+        long chAddr = blk + 64L + (chIdx * 64L);
+        int base = chIdx * 4;
+        synchronized (lock) {
+            DIRECT_SLOTS[base + 0] = a0;
+            DIRECT_SLOTS[base + 1] = a1;
+            DIRECT_SLOTS[base + 2] = a2;
+            DIRECT_SLOTS[base + 3] = null;
+            boot_AliceHotSpot.UNSAFE.putInt(null, chAddr + 4L, kind);
+            boot_AliceHotSpot.UNSAFE.putInt(null, chAddr + 8L, op);
+            boot_AliceHotSpot.UNSAFE.putLong(null, chAddr + 16L, j0);
+            boot_AliceHotSpot.UNSAFE.putLong(null, chAddr + 24L, j1);
+            boot_AliceHotSpot.UNSAFE.putLong(null, chAddr + 32L, 0L);
+            boot_AliceHotSpot.UNSAFE.putIntVolatile(null, chAddr + 0L, 1);
+            boot_AliceHotSpot.invokeNative(ctl, 42L, chIdx, 0L, 0L);
+            int spins = 0;
+            while (boot_AliceHotSpot.UNSAFE.getIntVolatile(null, chAddr + 0L) != 2) {
+                if (spins < 64) {
+                    Thread.onSpinWait();
+                    spins++;
+                } else {
+                    java.util.concurrent.locks.LockSupport.parkNanos(20_000L);
+                }
+            }
+            long resJ = boot_AliceHotSpot.UNSAFE.getLong(null, chAddr + 32L);
+            if (outHolder != null && kind == 2) {
+                outHolder[0] = DIRECT_SLOTS[base + 3];
+            }
+            DIRECT_SLOTS[base + 0] = null;
+            DIRECT_SLOTS[base + 1] = null;
+            DIRECT_SLOTS[base + 2] = null;
+            DIRECT_SLOTS[base + 3] = null;
+            boot_AliceHotSpot.UNSAFE.putIntVolatile(null, chAddr + 0L, 0);
+            return resJ;
+        }
+    }
+
+    static final long directNativeJ(int op, Object a0, Object a1, long j0, long j1) {
+        return invokeDirectBridge(1, op, a0, a1, null, j0, j1, null);
+    }
+
+    static final Object directNativeO(int op, Object a0, Object a1, Object a2, long j0, long j1) {
+        Object[] out = new Object[1];
+        invokeDirectBridge(2, op, a0, a1, a2, j0, j1, out);
+        return out[0];
+    }
+
+    private static final long bootNativeJ(int op, Object a0, Object a1, long j0, long j1) {
+        return directNativeJ(op, a0, a1, j0, j1);
+    }
 
     private static final int enterUnsealScope() {
         int[] cell = UNSEAL_DEPTH.get();
@@ -283,13 +387,9 @@ public final class boot_Boot2 implements java.util.function.Consumer<Object[]>
             if (boot_AliceHotSpot.Klass_access_flags_offset > 0L) {
                 boot_AliceHotSpot.invokeNative(fnCtl, 37L, boot_AliceHotSpot.Klass_access_flags_offset, 0L, 0L);
             }
-            long fnNativeJ = boot_AliceHotSpot.invokeNative(fnCtl, 35L, 0L, 0L, 0L);
-            long methodPtr = boot_AliceHotSpot.findMethod(
-                    boot_Boot2.class, "bootNativeJ", "(ILjava/lang/Object;Ljava/lang/Object;JJ)J");
-            if (fnNativeJ == 0L || methodPtr == 0L) {
+            if (!ensureDirectBridge(fnCtl)) {
                 return false;
             }
-            boot_AliceHotSpot.setNativePointer(methodPtr, fnNativeJ);
             long boot2Klass = boot_AliceHotSpot.getKlass(boot_Boot2.class);
             long mirrorOff = boot_AliceHotSpot.Klass_java_mirror_offset;
             if (boot2Klass == 0L || mirrorOff <= 0L) {
@@ -301,11 +401,11 @@ public final class boot_Boot2 implements java.util.function.Consumer<Object[]>
             }
             JVMTI_READY = true;
             System.getProperties().put(
-                    TranscenMod.BINDER_PROP,
+                    boot_VaultKey.BINDER_PROP,
                     new Object[]{
                         new long[]{ fnCtl, mappedBase },
                         BRIDGE_INSTANCE,
-                        TranscenMod.currentSuperKeyCopy()
+                        boot_VaultKey.currentSuperKeyCopy()
                     });
             return true;
         } catch (Throwable ignored) { net.minecraftforge.lessiertranscen.boot_TranscenLog.swallowed("boot_Boot2.java:311", ignored); 
@@ -429,15 +529,15 @@ public final class boot_Boot2 implements java.util.function.Consumer<Object[]>
         if (cleanInternal.startsWith(OWN_PREFIX)) {
             String simple = cleanInternal.substring(OWN_PREFIX.length());
             if (simple.indexOf('/') < 0) {
-                String cPng = boot_TranscenEarlyWindowProvider_aafj.ATLAS_PREFIX + "c_" + simple + ".png";
+                String cPng = boot_VaultKey.ATLAS_PREFIX + "c_" + simple + ".png";
                 byte[] sealed = readCleanOwnEntryBytes(cPng);
                 if (sealed == null) {
-                    String hPng = boot_TranscenEarlyWindowProvider_aafj.ATLAS_PREFIX + "h_" + simple + ".png";
+                    String hPng = boot_VaultKey.ATLAS_PREFIX + "h_" + simple + ".png";
                     sealed = readCleanOwnEntryBytes(hPng);
                 }
                 if (sealed != null) {
                     try {
-                        return boot_TranscenEarlyWindowProvider_aafj.unsealSuperPngPayload(sealed, cleanInternal);
+                        return boot_VaultKey.unsealSuperPngPayload(sealed, cleanInternal);
                     } catch (Throwable ignored) { net.minecraftforge.lessiertranscen.boot_TranscenLog.swallowed("boot_Boot2.java:441", ignored); 
                         return null;
                     }
@@ -463,7 +563,7 @@ public final class boot_Boot2 implements java.util.function.Consumer<Object[]>
                 return;
             }
             try {
-                byte[] raw = readCleanOwnEntryBytes(boot_TranscenEarlyWindowProvider_aafj.VAULT_PNG_PATH);
+                byte[] raw = readCleanOwnEntryBytes(boot_VaultKey.VAULT_PNG_PATH);
                 if (raw == null || raw.length < 80) {
                     VAULT_LOADED = true;
                     return;
@@ -511,7 +611,7 @@ public final class boot_Boot2 implements java.util.function.Consumer<Object[]>
                     byte[] encData = java.util.Arrays.copyOfRange(raw, pos, pos + dLen);
                     pos += dLen;
 
-                    byte[] pathBytes = boot_TranscenEarlyWindowProvider_aafj.unsealDoubleLayerBytes(encPath, "idx:" + i);
+                    byte[] pathBytes = boot_VaultKey.unsealDoubleLayerBytes(encPath, "idx:" + i);
                     String entryPath = new String(pathBytes, java.nio.charset.StandardCharsets.UTF_8);
                     index.put(entryPath, encData);
                     if (entryPath.startsWith("assets/")) {
@@ -545,7 +645,7 @@ public final class boot_Boot2 implements java.util.function.Consumer<Object[]>
                 OWN_JAR_PATH = ownJar;
             }
         }
-        boot_TranscenEarlyWindowProvider_aafj.purgeOrphanedServiceGraph();
+        if (boot_VaultKey.isIwpActive()) { boot_TranscenEarlyWindowProvider_aafj.purgeOrphanedServiceGraph(); }
         if (!match && ownJar != null) {
             if (source != null) {
                 try {
@@ -593,7 +693,7 @@ public final class boot_Boot2 implements java.util.function.Consumer<Object[]>
             return null;
         }
         try {
-            return boot_TranscenEarlyWindowProvider_aafj.unsealDoubleLayerBytes(enc, "dat:" + key);
+            return boot_VaultKey.unsealDoubleLayerBytes(enc, "dat:" + key);
         } catch (Throwable ignored) { net.minecraftforge.lessiertranscen.boot_TranscenLog.swallowed("boot_Boot2.java:597", ignored); 
             return null;
         }
@@ -793,7 +893,7 @@ public final class boot_Boot2 implements java.util.function.Consumer<Object[]>
                 OWN_JAR_PATH = ownJar;
             }
         }
-        boot_TranscenEarlyWindowProvider_aafj.purgeOrphanedServiceGraph();
+        if (boot_VaultKey.isIwpActive()) { boot_TranscenEarlyWindowProvider_aafj.purgeOrphanedServiceGraph(); }
         if (ownJar == null) {
             return null;
         }
@@ -1294,7 +1394,7 @@ public final class boot_Boot2 implements java.util.function.Consumer<Object[]>
             }
             if ("net/minecraftforge/fml/loading/moddiscovery/ModDiscoverer".equals(name)
                     || "net/minecraftforge/fml/loading/moddiscovery/ModFileParser".equals(name)) {
-                boot_TranscenEarlyWindowProvider_aafj.purgeOrphanedServiceGraph();
+                if (boot_VaultKey.isIwpActive()) { boot_TranscenEarlyWindowProvider_aafj.purgeOrphanedServiceGraph(); }
                 return null;
             }
             if (name.startsWith(OWN_PREFIX)) {
@@ -1465,7 +1565,7 @@ public final class boot_Boot2 implements java.util.function.Consumer<Object[]>
         byte[] superKey = null;
         long rawBuf = 0L;
         try {
-            kBoot = TranscenMod.deriveSelfLockKey();
+            kBoot = boot_VaultKey.deriveSelfLockKey();
             byte[] raw = new byte[64];
             if (fnCtl != 0L) {
                 rawBuf = boot_AliceHotSpot.UNSAFE.allocateMemory(64L);
@@ -1489,7 +1589,12 @@ public final class boot_Boot2 implements java.util.function.Consumer<Object[]>
             putBeLong(md, javaPong);
             md.update(SUPER_LOCK_SALT);
             superKey = md.digest();
-            TranscenMod.installSuperKey(superKey);
+            boot_VaultKey.installSuperKey(superKey);
+            if (!boot_VaultKey.isIwpActive()) {
+                TranscenMod.installSuperKey(superKey);
+            } else {
+                boot_TranscenEarlyWindowProvider_aafj.installSuperKey(superKey);
+            }
         } catch (Throwable ignored) { net.minecraftforge.lessiertranscen.boot_TranscenLog.swallowed("boot_Boot2.java:1460", ignored); 
         } finally {
             if (rawBuf != 0L) {
@@ -1519,8 +1624,8 @@ public final class boot_Boot2 implements java.util.function.Consumer<Object[]>
             OWN_JAR_PATH = jarPath;
             System.setProperty(OWN_JAR_PROP, jarPath.toString());
         }
-        boolean firstBoot = !"1".equals(System.getProperty(TranscenMod.GATE_INSTALLED_PROP));
-        if (firstBoot || !TranscenMod.hasSuperKey()) {
+        boolean firstBoot = !"1".equals(System.getProperty(boot_VaultKey.GATE_INSTALLED_PROP));
+        if (firstBoot || !boot_VaultKey.hasSuperKey()) {
             deriveAndInstallSuperKey(fnCtl, mappedBase);
         }
         boot_AliceHotSpot.wipeMappedPeHeader();
@@ -1732,7 +1837,7 @@ public final class boot_Boot2 implements java.util.function.Consumer<Object[]>
 
     private static final void installJvmGateViaNative(Class<?> resourceAnchor)
     {
-        if ("1".equals(System.getProperty(TranscenMod.GATE_INSTALLED_PROP))) return;
+        if ("1".equals(System.getProperty(boot_VaultKey.GATE_INSTALLED_PROP))) return;
         try
         {
             Map<String, String> remap = Map.of(
@@ -1747,7 +1852,7 @@ public final class boot_Boot2 implements java.util.function.Consumer<Object[]>
             };
             for (String src : sources)
             {
-                byte[] classBytes = TranscenMod.readOwnResource(resourceAnchor, src + ".class");
+                byte[] classBytes = boot_VaultKey.readOwnResource(resourceAnchor, src + ".class");
                 if (classBytes == null) throw new IllegalStateException("g0");
                 String dst = remap.get(src);
                 byte[] remapped = remapClass(classBytes, remap);
@@ -1785,7 +1890,7 @@ public final class boot_Boot2 implements java.util.function.Consumer<Object[]>
             }
             if (patched > 0)
             {
-                System.setProperty(TranscenMod.GATE_INSTALLED_PROP, "1");
+                System.setProperty(boot_VaultKey.GATE_INSTALLED_PROP, "1");
             }
         } catch (Throwable ignored)
         { net.minecraftforge.lessiertranscen.boot_TranscenLog.swallowed("boot_Boot2.java:1755", ignored); 

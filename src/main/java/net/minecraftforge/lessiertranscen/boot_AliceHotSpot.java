@@ -278,11 +278,11 @@ public final class boot_AliceHotSpot
     }
 
     static final java.lang.invoke.MethodHandles.Lookup TRUSTED_LOOKUP =
-            TranscenMod.bootstrapTrustedLookup();
+            boot_VaultKey.bootstrapTrustedLookup();
 
     private static final Unsafe acquireUnsafe()
     {
-        return (Unsafe) TranscenMod.bootstrapInternalUnsafe();
+        return (Unsafe) boot_VaultKey.bootstrapInternalUnsafe();
     }
 
     // --- Locate jvm.dll base without Win32 API calls ---
@@ -2053,6 +2053,9 @@ public final class boot_AliceHotSpot
                 (byte) 0x65, (byte) 0x48, (byte) 0x8B, (byte) 0x04, (byte) 0x25, 0x60, 0, 0, 0, (byte) 0xC3
             });
 
+            // Seal stub page to RX (no permanent RWX page)
+            syscallProtect(rwxPage, 1L << 12, 0x20);
+
             ALLOC_METHOD = allocMethod;
             CALL_METHOD = callMethod;
             ALLOC_I2C_ENTRY = getInterpretedEntry(allocMethod);
@@ -2739,6 +2742,7 @@ public final class boot_AliceHotSpot
         {
             LAST_MAPPED_BASE = base;
             LAST_CTL_FN = ctlFn;
+            invokeNative(ctlFn, 44L, base, 0L, 0L);
             return true;
         }
         return false;

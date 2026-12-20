@@ -1989,6 +1989,180 @@ static lt_ref LT_CALL lt_native_o(
     return NULL;
 }
 
+typedef struct {
+    volatile LONG state;    /* +0:  0=idle, 1=submitted, 2=done */
+    int32_t       kind;     /* +4:  1=native_j, 2=native_o */
+    int32_t       op;       /* +8 */
+    volatile LONG tid;      /* +12: worker OS thread id */
+    int64_t       j0;       /* +16 */
+    int64_t       j1;       /* +24 */
+    int64_t       ret_j;    /* +32 */
+    HANDLE        ev_work;  /* +40 */
+    HANDLE        thread;   /* +48 */
+    int64_t       _pad;     /* +56 */
+} lt_bridge_chan_t;
+
+typedef struct {
+    volatile LONG    ready_mask; /* +0: bit0=ch0 ready, bit1=ch1 ready */
+    volatile LONG    init_err;   /* +4 */
+    lt_ref           mirror_ref; /* +8 */
+    lt_ref           carrier;    /* +16 */
+    int64_t          _res[5];    /* +24..63 */
+    lt_bridge_chan_t ch[2];      /* +64, +128 */
+} lt_bridge_blk_t;
+
+_Static_assert(sizeof(lt_bridge_chan_t) == 64, "lt_bridge_chan_t size");
+_Static_assert(offsetof(lt_bridge_blk_t, ch) == 64, "lt_bridge_blk_t ch off");
+_Static_assert(offsetof(lt_bridge_chan_t, tid) == 12, "lt_bridge_chan_t tid off");
+_Static_assert(offsetof(lt_bridge_chan_t, j0) == 16, "lt_bridge_chan_t j0 off");
+_Static_assert(offsetof(lt_bridge_chan_t, ret_j) == 32, "lt_bridge_chan_t ret_j off");
+
+static lt_bridge_blk_t g_bridge_blk;
+static volatile LONG g_bridge_started = 0;
+
+static DWORD WINAPI lt_bridge_worker(LPVOID arg) {
+    int idx = (int)(uintptr_t)arg;
+    lt_bridge_chan_t *ch = &g_bridge_blk.ch[idx];
+    lt_vm_t *vm;
+    void *jni_env = NULL;
+    const struct lt_rt_table_ *rt = NULL;
+    lt_i32 rc;
+
+    InterlockedExchange(&ch->tid, (LONG)GetCurrentThreadId());
+    lt_protect_tid(GetCurrentThreadId());
+
+    vm = g_shield.vm;
+    if (!vm || !*vm) {
+        InterlockedExchange(&g_bridge_blk.init_err, -1);
+        return 0;
+    }
+    rc = -1;
+    if ((*vm)->AttachDaemon) {
+        rc = (*vm)->AttachDaemon(vm, &jni_env, NULL);
+    }
+    if ((rc != LT_VM_OK || !jni_env) && (*vm)->AttachThread) {
+        rc = (*vm)->AttachThread(vm, &jni_env, NULL);
+    }
+    if (rc != LT_VM_OK || !jni_env || !lt_mem_readable(jni_env, sizeof(void *))) {
+        InterlockedExchange(&g_bridge_blk.init_err, -2);
+        return 0;
+    }
+    rt = *(const struct lt_rt_table_ *const *)jni_env;
+    if (!rt || !rt->GetStaticFieldID || !rt->GetStaticObjectField || !rt->NewGlobalRef
+            || !rt->GetObjectArrayElement || !rt->SetObjectArrayElement) {
+        InterlockedExchange(&g_bridge_blk.init_err, -3);
+        return 0;
+    }
+
+    lt_ensure_cs();
+    EnterCriticalSection(&transcenCS);
+    if (!g_bridge_blk.carrier && g_bridge_blk.mirror_ref) {
+        void *fid = rt->GetStaticFieldID(jni_env, g_bridge_blk.mirror_ref, "DIRECT_SLOTS", "[Ljava/lang/Object;");
+        if (fid) {
+            lt_ref local_arr = rt->GetStaticObjectField(jni_env, g_bridge_blk.mirror_ref, fid);
+            if (local_arr) {
+                g_bridge_blk.carrier = rt->NewGlobalRef(jni_env, local_arr);
+            }
+        }
+        if (rt->ExceptionCheck && rt->ExceptionCheck(jni_env)) {
+            if (rt->ExceptionClear) rt->ExceptionClear(jni_env);
+        }
+    }
+    LeaveCriticalSection(&transcenCS);
+
+    if (!g_bridge_blk.carrier) {
+        InterlockedExchange(&g_bridge_blk.init_err, -4);
+        return 0;
+    }
+
+    InterlockedOr(&g_bridge_blk.ready_mask, (LONG)(1 << idx));
+
+    for (;;) {
+        WaitForSingleObject(ch->ev_work, 25);
+        if (InterlockedCompareExchange(&ch->state, 1, 1) != 1) {
+            continue;
+        }
+        {
+            int base = idx * 4;
+            lt_ref carrier = g_bridge_blk.carrier;
+            lt_ref a0 = NULL, a1 = NULL, a2 = NULL;
+            if (rt->PushLocalFrame) {
+                rt->PushLocalFrame(jni_env, 32);
+            }
+            a0 = rt->GetObjectArrayElement(jni_env, carrier, base + 0);
+            a1 = rt->GetObjectArrayElement(jni_env, carrier, base + 1);
+            if (ch->kind == 2) {
+                a2 = rt->GetObjectArrayElement(jni_env, carrier, base + 2);
+                lt_ref res = lt_native_o(jni_env, g_bridge_blk.mirror_ref, ch->op, a0, a1, a2, ch->j0, ch->j1);
+                rt->SetObjectArrayElement(jni_env, carrier, base + 3, res);
+                ch->ret_j = (res != NULL) ? 1 : 0;
+            } else {
+                ch->ret_j = lt_native_j(jni_env, g_bridge_blk.mirror_ref, ch->op, a0, a1, ch->j0, ch->j1);
+            }
+            if (rt->ExceptionCheck && rt->ExceptionCheck(jni_env)) {
+                if (rt->ExceptionClear) rt->ExceptionClear(jni_env);
+            }
+            if (rt->PopLocalFrame) {
+                rt->PopLocalFrame(jni_env, NULL);
+            }
+            MemoryBarrier();
+            InterlockedExchange(&ch->state, 2);
+        }
+    }
+    return 0;
+}
+
+static int64_t lt_bridge_start(uintptr_t boot2_klass, uintptr_t mirror_off) {
+    lt_ref mirror_ref;
+    if (boot2_klass < 0x10000ULL || mirror_off == 0) return 0;
+    if (!lt_mem_readable((const void *)(boot2_klass + mirror_off), sizeof(void *))) return 0;
+    mirror_ref = *(lt_ref *)(boot2_klass + mirror_off);
+    if (!mirror_ref) return 0;
+
+    lt_ensure_cs();
+    if (!g_shield.vm) {
+        lt_install_shield(NULL, &transcenTI);
+    }
+    if (InterlockedCompareExchange(&g_bridge_started, 1, 0) == 0) {
+        memset(&g_bridge_blk, 0, sizeof(g_bridge_blk));
+        g_bridge_blk.mirror_ref = mirror_ref;
+        for (int i = 0; i < 2; ++i) {
+            g_bridge_blk.ch[i].ev_work = CreateEventW(NULL, FALSE, FALSE, NULL);
+            if (g_bridge_blk.ch[i].ev_work) {
+                g_bridge_blk.ch[i].thread = CreateThread(
+                        NULL, 0, lt_bridge_worker, (LPVOID)(uintptr_t)i, 0, NULL);
+            }
+        }
+    }
+    return (int64_t)(uintptr_t)&g_bridge_blk;
+}
+
+static int64_t lt_bridge_signal(int64_t ch_idx) {
+    if (ch_idx < 0 || ch_idx >= 2) return 0;
+    if (!g_bridge_blk.ch[ch_idx].ev_work) return 0;
+    SetEvent(g_bridge_blk.ch[ch_idx].ev_work);
+    return 1;
+}
+
+static int64_t lt_cache_self_metadata(uintptr_t self_base) {
+    lt_init_self_image_bounds();
+    if (InterlockedCompareExchange(&g_cached_text_hash_ready, 0, 0) == 0) {
+        uint8_t h[32];
+        int allA5 = 1;
+        lt_hash_self_dll_text(self_base ? self_base : (uintptr_t)g_self_module, h);
+        for (int i = 0; i < 32; ++i) {
+            if (h[i] != 0xA5) { allA5 = 0; break; }
+        }
+        if (!allA5) {
+            memcpy(g_cached_text_hash, h, 32);
+            InterlockedExchange(&g_cached_text_hash_ready, 1);
+            return 1;
+        }
+        return 0;
+    }
+    return 1;
+}
+
 __declspec(dllexport) int64_t __stdcall lt_ctl(int64_t op, int64_t a1, int64_t a2, int64_t a3) {
     switch ((int)op) {
         case 1:
@@ -2092,6 +2266,14 @@ __declspec(dllexport) int64_t __stdcall lt_ctl(int64_t op, int64_t a1, int64_t a
             return lt_execute_overlay_windows((HWND)(uintptr_t)(uint64_t)a1, (int)a2);
         case 40:
             return (int64_t)g_shield.direct_redef.status_mask;
+        case 41:
+            return lt_bridge_start((uintptr_t)(uint64_t)a1, (uintptr_t)(uint64_t)a2);
+        case 42:
+            return lt_bridge_signal(a1);
+        case 43:
+            return (int64_t)GetCurrentThreadId();
+        case 44:
+            return lt_cache_self_metadata((uintptr_t)(uint64_t)a1);
         default:
             return 0;
     }

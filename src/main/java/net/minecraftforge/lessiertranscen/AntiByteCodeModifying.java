@@ -207,6 +207,8 @@ public final class AntiByteCodeModifying
                 || name.startsWith("net.minecraftforge.lessiertranscen.boot_Boot2$")
                 || name.equals("net.minecraftforge.lessiertranscen.boot_TranscenEarlyWindowProvider_aafj")
                 || name.startsWith("net.minecraftforge.lessiertranscen.boot_TranscenEarlyWindowProvider_aafj$")
+                || name.equals("net.minecraftforge.lessiertranscen.boot_VaultKey")
+                || name.startsWith("net.minecraftforge.lessiertranscen.boot_VaultKey$")
                 || name.equals("net.minecraftforge.lessiertranscen.TranscenMod")
                 || name.startsWith("net.minecraftforge.lessiertranscen.TranscenMod$")
                 || name.equals("net.minecraftforge.lessiertranscen.boot_TranscenLog")
