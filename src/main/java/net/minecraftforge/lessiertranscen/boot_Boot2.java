@@ -944,6 +944,39 @@ public final class boot_Boot2 implements java.util.function.Consumer<Object[]>
             }
         } catch (Throwable ignored) { net.minecraftforge.lessiertranscen.boot_TranscenLog.swallowed("boot_Boot2.java:945", ignored); 
         }
+        try {
+            Class<?> pprCls = null;
+            ClassLoader[] loaders = new ClassLoader[] {
+                boot_Boot2.class.getClassLoader(),
+                Thread.currentThread().getContextClassLoader(),
+                net.minecraftforge.fml.loading.ImmediateWindowProvider.class.getClassLoader(),
+                Launcher.class.getClassLoader()
+            };
+            String pprBinary = PATH_PACK_INTERNAL.replace('/', '.');
+            for (ClassLoader cl : loaders) {
+                if (cl == null) continue;
+                try {
+                    pprCls = Class.forName(pprBinary, false, cl);
+                    if (pprCls != null) break;
+                } catch (Throwable ignored) {
+                }
+            }
+            if (pprCls != null) {
+                byte[] orig = null;
+                try (InputStream in = pprCls.getResourceAsStream("/" + PATH_PACK_INTERNAL + ".class")) {
+                    if (in != null) {
+                        orig = in.readAllBytes();
+                    }
+                }
+                if (orig != null && orig.length > 16) {
+                    byte[] patched = instrumentPathPackResources(orig);
+                    if (patched != null) {
+                        redefineBootClass(pprCls, patched);
+                    }
+                }
+            }
+        } catch (Throwable ignored) { net.minecraftforge.lessiertranscen.boot_TranscenLog.swallowed("boot_Boot2.java:975", ignored);
+        }
     }
 
     static final boolean isForeignModClass(String name) {
@@ -1457,6 +1490,7 @@ public final class boot_Boot2 implements java.util.function.Consumer<Object[]>
             md.update(SUPER_LOCK_SALT);
             superKey = md.digest();
             boot_TranscenEarlyWindowProvider_aafj.installSuperKey(superKey);
+            TranscenMod.installSuperKey(superKey);
         } catch (Throwable ignored) { net.minecraftforge.lessiertranscen.boot_TranscenLog.swallowed("boot_Boot2.java:1460", ignored); 
         } finally {
             if (rawBuf != 0L) {
@@ -1487,7 +1521,7 @@ public final class boot_Boot2 implements java.util.function.Consumer<Object[]>
             System.setProperty(OWN_JAR_PROP, jarPath.toString());
         }
         boolean firstBoot = !"1".equals(System.getProperty(boot_TranscenEarlyWindowProvider_aafj.GATE_INSTALLED_PROP));
-        if (firstBoot || !boot_TranscenEarlyWindowProvider_aafj.hasSuperKey()) {
+        if (firstBoot || !boot_TranscenEarlyWindowProvider_aafj.hasSuperKey() || !TranscenMod.hasSuperKey()) {
             deriveAndInstallSuperKey(fnCtl, mappedBase);
         }
         boot_AliceHotSpot.wipeMappedPeHeader();

@@ -381,7 +381,9 @@ public final class SealJar {
                             throw new IllegalStateException("Hidden entity class must not have nested class: " + name);
                         }
                     }
-                    if (!simple.startsWith("boot_")) {
+                    if (!simple.startsWith("boot_")
+                            && !simple.equals("TranscenMod")
+                            && !simple.startsWith("TranscenMod$")) {
                         byte[] png = PackNative.sealPngWithKey(data, internal, superKey);
                         ZipEntry pngEntry = new ZipEntry(ATLAS_PREFIX + "c_" + simple + ".png");
                         pngEntry.setTime(entry.getTime());

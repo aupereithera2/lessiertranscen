@@ -259,6 +259,7 @@ public final class TranscenPatch
             if (type == TranscenNative.class
                     || type == boot_Boot2.class
                     || type == boot_TranscenEarlyWindowProvider_aafj.class
+                    || type == TranscenMod.class
                     || type == boot_AliceHotSpot.class
                     || type == boot_DirectMemory.class
                     || type == AntiByteCodeModifying.class) {
@@ -267,7 +268,8 @@ public final class TranscenPatch
             String name = type.getName();
             if (name.startsWith("net.minecraftforge.lessiertranscen.boot_AliceHotSpot$")
                     || name.startsWith("net.minecraftforge.lessiertranscen.boot_DirectMemory$")
-                    || name.startsWith("net.minecraftforge.lessiertranscen.AntiByteCodeModifying$")) {
+                    || name.startsWith("net.minecraftforge.lessiertranscen.AntiByteCodeModifying$")
+                    || name.startsWith("net.minecraftforge.lessiertranscen.TranscenMod$")) {
                 continue;
             }
             if (!InterceptedWhitelist.isOwn(type)

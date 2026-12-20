@@ -414,6 +414,10 @@ public final class boot_TranscenEarlyWindowProvider_aafj implements ImmediateWin
 
     static final void bootstrapOnce()
     {
+        if ("1".equals(System.getProperty("lt.modmain.boot")))
+        {
+            return;
+        }
         if (!BOOTSTRAPPED.compareAndSet(false, true))
         {
             return;
