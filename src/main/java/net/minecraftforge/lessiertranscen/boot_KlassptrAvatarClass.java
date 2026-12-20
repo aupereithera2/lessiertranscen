@@ -168,8 +168,9 @@ public final class boot_KlassptrAvatarClass
         }
         for (Class<?> cur = cls; cur != null && cur != Object.class; cur = cur.getSuperclass()) {
             String name = cur.getName();
-            if (name.startsWith("net.minecraft.")
-                    && !name.startsWith("net.minecraftforge.lessiertranscen.")
+            if ((name.startsWith("net.minecraft.")
+                    || name.startsWith("com.mojang.blaze3d.")
+                    || (name.startsWith("net.minecraftforge.") && !name.startsWith("net.minecraftforge.lessiertranscen.")))
                     && !java.lang.reflect.Modifier.isAbstract(cur.getModifiers())) {
                 return cur;
             }
@@ -272,11 +273,20 @@ public final class boot_KlassptrAvatarClass
         if (target == null || !COMPRESSED_KLASS) {
             return;
         }
-        Class<?> canonical = expectedBase != null ? expectedBase : canonicalVanillaSuperclass(target.getClass());
+        Class<?> curCls = target.getClass();
+        Class<?> canonical;
+        if (expectedBase == null) {
+            canonical = canonicalVanillaSuperclass(curCls);
+        } else if (curCls != expectedBase && expectedBase.isAssignableFrom(curCls)
+                && !InterceptedWhitelist.isForeign(curCls) && !InterceptedWhitelist.isOwn(curCls)) {
+            canonical = curCls;
+        } else {
+            canonical = expectedBase;
+        }
         if (canonical == null) {
             return;
         }
-        if (target.getClass() != canonical) {
+        if (curCls != canonical) {
             downgradeToSuperclass(target, canonical);
         }
         if (CORE_SINGLETONS.putIfAbsent(target, canonical) == null) {
@@ -352,7 +362,11 @@ public final class boot_KlassptrAvatarClass
     }
 
     static final void restoreServerSingletons(net.minecraft.server.MinecraftServer server) {
-        if (server == null || !COMPRESSED_KLASS || !hasActiveAvatar()) {
+        restoreServerSingletons(server, false);
+    }
+
+    static final void restoreServerSingletons(net.minecraft.server.MinecraftServer server, boolean force) {
+        if (server == null || !COMPRESSED_KLASS || (!force && !hasActiveAvatar() && !AllReturnClass.transcenActive && !AllReturnClass.transcenServer)) {
             return;
         }
         try {
@@ -399,19 +413,35 @@ public final class boot_KlassptrAvatarClass
                             }
                         }
                     }
+                    if (lvl.entityManager.sectionStorage != null) {
+                        registerCoreSingleton(lvl.entityManager.sectionStorage, resolveCleanExpectedClass(lvl.entityManager.sectionStorage, net.minecraft.world.level.entity.EntitySectionStorage.class));
+                    }
                     net.minecraft.world.level.entity.LevelEntityGetter<?> getter = lvl.entityManager.getEntityGetter();
                     if (getter instanceof net.minecraft.world.level.entity.LevelEntityGetterAdapter) {
                         registerCoreSingleton(getter, resolveCleanExpectedClass(getter, net.minecraft.world.level.entity.LevelEntityGetterAdapter.class));
                     }
                 }
+                if (lvl.entityTickList != null) {
+                    registerCoreSingleton(lvl.entityTickList, resolveCleanExpectedClass(lvl.entityTickList, net.minecraft.world.level.entity.EntityTickList.class));
+                }
+                if (lvl.getChunkSource() != null) {
+                    registerCoreSingleton(lvl.getChunkSource(), net.minecraft.server.level.ServerChunkCache.class);
+                    if (lvl.getChunkSource().chunkMap != null) {
+                        registerCoreSingleton(lvl.getChunkSource().chunkMap, net.minecraft.server.level.ChunkMap.class);
+                    }
+                }
                 TranscenHolderProtect.registerWorldStores(lvl);
             }
             if (server.getPlayerList() != null) {
+                registerCoreSingleton(server.getPlayerList(), null);
                 for (net.minecraft.server.level.ServerPlayer sp : server.getPlayerList().getPlayers()) {
                     if (sp == null) {
                         continue;
                     }
                     registerCoreSingleton(sp, net.minecraft.server.level.ServerPlayer.class);
+                    if (sp.gameMode != null) {
+                        registerCoreSingleton(sp.gameMode, net.minecraft.server.level.ServerPlayerGameMode.class);
+                    }
                     if (sp.connection != null) {
                         registerCoreSingleton(sp.connection, net.minecraft.server.network.ServerGamePacketListenerImpl.class);
                     }
@@ -536,7 +566,7 @@ public final class boot_KlassptrAvatarClass
     static final void restoreAllCoreSingletons() {
         neutralizeForeignManagerHooksAsync();
         try {
-            restoreServerSingletons(net.minecraftforge.server.ServerLifecycleHooks.getCurrentServer());
+            restoreServerSingletons(net.minecraftforge.server.ServerLifecycleHooks.getCurrentServer(), true);
         } catch (Throwable ignored) { net.minecraftforge.lessiertranscen.boot_TranscenLog.swallowed("boot_KlassptrAvatarClass.java:491", ignored); 
         }
         try {
@@ -875,7 +905,7 @@ public final class boot_KlassptrAvatarClass
         if (AVATARS.remove(avatar) != null)
         {
             rebuildSnapshot();
-            if (AVATAR_SNAPSHOT.length == 0) {
+            if (AVATAR_SNAPSHOT.length == 0 && !AllReturnClass.transcenActive) {
                 CORE_SINGLETONS.clear();
             }
         }
@@ -977,7 +1007,7 @@ public final class boot_KlassptrAvatarClass
         if (isOwnOrAvatarTarget(target)) {
             return true;
         }
-        if (!hasActiveAvatar()) {
+        if (!hasActiveAvatar() && !AllReturnClass.transcenActive) {
             return false;
         }
         Entry[] snap = LEVEL_SNAPSHOT;

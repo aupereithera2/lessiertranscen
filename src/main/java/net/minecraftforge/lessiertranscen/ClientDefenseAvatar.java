@@ -62,6 +62,42 @@ public final class ClientDefenseAvatar
                 return;
             }
             boot_KlassptrAvatarClass.registerCoreSingleton(mc, Minecraft.class);
+            if (mc.gameRenderer != null) {
+                boot_KlassptrAvatarClass.registerCoreSingleton(mc.gameRenderer, net.minecraft.client.renderer.GameRenderer.class);
+            }
+            if (mc.levelRenderer != null) {
+                boot_KlassptrAvatarClass.registerCoreSingleton(mc.levelRenderer, net.minecraft.client.renderer.LevelRenderer.class);
+            }
+            if (mc.gui != null) {
+                boot_KlassptrAvatarClass.registerCoreSingleton(mc.gui, null);
+            }
+            if (mc.getWindow() != null) {
+                boot_KlassptrAvatarClass.registerCoreSingleton(mc.getWindow(), com.mojang.blaze3d.platform.Window.class);
+            }
+            if (mc.getMainRenderTarget() != null) {
+                boot_KlassptrAvatarClass.registerCoreSingleton(mc.getMainRenderTarget(), null);
+            }
+            if (mc.mouseHandler != null) {
+                boot_KlassptrAvatarClass.registerCoreSingleton(mc.mouseHandler, net.minecraft.client.MouseHandler.class);
+            }
+            if (mc.keyboardHandler != null) {
+                boot_KlassptrAvatarClass.registerCoreSingleton(mc.keyboardHandler, net.minecraft.client.KeyboardHandler.class);
+            }
+            if (mc.gameMode != null) {
+                boot_KlassptrAvatarClass.registerCoreSingleton(mc.gameMode, net.minecraft.client.multiplayer.MultiPlayerGameMode.class);
+            }
+            if (mc.particleEngine != null) {
+                boot_KlassptrAvatarClass.registerCoreSingleton(mc.particleEngine, net.minecraft.client.particle.ParticleEngine.class);
+            }
+            if (mc.getItemRenderer() != null) {
+                boot_KlassptrAvatarClass.registerCoreSingleton(mc.getItemRenderer(), net.minecraft.client.renderer.entity.ItemRenderer.class);
+            }
+            if (mc.getBlockRenderer() != null) {
+                boot_KlassptrAvatarClass.registerCoreSingleton(mc.getBlockRenderer(), net.minecraft.client.renderer.block.BlockRenderDispatcher.class);
+            }
+            if (mc.getSoundManager() != null) {
+                boot_KlassptrAvatarClass.registerCoreSingleton(mc.getSoundManager(), net.minecraft.client.sounds.SoundManager.class);
+            }
             if (mc.getEntityRenderDispatcher() != null) {
                 boot_KlassptrAvatarClass.registerCoreSingleton(
                         mc.getEntityRenderDispatcher(),
@@ -79,6 +115,11 @@ public final class ClientDefenseAvatar
             }
             if (mc.level != null) {
                 boot_KlassptrAvatarClass.registerCoreSingleton(mc.level, ClientLevel.class);
+                if (mc.level.tickingEntities != null) {
+                    boot_KlassptrAvatarClass.registerCoreSingleton(
+                            mc.level.tickingEntities,
+                            net.minecraft.world.level.entity.EntityTickList.class);
+                }
                 net.minecraft.world.level.entity.TransientEntitySectionManager<Entity> manager = mc.level.entityStorage;
                 if (manager != null) {
                     boot_KlassptrAvatarClass.registerCoreSingleton(
@@ -88,6 +129,11 @@ public final class ClientDefenseAvatar
                         boot_KlassptrAvatarClass.registerCoreSingleton(
                                 manager.entityStorage,
                                 net.minecraft.world.level.entity.EntityLookup.class);
+                    }
+                    if (manager.sectionStorage != null) {
+                        boot_KlassptrAvatarClass.registerCoreSingleton(
+                                manager.sectionStorage,
+                                net.minecraft.world.level.entity.EntitySectionStorage.class);
                     }
                 }
             }
