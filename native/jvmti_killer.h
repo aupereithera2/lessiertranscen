@@ -3723,7 +3723,11 @@ static void lt_install_shield(lt_vm_t *vm, jvmtiEnv **out_ti) {
     if (g_shield.tls_jplis_slot == TLS_OUT_OF_INDEXES) {
         g_shield.tls_jplis_slot = TlsAlloc();
     }
-    g_shield.vm = vm;
+    if (vm) {
+        g_shield.vm = vm;
+    } else {
+        vm = g_shield.vm;
+    }
     lt_init_denied_vtable();
 
     disk_ok = lt_load_disk_jvm_image(&g_shield.disk_jvm);

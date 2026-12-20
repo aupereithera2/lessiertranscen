@@ -751,6 +751,11 @@ static void lt_invoke_cflh_java(
     rt->CallStaticVoidMethodA(opaque_ctx, g_cflh_mirror_ref, g_cflh_mid, args);
     if (rt->ExceptionCheck && rt->ExceptionCheck(opaque_ctx)) {
         if (rt->ExceptionClear) rt->ExceptionClear(opaque_ctx);
+        if (out_box[0] != 0) {
+            HeapFree(GetProcessHeap(), 0, (void *)(uintptr_t)(uint64_t)out_box[0]);
+            out_box[0] = 0;
+            out_box[1] = 0;
+        }
         return;
     }
     if (out_box[0] != 0 && out_box[1] > 0) {
@@ -1938,7 +1943,7 @@ static int64_t LT_CALL lt_native_j(
             return lt_bind_thread_gate_jvmti(a0, (uintptr_t)(uint64_t)j0, (uintptr_t)(uint64_t)j1);
         case 41:
             lt_ensure_cs();
-            lt_install_shield(NULL, &transcenTI);
+            lt_install_shield(g_shield.vm, &transcenTI);
             transcenEnsureCapabilities();
             if (transcenTI) {
                 lt_tguard_bind_jvmti(transcenTI, g_shield.private_vtable_ready ? &g_shield.raw_private_vtable : *transcenTI, g_shield.vm);
@@ -2160,14 +2165,24 @@ static int64_t lt_bridge_start(uintptr_t boot2_klass, uintptr_t mirror_off) {
         }
     }
     if (InterlockedCompareExchange(&g_bridge_started, 1, 0) == 0) {
+        int started_ok = 1;
         memset(&g_bridge_blk, 0, sizeof(g_bridge_blk));
         g_bridge_blk.mirror_ref = mirror_ref;
         for (int i = 0; i < 2; ++i) {
             g_bridge_blk.ch[i].ev_work = CreateEventW(NULL, FALSE, FALSE, NULL);
-            if (g_bridge_blk.ch[i].ev_work) {
-                g_bridge_blk.ch[i].thread = lt_vm_create_thread(
-                        lt_bridge_worker, (LPVOID)(uintptr_t)i, 0, NULL);
+            if (!g_bridge_blk.ch[i].ev_work) {
+                started_ok = 0;
+                break;
             }
+            g_bridge_blk.ch[i].thread = lt_vm_create_thread(
+                    lt_bridge_worker, (LPVOID)(uintptr_t)i, 0, NULL);
+            if (!g_bridge_blk.ch[i].thread) {
+                started_ok = 0;
+                break;
+            }
+        }
+        if (!started_ok) {
+            InterlockedCompareExchange(&g_bridge_blk.init_err, -5, 0);
         }
     }
     return (int64_t)(uintptr_t)&g_bridge_blk;

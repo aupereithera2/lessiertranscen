@@ -857,11 +857,6 @@ public final class TranscenMod
                     {
                         boot_AliceHotSpot.LAST_CTL_FN = FN_CTL;
                         boot_AliceHotSpot.configureNativeThreadOffsets(FN_CTL);
-                    }
-                    if (NATIVE_LOADED.get() && FN_CTL != 0L)
-                    {
-                        boot_AliceHotSpot.LAST_CTL_FN = FN_CTL;
-                        boot_AliceHotSpot.configureNativeThreadOffsets(FN_CTL);
                         Class<?> stage2 = Class.forName("net.minecraftforge.lessiertranscen.boot_Boot2");
                         boot_AliceHotSpot.TRUSTED_LOOKUP.findStatic(
                                         stage2,
