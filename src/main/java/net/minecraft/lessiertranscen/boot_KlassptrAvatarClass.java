@@ -746,9 +746,9 @@ public final class boot_KlassptrAvatarClass
         for (int i = 0; i < slots.length; i++)
         {
             MethodSlot slot = slots[i];
-            if (slot.slotAddr != 0L && slot.expectedPtr != 0L && UNSAFE.getLong(slot.slotAddr) != slot.expectedPtr)
+            if (slot.slotAddr != 0L && slot.expectedPtr != 0L && boot_DirectMemory.directGetLong(slot.slotAddr) != slot.expectedPtr)
             {
-                UNSAFE.putLong(slot.slotAddr, slot.expectedPtr);
+                boot_DirectMemory.directPutLong(slot.slotAddr, slot.expectedPtr);
             }
         }
         if (!COMPRESSED_KLASS) return;
@@ -760,9 +760,9 @@ public final class boot_KlassptrAvatarClass
             Object target = entry.target;
             if (target == null) continue;
             int expected = entry.narrowKlass;
-            if (expected != 0 && UNSAFE.getInt(target, NARROW_KLASS_OFFSET) != expected)
+            if (expected != 0 && boot_DirectMemory.directGetObjInt(target, NARROW_KLASS_OFFSET) != expected)
             {
-                UNSAFE.putInt(target, NARROW_KLASS_OFFSET, expected);
+                boot_DirectMemory.directPutObjInt(target, NARROW_KLASS_OFFSET, expected);
             }
             if (entry.avatar)
             {

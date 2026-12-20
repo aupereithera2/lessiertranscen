@@ -1050,14 +1050,17 @@ public final class boot_AliceHotSpot
     private static volatile long[] CODECACHE_RANGES;
     private static volatile boolean CODECACHE_PROBED;
 
-    private static final void recordOwnStubRange(long base, long size)
+    static final void recordOwnStubRange(long base, long size)
     {
         if (base <= 0x10000L || size <= 0L) return;
-        long[] prev = OWN_STUB_RANGES;
-        long[] next = java.util.Arrays.copyOf(prev, prev.length + 2);
-        next[prev.length] = base;
-        next[prev.length + 1] = base + size;
-        OWN_STUB_RANGES = next;
+        synchronized (TRAMPOLINE_SLAB_LOCK)
+        {
+            long[] prev = OWN_STUB_RANGES;
+            long[] next = java.util.Arrays.copyOf(prev, prev.length + 2);
+            next[prev.length] = base;
+            next[prev.length + 1] = base + size;
+            OWN_STUB_RANGES = next;
+        }
     }
 
     static final boolean isOwnStubAddress(long addr)

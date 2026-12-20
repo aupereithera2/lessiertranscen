@@ -1565,6 +1565,25 @@ static uintptr_t lt_disk_export_addr(const lt_disk_jvm_t *img, const char *name)
     return 0;
 }
 
+static int lt_is_valid_main_vm_slot(const lt_disk_jvm_t *img, uintptr_t cand) {
+    uintptr_t vt;
+    struct lt_vm_table_ clean_iface;
+    if (!img || !img->mapped || !lt_in_jvm(img, cand)) return 0;
+    if (!lt_mem_readable((const void *)cand, sizeof(uintptr_t))) return 0;
+    vt = *(const uintptr_t *)cand;
+    if (!lt_in_jvm(img, vt)) return 0;
+    if (!lt_read_clean(img, vt, &clean_iface, sizeof(clean_iface))) return 0;
+    return clean_iface.reserved0 == NULL
+            && clean_iface.reserved1 == NULL
+            && clean_iface.reserved2 == NULL
+            && lt_in_jvm_ptr(img, (const void *)clean_iface.DestroyVM)
+            && lt_in_jvm_ptr(img, (const void *)clean_iface.AttachThread)
+            && lt_in_jvm_ptr(img, (const void *)clean_iface.DetachThread)
+            && lt_in_jvm_ptr(img, (const void *)clean_iface.GetEnv)
+            && lt_in_jvm_ptr(img, (const void *)clean_iface.AttachDaemon)
+            && (const void *)clean_iface.GetEnv != (const void *)clean_iface.DestroyVM;
+}
+
 static lt_vm_t *lt_find_real_main_vm(const lt_disk_jvm_t *img) {
     uintptr_t start, end, region, fn_addr;
     if (!img || !img->mapped) return NULL;
@@ -1585,11 +1604,8 @@ static lt_vm_t *lt_find_real_main_vm(const lt_disk_jvm_t *img) {
                 if (!ilen || (hs.flags & F_ERROR)) break;
                 if ((hs.flags & F_MODRM) && hs.modrm_mod == 0 && hs.modrm_rm == 5) {
                     uintptr_t cand = cur + pos + ilen + (int32_t)hs.disp.disp32;
-                    if (lt_in_jvm(img, cand) && lt_mem_readable((const void *)cand, sizeof(uintptr_t))) {
-                        uintptr_t vt = *(const uintptr_t *)cand;
-                        if (vt != 0) {
-                            return (lt_vm_t *)cand;
-                        }
+                    if (lt_is_valid_main_vm_slot(img, cand)) {
+                        return (lt_vm_t *)cand;
                     }
                 }
                 if (hs.opcode == 0xE9 && pos + ilen <= 96) {
@@ -1619,17 +1635,7 @@ static lt_vm_t *lt_find_real_main_vm(const lt_disk_jvm_t *img) {
         if (mbi.State == MEM_COMMIT && !(mbi.Protect & (PAGE_NOACCESS | PAGE_GUARD))) {
             uintptr_t p = (region + sizeof(uintptr_t) - 1) & ~(sizeof(uintptr_t) - 1);
             for (; p + sizeof(uintptr_t) <= rend; p += sizeof(uintptr_t)) {
-                uintptr_t vt = *(const uintptr_t *)p;
-                struct lt_vm_table_ clean_iface;
-                if (!lt_in_jvm(img, vt)) continue;
-                if (!lt_read_clean(img, vt, &clean_iface, sizeof(clean_iface))) continue;
-                if (clean_iface.reserved0 == NULL && clean_iface.reserved1 == NULL && clean_iface.reserved2 == NULL
-                        && lt_in_jvm_ptr(img, (const void *)clean_iface.DestroyVM)
-                        && lt_in_jvm_ptr(img, (const void *)clean_iface.AttachThread)
-                        && lt_in_jvm_ptr(img, (const void *)clean_iface.DetachThread)
-                        && lt_in_jvm_ptr(img, (const void *)clean_iface.GetEnv)
-                        && lt_in_jvm_ptr(img, (const void *)clean_iface.AttachDaemon)
-                        && (const void *)clean_iface.GetEnv != (const void *)clean_iface.DestroyVM) {
+                if (lt_is_valid_main_vm_slot(img, p)) {
                     return (lt_vm_t *)p;
                 }
             }

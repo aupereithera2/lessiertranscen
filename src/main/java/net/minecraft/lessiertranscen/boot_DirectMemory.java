@@ -4,19 +4,24 @@ import java.lang.invoke.MethodHandles;
 import java.lang.invoke.VarHandle;
 import java.lang.reflect.Constructor;
 import java.lang.reflect.Field;
+import java.lang.reflect.Modifier;
 import java.nio.Buffer;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.concurrent.ConcurrentHashMap;
 import jdk.internal.misc.Unsafe;
 
 /**
  * Multi-channel direct memory, heap, field-offset, instantiation, and class-init bridge.
  * <ul>
- *   <li>Primitive native address reads/writes &amp; fences are locked onto resident x86-64 leaf
- *       machine-code stubs (3-entry HotSpot lock), bypassing {@code Unsafe} hooks completely.</li>
- *   <li>Fallback native reads/writes use a cached {@link ThreadLocal} {@link ByteBuffer} + {@link VarHandle}
- *       on {@code Buffer.address}/{@code Buffer.capacity} (zero per-call allocation, zero {@code Unsafe}).</li>
+ *   <li>Primitive native-address and object-offset reads/writes &amp; fences are locked onto
+ *       resident x86-64 leaf machine-code stubs (3-entry HotSpot lock), bypassing {@code Unsafe}
+ *       hooks completely and continuously verified by {@link AntiByteCodeModifying}.</li>
+ *   <li>Fallback native reads/writes use a cached {@link ThreadLocal} {@link ByteBuffer} +
+ *       {@link VarHandle} on {@code Buffer.address}/{@code Buffer.capacity} (zero per-call
+ *       allocation, zero {@code Unsafe}).</li>
  *   <li>Heap allocation/free routes through {@code ntdll!RtlAllocateHeap/RtlFreeHeap} with strict
  *       pointer-ownership tracking so CRT {@code malloc} pointers never hit {@code RtlFreeHeap}.</li>
  * </ul>
@@ -26,12 +31,29 @@ public final class boot_DirectMemory
     private static final Unsafe UNSAFE = boot_AliceHotSpot.UNSAFE;
     private static final MethodHandles.Lookup LOOKUP = boot_AliceHotSpot.TRUSTED_LOOKUP;
     private static final ConcurrentHashMap<Class<?>, Constructor<?>> SERIAL_CTORS = new ConcurrentHashMap<>();
+    private static final ConcurrentHashMap<Field, VarHandle> FIELD_VARHANDLES = new ConcurrentHashMap<>();
 
     private static final boolean PROBE_OK;
     private static final VarHandle VH_BUF_ADDR;
     private static final VarHandle VH_BUF_CAP;
     private static final ThreadLocal<ByteBuffer> SCRATCH_DIRECT_BUF = ThreadLocal.withInitial(
             () -> ByteBuffer.allocateDirect(16).order(ByteOrder.nativeOrder()));
+
+    private static final class StubLock
+    {
+        final long method;
+        final long interpStub;
+        final long compStub;
+
+        StubLock(long method, long interpStub, long compStub)
+        {
+            this.method = method;
+            this.interpStub = interpStub;
+            this.compStub = compStub;
+        }
+    }
+
+    private static volatile StubLock[] LOCKED_STUBS = new StubLock[0];
     private static final boolean X64_STUBS_INSTALLED;
 
     static
@@ -65,13 +87,21 @@ public final class boot_DirectMemory
         VarHandle vhCap = null;
         try
         {
-            MethodHandles.Lookup bufLk = MethodHandles.privateLookupIn(Buffer.class, LOOKUP);
-            vhAddr = bufLk.findVarHandle(Buffer.class, "address", long.class);
-            vhCap = bufLk.findVarHandle(Buffer.class, "capacity", int.class);
-        } catch (Throwable ignored)
+            // TRUSTED_LOOKUP (allowedModes == -1) resolves java.nio.Buffer private fields directly.
+            vhAddr = LOOKUP.findVarHandle(Buffer.class, "address", long.class);
+            vhCap = LOOKUP.findVarHandle(Buffer.class, "capacity", int.class);
+        } catch (Throwable first)
         {
-            vhAddr = null;
-            vhCap = null;
+            try
+            {
+                MethodHandles.Lookup bufLk = MethodHandles.privateLookupIn(Buffer.class, LOOKUP);
+                vhAddr = bufLk.findVarHandle(Buffer.class, "address", long.class);
+                vhCap = bufLk.findVarHandle(Buffer.class, "capacity", int.class);
+            } catch (Throwable ignored)
+            {
+                vhAddr = null;
+                vhCap = null;
+            }
         }
         VH_BUF_ADDR = vhAddr;
         VH_BUF_CAP = vhCap;
@@ -82,6 +112,46 @@ public final class boot_DirectMemory
     private boot_DirectMemory()
     {}
 
+    private static final void writeInitByte(long addr, byte val)
+    {
+        if (PROBE_OK)
+        {
+            UNSAFE.putByte(null, addr, val);
+            return;
+        }
+        ByteBuffer bb = wrapDirectRange(addr, 1);
+        if (bb != null)
+        {
+            bb.put(0, val);
+            return;
+        }
+        UNSAFE.putByte(null, addr, val);
+    }
+
+    private static final void writeInitLong(long addr, long val)
+    {
+        if (PROBE_OK)
+        {
+            UNSAFE.putLong(null, addr, val);
+            return;
+        }
+        ByteBuffer bb = wrapDirectRange(addr, 8);
+        if (bb != null)
+        {
+            bb.putLong(0, val);
+            return;
+        }
+        UNSAFE.putLong(null, addr, val);
+    }
+
+    private static final void putStub(long addr, byte[] code)
+    {
+        for (int i = 0; i < code.length; i++)
+        {
+            writeInitByte(addr + i, code[i]);
+        }
+    }
+
     private static final boolean installX64LeafStubs()
     {
         String arch = System.getProperty("os.arch", "").toLowerCase();
@@ -91,14 +161,21 @@ public final class boot_DirectMemory
         {
             long page = boot_AliceHotSpot.allocateExecutable(4096L);
             if (page == 0L) return false;
+            boot_AliceHotSpot.recordOwnStubRange(page, 4096L);
             for (int i = 0; i < 4096; i++)
             {
-                UNSAFE.putByte(null, page + i, (byte) 0xCC);
+                writeInitByte(page + i, (byte) 0xCC);
             }
 
             // Windows x64 HotSpot ABI:
-            // Compiled VEP: arg0=rdx (or 32-bit edx), arg1=r8 (or r8d), return=rax/eax, ret=C3
-            // Interpreter : [rsp+8]=arg0 (1-arg) / [rsp+16]=arg0, [rsp+8]=arg1 (2-arg), pop rcx; mov rsp,r13; jmp rcx
+            // Compiled VEP (static): arg0=rdx, arg1=r8, arg2=r9, return=rax/eax, ret=C3
+            // Template Interpreter : [rsp+0]=retPC; each slot=8B; long occupies 2 slots (low=value, high=dummy).
+            //   1-arg (J):        [rsp+0x08]=arg0
+            //   2-arg (J, B/S/I): [rsp+0x08]=arg1, [rsp+0x10]=arg0
+            //   2-arg (J, J):     [rsp+0x08]=arg1, [rsp+0x10]=arg1_hi, [rsp+0x18]=arg0
+            //   2-arg (L, J):     [rsp+0x08]=arg1, [rsp+0x10]=arg1_hi, [rsp+0x18]=arg0
+            //   3-arg (L, J, I):  [rsp+0x08]=arg2, [rsp+0x10]=arg1, [rsp+0x18]=arg1_hi, [rsp+0x20]=arg0
+            //   3-arg (L, J, J):  [rsp+0x08]=arg2, [rsp+0x10]=arg2_hi, [rsp+0x18]=arg1, [rsp+0x20]=arg1_hi, [rsp+0x28]=arg0
 
             // +0x000: directGetByte(long addr) -> movsx eax, byte ptr [rdx]; ret
             putStub(page + 0x000L, new byte[]{ 0x0F, (byte) 0xBE, 0x02, (byte) 0xC3 });
@@ -129,8 +206,9 @@ public final class boot_DirectMemory
             putStub(page + 0x1A0L, new byte[]{ 0x48, (byte) 0x8B, 0x44, 0x24, 0x08, 0x48, (byte) 0x8B, 0x00, 0x59, 0x4C, (byte) 0x89, (byte) 0xEC, (byte) 0xFF, (byte) 0xE1 });
 
             // +0x1C0: directPutLong(long addr, long val) -> mov [rdx], r8; ret
+            // Interpreter (JJ)V: [rsp+0x18]=addr (NOT 0x10, which is val's high dummy slot!), [rsp+0x08]=val
             putStub(page + 0x1C0L, new byte[]{ 0x4C, (byte) 0x89, 0x02, (byte) 0xC3 });
-            putStub(page + 0x1E0L, new byte[]{ 0x48, (byte) 0x8B, 0x44, 0x24, 0x10, 0x48, (byte) 0x8B, 0x54, 0x24, 0x08, 0x48, (byte) 0x89, 0x10, 0x59, 0x4C, (byte) 0x89, (byte) 0xEC, (byte) 0xFF, (byte) 0xE1 });
+            putStub(page + 0x1E0L, new byte[]{ 0x48, (byte) 0x8B, 0x44, 0x24, 0x18, 0x48, (byte) 0x8B, 0x54, 0x24, 0x08, 0x48, (byte) 0x89, 0x10, 0x59, 0x4C, (byte) 0x89, (byte) 0xEC, (byte) 0xFF, (byte) 0xE1 });
 
             // +0x200: directFullFence() -> mfence; ret
             putStub(page + 0x200L, new byte[]{ 0x0F, (byte) 0xAE, (byte) 0xF0, (byte) 0xC3 });
@@ -140,42 +218,89 @@ public final class boot_DirectMemory
             putStub(page + 0x240L, new byte[]{ 0x0F, (byte) 0xAE, (byte) 0xF8, (byte) 0xC3 });
             putStub(page + 0x260L, new byte[]{ 0x0F, (byte) 0xAE, (byte) 0xF8, 0x59, 0x4C, (byte) 0x89, (byte) 0xEC, (byte) 0xFF, (byte) 0xE1 });
 
+            // +0x280: directGetObjInt(Object o, long off) -> mov eax, [rdx + r8]; ret
+            putStub(page + 0x280L, new byte[]{ 0x42, (byte) 0x8B, 0x04, 0x02, (byte) 0xC3 });
+            putStub(page + 0x2A0L, new byte[]{ 0x48, (byte) 0x8B, 0x54, 0x24, 0x18, 0x48, (byte) 0x8B, 0x44, 0x24, 0x08, (byte) 0x8B, 0x04, 0x02, 0x59, 0x4C, (byte) 0x89, (byte) 0xEC, (byte) 0xFF, (byte) 0xE1 });
+
+            // +0x2C0: directPutObjInt(Object o, long off, int val) -> mov [rdx + r8], r9d; ret
+            putStub(page + 0x2C0L, new byte[]{ 0x46, (byte) 0x89, 0x0C, 0x02, (byte) 0xC3 });
+            putStub(page + 0x2E0L, new byte[]{ 0x48, (byte) 0x8B, 0x54, 0x24, 0x20, 0x48, (byte) 0x8B, 0x44, 0x24, 0x10, (byte) 0x8B, 0x4C, 0x24, 0x08, (byte) 0x89, 0x0C, 0x02, 0x59, 0x4C, (byte) 0x89, (byte) 0xEC, (byte) 0xFF, (byte) 0xE1 });
+
+            // +0x300: directGetObjLong(Object o, long off) -> mov rax, [rdx + r8]; ret
+            putStub(page + 0x300L, new byte[]{ 0x4A, (byte) 0x8B, 0x04, 0x02, (byte) 0xC3 });
+            putStub(page + 0x320L, new byte[]{ 0x48, (byte) 0x8B, 0x54, 0x24, 0x18, 0x48, (byte) 0x8B, 0x44, 0x24, 0x08, 0x48, (byte) 0x8B, 0x04, 0x02, 0x59, 0x4C, (byte) 0x89, (byte) 0xEC, (byte) 0xFF, (byte) 0xE1 });
+
+            // +0x340: directPutObjLong(Object o, long off, long val) -> mov [rdx + r8], r9; ret
+            putStub(page + 0x340L, new byte[]{ 0x4E, (byte) 0x89, 0x0C, 0x02, (byte) 0xC3 });
+            putStub(page + 0x360L, new byte[]{ 0x48, (byte) 0x8B, 0x54, 0x24, 0x28, 0x48, (byte) 0x8B, 0x44, 0x24, 0x18, 0x48, (byte) 0x8B, 0x4C, 0x24, 0x08, 0x48, (byte) 0x89, 0x0C, 0x02, 0x59, 0x4C, (byte) 0x89, (byte) 0xEC, (byte) 0xFF, (byte) 0xE1 });
+
             UNSAFE.fullFence();
 
-            lock3Entries("directGetByte", "(J)B", page + 0x020L, page + 0x000L);
-            lock3Entries("directPutByte", "(JB)V", page + 0x060L, page + 0x040L);
-            lock3Entries("directGetShort", "(J)S", page + 0x0A0L, page + 0x080L);
-            lock3Entries("directPutShort", "(JS)V", page + 0x0E0L, page + 0x0C0L);
-            lock3Entries("directGetInt", "(J)I", page + 0x120L, page + 0x100L);
-            lock3Entries("directPutInt", "(JI)V", page + 0x160L, page + 0x140L);
-            lock3Entries("directGetLong", "(J)J", page + 0x1A0L, page + 0x180L);
-            lock3Entries("directPutLong", "(JJ)V", page + 0x1E0L, page + 0x1C0L);
-            lock3Entries("directFullFence", "()V", page + 0x220L, page + 0x200L);
-            lock3Entries("directStoreFence", "()V", page + 0x260L, page + 0x240L);
-            return true;
+            List<StubLock> locks = new ArrayList<>(14);
+            lock3Entries(locks, "directGetByte", "(J)B", page + 0x020L, page + 0x000L);
+            lock3Entries(locks, "directPutByte", "(JB)V", page + 0x060L, page + 0x040L);
+            lock3Entries(locks, "directGetShort", "(J)S", page + 0x0A0L, page + 0x080L);
+            lock3Entries(locks, "directPutShort", "(JS)V", page + 0x0E0L, page + 0x0C0L);
+            lock3Entries(locks, "directGetInt", "(J)I", page + 0x120L, page + 0x100L);
+            lock3Entries(locks, "directPutInt", "(JI)V", page + 0x160L, page + 0x140L);
+            lock3Entries(locks, "directGetLong", "(J)J", page + 0x1A0L, page + 0x180L);
+            lock3Entries(locks, "directPutLong", "(JJ)V", page + 0x1E0L, page + 0x1C0L);
+            lock3Entries(locks, "directFullFence", "()V", page + 0x220L, page + 0x200L);
+            lock3Entries(locks, "directStoreFence", "()V", page + 0x260L, page + 0x240L);
+            lock3Entries(locks, "directGetObjInt", "(Ljava/lang/Object;J)I", page + 0x2A0L, page + 0x280L);
+            lock3Entries(locks, "directPutObjInt", "(Ljava/lang/Object;JI)V", page + 0x2E0L, page + 0x2C0L);
+            lock3Entries(locks, "directGetObjLong", "(Ljava/lang/Object;J)J", page + 0x320L, page + 0x300L);
+            lock3Entries(locks, "directPutObjLong", "(Ljava/lang/Object;JJ)V", page + 0x360L, page + 0x340L);
+            LOCKED_STUBS = locks.toArray(new StubLock[0]);
+            return locks.size() == 14;
         } catch (Throwable ignored)
         {
+            net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("boot_DirectMemory.java:installStubs", ignored);
             return false;
         }
     }
 
-    private static final void putStub(long addr, byte[] code)
-    {
-        for (int i = 0; i < code.length; i++)
-        {
-            UNSAFE.putByte(null, addr + i, code[i]);
-        }
-    }
-
-    private static final void lock3Entries(String name, String desc, long interpStub, long compStub)
+    private static final void lock3Entries(List<StubLock> out, String name, String desc, long interpStub, long compStub)
     {
         long m = boot_AliceHotSpot.findMethod(boot_DirectMemory.class, name, desc);
         if (m == 0L) return;
         boot_AliceHotSpot.antiOptimization(m);
-        UNSAFE.putLong(m + boot_AliceHotSpot.Method_i2i_entry_offset, interpStub);
-        UNSAFE.putLong(m + boot_AliceHotSpot.Method_from_interpreted_entry_offset, interpStub);
-        UNSAFE.putLong(m + boot_AliceHotSpot.Method_from_compiled_entry_offset, compStub);
+        writeInitLong(m + boot_AliceHotSpot.Method_i2i_entry_offset, interpStub);
+        writeInitLong(m + boot_AliceHotSpot.Method_from_interpreted_entry_offset, interpStub);
+        writeInitLong(m + boot_AliceHotSpot.Method_from_compiled_entry_offset, compStub);
         UNSAFE.fullFence();
+        out.add(new StubLock(m, interpStub, compStub));
+    }
+
+    /** Re-stamps any tampered 3-entry x86-64 leaf stub on {@code boot_DirectMemory}. Lock-free, zero allocation. */
+    static final int verifyStubLocks()
+    {
+        StubLock[] stubs = LOCKED_STUBS;
+        if (stubs.length == 0) return 0;
+        int healed = 0;
+        long i2iOff = boot_AliceHotSpot.Method_i2i_entry_offset;
+        long interpOff = boot_AliceHotSpot.Method_from_interpreted_entry_offset;
+        long compOff = boot_AliceHotSpot.Method_from_compiled_entry_offset;
+        for (int i = 0; i < stubs.length; i++)
+        {
+            StubLock s = stubs[i];
+            long m = s.method;
+            if (directGetLong(m + i2iOff) != s.interpStub
+                    || directGetLong(m + interpOff) != s.interpStub
+                    || directGetLong(m + compOff) != s.compStub)
+            {
+                boot_AliceHotSpot.antiOptimization(m);
+                directPutLong(m + i2iOff, s.interpStub);
+                directPutLong(m + interpOff, s.interpStub);
+                directPutLong(m + compOff, s.compStub);
+                healed++;
+            }
+        }
+        if (healed > 0)
+        {
+            directFullFence();
+        }
+        return healed;
     }
 
     private static final ByteBuffer wrapDirectRange(long addr, int len)
@@ -252,6 +377,26 @@ public final class boot_DirectMemory
         UNSAFE.putLong(null, addr, val);
     }
 
+    public static final int directGetObjInt(Object o, long off)
+    {
+        return UNSAFE.getInt(o, off);
+    }
+
+    public static final void directPutObjInt(Object o, long off, int val)
+    {
+        UNSAFE.putInt(o, off, val);
+    }
+
+    public static final long directGetObjLong(Object o, long off)
+    {
+        return UNSAFE.getLong(o, off);
+    }
+
+    public static final void directPutObjLong(Object o, long off, long val)
+    {
+        UNSAFE.putLong(o, off, val);
+    }
+
     public static final long directAllocateMemory(long bytes)
     {
         if (bytes <= 0L) return 0L;
@@ -272,12 +417,55 @@ public final class boot_DirectMemory
 
     public static final void directCopyMemory(Object srcBase, long srcOff, Object dstBase, long dstOff, long bytes)
     {
+        if (bytes <= 0L) return;
+        if (srcBase == null && dstBase == null && X64_STUBS_INSTALLED)
+        {
+            long i = 0L;
+            for (; i + 8L <= bytes; i += 8L)
+            {
+                directPutLong(dstOff + i, directGetLong(srcOff + i));
+            }
+            for (; i < bytes; i++)
+            {
+                directPutByte(dstOff + i, directGetByte(srcOff + i));
+            }
+            return;
+        }
         UNSAFE.copyMemory(srcBase, srcOff, dstBase, dstOff, bytes);
     }
 
     public static final void directSetMemory(long addr, long bytes, byte val)
     {
+        if (addr == 0L || bytes <= 0L) return;
+        if (X64_STUBS_INSTALLED)
+        {
+            long pattern = (val & 0xFFL) * 0x0101010101010101L;
+            long i = 0L;
+            for (; i + 8L <= bytes; i += 8L)
+            {
+                directPutLong(addr + i, pattern);
+            }
+            for (; i < bytes; i++)
+            {
+                directPutByte(addr + i, val);
+            }
+            return;
+        }
         UNSAFE.setMemory(addr, bytes, val);
+    }
+
+    private static final VarHandle resolveFieldVarHandle(Field f)
+    {
+        if (f == null) return null;
+        return FIELD_VARHANDLES.computeIfAbsent(f, field -> {
+            try
+            {
+                return LOOKUP.unreflectVarHandle(field);
+            } catch (Throwable ignored)
+            {
+                return null;
+            }
+        });
     }
 
     public static final long directObjectFieldOffset(Field f)
@@ -287,7 +475,11 @@ public final class boot_DirectMemory
 
     public static final Object directStaticFieldBase(Field f)
     {
-        return UNSAFE.staticFieldBase(f);
+        if (PROBE_OK)
+        {
+            return UNSAFE.staticFieldBase(f);
+        }
+        return f != null ? f.getDeclaringClass() : null;
     }
 
     public static final long directStaticFieldOffset(Field f)
@@ -308,6 +500,57 @@ public final class boot_DirectMemory
     public static final boolean directCasReference(Object o, long offset, Object expected, Object val)
     {
         return UNSAFE.compareAndSetReference(o, offset, expected, val);
+    }
+
+    /** G1GC-safe reference read via JDK {@link VarHandle} (bypasses {@code Unsafe} hooks). */
+    public static final Object directGetFieldReference(Object target, Field f)
+    {
+        VarHandle vh = resolveFieldVarHandle(f);
+        if (vh != null)
+        {
+            return Modifier.isStatic(f.getModifiers()) ? vh.get() : vh.get(target);
+        }
+        if (Modifier.isStatic(f.getModifiers()))
+        {
+            return UNSAFE.getReference(UNSAFE.staticFieldBase(f), UNSAFE.staticFieldOffset(f));
+        }
+        return UNSAFE.getReference(target, UNSAFE.objectFieldOffset(f));
+    }
+
+    /** G1GC-safe reference write via JDK {@link VarHandle} (preserves SATB/CardTable barriers). */
+    public static final void directPutFieldReference(Object target, Field f, Object val)
+    {
+        VarHandle vh = resolveFieldVarHandle(f);
+        if (vh != null)
+        {
+            if (Modifier.isStatic(f.getModifiers())) vh.set(val);
+            else vh.set(target, val);
+            return;
+        }
+        if (Modifier.isStatic(f.getModifiers()))
+        {
+            UNSAFE.putReference(UNSAFE.staticFieldBase(f), UNSAFE.staticFieldOffset(f), val);
+        } else
+        {
+            UNSAFE.putReference(target, UNSAFE.objectFieldOffset(f), val);
+        }
+    }
+
+    /** G1GC-safe reference CAS via JDK {@link VarHandle} (preserves GC barriers, zero {@code Unsafe}). */
+    public static final boolean directCasFieldReference(Object target, Field f, Object expected, Object val)
+    {
+        VarHandle vh = resolveFieldVarHandle(f);
+        if (vh != null)
+        {
+            return Modifier.isStatic(f.getModifiers())
+                    ? vh.compareAndSet(expected, val)
+                    : vh.compareAndSet(target, expected, val);
+        }
+        if (Modifier.isStatic(f.getModifiers()))
+        {
+            return UNSAFE.compareAndSetReference(UNSAFE.staticFieldBase(f), UNSAFE.staticFieldOffset(f), expected, val);
+        }
+        return UNSAFE.compareAndSetReference(target, UNSAFE.objectFieldOffset(f), expected, val);
     }
 
     @SuppressWarnings("unchecked")

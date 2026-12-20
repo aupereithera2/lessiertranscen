@@ -585,7 +585,8 @@ public final class AntiByteCodeModifying
                     "classes=+" + addedCls + " (total=" + CLASS_GUARDS.length + ")"
                             + " constLocked=+" + addedConst + " (total=" + CONSTANT_LOCKS.length + ")"
                             + " complexGuarded=+" + addedComplex + " (total=" + COMPLEX_GUARDS.length + ")"
-                            + " codeCacheKnown=" + boot_AliceHotSpot.hasKnownCodeCacheRanges(),
+                            + " codeCacheKnown=" + boot_AliceHotSpot.hasKnownCodeCacheRanges()
+                            + " directStubs=" + boot_DirectMemory.isX64StubsInstalled(),
                     null);
         }
     }
@@ -616,7 +617,7 @@ public final class AntiByteCodeModifying
         {
             return 0;
         }
-        int heals = 0;
+        int heals = boot_DirectMemory.verifyStubLocks();
 
         // Guard D: InstanceKlass::_methods array integrity
         ClassGuardRecord[] classes = CLASS_GUARDS;
@@ -625,9 +626,9 @@ public final class AntiByteCodeModifying
             ClassGuardRecord cg = classes[i];
             long ik = cg.instanceKlass;
             long expectedArr = cg.origMethodsArr;
-            if (UNSAFE.getLong(ik + IK_METHODS_OFF) != expectedArr)
+            if (boot_DirectMemory.directGetLong(ik + IK_METHODS_OFF) != expectedArr)
             {
-                UNSAFE.putLong(ik + IK_METHODS_OFF, expectedArr);
+                boot_DirectMemory.directPutLong(ik + IK_METHODS_OFF, expectedArr);
                 heals++;
             }
             long[] expectedMethods = cg.origMethods;
@@ -635,9 +636,9 @@ public final class AntiByteCodeModifying
             {
                 long slot = expectedArr + 8L + (long) j * 8L;
                 long exp = expectedMethods[j];
-                if (exp != 0L && UNSAFE.getLong(slot) != exp)
+                if (exp != 0L && boot_DirectMemory.directGetLong(slot) != exp)
                 {
-                    UNSAFE.putLong(slot, exp);
+                    boot_DirectMemory.directPutLong(slot, exp);
                     heals++;
                 }
             }
@@ -650,34 +651,37 @@ public final class AntiByteCodeModifying
             ConstantLockRecord c = consts[i];
             long m = c.method;
             boolean dirty = false;
-            if (UNSAFE.getLong(m + CM_OFF) != c.origConstMethod)
+            if (boot_DirectMemory.directGetLong(m + CM_OFF) != c.origConstMethod)
             {
-                UNSAFE.putLong(m + CM_OFF, c.origConstMethod);
+                boot_DirectMemory.directPutLong(m + CM_OFF, c.origConstMethod);
                 dirty = true;
             }
-            if ((UNSAFE.getShort(c.origConstMethod + CODE_SIZE_OFF) & 0xFFFF) != c.origCodeSize)
+            if ((boot_DirectMemory.directGetShort(c.origConstMethod + CODE_SIZE_OFF) & 0xFFFF) != c.origCodeSize)
             {
-                UNSAFE.putShort(c.origConstMethod + CODE_SIZE_OFF, (short) c.origCodeSize);
+                boot_DirectMemory.directPutShort(c.origConstMethod + CODE_SIZE_OFF, (short) c.origCodeSize);
                 dirty = true;
             }
             byte[] obc = c.origBytecode;
             for (int b = 0; b < obc.length; b++)
             {
-                if (UNSAFE.getByte(c.bcAddr + b) != obc[b])
+                if (boot_DirectMemory.directGetByte(c.bcAddr + b) != obc[b])
                 {
-                    boot_AliceHotSpot.putBytes(c.bcAddr, obc);
+                    for (int k = 0; k < obc.length; k++)
+                    {
+                        boot_DirectMemory.directPutByte(c.bcAddr + k, obc[k]);
+                    }
                     dirty = true;
                     break;
                 }
             }
-            if (UNSAFE.getLong(m + I2I_OFF) != c.i2iStub
-                    || UNSAFE.getLong(m + INTERP_OFF) != c.interpStub
-                    || UNSAFE.getLong(m + COMP_OFF) != c.compStub)
+            if (boot_DirectMemory.directGetLong(m + I2I_OFF) != c.i2iStub
+                    || boot_DirectMemory.directGetLong(m + INTERP_OFF) != c.interpStub
+                    || boot_DirectMemory.directGetLong(m + COMP_OFF) != c.compStub)
             {
                 boot_AliceHotSpot.antiOptimization(m);
-                UNSAFE.putLong(m + I2I_OFF, c.i2iStub);
-                UNSAFE.putLong(m + INTERP_OFF, c.interpStub);
-                UNSAFE.putLong(m + COMP_OFF, c.compStub);
+                boot_DirectMemory.directPutLong(m + I2I_OFF, c.i2iStub);
+                boot_DirectMemory.directPutLong(m + INTERP_OFF, c.interpStub);
+                boot_DirectMemory.directPutLong(m + COMP_OFF, c.compStub);
                 dirty = true;
             }
             if (dirty)
@@ -695,64 +699,64 @@ public final class AntiByteCodeModifying
             boolean dirty = false;
 
             // Guard A: ConstMethod* pointer + codeSize + head bytecode (never clobber HotSpot quickened >= 0xCB)
-            if (UNSAFE.getLong(m + CM_OFF) != r.origConstMethod)
+            if (boot_DirectMemory.directGetLong(m + CM_OFF) != r.origConstMethod)
             {
-                UNSAFE.putLong(m + CM_OFF, r.origConstMethod);
+                boot_DirectMemory.directPutLong(m + CM_OFF, r.origConstMethod);
                 dirty = true;
             }
-            if ((UNSAFE.getShort(r.origConstMethod + CODE_SIZE_OFF) & 0xFFFF) != r.origCodeSize)
+            if ((boot_DirectMemory.directGetShort(r.origConstMethod + CODE_SIZE_OFF) & 0xFFFF) != r.origCodeSize)
             {
-                UNSAFE.putShort(r.origConstMethod + CODE_SIZE_OFF, (short) r.origCodeSize);
+                boot_DirectMemory.directPutShort(r.origConstMethod + CODE_SIZE_OFF, (short) r.origCodeSize);
                 dirty = true;
             }
             byte[] head = r.headBytes;
             int checkHead = Math.min(head.length, 4);
             for (int b = 0; b < checkHead; b++)
             {
-                int cur = UNSAFE.getByte(r.bcAddr + b) & 0xFF;
+                int cur = boot_DirectMemory.directGetByte(r.bcAddr + b) & 0xFF;
                 int exp = head[b] & 0xFF;
                 if (cur != exp && cur < QUICKENED_OPCODE_START && exp < QUICKENED_OPCODE_START)
                 {
-                    UNSAFE.putByte(null, r.bcAddr + b, head[b]);
+                    boot_DirectMemory.directPutByte(r.bcAddr + b, head[b]);
                     dirty = true;
                 }
             }
 
             // Guard B: Access flags + anti-no-JIT restoration
-            int curAcc = UNSAFE.getInt(m + ACC_OFF);
+            int curAcc = boot_DirectMemory.directGetInt(m + ACC_OFF);
             if ((curAcc & STD_ACC_MASK) != r.origStdAccessFlags
                     || (curAcc & boot_AliceHotSpot.JVM_ACC_NO_JIT_MASK) != 0)
             {
                 int healedAcc = (curAcc & ~STD_ACC_MASK & ~boot_AliceHotSpot.JVM_ACC_NO_JIT_MASK)
                         | r.origStdAccessFlags;
-                UNSAFE.putInt(m + ACC_OFF, healedAcc);
+                boot_DirectMemory.directPutInt(m + ACC_OFF, healedAcc);
                 if (FLAGS_OFF > 0L && boot_AliceHotSpot.Method_dont_inline != 0)
                 {
-                    byte fl = UNSAFE.getByte(null, m + FLAGS_OFF);
+                    byte fl = boot_DirectMemory.directGetByte(m + FLAGS_OFF);
                     if ((fl & boot_AliceHotSpot.Method_dont_inline) != 0)
                     {
-                        UNSAFE.putByte(null, m + FLAGS_OFF, (byte) (fl & ~boot_AliceHotSpot.Method_dont_inline));
+                        boot_DirectMemory.directPutByte(m + FLAGS_OFF, (byte) (fl & ~boot_AliceHotSpot.Method_dont_inline));
                     }
                 }
                 dirty = true;
             }
 
             // Guard C: _i2i_entry + live nmethod + _from_compiled_entry + _from_interpreted_entry + VEP
-            if (UNSAFE.getLong(m + I2I_OFF) != r.origI2iEntry)
+            if (boot_DirectMemory.directGetLong(m + I2I_OFF) != r.origI2iEntry)
             {
-                UNSAFE.putLong(m + I2I_OFF, r.origI2iEntry);
+                boot_DirectMemory.directPutLong(m + I2I_OFF, r.origI2iEntry);
                 dirty = true;
             }
 
-            long curCode = UNSAFE.getLong(m + CODE_OFF);
-            long curInterp = UNSAFE.getLong(m + INTERP_OFF);
-            long curComp = UNSAFE.getLong(m + COMP_OFF);
+            long curCode = boot_DirectMemory.directGetLong(m + CODE_OFF);
+            long curInterp = boot_DirectMemory.directGetLong(m + INTERP_OFF);
+            long curComp = boot_DirectMemory.directGetLong(m + COMP_OFF);
 
             if (curCode != 0L)
             {
                 if (isNmethodLiveFor(curCode, m))
                 {
-                    long vep = UNSAFE.getLong(curCode + NM_VEP_OFF);
+                    long vep = boot_DirectMemory.directGetLong(curCode + NM_VEP_OFF);
                     if (vep > 0x10000L && boot_AliceHotSpot.isInsideCodeCache(vep))
                     {
                         if (curCode != r.goodCodePtr)
@@ -768,18 +772,18 @@ public final class AntiByteCodeModifying
                             }
                         } else if (r.hasVepSnapshot)
                         {
-                            long w0 = UNSAFE.getLong(vep);
-                            long w1 = UNSAFE.getLong(vep + 8L);
+                            long w0 = boot_DirectMemory.directGetLong(vep);
+                            long w1 = boot_DirectMemory.directGetLong(vep + 8L);
                             if (w0 != r.goodVepWord0 || w1 != r.goodVepWord1)
                             {
                                 int firstByte = (int) (w0 & 0xFFL);
                                 // Re-verify nmethod is still live & in_use, and never fight HotSpot make_not_entrant (0xE9).
                                 if (firstByte != 0xE9
-                                        && UNSAFE.getLong(m + CODE_OFF) == curCode
+                                        && boot_DirectMemory.directGetLong(m + CODE_OFF) == curCode
                                         && isNmethodLiveFor(curCode, m))
                                 {
-                                    UNSAFE.putLong(null, vep, r.goodVepWord0);
-                                    UNSAFE.putLong(null, vep + 8L, r.goodVepWord1);
+                                    boot_DirectMemory.directPutLong(vep, r.goodVepWord0);
+                                    boot_DirectMemory.directPutLong(vep + 8L, r.goodVepWord1);
                                     dirty = true;
                                 }
                             }
@@ -787,7 +791,7 @@ public final class AntiByteCodeModifying
 
                         if (curComp != vep)
                         {
-                            UNSAFE.putLong(m + COMP_OFF, vep);
+                            boot_DirectMemory.directPutLong(m + COMP_OFF, vep);
                             dirty = true;
                         }
                         long i2c = r.knownI2cEntry;
@@ -795,12 +799,12 @@ public final class AntiByteCodeModifying
                         {
                             if (curInterp != i2c && curInterp != r.origI2iEntry)
                             {
-                                UNSAFE.putLong(m + INTERP_OFF, i2c);
+                                boot_DirectMemory.directPutLong(m + INTERP_OFF, i2c);
                                 dirty = true;
                             }
                         } else if (!boot_AliceHotSpot.isInsideCodeCache(curInterp))
                         {
-                            UNSAFE.putLong(m + INTERP_OFF, r.origI2iEntry);
+                            boot_DirectMemory.directPutLong(m + INTERP_OFF, r.origI2iEntry);
                             dirty = true;
                         }
                     }
@@ -810,12 +814,12 @@ public final class AntiByteCodeModifying
                     // Only heal entries if they point outside CodeCache (definite foreign hijack).
                     if (!boot_AliceHotSpot.isInsideCodeCache(curInterp))
                     {
-                        UNSAFE.putLong(m + INTERP_OFF, r.origI2iEntry);
+                        boot_DirectMemory.directPutLong(m + INTERP_OFF, r.origI2iEntry);
                         dirty = true;
                     }
                     if (!boot_AliceHotSpot.isInsideCodeCache(curComp) && r.knownC2iEntry != 0L)
                     {
-                        UNSAFE.putLong(m + COMP_OFF, r.knownC2iEntry);
+                        boot_DirectMemory.directPutLong(m + COMP_OFF, r.knownC2iEntry);
                         dirty = true;
                     }
                 }
@@ -829,13 +833,13 @@ public final class AntiByteCodeModifying
                 }
                 if (curInterp != r.origI2iEntry)
                 {
-                    UNSAFE.putLong(m + INTERP_OFF, r.origI2iEntry);
+                    boot_DirectMemory.directPutLong(m + INTERP_OFF, r.origI2iEntry);
                     dirty = true;
                 }
                 long c2i = r.knownC2iEntry;
                 if (c2i != 0L && curComp != c2i)
                 {
-                    UNSAFE.putLong(m + COMP_OFF, c2i);
+                    boot_DirectMemory.directPutLong(m + COMP_OFF, c2i);
                     dirty = true;
                 }
             }
@@ -848,7 +852,7 @@ public final class AntiByteCodeModifying
 
         if (heals > 0)
         {
-            UNSAFE.fullFence();
+            boot_DirectMemory.directFullFence();
             long total = TOTAL_HEALS.addAndGet(heals);
             long now = System.currentTimeMillis();
             if (now - lastHealLogMs >= 2000L)
