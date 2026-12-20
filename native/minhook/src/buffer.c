@@ -27,6 +27,7 @@
  */
 
 #include <windows.h>
+#include "../../lt_vm_sys.h"
 #include "buffer.h"
 
 // Size of each memory block. (= page size of VirtualAlloc)
@@ -79,7 +80,7 @@ VOID UninitializeBuffer(VOID)
     while (pBlock)
     {
         PMEMORY_BLOCK pNext = pBlock->pNext;
-        VirtualFree(pBlock, 0, MEM_RELEASE);
+        lt_vm_free(pBlock, 0, MEM_RELEASE);
         pBlock = pNext;
     }
 }
@@ -194,7 +195,7 @@ static PMEMORY_BLOCK GetMemoryBlock(LPVOID pOrigin)
             if (pAlloc == NULL)
                 break;
 
-            pBlock = (PMEMORY_BLOCK)VirtualAlloc(
+            pBlock = (PMEMORY_BLOCK)lt_vm_alloc(
                 pAlloc, MEMORY_BLOCK_SIZE, MEM_COMMIT | MEM_RESERVE, PAGE_EXECUTE_READWRITE);
             if (pBlock != NULL)
                 break;
@@ -211,7 +212,7 @@ static PMEMORY_BLOCK GetMemoryBlock(LPVOID pOrigin)
             if (pAlloc == NULL)
                 break;
 
-            pBlock = (PMEMORY_BLOCK)VirtualAlloc(
+            pBlock = (PMEMORY_BLOCK)lt_vm_alloc(
                 pAlloc, MEMORY_BLOCK_SIZE, MEM_COMMIT | MEM_RESERVE, PAGE_EXECUTE_READWRITE);
             if (pBlock != NULL)
                 break;
@@ -219,7 +220,7 @@ static PMEMORY_BLOCK GetMemoryBlock(LPVOID pOrigin)
     }
 #else
     // In x86 mode, a memory block can be placed anywhere.
-    pBlock = (PMEMORY_BLOCK)VirtualAlloc(
+    pBlock = (PMEMORY_BLOCK)lt_vm_alloc(
         NULL, MEMORY_BLOCK_SIZE, MEM_COMMIT | MEM_RESERVE, PAGE_EXECUTE_READWRITE);
 #endif
 
@@ -291,7 +292,7 @@ VOID FreeBuffer(LPVOID pBuffer)
                 else
                     g_pMemoryBlocks = pBlock->pNext;
 
-                VirtualFree(pBlock, 0, MEM_RELEASE);
+                lt_vm_free(pBlock, 0, MEM_RELEASE);
             }
 
             break;

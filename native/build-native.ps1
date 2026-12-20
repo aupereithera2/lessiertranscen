@@ -11,6 +11,11 @@ $mhSrc=Join-Path $PSScriptRoot 'minhook/src'
 $mhHde=Join-Path $mhSrc 'hde'
 
 $objs=@()
+$vmSysObj=Join-Path $outDir 'lt_vm_sys.o'
+& $gcc -std=c11 -O2 -fvisibility=hidden -fno-ident -fomit-frame-pointer -ffunction-sections -fdata-sections -I $PSScriptRoot -c (Join-Path $PSScriptRoot 'lt_vm_sys.c') -o $vmSysObj
+if($LASTEXITCODE -ne 0){throw 'lt_vm_sys.c compilation failed'}
+$objs+=$vmSysObj
+
 foreach($c in @('buffer.c','hook.c','trampoline.c','hde/hde64.c')){
     $srcFile=Join-Path $mhSrc $c
     $objFile=Join-Path $outDir (([IO.Path]::GetFileNameWithoutExtension($c)) + '.o')

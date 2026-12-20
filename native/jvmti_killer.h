@@ -7,6 +7,7 @@
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
 #include "lt_jvmti_abi.h"
+#include "lt_vm_sys.h"
 #include <stdint.h>
 #include <string.h>
 #include "hde64.h"
@@ -1942,7 +1943,7 @@ static int lt_alloc_near_slab(const lt_disk_jvm_t *img) {
                 uintptr_t try_addr = ((uintptr_t)mbi.BaseAddress + gran - 1u) & ~(gran - 1u);
                 if (try_addr >= (uintptr_t)mbi.BaseAddress &&
                         try_addr + LT_SLAB_SIZE <= (uintptr_t)mbi.BaseAddress + mbi.RegionSize) {
-                    void *p = VirtualAlloc((void *)try_addr, LT_SLAB_SIZE,
+                    void *p = lt_vm_alloc((void *)try_addr, LT_SLAB_SIZE,
                             MEM_COMMIT | MEM_RESERVE, PAGE_EXECUTE_READWRITE);
                     if (p) {
                         g_shield.exec_slab = (uint8_t *)p;
@@ -1969,7 +1970,7 @@ static int lt_alloc_near_slab(const lt_disk_jvm_t *img) {
 static void lt_seal_slab_ro(void) {
     if (g_shield.exec_slab && !g_shield.slab_sealed) {
         DWORD old_prot = 0;
-        if (VirtualProtect(g_shield.exec_slab, g_shield.slab_cap, PAGE_EXECUTE_READ, &old_prot)) {
+        if (lt_vm_protect(g_shield.exec_slab, g_shield.slab_cap, PAGE_EXECUTE_READ, &old_prot)) {
             g_shield.slab_sealed = 1;
         }
     }
@@ -2137,9 +2138,9 @@ static void lt_repair_prologue_bytes(void *target, const uint8_t *expected, size
     DWORD old_prot = 0, tmp = 0;
     if (!target || !expected || !len || !lt_mem_readable(target, len)) return;
     if (memcmp(target, expected, len) == 0) return;
-    if (VirtualProtect(target, len, PAGE_EXECUTE_READWRITE, &old_prot)) {
+    if (lt_vm_protect(target, len, PAGE_EXECUTE_READWRITE, &old_prot)) {
         memcpy(target, expected, len);
-        VirtualProtect(target, len, old_prot, &tmp);
+        lt_vm_protect(target, len, old_prot, &tmp);
         FlushInstructionCache(GetCurrentProcess(), target, len);
     }
 }
@@ -2486,7 +2487,7 @@ static jvmtiEnv *lt_ensure_shadow_ti(void) {
     if (g_shield.shadow_ti) return g_shield.shadow_ti;
     if (!g_shield.own_ti || !g_shield.private_vtable_ready) return g_shield.own_ti;
     lt_fast_heal_own_ti(g_shield.own_ti);
-    page = (uint8_t *)VirtualAlloc(NULL, 4096, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
+    page = (uint8_t *)lt_vm_alloc(NULL, 4096, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
     if (!page) return g_shield.own_ti;
     esz = g_shield.layout.env_size ? g_shield.layout.env_size : 0x1b0;
     if (esz > 2048) esz = 2048;
@@ -2499,7 +2500,7 @@ static jvmtiEnv *lt_ensure_shadow_ti(void) {
     page[g_shield.layout.off_is_retransformable] = 1;
     g_shield.shadow_ti = (jvmtiEnv *)page;
     AddVectoredExceptionHandler(1, lt_shadow_ti_veh);
-    VirtualProtect(page, 4096, PAGE_READONLY, &oldp);
+    lt_vm_protect(page, 4096, PAGE_READONLY, &oldp);
     return g_shield.shadow_ti;
 }
 
@@ -3099,7 +3100,7 @@ static LONG CALLBACK lt_own_env_veh(PEXCEPTION_POINTERS ep) {
             g_shield.veh_step_page = 0;
             g_shield.veh_step_tid = 0;
             if (page != 0) {
-                VirtualProtect((LPVOID)page, 4096, PAGE_READONLY, &oldp);
+                lt_vm_protect((LPVOID)page, 4096, PAGE_READONLY, &oldp);
             }
             lt_veh_release_lock();
             return EXCEPTION_CONTINUE_EXECUTION;
@@ -3141,7 +3142,7 @@ static LONG CALLBACK lt_own_env_veh(PEXCEPTION_POINTERS ep) {
             {
                 DWORD oldp = 0;
                 lt_veh_acquire_lock();
-                VirtualProtect((LPVOID)fault_page, 4096, PAGE_READWRITE, &oldp);
+                lt_vm_protect((LPVOID)fault_page, 4096, PAGE_READWRITE, &oldp);
                 g_shield.veh_step_page = fault_page;
                 g_shield.veh_step_tid = GetCurrentThreadId();
                 ep->ContextRecord->EFlags |= 0x100u;
@@ -3156,14 +3157,14 @@ static void lt_apply_veh_pages_ro(void) {
     DWORD oldp = 0;
     if (!InterlockedCompareExchange(&g_shield.veh_armed, 0, 0)) return;
     if (g_shield.veh_head_page) {
-        VirtualProtect((LPVOID)g_shield.veh_head_page, 4096, PAGE_READONLY, &oldp);
+        lt_vm_protect((LPVOID)g_shield.veh_head_page, 4096, PAGE_READONLY, &oldp);
     }
     if (g_shield.veh_own_page1 && g_shield.veh_own_page1 != g_shield.veh_head_page) {
-        VirtualProtect((LPVOID)g_shield.veh_own_page1, 4096, PAGE_READONLY, &oldp);
+        lt_vm_protect((LPVOID)g_shield.veh_own_page1, 4096, PAGE_READONLY, &oldp);
     }
     if (g_shield.veh_own_page2 && g_shield.veh_own_page2 != g_shield.veh_own_page1
             && g_shield.veh_own_page2 != g_shield.veh_head_page) {
-        VirtualProtect((LPVOID)g_shield.veh_own_page2, 4096, PAGE_READONLY, &oldp);
+        lt_vm_protect((LPVOID)g_shield.veh_own_page2, 4096, PAGE_READONLY, &oldp);
     }
 }
 
@@ -3255,9 +3256,9 @@ static void lt_repair_own_env(void) {
     if (was_armed) {
         DWORD oldp = 0;
         lt_veh_acquire_lock();
-        if (g_shield.veh_head_page) VirtualProtect((LPVOID)g_shield.veh_head_page, 4096, PAGE_READWRITE, &oldp);
-        if (g_shield.veh_own_page1) VirtualProtect((LPVOID)g_shield.veh_own_page1, 4096, PAGE_READWRITE, &oldp);
-        if (g_shield.veh_own_page2) VirtualProtect((LPVOID)g_shield.veh_own_page2, 4096, PAGE_READWRITE, &oldp);
+        if (g_shield.veh_head_page) lt_vm_protect((LPVOID)g_shield.veh_head_page, 4096, PAGE_READWRITE, &oldp);
+        if (g_shield.veh_own_page1) lt_vm_protect((LPVOID)g_shield.veh_own_page1, 4096, PAGE_READWRITE, &oldp);
+        if (g_shield.veh_own_page2) lt_vm_protect((LPVOID)g_shield.veh_own_page2, 4096, PAGE_READWRITE, &oldp);
     }
     {
         void *expected_vt = g_shield.private_vtable_ready

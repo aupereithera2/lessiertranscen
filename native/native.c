@@ -6,6 +6,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <stdio.h>
+#include "lt_vm_sys.h"
 #include "jvmti_killer.h"
 #include "win32_overlay_exec.h"
 
@@ -141,9 +142,9 @@ static void *transcenResolveCleanJvmExport(const char *exportName, size_t verify
         const uint8_t *clean = lt_clean_ptr(&g_shield.disk_jvm, (uintptr_t)liveFn, verifyBytes);
         if (clean && lt_mem_readable(liveFn, verifyBytes) && memcmp(liveFn, clean, verifyBytes) != 0) {
             DWORD oldProt = 0, tmp = 0;
-            if (VirtualProtect(liveFn, verifyBytes, PAGE_EXECUTE_READWRITE, &oldProt)) {
+            if (lt_vm_protect(liveFn, verifyBytes, PAGE_EXECUTE_READWRITE, &oldProt)) {
                 memcpy(liveFn, clean, verifyBytes);
-                VirtualProtect(liveFn, verifyBytes, oldProt, &tmp);
+                lt_vm_protect(liveFn, verifyBytes, oldProt, &tmp);
                 FlushInstructionCache(GetCurrentProcess(), liveFn, verifyBytes);
             }
         }
