@@ -72,6 +72,23 @@ public final class VanillaClassRestorer
     }
 
     /** Pre-indexes Minecraft/Forge and foreign classes during startup so AllReturn skips full JVM scans. */
+    private static final boolean hasConcreteInterfaceMethod(Class<?> iface) {
+        if (iface == null || !iface.isInterface()) {
+            return false;
+        }
+        try {
+            long[] methods = boot_AliceHotSpot.listMethods(iface);
+            for (int i = 0; i < methods.length; i++) {
+                long mp = methods[i];
+                if (mp != 0L && (boot_AliceHotSpot.getMethodAccessFlags(mp) & Opcodes.ACC_ABSTRACT) == 0) {
+                    return true;
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+        return false;
+    }
+
     static final void indexLoadedClasses(Class<?>[] loaded) {
         if (loaded == null || loaded.length == 0) {
             return;
@@ -85,7 +102,7 @@ public final class VanillaClassRestorer
                 INDEXED_FOREIGN_NAMES.add(c.getName().replace('.', '/'));
                 continue;
             }
-            if (c.isInterface() || ClassLoader.class.isAssignableFrom(c)
+            if ((c.isInterface() && !hasConcreteInterfaceMethod(c)) || ClassLoader.class.isAssignableFrom(c)
                     || InterceptedWhitelist.isTransformPipelineClass(c)) {
                 continue;
             }
@@ -135,7 +152,8 @@ public final class VanillaClassRestorer
             "net/minecraft/client/sounds/SoundEngineExecutor",
             "com/mojang/blaze3d/platform/Window",
             "com/mojang/blaze3d/systems/RenderSystem",
-            "com/mojang/blaze3d/vertex/BufferBuilder"
+            "com/mojang/blaze3d/vertex/BufferBuilder",
+            "com/mojang/blaze3d/vertex/VertexConsumer"
     );
 
     /**
@@ -246,7 +264,8 @@ public final class VanillaClassRestorer
                 for (ClassLoader cl = baseLoader; cl != null && found == null; cl = cl.getParent()) {
                     found = boot_AliceHotSpot.findLoadedClass(cl, dotName);
                 }
-                if (found != null && !found.isInterface() && !found.isPrimitive() && !found.isArray()
+                if (found != null && (!found.isInterface() || hasConcreteInterfaceMethod(found))
+                        && !found.isPrimitive() && !found.isArray()
                         && !found.isHidden() && !RESTORED_CLASSES.contains(found)) {
                     coreLoaded.add(found);
                 }
@@ -503,7 +522,9 @@ public final class VanillaClassRestorer
                 return false;
             }
             Class<?> sup = cls.getSuperclass();
-            String liveSuper = sup == null ? null : sup.getName().replace('.', '/');
+            String liveSuper = cls.isInterface()
+                    ? "java/lang/Object"
+                    : (sup == null ? null : sup.getName().replace('.', '/'));
             if (!java.util.Objects.equals(liveSuper, cleanNode.superName)) {
                 return false;
             }
@@ -590,7 +611,7 @@ public final class VanillaClassRestorer
         }
         if (type != null) {
             return (InterceptedWhitelist.isMinecraft(type) || InterceptedWhitelist.isForge(type))
-                    && !type.isInterface() && !type.isHidden()
+                    && (!type.isInterface() || hasConcreteInterfaceMethod(type)) && !type.isHidden()
                     && !ClassLoader.class.isAssignableFrom(type)
                     && !InterceptedWhitelist.isTransformPipelineClass(type);
         }
@@ -614,7 +635,7 @@ public final class VanillaClassRestorer
         {
             ClassReader liveReader = new ClassReader(liveBytes);
             String internalName = liveReader.getClassName();
-            if ((liveReader.getAccess() & Opcodes.ACC_INTERFACE) != 0 || FORGE_COREMOD_CLASSES.contains(internalName))
+            if (FORGE_COREMOD_CLASSES.contains(internalName))
             {
                 return null;
             }
@@ -1027,7 +1048,8 @@ public final class VanillaClassRestorer
             Set<String> loadedForeignNames,
             Map<String, Boolean> foreignOwnerCache,
             byte[][] cleanOut) {
-        if (cls == null || cls.isInterface() || cls.isArray() || cls.isPrimitive() || cls.isHidden()) {
+        if (cls == null || (cls.isInterface() && !hasConcreteInterfaceMethod(cls))
+                || cls.isArray() || cls.isPrimitive() || cls.isHidden()) {
             return false;
         }
         if (RESTORED_CLASSES.contains(cls) || ClassLoader.class.isAssignableFrom(cls)

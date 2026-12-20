@@ -1163,11 +1163,36 @@ public final class ConstMethodPatcher
      * Neutering for any foreign class during active {@code allReturn} (processed superclass-first),
      * additionally disarming foreign {@code native} JNI entry points via {@code boot_AliceHotSpot.setNativePointer}.
      */
+    static final class DeferredBytecodeBatch {
+        final ClassPatchRecord rec;
+        final Class<?> cls;
+        final List<long[]> pendingBytecodes;
+        final List<String> pendingDescs;
+
+        DeferredBytecodeBatch(
+                ClassPatchRecord rec,
+                Class<?> cls,
+                List<long[]> pendingBytecodes,
+                List<String> pendingDescs) {
+            this.rec = rec;
+            this.cls = cls;
+            this.pendingBytecodes = pendingBytecodes;
+            this.pendingDescs = pendingDescs;
+        }
+    }
+
     static final int neuterForeignClass(Class<?> cls) {
         return neuterForeignClass(cls, null);
     }
 
     static final int neuterForeignClass(Class<?> cls, Set<Class<?>> batchDeoptTargets) {
+        return neuterForeignClassDeferred(cls, batchDeoptTargets, null);
+    }
+
+    static final int neuterForeignClassDeferred(
+            Class<?> cls,
+            Set<Class<?>> batchDeoptTargets,
+            List<DeferredBytecodeBatch> deferredBytecodes) {
         if (cls == null || !SUPPORTED) {
             return 0;
         }
@@ -1178,9 +1203,50 @@ public final class ConstMethodPatcher
         boolean disarmNatives = AllReturnClass.transcenActive;
         List<Class<?>> chain = collectForeignHierarchyTopDown(cls);
         for (int i = 0; i < chain.size(); i++) {
-            total += neuterSingleClassInternal(chain.get(i), true, disarmNatives, true, true, batchDeoptTargets);
+            total += neuterSingleClassInternal(chain.get(i), true, disarmNatives, true, true, batchDeoptTargets, deferredBytecodes);
         }
         return total;
+    }
+
+    /**
+     * Commits deferred BCI-0 early-return bytecode writes AFTER a shared batch {@code VM_Deoptimize}
+     * safepoint has invalidated all compiled callees and callers. Any method that somehow still retains
+     * a live compiled {@code nmethod} is skipped so {@code ConstMethod} bytecode is never mutated while
+     * C1/C2 frames or inline sites could still resolve {@code Bytecode_invoke} against it (its 3-entry
+     * CodeCache hook is already active).
+     */
+    static final int commitDeferredBytecodes(List<DeferredBytecodeBatch> batches, boolean deoptFlushed) {
+        if (batches == null || batches.isEmpty() || !SUPPORTED) {
+            return 0;
+        }
+        int patched = 0;
+        for (int b = 0; b < batches.size(); b++) {
+            DeferredBytecodeBatch batch = batches.get(b);
+            if (batch == null || batch.rec == null || batch.pendingBytecodes == null || batch.pendingBytecodes.isEmpty()) {
+                continue;
+            }
+            synchronized (batch.rec) {
+                try {
+                    for (int i = 0; i < batch.pendingBytecodes.size(); i++) {
+                        long[] item = batch.pendingBytecodes.get(i);
+                        String desc = batch.pendingDescs.get(i);
+                        boolean returnTrue = item[2] != 0L;
+                        if (!deoptFlushed || MethodDecompiler.hasCompiledCode(item[0])) {
+                            if (MethodDecompiler.hasCompiledCode(item[0])
+                                    && patchLiveNMethodFallback(item[0], desc, returnTrue) != null) {
+                                patched++;
+                            }
+                            continue;
+                        }
+                        if (neuterMethodPtr(batch.rec, item[0], desc, (int) item[1], returnTrue, null, null)) {
+                            patched++;
+                        }
+                    }
+                } catch (Throwable ignored) { net.minecraftforge.lessiertranscen.boot_TranscenLog.swallowed("ConstMethodPatcher.java:commitDeferredBytecodes", ignored);
+                }
+            }
+        }
+        return patched;
     }
 
     /**
@@ -1414,6 +1480,18 @@ public final class ConstMethodPatcher
             boolean markAllReturn,
             boolean permanent,
             Set<Class<?>> batchDeoptTargets) {
+        return neuterSingleClassInternal(
+                cls, entitySafeMode, disarmNativeMethods, markAllReturn, permanent, batchDeoptTargets, null);
+    }
+
+    private static final int neuterSingleClassInternal(
+            Class<?> cls,
+            boolean entitySafeMode,
+            boolean disarmNativeMethods,
+            boolean markAllReturn,
+            boolean permanent,
+            Set<Class<?>> batchDeoptTargets,
+            List<DeferredBytecodeBatch> deferredBytecodes) {
         ClassPatchRecord rec = getOrCreatePatchRecord(cls);
         rec.lastNeuteredAtMs = System.currentTimeMillis();
         if (markAllReturn) {
@@ -1551,7 +1629,15 @@ public final class ConstMethodPatcher
                 || (hasPendingEntries && hasAnyCompiledMethod(pendingEntryHooks))
                 || hasOsrNMethod(cls);
         boolean needsHierarchyMark = (!retransformed && (!pendingBytecodes.isEmpty() || hasPendingEntries)) || vtablePatched > 0;
-        if (hasCompiled || (batchDeoptTargets == null && needsHierarchyMark)) {
+        boolean deferBytecodeWrites = deferredBytecodes != null;
+        if (deferBytecodeWrites) {
+            if (batchDeoptTargets != null && (hasCompiled || needsHierarchyMark)) {
+                batchDeoptTargets.add(cls);
+                if (vtablePatched > 0 && safeSuper != null && safeSuper != Object.class) {
+                    batchDeoptTargets.add(safeSuper);
+                }
+            }
+        } else if (hasCompiled || (batchDeoptTargets == null && needsHierarchyMark)) {
             drainCompiledMethods(cls, safeSuper, pendingBytecodes, vtablePatched > 0);
         } else if (batchDeoptTargets != null && needsHierarchyMark) {
             batchDeoptTargets.add(cls);
@@ -1562,50 +1648,56 @@ public final class ConstMethodPatcher
         boolean needPostDeopt = false;
         synchronized (rec) {
             try {
-                boolean patchedLiveFallback = false;
-                Object[][] liveFallbacks = new Object[pendingBytecodes.size()][];
-                for (int i = 0; i < pendingBytecodes.size(); i++) {
-                    long[] item = pendingBytecodes.get(i);
-                    if (MethodDecompiler.hasCompiledCode(item[0])) {
-                        liveFallbacks[i] = patchLiveNMethodFallback(item[0], pendingDescs.get(i), item[2] != 0L);
-                        patchedLiveFallback = true;
+                if (deferBytecodeWrites) {
+                    if (!pendingBytecodes.isEmpty()) {
+                        deferredBytecodes.add(new DeferredBytecodeBatch(rec, cls, pendingBytecodes, pendingDescs));
                     }
-                }
-                if (patchedLiveFallback) {
-                    UNSAFE.fullFence();
-                    Thread.yield();
-                }
-                for (int i = 0; i < pendingBytecodes.size(); i++) {
-                    long[] item = pendingBytecodes.get(i);
-                    boolean stillCompiled = MethodDecompiler.hasCompiledCode(item[0]);
-                    long[] reversibleOrigEntries = null;
-                    if (!usePermanentEntryHook && !stillCompiled) {
-                        String pDesc = pendingDescs.get(i);
-                        int pClose = pDesc != null ? pDesc.indexOf(')') : -1;
-                        if (pClose >= 0 && pClose + 1 < pDesc.length()) {
-                            reversibleOrigEntries = tryHookThreeEntriesReversible(
-                                    item[0], pDesc.charAt(pClose + 1), item[2] != 0L);
+                } else {
+                    boolean patchedLiveFallback = false;
+                    Object[][] liveFallbacks = new Object[pendingBytecodes.size()][];
+                    for (int i = 0; i < pendingBytecodes.size(); i++) {
+                        long[] item = pendingBytecodes.get(i);
+                        if (MethodDecompiler.hasCompiledCode(item[0])) {
+                            liveFallbacks[i] = patchLiveNMethodFallback(item[0], pendingDescs.get(i), item[2] != 0L);
+                            patchedLiveFallback = true;
                         }
                     }
-                    if (neuterMethodPtr(rec, item[0], pendingDescs.get(i), (int) item[1], item[2] != 0L, liveFallbacks[i], reversibleOrigEntries)) {
-                        patched++;
-                        if (stillCompiled) {
-                            needPostDeopt = true;
-                        } else if (rec.permanent && !usePermanentEntryHook) {
-                            // Release temporary antiOptimization now that BCI 0 is safely patched
-                            // and no old nmethod remains, so HotSpot can JIT the early-return stub.
-                            boot_AliceHotSpot.restoreMethodCompilable(item[0], (int) item[1]);
+                    if (patchedLiveFallback) {
+                        UNSAFE.fullFence();
+                        Thread.yield();
+                    }
+                    for (int i = 0; i < pendingBytecodes.size(); i++) {
+                        long[] item = pendingBytecodes.get(i);
+                        boolean stillCompiled = MethodDecompiler.hasCompiledCode(item[0]);
+                        long[] reversibleOrigEntries = null;
+                        if (!usePermanentEntryHook && !stillCompiled) {
+                            String pDesc = pendingDescs.get(i);
+                            int pClose = pDesc != null ? pDesc.indexOf(')') : -1;
+                            if (pClose >= 0 && pClose + 1 < pDesc.length()) {
+                                reversibleOrigEntries = tryHookThreeEntriesReversible(
+                                        item[0], pDesc.charAt(pClose + 1), item[2] != 0L);
+                            }
                         }
-                    } else {
-                        if (reversibleOrigEntries != null) {
-                            UNSAFE.putLong(item[0] + boot_AliceHotSpot.Method_i2i_entry_offset, reversibleOrigEntries[0]);
-                            UNSAFE.putLong(item[0] + boot_AliceHotSpot.Method_from_interpreted_entry_offset, reversibleOrigEntries[1]);
-                            UNSAFE.putLong(item[0] + boot_AliceHotSpot.Method_from_compiled_entry_offset, reversibleOrigEntries[2]);
-                            UNSAFE.fullFence();
-                            REVERSIBLE_HOOKED_ENTRIES.remove(item[0]);
-                        }
-                        if (rec.permanent && !usePermanentEntryHook && !stillCompiled) {
-                            boot_AliceHotSpot.restoreMethodCompilable(item[0], (int) item[1]);
+                        if (neuterMethodPtr(rec, item[0], pendingDescs.get(i), (int) item[1], item[2] != 0L, liveFallbacks[i], reversibleOrigEntries)) {
+                            patched++;
+                            if (stillCompiled) {
+                                needPostDeopt = true;
+                            } else if (rec.permanent && !usePermanentEntryHook) {
+                                // Release temporary antiOptimization now that BCI 0 is safely patched
+                                // and no old nmethod remains, so HotSpot can JIT the early-return stub.
+                                boot_AliceHotSpot.restoreMethodCompilable(item[0], (int) item[1]);
+                            }
+                        } else {
+                            if (reversibleOrigEntries != null) {
+                                UNSAFE.putLong(item[0] + boot_AliceHotSpot.Method_i2i_entry_offset, reversibleOrigEntries[0]);
+                                UNSAFE.putLong(item[0] + boot_AliceHotSpot.Method_from_interpreted_entry_offset, reversibleOrigEntries[1]);
+                                UNSAFE.putLong(item[0] + boot_AliceHotSpot.Method_from_compiled_entry_offset, reversibleOrigEntries[2]);
+                                UNSAFE.fullFence();
+                                REVERSIBLE_HOOKED_ENTRIES.remove(item[0]);
+                            }
+                            if (rec.permanent && !usePermanentEntryHook && !stillCompiled) {
+                                boot_AliceHotSpot.restoreMethodCompilable(item[0], (int) item[1]);
+                            }
                         }
                     }
                 }
@@ -1617,7 +1709,8 @@ public final class ConstMethodPatcher
                         }
                     }
                 }
-                if (patched == 0 && rec.methods.isEmpty() && rec.natives.isEmpty() && rec.vtableSlots.isEmpty()) {
+                if (patched == 0 && rec.methods.isEmpty() && rec.natives.isEmpty() && rec.vtableSlots.isEmpty()
+                        && (!deferBytecodeWrites || pendingBytecodes.isEmpty())) {
                     PATCHED_CLASSES.remove(cls, rec);
                 }
             } catch (Throwable ignored) { net.minecraftforge.lessiertranscen.boot_TranscenLog.swallowed("ConstMethodPatcher.java:1566", ignored); 

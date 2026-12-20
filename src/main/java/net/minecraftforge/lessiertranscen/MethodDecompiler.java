@@ -35,13 +35,26 @@ public final class MethodDecompiler
     private static final long CallSiteContext_vmdependencies_offset;
     private static final MutableCallSite PROBE_DEOPT_SITE = new MutableCallSite(MethodHandles.constant(int.class, 1));
     private static final MethodHandle PROBE_DEOPT_INVOKER = PROBE_DEOPT_SITE.dynamicInvoker();
-    private static final MutableCallSite DEOPT_SITE = new MutableCallSite(MethodHandles.constant(int.class, 1));
-    private static final MethodHandle DEOPT_INVOKER = DEOPT_SITE.dynamicInvoker();
-    private static final Object DEOPT_SITE_CONTEXT;
-    private static final long DEOPT_TRIGGER_METHOD;
+    private static final int DEOPT_SLOT_COUNT = 6;
+    private static final MutableCallSite DEOPT_SITE_0 = new MutableCallSite(MethodHandles.constant(int.class, 1));
+    private static final MutableCallSite DEOPT_SITE_1 = new MutableCallSite(MethodHandles.constant(int.class, 1));
+    private static final MutableCallSite DEOPT_SITE_2 = new MutableCallSite(MethodHandles.constant(int.class, 1));
+    private static final MutableCallSite DEOPT_SITE_3 = new MutableCallSite(MethodHandles.constant(int.class, 1));
+    private static final MutableCallSite DEOPT_SITE_4 = new MutableCallSite(MethodHandles.constant(int.class, 1));
+    private static final MutableCallSite DEOPT_SITE_5 = new MutableCallSite(MethodHandles.constant(int.class, 1));
+    private static final MethodHandle DEOPT_INVOKER_0 = DEOPT_SITE_0.dynamicInvoker();
+    private static final MethodHandle DEOPT_INVOKER_1 = DEOPT_SITE_1.dynamicInvoker();
+    private static final MethodHandle DEOPT_INVOKER_2 = DEOPT_SITE_2.dynamicInvoker();
+    private static final MethodHandle DEOPT_INVOKER_3 = DEOPT_SITE_3.dynamicInvoker();
+    private static final MethodHandle DEOPT_INVOKER_4 = DEOPT_SITE_4.dynamicInvoker();
+    private static final MethodHandle DEOPT_INVOKER_5 = DEOPT_SITE_5.dynamicInvoker();
+    private static final MutableCallSite[] DEOPT_SITES = new MutableCallSite[]{
+            DEOPT_SITE_0, DEOPT_SITE_1, DEOPT_SITE_2, DEOPT_SITE_3, DEOPT_SITE_4, DEOPT_SITE_5
+    };
+    private static final long[] DEOPT_TRIGGER_METHODS = new long[DEOPT_SLOT_COUNT];
+    private static final Object DEOPT_LOCK = new Object();
+    private static int deoptSlotCursor;
     private static volatile int deoptSequence = 2;
-    private static volatile boolean triggerDeoptExhausted;
-    private static int triggerDeoptFailures;
     private static int deoptSuccessCount;
 
     static
@@ -87,28 +100,19 @@ public final class MethodDecompiler
         setCallSiteTargetNormal = setTarget;
         clearCallSiteContext = clearCtx;
         CallSiteContext_vmdependencies_offset = vmdepOff;
-        Object siteCtx = null;
-        try {
-            for (Field f : boot_AliceHotSpot.getDeclaredFieldsBypass(CallSite.class)) {
-                if ("context".equals(f.getName())) {
-                    siteCtx = UNSAFE.getReference(DEOPT_SITE, UNSAFE.objectFieldOffset(f));
-                    break;
-                }
-            }
-        } catch (Throwable ignored) { net.minecraftforge.lessiertranscen.boot_TranscenLog.swallowed("MethodDecompiler.java:97", ignored); 
-        }
-        DEOPT_SITE_CONTEXT = siteCtx;
-        long trigMethod = 0L;
         try {
             for (long m : boot_AliceHotSpot.listMethods(MethodDecompiler.class)) {
-                if (m != 0L && "deoptTriggerCall".equals(boot_AliceHotSpot.getMethodName(m))) {
-                    trigMethod = m;
-                    break;
+                if (m == 0L) continue;
+                String mName = boot_AliceHotSpot.getMethodName(m);
+                if (mName != null && mName.startsWith("deoptTriggerCall") && mName.length() == "deoptTriggerCall0".length()) {
+                    int idx = mName.charAt(mName.length() - 1) - '0';
+                    if (idx >= 0 && idx < DEOPT_SLOT_COUNT) {
+                        DEOPT_TRIGGER_METHODS[idx] = m;
+                    }
                 }
             }
         } catch (Throwable ignored) { net.minecraftforge.lessiertranscen.boot_TranscenLog.swallowed("MethodDecompiler.java:108", ignored); 
         }
-        DEOPT_TRIGGER_METHOD = trigMethod;
     }
 
     private static final long ensureMarkedForDeoptOffset() {
@@ -190,11 +194,38 @@ public final class MethodDecompiler
         return -1L;
     }
 
-    private static final int deoptTriggerCall() {
-        try {
-            return (int) DEOPT_INVOKER.invokeExact();
-        } catch (Throwable ignored) { net.minecraftforge.lessiertranscen.boot_TranscenLog.swallowed("MethodDecompiler.java:186", ignored); 
-            return 0;
+    private static final int deoptTriggerCall0() {
+        try { return (int) DEOPT_INVOKER_0.invokeExact(); } catch (Throwable ignored) { return 0; }
+    }
+
+    private static final int deoptTriggerCall1() {
+        try { return (int) DEOPT_INVOKER_1.invokeExact(); } catch (Throwable ignored) { return 0; }
+    }
+
+    private static final int deoptTriggerCall2() {
+        try { return (int) DEOPT_INVOKER_2.invokeExact(); } catch (Throwable ignored) { return 0; }
+    }
+
+    private static final int deoptTriggerCall3() {
+        try { return (int) DEOPT_INVOKER_3.invokeExact(); } catch (Throwable ignored) { return 0; }
+    }
+
+    private static final int deoptTriggerCall4() {
+        try { return (int) DEOPT_INVOKER_4.invokeExact(); } catch (Throwable ignored) { return 0; }
+    }
+
+    private static final int deoptTriggerCall5() {
+        try { return (int) DEOPT_INVOKER_5.invokeExact(); } catch (Throwable ignored) { return 0; }
+    }
+
+    private static final int invokeDeoptTriggerSlot(int slot) {
+        switch (slot) {
+            case 0: return deoptTriggerCall0();
+            case 1: return deoptTriggerCall1();
+            case 2: return deoptTriggerCall2();
+            case 3: return deoptTriggerCall3();
+            case 4: return deoptTriggerCall4();
+            default: return deoptTriggerCall5();
         }
     }
 
@@ -304,58 +335,46 @@ public final class MethodDecompiler
         return boot_AliceHotSpot.isValidLiveNMethod(nm, method);
     }
 
-    private static final boolean isDeoptTriggerCompiled() {
-        if (DEOPT_TRIGGER_METHOD == 0L || boot_AliceHotSpot.Method_code_offset <= 0L || _comp_level_offset <= 0L) {
+    private static final boolean isDeoptTriggerCompiled(int slot) {
+        long trigMethod = DEOPT_TRIGGER_METHODS[slot];
+        if (trigMethod == 0L || boot_AliceHotSpot.Method_code_offset <= 0L || _comp_level_offset <= 0L) {
             return false;
         }
-        long nm = UNSAFE.getLong(DEOPT_TRIGGER_METHOD + boot_AliceHotSpot.Method_code_offset);
-        return boot_AliceHotSpot.isValidLiveNMethod(nm, DEOPT_TRIGGER_METHOD)
+        long nm = UNSAFE.getLong(trigMethod + boot_AliceHotSpot.Method_code_offset);
+        return boot_AliceHotSpot.isValidLiveNMethod(nm, trigMethod)
                 && UNSAFE.getInt(nm + _comp_level_offset) == 4;
     }
 
-    private static final boolean prepareDeoptTrigger() {
-        if (triggerDeoptExhausted || setCallSiteTargetNormal == null || ensureMarkedForDeoptOffset() <= 0L) {
+    private static final boolean prepareDeoptTrigger(int slot) {
+        if (setCallSiteTargetNormal == null || ensureMarkedForDeoptOffset() <= 0L) {
             return false;
         }
-        synchronized (DEOPT_SITE) {
-            try {
-                if (isDeoptTriggerCompiled()) {
+        long trigMethod = DEOPT_TRIGGER_METHODS[slot];
+        try {
+            if (isDeoptTriggerCompiled(slot)) {
+                return true;
+            }
+            if (trigMethod != 0L) {
+                int curAcc = boot_AliceHotSpot.getMethodAccessFlags(trigMethod);
+                boot_AliceHotSpot.restoreMethodCompilable(trigMethod, curAcc);
+            }
+            int sink = 0;
+            long deadline = System.nanoTime() + 40_000_000L;
+            for (int round = 0; round < 80 && System.nanoTime() < deadline; round++) {
+                for (int i = 0; i < 2000; i++) {
+                    sink += invokeDeoptTriggerSlot(slot);
+                }
+                if (isDeoptTriggerCompiled(slot)) {
                     return true;
                 }
-                if (DEOPT_TRIGGER_METHOD != 0L) {
-                    int curAcc = boot_AliceHotSpot.getMethodAccessFlags(DEOPT_TRIGGER_METHOD);
-                    boot_AliceHotSpot.restoreMethodCompilable(DEOPT_TRIGGER_METHOD, curAcc);
-                }
-                int sink = 0;
-                long budgetNs = deoptSuccessCount == 0 ? 25_000_000L : 8_000_000L;
-                int maxRounds = deoptSuccessCount == 0 ? 64 : 16;
-                long deadline = System.nanoTime() + budgetNs;
-                for (int round = 0; round < maxRounds && System.nanoTime() < deadline; round++) {
-                    for (int i = 0; i < 2000; i++) {
-                        sink += deoptTriggerCall();
-                    }
-                    if (isDeoptTriggerCompiled()) {
-                        triggerDeoptFailures = 0;
-                        return true;
-                    }
-                    Thread.yield();
-                }
-                if (sink == Integer.MIN_VALUE) {
-                    deoptSequence++;
-                }
-                boolean compiled = isDeoptTriggerCompiled();
-                if (compiled) {
-                    triggerDeoptFailures = 0;
-                } else {
-                    triggerDeoptFailures++;
-                    if (deoptSuccessCount > 0 || triggerDeoptFailures >= 3) {
-                        triggerDeoptExhausted = true;
-                    }
-                }
-                return compiled;
-            } catch (Throwable ignored) { net.minecraftforge.lessiertranscen.boot_TranscenLog.swallowed("MethodDecompiler.java:331", ignored); 
-                return false;
+                Thread.yield();
             }
+            if (sink == Integer.MIN_VALUE) {
+                deoptSequence++;
+            }
+            return isDeoptTriggerCompiled(slot);
+        } catch (Throwable ignored) { net.minecraftforge.lessiertranscen.boot_TranscenLog.swallowed("MethodDecompiler.java:331", ignored); 
+            return false;
         }
     }
 
@@ -363,18 +382,24 @@ public final class MethodDecompiler
         if (setCallSiteTargetNormal == null || ensureMarkedForDeoptOffset() <= 0L) {
             return false;
         }
-        synchronized (DEOPT_SITE) {
+        synchronized (DEOPT_LOCK) {
             try {
-                if (!isDeoptTriggerCompiled() && !prepareDeoptTrigger()) {
-                    return false;
+                for (int attempt = 0; attempt < DEOPT_SLOT_COUNT; attempt++) {
+                    int slot = deoptSlotCursor;
+                    deoptSlotCursor = (slot + 1) % DEOPT_SLOT_COUNT;
+                    if (!isDeoptTriggerCompiled(slot) && !prepareDeoptTrigger(slot)) {
+                        continue;
+                    }
+                    int next = ++deoptSequence;
+                    setCallSiteTargetNormal.invoke(DEOPT_SITES[slot], MethodHandles.constant(int.class, next));
+                    long trigMethod = DEOPT_TRIGGER_METHODS[slot];
+                    boolean ok = trigMethod == 0L || !hasCompiledCode(trigMethod);
+                    if (ok) {
+                        deoptSuccessCount++;
+                        return true;
+                    }
                 }
-                int next = ++deoptSequence;
-                setCallSiteTargetNormal.invoke(DEOPT_SITE, MethodHandles.constant(int.class, next));
-                boolean ok = DEOPT_TRIGGER_METHOD == 0L || !hasCompiledCode(DEOPT_TRIGGER_METHOD);
-                if (ok) {
-                    deoptSuccessCount++;
-                }
-                return ok;
+                return false;
             } catch (Throwable ignored) { net.minecraftforge.lessiertranscen.boot_TranscenLog.swallowed("MethodDecompiler.java:353", ignored); 
                 return false;
             }
@@ -501,6 +526,9 @@ public final class MethodDecompiler
      */
     static final boolean tryDecompileClassesBatch(
             Collection<Class<?>> modifiedClasses, Collection<Class<?>> callerClasses) {
+        if (ensureMarkedForDeoptOffset() <= 0L) {
+            return false;
+        }
         boolean any = false;
         if (modifiedClasses != null && !modifiedClasses.isEmpty()) {
             for (Class<?> cls : modifiedClasses) {
@@ -509,7 +537,7 @@ public final class MethodDecompiler
                 }
             }
         }
-        if (callerClasses != null && !callerClasses.isEmpty() && ensureMarkedForDeoptOffset() > 0L) {
+        if (callerClasses != null && !callerClasses.isEmpty()) {
             for (Class<?> cls : callerClasses) {
                 if (cls != null && (modifiedClasses == null || !modifiedClasses.contains(cls))) {
                     any |= markClassOnly(cls, false);
@@ -519,7 +547,7 @@ public final class MethodDecompiler
         if (any) {
             return flushDeoptSafepoint();
         }
-        return false;
+        return true;
     }
 
     static final void resetClass(Class<?> targetClass)

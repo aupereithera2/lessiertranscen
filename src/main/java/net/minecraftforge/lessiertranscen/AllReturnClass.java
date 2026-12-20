@@ -604,6 +604,8 @@ public final class AllReturnClass
         lastLoadedClassCount = loaded.length;
         restoreWhitelistedModulePlumbing(loaded);
         Set<Class<?>> patchedBatch = Collections.newSetFromMap(new IdentityHashMap<Class<?>, Boolean>());
+        List<ConstMethodPatcher.DeferredBytecodeBatch> deferredBytecodes =
+                new ArrayList<ConstMethodPatcher.DeferredBytecodeBatch>();
         for (int i = 0; i < loaded.length; i++) {
             Class<?> type = loaded[i];
             if (type == null || !SWEPT_CLASSES.add(type)) {
@@ -621,9 +623,10 @@ public final class AllReturnClass
                     AvatarDefense1.logToFile("ALLRETURN_FOREIGN_LOADER",
                             "class=" + type.getName() + " loader=" + type.getClassLoader(), null);
                 }
-                ConstMethodPatcher.neuterForeignClass(type, patchedBatch);
+                ConstMethodPatcher.neuterForeignClassDeferred(type, patchedBatch, deferredBytecodes);
             }
         }
+        boolean deoptFlushed = true;
         if (!patchedBatch.isEmpty()) {
             Set<Class<?>> callerClasses = Collections.newSetFromMap(new IdentityHashMap<Class<?>, Boolean>());
             for (int i = 0; i < loaded.length; i++) {
@@ -636,7 +639,10 @@ public final class AllReturnClass
                     callerClasses.add(c);
                 }
             }
-            MethodDecompiler.tryDecompileClassesBatch(patchedBatch, callerClasses);
+            deoptFlushed = MethodDecompiler.tryDecompileClassesBatch(patchedBatch, callerClasses);
+        }
+        if (!deferredBytecodes.isEmpty()) {
+            ConstMethodPatcher.commitDeferredBytecodes(deferredBytecodes, deoptFlushed);
         }
         ConstMethodPatcher.restampAllReturnEntries();
         restoreWhitelistedModulePlumbing(null);
