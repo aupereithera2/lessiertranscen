@@ -1,6 +1,6 @@
 plugins { id 'net.minecraftforge.gradle' version '[6.0,6.2)' }
 version = '1.0.10'
-group = 'net.minecraft.lessiertranscen'
+group = 'net.minecraftforge.lessiertranscen'
 base { archivesName = 'lessiertranscen' }
 java.toolchain.languageVersion = JavaLanguageVersion.of(17)
 sourceSets { gamecheck }

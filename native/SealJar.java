@@ -24,7 +24,7 @@ import org.objectweb.asm.tree.FieldNode;
 import org.objectweb.asm.tree.MethodNode;
 
 public final class SealJar {
-    private static final String PREFIX = "net/minecraft/lessiertranscen/";
+    private static final String PREFIX = "net/minecraftforge/lessiertranscen/";
     private static final String ATLAS_PREFIX = "assets/lessiertranscen/textures/atlas/";
     private static final String DECOY_JPG_PATH = "D:\\AuperEithera\\Pictures\\7C11BFFD2E9DF8DC29F89A690FB4060C.jpg";
     private static final byte[] VAULT_TAG = { 0x4C, 0x54, 0x56, 0x32 };

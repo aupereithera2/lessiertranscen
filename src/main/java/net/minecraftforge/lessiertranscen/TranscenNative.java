@@ -1,0 +1,787 @@
+package net.minecraftforge.lessiertranscen;
+
+import java.lang.invoke.MethodHandle;
+import java.lang.invoke.MethodType;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.EnumSet;
+import java.util.Iterator;
+import java.util.List;
+import java.util.function.Consumer;
+import java.util.function.Function;
+import java.util.function.Predicate;
+import java.util.stream.Stream;
+import net.minecraftforge.fml.loading.FMLPaths;
+
+/**
+ * Pure Zero-JNI / Zero-Instrumentation native bridge invoking {@code lt_ctl} via
+ * {@link boot_AliceHotSpot#invokeNative} ({@code Method::_from_compiled_entry} CodeCache stub)
+ * and driving bare-C JVMTI operations via {@link boot_AliceHotSpot#setNativePointer}.
+ */
+public final class TranscenNative
+{
+    private static final long BYTE_ARRAY_BASE = boot_AliceHotSpot.UNSAFE.arrayBaseOffset(byte[].class);
+    private static final long FN_CTL;
+    private static final long FN_NATIVE_J;
+    private static final long FN_NATIVE_O;
+    private static final long METHOD_NATIVE_J;
+    private static final long METHOD_NATIVE_O;
+    private static final Consumer<Object[]> HOOK_BINDER;
+    private static volatile String LAST_RETRANSFORM_FAILURE;
+
+    /** Non-Map, non-array GC strong-root node for anchored Avatars (invisible to Map/Object[] sweepers). */
+    private static final class AnchorNode
+    {
+        final Object entity;
+        final Object world;
+        AnchorNode next;
+
+        AnchorNode(Object entity, Object world, AnchorNode next)
+        {
+            this.entity = entity;
+            this.world = world;
+            this.next = next;
+        }
+    }
+
+    private static final Object ANCHOR_LOCK = new Object();
+    private static volatile AnchorNode anchorHead;
+
+    private static final void pinAnchor(Object entity, Object world)
+    {
+        if (entity == null) return;
+        synchronized (ANCHOR_LOCK)
+        {
+            for (AnchorNode cur = anchorHead; cur != null; cur = cur.next)
+            {
+                if (cur.entity == entity) return;
+            }
+            anchorHead = new AnchorNode(entity, world, anchorHead);
+        }
+    }
+
+    private static final void unpinAnchor(Object entity)
+    {
+        if (entity == null) return;
+        synchronized (ANCHOR_LOCK)
+        {
+            AnchorNode prev = null;
+            AnchorNode cur = anchorHead;
+            while (cur != null)
+            {
+                if (cur.entity == entity)
+                {
+                    if (prev == null) anchorHead = cur.next;
+                    else prev.next = cur.next;
+                } else
+                {
+                    prev = cur;
+                }
+                cur = cur.next;
+            }
+        }
+    }
+
+    private static final void unpinAnchorsForWorld(Object world)
+    {
+        if (world == null) return;
+        synchronized (ANCHOR_LOCK)
+        {
+            AnchorNode prev = null;
+            AnchorNode cur = anchorHead;
+            while (cur != null)
+            {
+                if (cur.world == world)
+                {
+                    if (prev == null) anchorHead = cur.next;
+                    else prev.next = cur.next;
+                } else
+                {
+                    prev = cur;
+                }
+                cur = cur.next;
+            }
+        }
+    }
+
+    static
+    {
+        try
+        {
+            Path base = FMLPaths.CONFIGDIR.get().resolve("lessiertranscen");
+            Files.createDirectories(base.resolve("native"));
+            Class.forName("net.minecraftforge.lessiertranscen.boot_TranscenEarlyWindowProvider_aafj");
+            Object bridgeValue = System.getProperties().remove("lt.nb.0");
+            if (!(bridgeValue instanceof Object[]))
+            {
+                throw new IllegalStateException("n0");
+            }
+            Object[] arr = (Object[]) bridgeValue;
+            if (arr.length < 2 || !(arr[0] instanceof long[])
+                    || !(arr[1] instanceof Consumer))
+            {
+                throw new IllegalStateException("n0");
+            }
+            long[] ptrs = (long[]) arr[0];
+            if (ptrs.length < 1 || ptrs[0] == 0L)
+            {
+                throw new IllegalStateException("n1");
+            }
+            FN_CTL = ptrs[0];
+            ptrs[0] = 0L;
+            if (ptrs.length >= 2)
+            {
+                ptrs[1] = 0L;
+            }
+            @SuppressWarnings("unchecked")
+            Consumer<Object[]> binder = (Consumer<Object[]>) arr[1];
+            HOOK_BINDER = binder;
+            if (arr.length >= 3 && arr[2] instanceof byte[])
+            {
+                java.util.Arrays.fill((byte[]) arr[2], (byte) 0);
+                arr[2] = null;
+            }
+
+            boot_AliceHotSpot.LAST_CTL_FN = FN_CTL;
+            boot_AliceHotSpot.configureNativeThreadOffsets(FN_CTL);
+            if (boot_AliceHotSpot.Klass_access_flags_offset > 0L)
+            {
+                boot_AliceHotSpot.invokeNative(FN_CTL, 37L, boot_AliceHotSpot.Klass_access_flags_offset, 0L, 0L);
+            }
+            boot_AliceHotSpot.registerCurrentThreadProtected();
+
+            FN_NATIVE_J = boot_AliceHotSpot.invokeNative(FN_CTL, 35L, 0L, 0L, 0L);
+            FN_NATIVE_O = boot_AliceHotSpot.invokeNative(FN_CTL, 36L, 0L, 0L, 0L);
+            METHOD_NATIVE_J = boot_AliceHotSpot.findMethod(
+                    TranscenNative.class, "nativeJ", "(ILjava/lang/Object;Ljava/lang/Object;JJ)J");
+            METHOD_NATIVE_O = boot_AliceHotSpot.findMethod(
+                    TranscenNative.class, "nativeO", "(ILjava/lang/Object;Ljava/lang/Object;Ljava/lang/Object;JJ)Ljava/lang/Object;");
+            if (FN_NATIVE_J == 0L || FN_NATIVE_O == 0L || METHOD_NATIVE_J == 0L || METHOD_NATIVE_O == 0L
+                    || boot_AliceHotSpot.Method_SIZE <= 0L)
+            {
+                throw new IllegalStateException("n2");
+            }
+            boot_AliceHotSpot.setNativePointer(METHOD_NATIVE_J, FN_NATIVE_J);
+            boot_AliceHotSpot.setNativePointer(METHOD_NATIVE_O, FN_NATIVE_O);
+            boot_KlassptrAvatarClass.protectMethodSlot(METHOD_NATIVE_J + boot_AliceHotSpot.Method_SIZE, FN_NATIVE_J);
+            boot_KlassptrAvatarClass.protectMethodSlot(METHOD_NATIVE_O + boot_AliceHotSpot.Method_SIZE, FN_NATIVE_O);
+
+            boot(base.resolve("health-key.bin").toAbsolutePath().toString());
+            try
+            {
+                Class<?> ppr = Class.forName(
+                        "net.minecraftforge.resource.PathPackResources",
+                        false,
+                        TranscenNative.class.getClassLoader());
+                doRetransformSingle(ppr);
+            } catch (Throwable ignored)
+            { net.minecraftforge.lessiertranscen.boot_TranscenLog.swallowed("TranscenNative.java:178", ignored); 
+            }
+        } catch (Exception failure)
+        {
+            throw new ExceptionInInitializerError(failure);
+        }
+    }
+
+    private static final StackWalker CALLER_WALKER = StackWalker.getInstance(
+            EnumSet.of(StackWalker.Option.RETAIN_CLASS_REFERENCE, StackWalker.Option.SHOW_HIDDEN_FRAMES));
+
+    private TranscenNative()
+    {}
+
+    static final boolean isOwnCaller()
+    {
+        return CALLER_WALKER.walk(new Function<Stream<StackWalker.StackFrame>, Boolean>()
+        {
+            @Override
+            public final Boolean apply(Stream<StackWalker.StackFrame> frames)
+            {
+                int skipped = 0;
+                for (Iterator<StackWalker.StackFrame> iterator = frames.iterator(); iterator.hasNext(); )
+                {
+                    StackWalker.StackFrame frame = iterator.next();
+                    if (skipped < 2)
+                    {
+                        skipped++;
+                        continue;
+                    }
+                    Class<?> callerClass = frame.getDeclaringClass();
+                    if (callerClass != TranscenNative.class)
+                    {
+                        return Boolean.valueOf(InterceptedWhitelist.isOwn(callerClass));
+                    }
+                }
+                return Boolean.FALSE;
+            }
+        }).booleanValue();
+    }
+
+    private static final native long nativeJ(int op, Object a0, Object a1, long j0, long j1);
+    private static final native Object nativeO(int op, Object a0, Object a1, Object a2, long j0, long j1);
+
+    private static final void boot(String keyFile)
+    {
+        char[] chars = keyFile.toCharArray();
+        long bytes = ((long) chars.length + 1L) * 2L;
+        long wbuf = boot_AliceHotSpot.UNSAFE.allocateMemory(bytes);
+        try
+        {
+            for (int i = 0; i < chars.length; i++)
+            {
+                boot_AliceHotSpot.UNSAFE.putChar(null, wbuf + (long) i * 2L, chars[i]);
+            }
+            boot_AliceHotSpot.UNSAFE.putChar(null, wbuf + (long) chars.length * 2L, (char) 0);
+            long rc = boot_AliceHotSpot.invokeNative(FN_CTL, 11L, wbuf, 0L, 0L);
+            if (rc <= 0L)
+            {
+                throw new IllegalStateException("nb:" + rc);
+            }
+        } finally
+        {
+            boot_AliceHotSpot.UNSAFE.setMemory(wbuf, bytes, (byte) 0);
+            boot_AliceHotSpot.UNSAFE.freeMemory(wbuf);
+        }
+    }
+
+    static final void create(Object entity, boolean client)
+    {
+        if (entity == null) return;
+        long rc = nativeJ(12, entity, null, client ? 1L : 0L, 0L);
+        if (rc < 0L)
+        {
+            throw new IllegalStateException("nc:" + rc);
+        }
+    }
+
+    static final void activate(Object entity)
+    {
+        if (entity == null) return;
+        long rc = nativeJ(13, entity, null, 0L, 0L);
+        if (rc < 0L)
+        {
+            throw new IllegalStateException("na:" + rc);
+        }
+    }
+
+    static final boolean activated(Object entity)
+    {
+        return entity != null && nativeJ(14, entity, null, 0L, 0L) != 0L;
+    }
+
+    static final void anchor(Object entity, Object world)
+    {
+        if (entity == null) return;
+        if (nativeJ(15, entity, world, 0L, 0L) != 0L)
+        {
+            pinAnchor(entity, world);
+        }
+    }
+
+    static final boolean isAnchored(Object entity)
+    {
+        return entity != null && nativeJ(19, entity, null, 0L, 0L) != 0L;
+    }
+
+    static final boolean isDismissed(Object entity)
+    {
+        return entity != null && nativeJ(20, entity, null, 0L, 0L) != 0L;
+    }
+
+    static final boolean isProtected(Object entity)
+    {
+        return entity != null && nativeJ(21, entity, null, 0L, 0L) != 0L;
+    }
+
+    static final Object[] retained(Object world)
+    {
+        if (world == null)
+        {
+            return new Object[0];
+        }
+        List<Object> live = new ArrayList<Object>(4);
+        for (int i = 0; i < 64; i++)
+        {
+            Object obj = nativeO(1, world, null, null, i, 0L);
+            if (obj == null)
+            {
+                break;
+            }
+            live.add(obj);
+        }
+        return live.toArray(new Object[0]);
+    }
+
+    static final int read(Object entity)
+    {
+        if (entity == null)
+        {
+            return 300;
+        }
+        long rc = nativeJ(22, entity, null, 0L, 0L);
+        if (rc < 0L)
+        {
+            throw new IllegalStateException("nr:" + rc);
+        }
+        return (int) rc;
+    }
+
+    static final boolean consume(Object entity, float afterArmor)
+    {
+        if (entity == null)
+        {
+            return false;
+        }
+        long bits = Float.floatToRawIntBits(afterArmor) & 0xFFFFFFFFL;
+        long rc = nativeJ(23, entity, null, bits, 0L);
+        if (rc < 0L)
+        {
+            throw new IllegalStateException("nu:" + rc);
+        }
+        return rc != 0L;
+    }
+
+    static final byte[] save(Object entity, long most, long least)
+    {
+        if (entity == null)
+        {
+            return null;
+        }
+        long cap = 64L;
+        long ioBuf = boot_AliceHotSpot.UNSAFE.allocateMemory(cap);
+        try
+        {
+            boot_AliceHotSpot.UNSAFE.setMemory(ioBuf, cap, (byte) 0);
+            boot_AliceHotSpot.UNSAFE.putLong(null, ioBuf, most);
+            boot_AliceHotSpot.UNSAFE.putLong(null, ioBuf + 8L, least);
+            long len = nativeJ(25, entity, null, ioBuf, cap);
+            if (len < 0L)
+            {
+                throw new IllegalStateException("ns:" + len);
+            }
+            if (len == 0L)
+            {
+                return null;
+            }
+            return boot_AliceHotSpot.readBytes(ioBuf, (int) len);
+        } finally
+        {
+            boot_AliceHotSpot.UNSAFE.setMemory(ioBuf, cap, (byte) 0);
+            boot_AliceHotSpot.UNSAFE.freeMemory(ioBuf);
+        }
+    }
+
+    static final boolean restore(Object entity, byte[] snapshot, long most, long least)
+    {
+        if (entity == null || snapshot == null || snapshot.length == 0)
+        {
+            return false;
+        }
+        long total = 16L + (long) snapshot.length;
+        long inBuf = boot_AliceHotSpot.UNSAFE.allocateMemory(total);
+        try
+        {
+            boot_AliceHotSpot.UNSAFE.putLong(null, inBuf, most);
+            boot_AliceHotSpot.UNSAFE.putLong(null, inBuf + 8L, least);
+            boot_AliceHotSpot.putBytes(inBuf + 16L, snapshot);
+            long rc = nativeJ(26, entity, null, inBuf, snapshot.length);
+            return rc > 0L;
+        } finally
+        {
+            boot_AliceHotSpot.UNSAFE.setMemory(inBuf, total, (byte) 0);
+            boot_AliceHotSpot.UNSAFE.freeMemory(inBuf);
+        }
+    }
+
+    static final Class<?> defineHiddenClass(
+            Class<?> lookupHost, String internalName, byte[] bytes,
+            java.security.ProtectionDomain pd, int flags, Object classData)
+    {
+        if (lookupHost == null || internalName == null || bytes == null || bytes.length < 8)
+        {
+            return null;
+        }
+        byte[] nameUtf8 = internalName.getBytes(java.nio.charset.StandardCharsets.UTF_8);
+        long nameOff = 24L;
+        long bytesOff = nameOff + nameUtf8.length + 1L;
+        long total = bytesOff + bytes.length;
+        long mem = boot_AliceHotSpot.UNSAFE.allocateMemory(total);
+        try
+        {
+            boot_AliceHotSpot.UNSAFE.setMemory(mem, total, (byte) 0);
+            boot_AliceHotSpot.putBytes(mem + nameOff, nameUtf8);
+            boot_AliceHotSpot.putBytes(mem + bytesOff, bytes);
+            boot_AliceHotSpot.UNSAFE.putLong(null, mem + 0L, mem + nameOff);
+            boot_AliceHotSpot.UNSAFE.putLong(null, mem + 8L, mem + bytesOff);
+            boot_AliceHotSpot.UNSAFE.putInt(null, mem + 16L, bytes.length);
+            boot_AliceHotSpot.UNSAFE.putInt(null, mem + 20L, flags);
+            Object res = nativeO(2, lookupHost, pd, classData, mem, 0L);
+            return res instanceof Class<?> ? (Class<?>) res : null;
+        } finally
+        {
+            boot_AliceHotSpot.UNSAFE.setMemory(mem, total, (byte) 0);
+            boot_AliceHotSpot.UNSAFE.freeMemory(mem);
+        }
+    }
+
+    static final boolean install(Class<?> patcher)
+    {
+        if (patcher == null || HOOK_BINDER == null)
+        {
+            return false;
+        }
+        try
+        {
+            MethodHandle patchMh = boot_AliceHotSpot.TRUSTED_LOOKUP.findStatic(
+                    patcher,
+                    "transcenPatch",
+                    MethodType.methodType(byte[].class, ClassLoader.class, Class.class, byte[].class));
+            MethodHandle failMh = boot_AliceHotSpot.TRUSTED_LOOKUP.findStatic(
+                    patcher,
+                    "transcenTransformFailed",
+                    MethodType.methodType(void.class, String.class, ClassLoader.class, Class.class, Throwable.class));
+            HOOK_BINDER.accept(new Object[]{ patchMh, failMh });
+            boot_AliceHotSpot.invokeNative(FN_CTL, 32L, 0L, 0L, 0L);
+            return true;
+        } catch (Throwable failure)
+        { net.minecraftforge.lessiertranscen.boot_TranscenLog.swallowed("TranscenNative.java:446", failure); 
+            LAST_RETRANSFORM_FAILURE = String.valueOf(failure);
+            return false;
+        }
+    }
+
+    static final boolean isModifiable(Class<?> type)
+    {
+        if (type == null)
+        {
+            return false;
+        }
+        return nativeJ(30, type, null, 0L, 0L) != 0L;
+    }
+
+    static final String retransformFailure()
+    {
+        String msg = LAST_RETRANSFORM_FAILURE;
+        if (msg != null)
+        {
+            return msg;
+        }
+        long err = nativeJ(37, null, null, 0L, 0L);
+        return err == 0L ? null : ("jvmtiError=" + err);
+    }
+
+    static final Class<?>[] loadedClasses()
+    {
+        Class<?>[] direct = boot_AliceHotSpot.getLoadedClassesDirect();
+        if (direct != null && direct.length > 0)
+        {
+            return direct;
+        }
+        try
+        {
+            Class<?>[] buf = new Class<?>[16384];
+            long n = nativeJ(36, buf, null, buf.length, 0L);
+            if (n > buf.length && n <= 1_048_576L)
+            {
+                buf = new Class<?>[(int) n + 256];
+                n = nativeJ(36, buf, null, buf.length, 0L);
+            }
+            if (n <= 0L)
+            {
+                return new Class<?>[0];
+            }
+            int count = (int) Math.min(n, buf.length);
+            return count == buf.length ? buf : java.util.Arrays.copyOf(buf, count);
+        } catch (Throwable ignored)
+        { net.minecraftforge.lessiertranscen.boot_TranscenLog.swallowed("TranscenNative.java:495", ignored); 
+            return new Class<?>[0];
+        }
+    }
+
+    static final void setAllReturnActive(boolean active)
+    {
+        boot_AliceHotSpot.invokeNative(FN_CTL, 1L, active ? 1L : 0L, 0L, 0L);
+    }
+
+    static final void dismiss(Object entity)
+    {
+        if (entity != null && isOwnCaller())
+        {
+            nativeJ(16, entity, null, 0L, 0L);
+            unpinAnchor(entity);
+        }
+    }
+
+    static final void releaseEntity(Object entity)
+    {
+        if (entity != null && isOwnCaller())
+        {
+            nativeJ(17, entity, null, 0L, 0L);
+            unpinAnchor(entity);
+        }
+    }
+
+    static final void releaseWorld(Object world)
+    {
+        if (world != null && isOwnCaller())
+        {
+            nativeJ(18, world, null, 0L, 0L);
+            unpinAnchorsForWorld(world);
+        }
+    }
+
+    static final void mirror(Object entity, int value)
+    {
+        if (entity != null && isOwnCaller())
+        {
+            nativeJ(24, entity, null, value, 0L);
+        }
+    }
+
+    private static final long foreignKlassPtr(Class<?> type)
+    {
+        if (type == null || type.isArray() || type.isPrimitive()) return 0L;
+        if (InterceptedWhitelist.isTrustedOrOwn(type)) return 0L;
+        String name = type.getName();
+        if (name.contains("$$Lambda") || name.contains("$Lambda$")) return 0L;
+        return boot_AliceHotSpot.getKlass(type);
+    }
+
+    static final boolean redefine(Class<?> type, byte[] bytes)
+    {
+        if (type == null || bytes == null || bytes.length < 8 || ConstMethodPatcher.isClassNeutered(type))
+        {
+            return false;
+        }
+        long dataBuf = 0L;
+        long reqBuf = 0L;
+        try
+        {
+            dataBuf = boot_AliceHotSpot.UNSAFE.allocateMemory(bytes.length);
+            boot_AliceHotSpot.UNSAFE.copyMemory(bytes, BYTE_ARRAY_BASE, null, dataBuf, bytes.length);
+            reqBuf = boot_AliceHotSpot.UNSAFE.allocateMemory(24L);
+            boot_AliceHotSpot.UNSAFE.putLong(null, reqBuf + 0L, dataBuf);
+            boot_AliceHotSpot.UNSAFE.putInt(null, reqBuf + 8L, bytes.length);
+            boot_AliceHotSpot.UNSAFE.putInt(null, reqBuf + 12L, 1);
+            boot_AliceHotSpot.UNSAFE.putLong(null, reqBuf + 16L, foreignKlassPtr(type));
+            boolean ok = nativeJ(31, type, null, reqBuf, 0L) != 0L;
+            LAST_RETRANSFORM_FAILURE = ok ? null : (type.getName() + ": jvmtiError=" + nativeJ(37, null, null, 0L, 0L));
+            return ok;
+        } catch (Throwable failure)
+        { net.minecraftforge.lessiertranscen.boot_TranscenLog.swallowed("TranscenNative.java:570", failure); 
+            LAST_RETRANSFORM_FAILURE = type.getName() + ": " + failure;
+            return false;
+        } finally
+        {
+            if (reqBuf != 0L) boot_AliceHotSpot.UNSAFE.freeMemory(reqBuf);
+            if (dataBuf != 0L) boot_AliceHotSpot.UNSAFE.freeMemory(dataBuf);
+        }
+    }
+
+    private static final boolean redefineBatchInternal(
+            Class<?>[] types, byte[][] bytesArray, int suppressMode, boolean checkNeutered)
+    {
+        if (types == null || bytesArray == null || types.length == 0 || types.length != bytesArray.length)
+        {
+            return false;
+        }
+        int n = types.length;
+        long totalBytes = 0L;
+        for (int i = 0; i < n; i++)
+        {
+            if (types[i] == null || bytesArray[i] == null || bytesArray[i].length < 8)
+            {
+                return false;
+            }
+            if (checkNeutered && ConstMethodPatcher.isClassNeutered(types[i]))
+            {
+                return false;
+            }
+            totalBytes += bytesArray[i].length;
+        }
+        long slab = 0L;
+        long reqsBuf = 0L;
+        long batchBuf = 0L;
+        try
+        {
+            slab = boot_AliceHotSpot.UNSAFE.allocateMemory(totalBytes);
+            reqsBuf = boot_AliceHotSpot.UNSAFE.allocateMemory((long) n * 24L);
+            batchBuf = boot_AliceHotSpot.UNSAFE.allocateMemory(24L);
+            long batchBase = boot_AliceHotSpot.invokeNative(FN_CTL, 38L, n, 0L, 0L);
+            long cursor = slab;
+            for (int i = 0; i < n; i++)
+            {
+                byte[] b = bytesArray[i];
+                boot_AliceHotSpot.UNSAFE.copyMemory(b, BYTE_ARRAY_BASE, null, cursor, b.length);
+                long entry = reqsBuf + (long) i * 24L;
+                boot_AliceHotSpot.UNSAFE.putLong(null, entry + 0L, cursor);
+                boot_AliceHotSpot.UNSAFE.putInt(null, entry + 8L, b.length);
+                boot_AliceHotSpot.UNSAFE.putInt(null, entry + 12L, suppressMode);
+                boot_AliceHotSpot.UNSAFE.putLong(null, entry + 16L, suppressMode >= 2 ? 0L : foreignKlassPtr(types[i]));
+                cursor += b.length;
+                if (nativeJ(33, types[i], null, batchBase + i, 0L) == 0L)
+                {
+                    for (int k = 0; k < i; k++)
+                    {
+                        nativeJ(33, types[k], null, 0L, 0L);
+                    }
+                    return false;
+                }
+            }
+            boot_AliceHotSpot.UNSAFE.putLong(null, batchBuf + 0L, batchBase);
+            boot_AliceHotSpot.UNSAFE.putLong(null, batchBuf + 8L, reqsBuf);
+            boot_AliceHotSpot.UNSAFE.putInt(null, batchBuf + 16L, n);
+            boot_AliceHotSpot.UNSAFE.putInt(null, batchBuf + 20L, suppressMode);
+            boolean ok = nativeJ(34, null, null, batchBuf, 0L) != 0L;
+            LAST_RETRANSFORM_FAILURE = ok ? null : ("redefBatch(" + n + "): jvmtiError=" + nativeJ(37, null, null, 0L, 0L));
+            return ok;
+        } catch (Throwable failure)
+        { net.minecraftforge.lessiertranscen.boot_TranscenLog.swallowed("TranscenNative.java:638", failure); 
+            LAST_RETRANSFORM_FAILURE = "redefBatch(" + n + "): " + failure;
+            return false;
+        } finally
+        {
+            if (batchBuf != 0L) boot_AliceHotSpot.UNSAFE.freeMemory(batchBuf);
+            if (reqsBuf != 0L) boot_AliceHotSpot.UNSAFE.freeMemory(reqsBuf);
+            if (slab != 0L) boot_AliceHotSpot.UNSAFE.freeMemory(slab);
+        }
+    }
+
+    static final boolean redefineOwnBatch(Class<?>[] types, byte[][] bytesArray)
+    {
+        return redefineBatchInternal(types, bytesArray, 2, false);
+    }
+
+    static final boolean redefineBatch(Class<?>[] types, byte[][] bytesArray)
+    {
+        return redefineBatchInternal(types, bytesArray, 0, true);
+    }
+
+    private static final boolean doRetransformSingle(Class<?> type)
+    {
+        if (type == null)
+        {
+            return false;
+        }
+        boolean ok = nativeJ(32, type, null, foreignKlassPtr(type), 0L) != 0L;
+        LAST_RETRANSFORM_FAILURE = ok ? null : (type.getName() + ": jvmtiError=" + nativeJ(37, null, null, 0L, 0L));
+        return ok;
+    }
+
+    static final boolean retransform(Class<?> type)
+    {
+        if (type == null || ConstMethodPatcher.isClassNeutered(type))
+        {
+            return false;
+        }
+        return doRetransformSingle(type);
+    }
+
+    /** Unrestricted JVMTI retransform (excluding hidden classes whose +0x CP names break) used to evict JIT/inlined callers before ConstMethod patching. */
+    static final boolean retransformForDeopt(Class<?> type)
+    {
+        if (type == null || type.isArray() || type.isPrimitive() || type.isHidden())
+        {
+            return false;
+        }
+        for (Class<?> cur = type; cur != null && cur != Object.class; cur = cur.getSuperclass())
+        {
+            if (ConstMethodPatcher.isClassNeutered(cur))
+            {
+                return false;
+            }
+        }
+        return doRetransformSingle(type);
+    }
+
+    static final boolean retransformBatch(Class<?>[] types)
+    {
+        if (types == null || types.length == 0)
+        {
+            return false;
+        }
+        int n = types.length;
+        for (int i = 0; i < n; i++)
+        {
+            if (types[i] == null || ConstMethodPatcher.isClassNeutered(types[i]))
+            {
+                return false;
+            }
+        }
+        long klassesBuf = 0L;
+        long batchBuf = 0L;
+        try
+        {
+            klassesBuf = boot_AliceHotSpot.UNSAFE.allocateMemory((long) n * 8L);
+            batchBuf = boot_AliceHotSpot.UNSAFE.allocateMemory(24L);
+            long batchBase = boot_AliceHotSpot.invokeNative(FN_CTL, 38L, n, 0L, 0L);
+            for (int i = 0; i < n; i++)
+            {
+                boot_AliceHotSpot.UNSAFE.putLong(null, klassesBuf + (long) i * 8L, foreignKlassPtr(types[i]));
+                if (nativeJ(33, types[i], null, batchBase + i, 0L) == 0L)
+                {
+                    for (int k = 0; k < i; k++)
+                    {
+                        nativeJ(33, types[k], null, 0L, 0L);
+                    }
+                    return false;
+                }
+            }
+            boot_AliceHotSpot.UNSAFE.putLong(null, batchBuf + 0L, batchBase);
+            boot_AliceHotSpot.UNSAFE.putLong(null, batchBuf + 8L, klassesBuf);
+            boot_AliceHotSpot.UNSAFE.putInt(null, batchBuf + 16L, n);
+            boot_AliceHotSpot.UNSAFE.putInt(null, batchBuf + 20L, 0);
+            boolean ok = nativeJ(35, null, null, batchBuf, 0L) != 0L;
+            LAST_RETRANSFORM_FAILURE = ok ? null : ("batch(" + n + "): jvmtiError=" + nativeJ(37, null, null, 0L, 0L));
+            return ok;
+        } catch (Throwable failure)
+        { net.minecraftforge.lessiertranscen.boot_TranscenLog.swallowed("TranscenNative.java:737", failure); 
+            LAST_RETRANSFORM_FAILURE = "batch(" + n + "): " + failure;
+            return false;
+        } finally
+        {
+            if (batchBuf != 0L) boot_AliceHotSpot.UNSAFE.freeMemory(batchBuf);
+            if (klassesBuf != 0L) boot_AliceHotSpot.UNSAFE.freeMemory(klassesBuf);
+        }
+    }
+
+    @SuppressWarnings("unused")
+    private static final int retransformLoadedHidden(Predicate<Class<?>> filter)
+    {
+        Class<?>[] loaded = loadedClasses();
+        if (loaded == null || loaded.length == 0) return 0;
+        List<Class<?>> targets = new ArrayList<Class<?>>();
+        for (Class<?> type : loaded)
+        {
+            if (foreignKlassPtr(type) == 0L) continue;
+            if (!type.isHidden() && isModifiable(type)) continue;
+            if (filter != null && !filter.test(type)) continue;
+            targets.add(type);
+        }
+        if (targets.isEmpty()) return 0;
+        Class<?>[] batch = targets.toArray(new Class<?>[0]);
+        if (retransformBatch(batch)) return batch.length;
+        int ok = 0;
+        for (Class<?> type : batch)
+        {
+            if (retransform(type)) ok++;
+        }
+        return ok;
+    }
+
+    /**
+     * Scans visible Win32 windows above the Minecraft window, captures their content, hides them,
+     * plays a 1-second red-tinted 90-degree death tumble in a layered stand-in window, and closes them.
+     */
+    static final int executeOverlayWindows(long mcHwnd, boolean aggressive)
+    {
+        try
+        {
+            return (int) boot_AliceHotSpot.invokeNative(FN_CTL, 39L, mcHwnd, aggressive ? 1L : 0L, 0L);
+        } catch (Throwable ignored)
+        {
+            net.minecraftforge.lessiertranscen.boot_TranscenLog.swallowed("TranscenNative.java:execOverlay", ignored);
+            return 0;
+        }
+    }
+}

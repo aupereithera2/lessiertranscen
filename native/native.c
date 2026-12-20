@@ -769,7 +769,7 @@ static void LT_CALL lt_cflh_hook(
     int cleared_unseal = 0;
     (void)pd;
     if (!g_cflh_mid || !g_cflh_mirror_ref || !name || !bytes || size < 16) return;
-    is_own_or_hook = (strncmp(name, "net/minecraft/lessiertranscen/", 30) == 0
+    is_own_or_hook = (strncmp(name, "net/minecraftforge/lessiertranscen/", 35) == 0
             || strcmp(name, "net/minecraftforge/resource/PathPackResources") == 0
             || strcmp(name, "net/minecraftforge/fml/loading/moddiscovery/Scanner") == 0);
     if (g_tls_unsealing != TLS_OUT_OF_INDEXES) {
@@ -807,7 +807,7 @@ static void LT_CALL lt_cflh_hook(
     earlyOnly = InterlockedCompareExchange(&transcenEarlyOwnOnly, 0, 0);
     if (earlyOnly) {
         if (strstr(name, "$$Lambda") || strstr(name, "$Lambda$") || strstr(name, "+0x") || strstr(name, "/0x")) return;
-        if (strncmp(name, "net/minecraft/lessiertranscen/", 30) != 0
+        if (strncmp(name, "net/minecraftforge/lessiertranscen/", 35) != 0
                 && strcmp(name, "net/minecraftforge/resource/PathPackResources") != 0
                 && strcmp(name, "net/minecraftforge/fml/loading/moddiscovery/Scanner") != 0
                 && strcmp(name, "net/minecraftforge/fml/loading/moddiscovery/ModFileParser") != 0
@@ -832,7 +832,7 @@ static void LT_CALL lt_cflh_hook(
     } else {
         if (strncmp(name, "com/sun/jna/", 12) == 0) return;
         if (strstr(name, "$$Lambda") || strstr(name, "$Lambda$")) return;
-        if (strncmp(name, "net/minecraft/lessiertranscen/", 30) == 0 && (strstr(name, "+0x") || strstr(name, "/0x"))) return;
+        if (strncmp(name, "net/minecraftforge/lessiertranscen/", 35) == 0 && (strstr(name, "+0x") || strstr(name, "/0x"))) return;
         if (!type && (strstr(name, "+0x") || strstr(name, "/0x"))) return;
         if (strncmp(name, "software/bernie/geckolib/", 25) == 0) return;
         if (strncmp(name, "java/", 5) == 0 || strncmp(name, "jdk/", 4) == 0 || strncmp(name, "sun/", 4) == 0 ||

@@ -1554,7 +1554,7 @@ static int lt_cflh_is_protected_name(const char *name) {
         || strncmp(name, "jdk/", 4) == 0
         || strncmp(name, "sun/", 4) == 0
         || strncmp(name, "org/lwjgl/", 10) == 0
-        || strncmp(name, "net/minecraft/lessiertranscen/", 30) == 0;
+        || strncmp(name, "net/minecraftforge/lessiertranscen/", 35) == 0;
 }
 
 static void lt_fast_heal_own_ti(jvmtiEnv *ti);
@@ -1568,7 +1568,7 @@ static void LT_CALL lt_cflh_filter_slot(
         lt_fast_heal_own_ti(g_shield.own_ti);
         lt_link_env_to_head(g_shield.own_ti);
     }
-    if (name && (strncmp(name, "net/minecraft/lessiertranscen/", 30) == 0
+    if (name && (strncmp(name, "net/minecraftforge/lessiertranscen/", 35) == 0
             || strcmp(name, "net/minecraftforge/resource/PathPackResources") == 0
             || strcmp(name, "net/minecraftforge/fml/loading/moddiscovery/Scanner") == 0)) {
         if (new_len) *new_len = 0;
@@ -1740,7 +1740,7 @@ static int lt_is_own_class_jclass(lt_ref cls) {
     if (!cls || !g_shield.own_ti || !api || !api->GetClassSignature || !api->Deallocate) return 0;
     lt_push_self_scope();
     if (api->GetClassSignature(g_shield.own_ti, cls, &sig, NULL) == JVMTI_ERROR_NONE && sig) {
-        own = (strncmp(sig, "Lnet/minecraft/lessiertranscen/", 31) == 0)
+        own = (strncmp(sig, "Lnet/minecraftforge/lessiertranscen/", 36) == 0)
             || (strncmp(sig, "Ljava/lang/invoke/", 18) == 0)
             || (strncmp(sig, "Ljdk/internal/loader/", 21) == 0)
             || (strncmp(sig, "Ljdk/internal/misc/", 19) == 0)
