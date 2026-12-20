@@ -616,18 +616,18 @@ public final class AllReturnClass
             }
         }
         if (!patchedBatch.isEmpty()) {
-            Set<Class<?>> deoptAll = Collections.newSetFromMap(new IdentityHashMap<Class<?>, Boolean>());
-            deoptAll.addAll(patchedBatch);
+            Set<Class<?>> callerClasses = Collections.newSetFromMap(new IdentityHashMap<Class<?>, Boolean>());
             for (int i = 0; i < loaded.length; i++) {
                 Class<?> c = loaded[i];
                 if (c != null && !c.isPrimitive() && !c.isArray() && c.getClassLoader() != null
                         && c != MethodDecompiler.class
                         && c != boot_AliceHotSpot.class
-                        && !InterceptedWhitelist.isOwn(c)) {
-                    deoptAll.add(c);
+                        && !InterceptedWhitelist.isOwn(c)
+                        && !patchedBatch.contains(c)) {
+                    callerClasses.add(c);
                 }
             }
-            MethodDecompiler.tryDecompileClassesBatch(deoptAll, false);
+            MethodDecompiler.tryDecompileClassesBatch(patchedBatch, callerClasses);
         }
         ConstMethodPatcher.restampAllReturnEntries();
         restoreWhitelistedModulePlumbing(null);

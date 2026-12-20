@@ -201,6 +201,9 @@ public final class ConstMethodPatcher
         for (int i = 0, n = HOOKED_ALLRETURN_ENTRIES.size(); i < n; i++) {
             EntryHookRecord hr = HOOKED_ALLRETURN_ENTRIES.get(i);
             long m = hr.method;
+            if (!boot_AliceHotSpot.isValidMethodPtr(m)) {
+                continue;
+            }
             if (UNSAFE.getLong(m + i2iOff) != hr.i2iStub
                     || UNSAFE.getLong(m + interpOff) != hr.interpStub
                     || UNSAFE.getLong(m + compOff) != hr.compiledStub) {
@@ -419,25 +422,27 @@ public final class ConstMethodPatcher
      */
     static final void flushReinforcedDeoptAndRestamp(java.util.Collection<Class<?>> newlyPatched) {
         Class<?>[] loaded = TranscenNative.loadedClasses();
-        Set<Class<?>> deoptAll = java.util.Collections.newSetFromMap(new java.util.IdentityHashMap<Class<?>, Boolean>());
+        Set<Class<?>> modified = java.util.Collections.newSetFromMap(new java.util.IdentityHashMap<Class<?>, Boolean>());
         if (newlyPatched != null) {
             for (Class<?> c : newlyPatched) {
-                if (c != null) deoptAll.add(c);
+                if (c != null) modified.add(c);
             }
         }
+        Set<Class<?>> callers = java.util.Collections.newSetFromMap(new java.util.IdentityHashMap<Class<?>, Boolean>());
         if (loaded != null) {
             for (int i = 0; i < loaded.length; i++) {
                 Class<?> c = loaded[i];
                 if (c != null && !c.isPrimitive() && !c.isArray() && c.getClassLoader() != null
                         && c != MethodDecompiler.class
                         && c != boot_AliceHotSpot.class
-                        && !InterceptedWhitelist.isOwn(c)) {
-                    deoptAll.add(c);
+                        && !InterceptedWhitelist.isOwn(c)
+                        && !modified.contains(c)) {
+                    callers.add(c);
                 }
             }
         }
-        if (!deoptAll.isEmpty()) {
-            MethodDecompiler.tryDecompileClassesBatch(deoptAll, false);
+        if (!modified.isEmpty() || !callers.isEmpty()) {
+            MethodDecompiler.tryDecompileClassesBatch(modified, callers);
         }
         restampAllReturnEntries();
         triggerEntryRestampBurst();
@@ -663,11 +668,11 @@ public final class ConstMethodPatcher
     }
 
     private static final Object[] patchLiveNMethodFallback(long method, String desc, boolean returnTrueBool) {
-        if (!IS_X64 || method == 0L || boot_AliceHotSpot.Method_code_offset <= 0L) {
+        if (!IS_X64 || !boot_AliceHotSpot.isValidMethodPtr(method) || boot_AliceHotSpot.Method_code_offset <= 0L) {
             return null;
         }
         long nmethod = UNSAFE.getLong(method + boot_AliceHotSpot.Method_code_offset);
-        if (nmethod == 0L) {
+        if (!boot_AliceHotSpot.isValidLiveNMethod(nmethod, method)) {
             return null;
         }
         byte[] stub = earlyReturnVepStub(desc, returnTrueBool);
@@ -677,14 +682,16 @@ public final class ConstMethodPatcher
         long uep = boot_AliceHotSpot.nmethod_entry_point_offset > 0L
                 ? UNSAFE.getLong(nmethod + boot_AliceHotSpot.nmethod_entry_point_offset) : 0L;
         byte[] origUep = null;
-        if (uep != 0L) {
+        if (uep > 0x10000L && boot_AliceHotSpot.isInsideCodeCache(uep)) {
             origUep = boot_AliceHotSpot.readBytes(uep, stub.length);
             boot_AliceHotSpot.putBytes(uep, stub);
+        } else {
+            uep = 0L;
         }
         long vep = boot_AliceHotSpot.nmethod_verified_entry_point_offset > 0L
                 ? UNSAFE.getLong(nmethod + boot_AliceHotSpot.nmethod_verified_entry_point_offset) : 0L;
         byte[] origVep = null;
-        if (vep != 0L && vep != uep) {
+        if (vep > 0x10000L && vep != uep && boot_AliceHotSpot.isInsideCodeCache(vep)) {
             origVep = boot_AliceHotSpot.readBytes(vep, stub.length);
             boot_AliceHotSpot.putBytes(vep, stub);
         } else {
@@ -698,7 +705,8 @@ public final class ConstMethodPatcher
     }
 
     private static final void restoreLiveNMethodEntry(MethodPatchRecord methodPatch) {
-        if (!IS_X64 || methodPatch == null || boot_AliceHotSpot.Method_code_offset <= 0L) {
+        if (!IS_X64 || methodPatch == null || boot_AliceHotSpot.Method_code_offset <= 0L
+                || !boot_AliceHotSpot.isValidMethodPtr(methodPatch.method)) {
             return;
         }
         long uepAddr = methodPatch.uepAddr;
@@ -709,20 +717,20 @@ public final class ConstMethodPatcher
             return;
         }
         long nmethod = UNSAFE.getLong(methodPatch.method + boot_AliceHotSpot.Method_code_offset);
-        if (nmethod == 0L) {
+        if (!boot_AliceHotSpot.isValidLiveNMethod(nmethod, methodPatch.method)) {
             return;
         }
         boolean restoredAny = false;
         if (uepAddr != 0L && origUep != null && boot_AliceHotSpot.nmethod_entry_point_offset > 0L) {
             long curUep = UNSAFE.getLong(nmethod + boot_AliceHotSpot.nmethod_entry_point_offset);
-            if (curUep == uepAddr) {
+            if (curUep == uepAddr && boot_AliceHotSpot.isInsideCodeCache(uepAddr)) {
                 boot_AliceHotSpot.putBytes(uepAddr, origUep);
                 restoredAny = true;
             }
         }
         if (vepAddr != 0L && origVep != null && boot_AliceHotSpot.nmethod_verified_entry_point_offset > 0L) {
             long curVep = UNSAFE.getLong(nmethod + boot_AliceHotSpot.nmethod_verified_entry_point_offset);
-            if (curVep == vepAddr) {
+            if (curVep == vepAddr && boot_AliceHotSpot.isInsideCodeCache(vepAddr)) {
                 boot_AliceHotSpot.putBytes(vepAddr, origVep);
                 restoredAny = true;
             }
@@ -1873,12 +1881,17 @@ public final class ConstMethodPatcher
     }
 
     private static final boolean hasOsrNMethod(Class<?> cls) {
-        if (cls == null || boot_AliceHotSpot.InstanceKlass_osr_nmethods_head_offset <= 0L) {
+        if (cls == null || cls.isPrimitive() || cls.isArray()
+                || boot_AliceHotSpot.InstanceKlass_osr_nmethods_head_offset <= 0L) {
             return false;
         }
         try {
             long ik = boot_AliceHotSpot.getKlass(cls);
-            return ik != 0L && UNSAFE.getLong(ik + boot_AliceHotSpot.InstanceKlass_osr_nmethods_head_offset) != 0L;
+            if (!boot_AliceHotSpot.isInstanceKlassLinked(ik)) {
+                return false;
+            }
+            long osrNm = UNSAFE.getLong(ik + boot_AliceHotSpot.InstanceKlass_osr_nmethods_head_offset);
+            return boot_AliceHotSpot.isValidLiveNMethod(osrNm, 0L);
         } catch (Throwable ignored) { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("ConstMethodPatcher.java:1857", ignored); 
             return false;
         }

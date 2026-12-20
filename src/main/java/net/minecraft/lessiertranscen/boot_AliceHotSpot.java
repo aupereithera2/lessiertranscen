@@ -27,8 +27,11 @@ public final class boot_AliceHotSpot
 
     static final Unsafe UNSAFE = acquireUnsafe();
     private static final long JVM_BASE;
+    private static final long JVM_SIZE;
     private static final long NTDLL_BASE;
     private static final long KERNEL32_BASE;
+    private static final long METHOD_VTABLE_PTR;
+    private static final long SHARED_METHOD_VTABLE_PTR;
 
     // HotSpot VMStructs offsets resolved dynamically from jvm.dll exports
     public static final int klass_offset;
@@ -116,6 +119,7 @@ public final class boot_AliceHotSpot
         {
             throw new IllegalStateException("h0");
         }
+        JVM_SIZE = readPeImageSize(JVM_BASE);
         String suffix = dllSuffix();
         NTDLL_BASE = locateImportModuleBase(JVM_BASE, "ntdll" + suffix);
         KERNEL32_BASE = locateImportModuleBase(JVM_BASE, "kernel32" + suffix);
@@ -258,6 +262,9 @@ public final class boot_AliceHotSpot
         ConstantPool_cache_offset = findFieldOffset(structs, stride, offType, offField, offOff, "ConstantPool", "_cache", 0x10L);
         ConstantPool_length_offset = findFieldOffset(structs, stride, offType, offField, offOff, "ConstantPool", "_length", 0x3CL);
         ConstantPoolCache_resolved_references_offset = findFieldOffset(structs, stride, offType, offField, offOff, "ConstantPoolCache", "_resolved_references", 0x10L);
+        METHOD_VTABLE_PTR = sampleMethodVtable(boot_AliceHotSpot.class, true);
+        long sharedVt = sampleMethodVtable(Object.class, false);
+        SHARED_METHOD_VTABLE_PTR = (sharedVt != 0L && sharedVt != METHOD_VTABLE_PTR) ? sharedVt : 0L;
     }
 
     private boot_AliceHotSpot()
@@ -518,6 +525,90 @@ public final class boot_AliceHotSpot
         return fallback;
     }
 
+    private static final long readPeImageSize(long peBase)
+    {
+        if (peBase <= 0x10000L) return 0L;
+        int lfanew = UNSAFE.getInt(peBase + 0x3CL);
+        if (lfanew <= 0 || lfanew >= 0x1000) return 0L;
+        long size = UNSAFE.getInt(peBase + lfanew + 24L + 56L) & 0xFFFFFFFFL;
+        return (size >= 0x100000L && size <= 0x20000000L) ? size : 0L;
+    }
+
+    static final boolean isInsideJvmImage(long addr)
+    {
+        return JVM_BASE != 0L && JVM_SIZE > 0L && addr >= JVM_BASE && addr < (JVM_BASE + JVM_SIZE);
+    }
+
+    private static final long sampleMethodVtable(Class<?> holder, boolean requireJvmImage)
+    {
+        try
+        {
+            long ik = UNSAFE.getLong(holder, (long) klass_offset);
+            if (!isPlausibleMetadataPtr(ik)) return 0L;
+            long methodsArr = UNSAFE.getLong(ik + InstanceKlass_methods_offset);
+            if (!isPlausibleMetadataPtr(methodsArr)) return 0L;
+            int len = UNSAFE.getInt(methodsArr);
+            if (len <= 0 || len > 65535) return 0L;
+            long m = UNSAFE.getLong(methodsArr + 8L);
+            if (!isPlausibleMetadataPtr(m)) return 0L;
+            long vt = UNSAFE.getLong(m);
+            if (!isPlausibleMetadataPtr(vt)) return 0L;
+            if (requireJvmImage && !isInsideJvmImage(vt)) return 0L;
+            return vt;
+        } catch (Throwable ignored)
+        {
+            return 0L;
+        }
+    }
+
+    static final boolean isInstanceKlassLinked(long ik)
+    {
+        if (!isPlausibleMetadataPtr(ik)) return false;
+        if (InstanceKlass_init_state_offset <= 0L) return true;
+        return (UNSAFE.getByte(ik + InstanceKlass_init_state_offset) & 0xFF) >= InstanceKlass_linked_state;
+    }
+
+    static final boolean isValidMethodPtr(long method)
+    {
+        if (!isPlausibleMetadataPtr(method)) return false;
+        long vt = UNSAFE.getLong(method);
+        if (METHOD_VTABLE_PTR != 0L)
+        {
+            if (vt != METHOD_VTABLE_PTR && (SHARED_METHOD_VTABLE_PTR == 0L || vt != SHARED_METHOD_VTABLE_PTR))
+            {
+                return false;
+            }
+        } else if (!isInsideJvmImage(vt))
+        {
+            return false;
+        }
+        long cm = UNSAFE.getLong(method + Method_constMethod_offset);
+        return isPlausibleMetadataPtr(cm);
+    }
+
+    static final boolean isValidLiveNMethod(long nmethod, long expectedMethod)
+    {
+        if (!isPlausibleMetadataPtr(nmethod)) return false;
+        if (!hasKnownCodeCacheRanges() || !isInsideCodeCache(nmethod)) return false;
+        long vt = UNSAFE.getLong(nmethod);
+        if (!isInsideJvmImage(vt)) return false;
+        if (expectedMethod != 0L && CompiledMethod_method_offset > 0L)
+        {
+            if (UNSAFE.getLong(nmethod + CompiledMethod_method_offset) != expectedMethod)
+            {
+                return false;
+            }
+        }
+        if (nmethod_state_offset > 0L)
+        {
+            if ((UNSAFE.getByte(nmethod + nmethod_state_offset) & 0xFF) != (nmethod_in_use_state & 0xFF))
+            {
+                return false;
+            }
+        }
+        return true;
+    }
+
     // --- HotSpot InstanceKlass / Method / ConstMethod / Symbol helpers (AliceAPI MethodInjector names) ---
     static final long getKlass(Class<?> clazz)
     {
@@ -591,7 +682,7 @@ public final class boot_AliceHotSpot
     }
 
     static final long findMethod(Class<?> holder, String name, String desc) {
-        if (holder == null) {
+        if (holder == null || holder.isPrimitive() || holder.isArray()) {
             return 0L;
         }
         long instanceKlass = getKlass(holder);
@@ -608,7 +699,7 @@ public final class boot_AliceHotSpot
         }
         for (int i = 0; i < len; i++) {
             long methodPtr = UNSAFE.getLong(methodsArr + 8L + (long) i * 8L);
-            if (!isPlausibleMetadataPtr(methodPtr)) {
+            if (!isValidMethodPtr(methodPtr)) {
                 continue;
             }
             long constMethod = UNSAFE.getLong(methodPtr + Method_constMethod_offset);
@@ -664,7 +755,7 @@ public final class boot_AliceHotSpot
     }
 
     static final long[] listMethods(Class<?> holder) {
-        if (holder == null) {
+        if (holder == null || holder.isPrimitive() || holder.isArray()) {
             return new long[0];
         }
         long instanceKlass = getKlass(holder);
@@ -682,7 +773,7 @@ public final class boot_AliceHotSpot
         long[] out = new long[len];
         for (int i = 0; i < len; i++) {
             long m = UNSAFE.getLong(methodsArr + 8L + (long) i * 8L);
-            out[i] = isPlausibleMetadataPtr(m) ? m : 0L;
+            out[i] = isValidMethodPtr(m) ? m : 0L;
         }
         return out;
     }
@@ -769,17 +860,17 @@ public final class boot_AliceHotSpot
 
     private static final long getUnverifiedEntryPoint(long method)
     {
-        if (method == 0) return 0L;
+        if (!isValidMethodPtr(method)) return 0L;
         long nmethod = UNSAFE.getLong(method + Method_code_offset);
-        if (nmethod == 0) return 0L;
+        if (!isValidLiveNMethod(nmethod, method)) return 0L;
         return UNSAFE.getLong(nmethod + nmethod_entry_point_offset);
     }
 
     private static final long getVerifiedEntryPoint(long method)
     {
-        if (method == 0) return 0L;
+        if (!isValidMethodPtr(method)) return 0L;
         long nmethod = UNSAFE.getLong(method + Method_code_offset);
-        if (nmethod == 0) return 0L;
+        if (!isValidLiveNMethod(nmethod, method)) return 0L;
         return UNSAFE.getLong(nmethod + nmethod_verified_entry_point_offset);
     }
 
@@ -1049,7 +1140,7 @@ public final class boot_AliceHotSpot
     private static int currentTrampolineSlabUsed;
     private static volatile long[] OWN_STUB_RANGES = new long[0];
 
-    private static volatile long[] CODECACHE_RANGES;
+    private static volatile long[] CODEHEAP_MEM_PTRS;
     private static volatile boolean CODECACHE_PROBED;
 
     static final void recordOwnStubRange(long base, long size)
@@ -1102,12 +1193,12 @@ public final class boot_AliceHotSpot
         return entry > 0x10000L ? entry : 0L;
     }
 
-    private static final long[] ensureCodeCacheRanges()
+    private static final long[] ensureCodeHeapMemPtrs()
     {
-        if (CODECACHE_PROBED) return CODECACHE_RANGES;
+        if (CODECACHE_PROBED) return CODEHEAP_MEM_PTRS;
         synchronized (TRAMPOLINE_SLAB_LOCK)
         {
-            if (CODECACHE_PROBED) return CODECACHE_RANGES;
+            if (CODECACHE_PROBED) return CODEHEAP_MEM_PTRS;
             long[] found = null;
             try
             {
@@ -1125,7 +1216,7 @@ public final class boot_AliceHotSpot
                         long dataPtr = UNSAFE.getLong(heapsPtr + dataOff);
                         if (len > 0 && len <= 16 && isPlausibleMetadataPtr(dataPtr))
                         {
-                            long[] tmp = new long[len * 2];
+                            long[] tmp = new long[len];
                             int count = 0;
                             for (int i = 0; i < len; i++)
                             {
@@ -1136,8 +1227,7 @@ public final class boot_AliceHotSpot
                                 long high = UNSAFE.getLong(mem + VirtualSpace_high_offset);
                                 if (low > 0x10000L && high > low && (high - low) <= (1L << 34))
                                 {
-                                    tmp[count++] = low;
-                                    tmp[count++] = high;
+                                    tmp[count++] = mem;
                                 }
                             }
                             if (count > 0)
@@ -1151,32 +1241,35 @@ public final class boot_AliceHotSpot
             {
                 net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("boot_AliceHotSpot.java:codeCacheRanges", ignored);
             }
-            CODECACHE_RANGES = found;
+            CODEHEAP_MEM_PTRS = found;
             CODECACHE_PROBED = true;
             return found;
         }
     }
 
     /**
-     * Returns {@code true} if {@code addr} lies inside a HotSpot CodeHeap VirtualSpace,
-     * or {@code true} conservatively if CodeCache bounds could not be queried.
+     * Returns {@code true} if {@code addr} lies inside a currently committed HotSpot CodeHeap
+     * VirtualSpace {@code [_low, _high)}, dynamically tracking CodeHeap growth as JIT compiles new code.
      */
     static final boolean isInsideCodeCache(long addr)
     {
         if (addr <= 0x10000L) return false;
-        long[] ranges = ensureCodeCacheRanges();
-        if (ranges == null || ranges.length == 0) return true;
-        for (int i = 0; i + 1 < ranges.length; i += 2)
+        long[] mems = ensureCodeHeapMemPtrs();
+        if (mems == null || mems.length == 0) return true;
+        for (int i = 0; i < mems.length; i++)
         {
-            if (addr >= ranges[i] && addr < ranges[i + 1]) return true;
+            long mem = mems[i];
+            long low = UNSAFE.getLong(mem + VirtualSpace_low_offset);
+            long high = UNSAFE.getLong(mem + VirtualSpace_high_offset);
+            if (addr >= low && addr < high) return true;
         }
         return false;
     }
 
     static final boolean hasKnownCodeCacheRanges()
     {
-        long[] ranges = ensureCodeCacheRanges();
-        return ranges != null && ranges.length >= 2;
+        long[] mems = ensureCodeHeapMemPtrs();
+        return mems != null && mems.length > 0;
     }
 
     /**

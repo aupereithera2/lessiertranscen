@@ -385,23 +385,7 @@ public final class AntiByteCodeModifying
 
     private static final boolean isNmethodLiveFor(long nmethod, long method)
     {
-        if (!boot_AliceHotSpot.isPlausibleMetadataPtr(nmethod))
-        {
-            return false;
-        }
-        if (!boot_AliceHotSpot.isInsideCodeCache(nmethod))
-        {
-            return false;
-        }
-        if (CM_METHOD_OFF >= 0L && UNSAFE.getLong(nmethod + CM_METHOD_OFF) != method)
-        {
-            return false;
-        }
-        if (NM_STATE_OFF >= 0L && (UNSAFE.getByte(nmethod + NM_STATE_OFF) & 0xFF) != (NM_IN_USE & 0xFF))
-        {
-            return false;
-        }
-        return true;
+        return boot_AliceHotSpot.isValidLiveNMethod(nmethod, method);
     }
 
     /**
