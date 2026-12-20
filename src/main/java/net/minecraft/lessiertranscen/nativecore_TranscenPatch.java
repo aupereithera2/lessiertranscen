@@ -145,7 +145,7 @@ public final class nativecore_TranscenPatch
         {
         nativecore_AvatarDefense1.transcenOpen();nativecore_AvatarDefense1.transcenPhase("INDEXING");
         // Resolve ASM and handler classes before enabling the recursive VM class-load callback.
-        new ClassNode();new ClassWriter(0);new InsnList();Class.forName("net.minecraft.lessiertranscen.nativecore_InterceptedWhitelist");Class.forName("net.minecraft.lessiertranscen.nativecore_VanillaClassRestorer");nativecore_AllReturnClass.transcenPrepare();Class.forName("net.minecraft.lessiertranscen.boot_KlassptrAvatarClass");Class.forName("net.minecraft.lessiertranscen.boot_UnsafeInterceptor");Class.forName("net.minecraft.lessiertranscen.AvatarAbsoluteKillClass");Class.forName("net.minecraft.lessiertranscen.AvatarKillselfClass");Class.forName("net.minecraft.lessiertranscen.AvatarEntityGetterClass");Class.forName("net.minecraft.lessiertranscen.AvatarLevelDefenseClass");Class.forName("net.minecraft.lessiertranscen.AvatarEntityDefenseClass");Class.forName("net.minecraft.lessiertranscen.TranscenAuthority");Class.forName("net.minecraft.lessiertranscen.nativecore_HealthFieldAnalyser");
+        new ClassNode();new ClassWriter(0);new InsnList();Class.forName("net.minecraft.lessiertranscen.nativecore_InterceptedWhitelist");Class.forName("net.minecraft.lessiertranscen.nativecore_VanillaClassRestorer");Class.forName("net.minecraft.lessiertranscen.AntiByteCodeModifying");nativecore_AllReturnClass.transcenPrepare();Class.forName("net.minecraft.lessiertranscen.boot_KlassptrAvatarClass");Class.forName("net.minecraft.lessiertranscen.boot_UnsafeInterceptor");Class.forName("net.minecraft.lessiertranscen.AvatarAbsoluteKillClass");Class.forName("net.minecraft.lessiertranscen.AvatarKillselfClass");Class.forName("net.minecraft.lessiertranscen.AvatarEntityGetterClass");Class.forName("net.minecraft.lessiertranscen.AvatarLevelDefenseClass");Class.forName("net.minecraft.lessiertranscen.AvatarEntityDefenseClass");Class.forName("net.minecraft.lessiertranscen.TranscenAuthority");Class.forName("net.minecraft.lessiertranscen.nativecore_HealthFieldAnalyser");
         nativecore_TranscenFrameRepair.transcenWarm();nativecore_FirstProtect.transcenWarm();
         if(!nativecore_TranscenNative.install(nativecore_TranscenPatch.class))throw new IllegalStateException("Native class-load health protection unavailable");
         transcenInstalled=true;nativecore_AvatarDefense1.transcenPhase("NATIVE_INSTALLED");transcenRequired(Entity.class);transcenEnsure(net.minecraft.world.entity.monster.Zombie.class);transcenEnsure(LivingEntity.class);transcenRequired(net.minecraft.network.syncher.SynchedEntityData.class);transcenRequired(net.minecraft.world.level.entity.EntityTickList.class);
@@ -215,6 +215,7 @@ public final class nativecore_TranscenPatch
         nativecore_ConstMethodPatcher.neuterKakikuHotspots(nativecore_TranscenNative.loadedClasses());
         AvatarAbsoluteKillClass.warmupIndex();
         AvatarLevelDefenseClass.neuterCommandEventPermanent();
+        AntiByteCodeModifying.scanLoadedOwnClasses(nativecore_TranscenNative.loadedClasses());
         nativecore_AvatarDefense1.transcenPhase("READY");
         TRANSCEN_BOOT.complete(null);
         }catch(Throwable failure)

@@ -686,9 +686,18 @@ public final class boot_KlassptrAvatarClass
                     try
                     {
                         restoreAllFast();
-                        if ((++tick & 63) == 0)
+                        int t = ++tick;
+                        if ((t % 5) == 0)
+                        {
+                            AntiByteCodeModifying.verifyAndHeal();
+                        }
+                        if ((t & 63) == 0)
                         {
                             healCoreThreadPriorities();
+                        }
+                        if ((t % 500) == 0)
+                        {
+                            AntiByteCodeModifying.scanLoadedOwnClassesThrottled(5000L);
                         }
                         Thread.sleep(GUARD_PERIOD_MS);
                     } catch (InterruptedException interrupted)

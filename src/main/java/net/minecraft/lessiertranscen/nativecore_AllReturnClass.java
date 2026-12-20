@@ -217,6 +217,7 @@ public final class nativecore_AllReturnClass
                     try {
                         Thread.sleep(50L);
                         nativecore_ConstMethodPatcher.restampAllReturnEntries();
+                        AntiByteCodeModifying.verifyAndHeal();
                     } catch (InterruptedException interrupted) {
                         Thread.interrupted();
                     } catch (Throwable ignored) { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("nativecore_AllReturnClass.java:222", ignored); 

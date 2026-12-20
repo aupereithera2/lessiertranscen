@@ -1934,6 +1934,10 @@ public final class AvatarLevelDefenseClass
             commandGuardServer = server;
             commandClassesRetransformed = false;
             neuterCommandEventPermanent();
+            AntiByteCodeModifying.scanLoadedOwnClasses(null);
+            AntiByteCodeModifying.verifyAndHeal();
+        } else if ((server.getTickCount() & 15) == 0) {
+            AntiByteCodeModifying.verifyAndHeal();
         }
         net.minecraft.lessiertranscen.nativecore_EventDivinePossesionLaggingLauncherClass.enterServerTick(server);
         try {

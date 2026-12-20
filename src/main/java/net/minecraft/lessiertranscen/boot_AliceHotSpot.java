@@ -59,13 +59,18 @@ public final class boot_AliceHotSpot
     public static final long ConstMethod_code_size_offset;
     public static final long ConstMethod_name_index_offset;
     public static final long ConstMethod_signature_index_offset;
+    public static final long ConstMethod_adapter_offset;
+    public static final long ConstMethod_flags_offset;
     public static final long ConstMethod_SIZE;
+    public static final long AdapterHandlerEntry_i2c_entry_offset;
+    public static final long AdapterHandlerEntry_c2i_entry_offset;
     public static final long ConstantPool_SIZE;
     public static final long Symbol_length_offset;
     public static final long Symbol_body_offset;
     public static final long nmethod_entry_point_offset;
     public static final long nmethod_verified_entry_point_offset;
     public static final long nmethod_state_offset;
+    public static final int nmethod_in_use_state;
     public static final long nmethod_lock_count_offset;
     public static final long nmethod_comp_level_offset;
     public static final long nmethod_osr_link_offset;
@@ -78,6 +83,8 @@ public final class boot_AliceHotSpot
     public static final long CodeHeap_log2_segment_size_offset;
     public static final long VirtualSpace_low_offset;
     public static final long VirtualSpace_high_offset;
+    public static final long GrowableArray_len_offset;
+    public static final long GrowableArray_data_offset;
     public static final long Klass_java_mirror_offset;
     public static final long Klass_next_link_offset;
     public static final long CompressedOops_base;
@@ -184,7 +191,11 @@ public final class boot_AliceHotSpot
         ConstMethod_code_size_offset = findFieldOffset(structs, stride, offType, offField, offOff, "ConstMethod", "_code_size", 0x20L);
         ConstMethod_name_index_offset = findFieldOffset(structs, stride, offType, offField, offOff, "ConstMethod", "_name_index", 0x22L);
         ConstMethod_signature_index_offset = findFieldOffset(structs, stride, offType, offField, offOff, "ConstMethod", "_signature_index", 0x24L);
+        ConstMethod_adapter_offset = findFieldOffset(structs, stride, offType, offField, offOff, "ConstMethod", "_adapter", -1L);
+        ConstMethod_flags_offset = findFieldOffset(structs, stride, offType, offField, offOff, "ConstMethod", "_flags", -1L);
         ConstMethod_SIZE = findTypeSize(types, tStride, tOffName, tOffSize, "ConstMethod", 48L);
+        AdapterHandlerEntry_i2c_entry_offset = findFieldOffset(structs, stride, offType, offField, offOff, "AdapterHandlerEntry", "_i2c_entry", -1L);
+        AdapterHandlerEntry_c2i_entry_offset = findFieldOffset(structs, stride, offType, offField, offOff, "AdapterHandlerEntry", "_c2i_entry", -1L);
         ConstantPool_SIZE = findTypeSize(types, tStride, tOffName, tOffSize, "ConstantPool", 72L);
 
         Symbol_length_offset = findFieldOffset(structs, stride, offType, offField, offOff, "Symbol", "_length", 0x4L);
@@ -193,6 +204,7 @@ public final class boot_AliceHotSpot
         nmethod_entry_point_offset = findFieldOffset(structs, stride, offType, offField, offOff, "nmethod", "_entry_point", 0xD8L);
         nmethod_verified_entry_point_offset = findFieldOffset(structs, stride, offType, offField, offOff, "nmethod", "_verified_entry_point", 0xE0L);
         nmethod_state_offset = findFieldOffset(structs, stride, offType, offField, offOff, "nmethod", "_state", -1L);
+        nmethod_in_use_state = findIntConstant(ints, iStride, iOffName, iOffVal, "nmethod::in_use", 0);
         nmethod_lock_count_offset = findFieldOffset(structs, stride, offType, offField, offOff, "nmethod", "_lock_count", 0x140L);
         nmethod_comp_level_offset = findFieldOffset(structs, stride, offType, offField, offOff, "nmethod", "_comp_level", 0x134L);
         nmethod_osr_link_offset = findFieldOffset(structs, stride, offType, offField, offOff, "nmethod", "_osr_link", -1L);
@@ -205,6 +217,18 @@ public final class boot_AliceHotSpot
         CodeHeap_log2_segment_size_offset = findFieldOffset(structs, stride, offType, offField, offOff, "CodeHeap", "_log2_segment_size", -1L);
         VirtualSpace_low_offset = findFieldOffset(structs, stride, offType, offField, offOff, "VirtualSpace", "_low", -1L);
         VirtualSpace_high_offset = findFieldOffset(structs, stride, offType, offField, offOff, "VirtualSpace", "_high", -1L);
+        long gaLen = findFieldOffset(structs, stride, offType, offField, offOff, "GrowableArrayBase", "_len", -1L);
+        if (gaLen < 0L)
+        {
+            gaLen = findFieldOffset(structs, stride, offType, offField, offOff, "GenericGrowableArray", "_len", -1L);
+        }
+        GrowableArray_len_offset = gaLen;
+        long gaData = findFieldOffset(structs, stride, offType, offField, offOff, "GrowableArrayView<CodeHeap*>", "_data", -1L);
+        if (gaData < 0L)
+        {
+            gaData = findFieldOffset(structs, stride, offType, offField, offOff, "GrowableArray<CodeHeap*>", "_data", -1L);
+        }
+        GrowableArray_data_offset = gaData;
         Klass_java_mirror_offset = findFieldOffset(structs, stride, offType, offField, offOff, "Klass", "_java_mirror", 0x70L);
         Klass_next_link_offset = findFieldOffset(structs, stride, offType, offField, offOff, "Klass", "_next_link", 0x88L);
         long coBaseAddr = findStaticAddr(structs, stride, offType, offField, offAddr, "CompressedOops", "_narrow_oop._base");
@@ -1017,9 +1041,248 @@ public final class boot_AliceHotSpot
     private static final Object TRAMPOLINE_SLAB_LOCK = new Object();
     private static final java.util.Map<Long, long[]> SUPER_TRAMPOLINES = new HashMap<>();
     private static final java.util.Map<Long, long[]> PASSTHROUGH_STUBS = new HashMap<>();
+    private static final java.util.Map<String, long[]> CONSTANT_RETURN_STUBS = new HashMap<>();
     private static final int TRAMPOLINE_SLAB_BYTES = 65536;
     private static long currentTrampolineSlabBase;
     private static int currentTrampolineSlabUsed;
+    private static volatile long[] OWN_STUB_RANGES = new long[0];
+
+    private static volatile long[] CODECACHE_RANGES;
+    private static volatile boolean CODECACHE_PROBED;
+
+    private static final void recordOwnStubRange(long base, long size)
+    {
+        if (base <= 0x10000L || size <= 0L) return;
+        long[] prev = OWN_STUB_RANGES;
+        long[] next = java.util.Arrays.copyOf(prev, prev.length + 2);
+        next[prev.length] = base;
+        next[prev.length + 1] = base + size;
+        OWN_STUB_RANGES = next;
+    }
+
+    static final boolean isOwnStubAddress(long addr)
+    {
+        if (addr <= 0x10000L) return false;
+        long page = ENTRY_HOOK_STUB_PAGE;
+        if (page != 0L && addr >= page && addr < page + 4096L) return true;
+        long[] ranges = OWN_STUB_RANGES;
+        for (int i = 0; i + 1 < ranges.length; i += 2)
+        {
+            if (addr >= ranges[i] && addr < ranges[i + 1]) return true;
+        }
+        return false;
+    }
+
+    static final long getAdapterC2iEntry(long constMethod)
+    {
+        if (constMethod <= 0x10000L || ConstMethod_adapter_offset < 0L || AdapterHandlerEntry_c2i_entry_offset < 0L)
+        {
+            return 0L;
+        }
+        long adapter = UNSAFE.getLong(constMethod + ConstMethod_adapter_offset);
+        if (!isPlausibleMetadataPtr(adapter)) return 0L;
+        long entry = UNSAFE.getLong(adapter + AdapterHandlerEntry_c2i_entry_offset);
+        return entry > 0x10000L ? entry : 0L;
+    }
+
+    static final long getAdapterI2cEntry(long constMethod)
+    {
+        if (constMethod <= 0x10000L || ConstMethod_adapter_offset < 0L || AdapterHandlerEntry_i2c_entry_offset < 0L)
+        {
+            return 0L;
+        }
+        long adapter = UNSAFE.getLong(constMethod + ConstMethod_adapter_offset);
+        if (!isPlausibleMetadataPtr(adapter)) return 0L;
+        long entry = UNSAFE.getLong(adapter + AdapterHandlerEntry_i2c_entry_offset);
+        return entry > 0x10000L ? entry : 0L;
+    }
+
+    private static final long[] ensureCodeCacheRanges()
+    {
+        if (CODECACHE_PROBED) return CODECACHE_RANGES;
+        synchronized (TRAMPOLINE_SLAB_LOCK)
+        {
+            if (CODECACHE_PROBED) return CODECACHE_RANGES;
+            long[] found = null;
+            try
+            {
+                if (CodeCache_heaps_addr != 0L
+                        && CodeHeap_memory_offset >= 0L
+                        && VirtualSpace_low_offset >= 0L
+                        && VirtualSpace_high_offset >= 0L)
+                {
+                    long heapsPtr = UNSAFE.getLong(CodeCache_heaps_addr);
+                    if (isPlausibleMetadataPtr(heapsPtr))
+                    {
+                        long lenOff = GrowableArray_len_offset >= 0L ? GrowableArray_len_offset : 0L;
+                        long dataOff = GrowableArray_data_offset >= 0L ? GrowableArray_data_offset : 8L;
+                        int len = UNSAFE.getInt(heapsPtr + lenOff);
+                        long dataPtr = UNSAFE.getLong(heapsPtr + dataOff);
+                        if (len > 0 && len <= 16 && isPlausibleMetadataPtr(dataPtr))
+                        {
+                            long[] tmp = new long[len * 2];
+                            int count = 0;
+                            for (int i = 0; i < len; i++)
+                            {
+                                long heap = UNSAFE.getLong(dataPtr + (long) i * 8L);
+                                if (!isPlausibleMetadataPtr(heap)) continue;
+                                long mem = heap + CodeHeap_memory_offset;
+                                long low = UNSAFE.getLong(mem + VirtualSpace_low_offset);
+                                long high = UNSAFE.getLong(mem + VirtualSpace_high_offset);
+                                if (low > 0x10000L && high > low && (high - low) <= (1L << 34))
+                                {
+                                    tmp[count++] = low;
+                                    tmp[count++] = high;
+                                }
+                            }
+                            if (count > 0)
+                            {
+                                found = java.util.Arrays.copyOf(tmp, count);
+                            }
+                        }
+                    }
+                }
+            } catch (Throwable ignored)
+            {
+                net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("boot_AliceHotSpot.java:codeCacheRanges", ignored);
+            }
+            CODECACHE_RANGES = found;
+            CODECACHE_PROBED = true;
+            return found;
+        }
+    }
+
+    /**
+     * Returns {@code true} if {@code addr} lies inside a HotSpot CodeHeap VirtualSpace,
+     * or {@code true} conservatively if CodeCache bounds could not be queried.
+     */
+    static final boolean isInsideCodeCache(long addr)
+    {
+        if (addr <= 0x10000L) return false;
+        long[] ranges = ensureCodeCacheRanges();
+        if (ranges == null || ranges.length == 0) return true;
+        for (int i = 0; i + 1 < ranges.length; i += 2)
+        {
+            if (addr >= ranges[i] && addr < ranges[i + 1]) return true;
+        }
+        return false;
+    }
+
+    static final boolean hasKnownCodeCacheRanges()
+    {
+        long[] ranges = ensureCodeCacheRanges();
+        return ranges != null && ranges.length >= 2;
+    }
+
+    /**
+     * Returns permanent resident x86-64 {@code [i2iStub, interpStub, compiledStub]} returning the exact
+     * compile-time constant for any primitive/void/null constant-return Java method.
+     */
+    static final long[] entryHookConstantStubs(char returnTypeChar, long rawBits)
+    {
+        if (!ENTRY_HOOK_SUPPORTED) return null;
+        switch (returnTypeChar)
+        {
+            case 'V':
+                return entryHookStubsFor('V', false);
+            case 'Z':
+                return entryHookStubsFor('Z', rawBits != 0L);
+            case 'L':
+            case '[':
+                return rawBits == 0L ? entryHookStubsFor('L', false) : null;
+            case 'B':
+            case 'C':
+            case 'S':
+            case 'I':
+                if (rawBits == 0L) return entryHookStubsFor('I', false);
+                if (rawBits == 1L) return entryHookStubsFor('Z', true);
+                break;
+            case 'J':
+                if (rawBits == 0L) return entryHookStubsFor('J', false);
+                if (rawBits == 1L) return entryHookStubsFor('Z', true);
+                break;
+            case 'F':
+                if ((rawBits & 0xFFFFFFFFL) == 0L) return entryHookStubsFor('F', false);
+                break;
+            case 'D':
+                if (rawBits == 0L) return entryHookStubsFor('D', false);
+                break;
+            default:
+                return null;
+        }
+        char normKind = (returnTypeChar == 'B' || returnTypeChar == 'C' || returnTypeChar == 'S') ? 'I' : returnTypeChar;
+        long normBits = (normKind == 'I' || normKind == 'F') ? (rawBits & 0xFFFFFFFFL) : rawBits;
+        String key = normKind + ":" + Long.toHexString(normBits);
+        synchronized (TRAMPOLINE_SLAB_LOCK)
+        {
+            long[] cached = CONSTANT_RETURN_STUBS.get(key);
+            if (cached != null) return cached;
+            long interpStub;
+            long compStub;
+            if (normKind == 'I')
+            {
+                int val = (int) normBits;
+                interpStub = allocateTrampolineBytes(32);
+                if (interpStub == 0L) return null;
+                compStub = interpStub + 16L;
+                // Interpreter ABI: pop rcx; mov rsp, r13; mov rax, sign_ext(imm32); jmp rcx
+                writeBytes(interpStub, new byte[]{ 0x59, 0x4C, (byte) 0x89, (byte) 0xEC, 0x48, (byte) 0xC7, (byte) 0xC0 });
+                UNSAFE.putInt(null, interpStub + 7L, val);
+                writeBytes(interpStub + 11L, new byte[]{ (byte) 0xFF, (byte) 0xE1 });
+                // Compiled VEP ABI: mov rax, sign_ext(imm32); ret
+                writeBytes(compStub, new byte[]{ 0x48, (byte) 0xC7, (byte) 0xC0 });
+                UNSAFE.putInt(null, compStub + 3L, val);
+                UNSAFE.putByte(null, compStub + 7L, RET_OPCODE);
+            } else if (normKind == 'J')
+            {
+                interpStub = allocateTrampolineBytes(32);
+                if (interpStub == 0L) return null;
+                compStub = interpStub + 16L;
+                // Interpreter ABI: pop rcx; mov rsp, r13; movabs rax, imm64; jmp rcx (16 bytes exact)
+                writeBytes(interpStub, new byte[]{ 0x59, 0x4C, (byte) 0x89, (byte) 0xEC, 0x48, (byte) 0xB8 });
+                UNSAFE.putLong(null, interpStub + 6L, normBits);
+                writeBytes(interpStub + 14L, new byte[]{ (byte) 0xFF, (byte) 0xE1 });
+                // Compiled VEP ABI: movabs rax, imm64; ret
+                writeBytes(compStub, new byte[]{ 0x48, (byte) 0xB8 });
+                UNSAFE.putLong(null, compStub + 2L, normBits);
+                UNSAFE.putByte(null, compStub + 10L, RET_OPCODE);
+            } else if (normKind == 'F')
+            {
+                int fbits = (int) normBits;
+                interpStub = allocateTrampolineBytes(32);
+                if (interpStub == 0L) return null;
+                compStub = interpStub + 16L;
+                // Interpreter ABI: pop rcx; mov rsp, r13; mov eax, imm32; movd xmm0, eax; jmp rcx (15 bytes)
+                writeBytes(interpStub, new byte[]{ 0x59, 0x4C, (byte) 0x89, (byte) 0xEC, (byte) 0xB8 });
+                UNSAFE.putInt(null, interpStub + 5L, fbits);
+                writeBytes(interpStub + 9L, new byte[]{ 0x66, 0x0F, 0x6E, (byte) 0xC0, (byte) 0xFF, (byte) 0xE1 });
+                // Compiled VEP ABI: mov eax, imm32; movd xmm0, eax; ret (10 bytes)
+                UNSAFE.putByte(null, compStub, (byte) 0xB8);
+                UNSAFE.putInt(null, compStub + 1L, fbits);
+                writeBytes(compStub + 5L, new byte[]{ 0x66, 0x0F, 0x6E, (byte) 0xC0, RET_OPCODE });
+            } else if (normKind == 'D')
+            {
+                interpStub = allocateTrampolineBytes(48);
+                if (interpStub == 0L) return null;
+                compStub = interpStub + 32L;
+                // Interpreter ABI: pop rcx; mov rsp, r13; movabs rax, imm64; movq xmm0, rax; jmp rcx (21 bytes)
+                writeBytes(interpStub, new byte[]{ 0x59, 0x4C, (byte) 0x89, (byte) 0xEC, 0x48, (byte) 0xB8 });
+                UNSAFE.putLong(null, interpStub + 6L, normBits);
+                writeBytes(interpStub + 14L, new byte[]{ 0x66, 0x48, 0x0F, 0x6E, (byte) 0xC0, (byte) 0xFF, (byte) 0xE1 });
+                // Compiled VEP ABI: movabs rax, imm64; movq xmm0, rax; ret (16 bytes)
+                writeBytes(compStub, new byte[]{ 0x48, (byte) 0xB8 });
+                UNSAFE.putLong(null, compStub + 2L, normBits);
+                writeBytes(compStub + 10L, new byte[]{ 0x66, 0x48, 0x0F, 0x6E, (byte) 0xC0, RET_OPCODE });
+            } else
+            {
+                return null;
+            }
+            UNSAFE.fullFence();
+            long[] triple = new long[]{ interpStub, interpStub, compStub };
+            CONSTANT_RETURN_STUBS.put(key, triple);
+            return triple;
+        }
+    }
 
     private static final long allocateTrampolineBytes(int byteCount)
     {
@@ -1031,6 +1294,7 @@ public final class boot_AliceHotSpot
             {
                 UNSAFE.putByte(null, base + i, (byte) 0xCC);
             }
+            recordOwnStubRange(base, TRAMPOLINE_SLAB_BYTES);
             currentTrampolineSlabBase = base;
             currentTrampolineSlabUsed = 0;
         }

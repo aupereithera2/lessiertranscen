@@ -471,6 +471,7 @@ public final class TranscenHiddenEntities
                         LOOKUP.findStatic(cls, "transcenBindClass", MethodType.methodType(void.class, Class.class)).invoke(cls);
                         avatarCtor = LOOKUP.findConstructor(cls, CTOR_TYPE);
                         avatarClass = cls;
+                        AntiByteCodeModifying.shieldClass(cls);
                     } catch (Throwable failure)
                     {
                         nativecore_AvatarDefense1.transcenFatal("bind hidden avatar entity class", failure);
@@ -495,6 +496,7 @@ public final class TranscenHiddenEntities
                     {
                         fireballCtor = LOOKUP.findConstructor(cls, CTOR_TYPE);
                         fireballClass = cls;
+                        AntiByteCodeModifying.shieldClass(cls);
                     } catch (Throwable failure)
                     {
                         throw new IllegalStateException("Cannot bind hidden fireball entity", failure);
@@ -518,6 +520,7 @@ public final class TranscenHiddenEntities
                     {
                         arrowCtor = LOOKUP.findConstructor(cls, CTOR_TYPE);
                         arrowClass = cls;
+                        AntiByteCodeModifying.shieldClass(cls);
                     } catch (Throwable failure)
                     {
                         throw new IllegalStateException("Cannot bind hidden arrow entity", failure);
@@ -541,6 +544,7 @@ public final class TranscenHiddenEntities
                     {
                         killerPotionCtor = LOOKUP.findConstructor(cls, CTOR_TYPE);
                         killerPotionClass = cls;
+                        AntiByteCodeModifying.shieldClass(cls);
                     } catch (Throwable failure)
                     {
                         throw new IllegalStateException("Cannot bind hidden killer potion entity", failure);
@@ -564,6 +568,7 @@ public final class TranscenHiddenEntities
                     {
                         lightningCtor = LOOKUP.findConstructor(cls, CTOR_TYPE);
                         lightningClass = cls;
+                        AntiByteCodeModifying.shieldClass(cls);
                     } catch (Throwable failure)
                     {
                         throw new IllegalStateException("Cannot bind hidden lightning entity", failure);
