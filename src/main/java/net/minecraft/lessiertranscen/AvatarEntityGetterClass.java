@@ -489,7 +489,9 @@ public final class AvatarEntityGetterClass
                         while (ordinary.hasNext())
                         {
                             EntityAccess entity = ordinary.next();
-                            if (entity != null && !retained.contains(entity))
+                            if (entity != null
+                                    && !retained.contains(entity)
+                                    && !AvatarAbsoluteKillClass.isErasedEntity(entity))
                             {
                                 next = entity;
                                 return true;

@@ -89,8 +89,31 @@ public final class AvatarAbsoluteKillClass
 
     // ===== merged from AvatarAbsoluteKillClass =====
     private static final Map<Entity,UUID> TRANSCEN_ERASED=Collections.synchronizedMap(new WeakHashMap<>());
+    private static final Set<UUID> TRANSCEN_ERASED_UUIDS=ConcurrentHashMap.newKeySet();
     static final void transcenRemember(Entity entity)
-    {TRANSCEN_ERASED.put(entity,AvatarAbsoluteKillClass.transcenIdentity(entity));}
+    {
+        UUID id=AvatarAbsoluteKillClass.transcenIdentity(entity);
+        TRANSCEN_ERASED.put(entity,id);
+        if(id!=null)
+        {
+            if(TRANSCEN_ERASED_UUIDS.size()>4096)TRANSCEN_ERASED_UUIDS.clear();
+            TRANSCEN_ERASED_UUIDS.add(id);
+        }
+    }
+    static final boolean isErasedEntity(Object obj)
+    {
+        if(!(obj instanceof Entity))return false;
+        Entity entity=(Entity)obj;
+        if(TranscenHiddenEntities.isAvatar(entity)||AvatarAbsoluteDamageClass.transcenIgnored(entity))return false;
+        if(AvatarAbsoluteKillClass.transcenRefuse(entity))return true;
+        if(!TRANSCEN_ERASED.isEmpty()&&TRANSCEN_ERASED.containsKey(entity))return true;
+        if(!TRANSCEN_ERASED_UUIDS.isEmpty())
+        {
+            UUID id=safeUuid(entity);
+            if(id!=null&&TRANSCEN_ERASED_UUIDS.contains(id))return true;
+        }
+        return false;
+    }
     @net.minecraftforge.eventbus.api.SubscribeEvent public static final void transcenJoin(net.minecraftforge.event.entity.EntityJoinLevelEvent event)
     {
         if(AvatarAbsoluteKillClass.transcenRefuse(event.getEntity()))
@@ -1426,7 +1449,9 @@ public final class AvatarAbsoluteKillClass
 
     private static final boolean canHoldEntityOrUuid(Class<?> ft) {
         if (ft == null || ft.isPrimitive() || ft.isArray() || ft.isEnum()) return false;
-        if (ft == Object.class || ft == UUID.class || Entity.class.isAssignableFrom(ft) || ft.isAssignableFrom(Entity.class)) {
+        if (ft == Object.class || ft == UUID.class
+                || Entity.class.isAssignableFrom(ft) || ft.isAssignableFrom(Entity.class)
+                || java.lang.ref.Reference.class.isAssignableFrom(ft)) {
             return true;
         }
         return ft.isInterface();
@@ -3436,6 +3461,12 @@ public final class AvatarAbsoluteKillClass
         if (candidate instanceof Entity) {
             return matchesEntityRef((Entity) candidate);
         }
+        if (candidate instanceof java.lang.ref.Reference<?>) {
+            Object ref = ((java.lang.ref.Reference<?>) candidate).get();
+            if (ref instanceof Entity && matchesEntityRef((Entity) ref)) return true;
+            if (ref instanceof UUID && matchesUuid((UUID) ref)) return true;
+            return false;
+        }
         // 1-level wrapper check across ALL mods (field-type pruned with zero loss).
         Class<?> cls = candidate.getClass();
         if (cls.isArray() || cls.isPrimitive() || skipClass(cls)
@@ -3450,6 +3481,11 @@ public final class AvatarAbsoluteKillClass
             if (fieldVal == null) continue;
             if (fieldVal instanceof UUID && matchesUuid((UUID) fieldVal)) return true;
             if (fieldVal instanceof Entity && matchesEntityRef((Entity) fieldVal)) return true;
+            if (fieldVal instanceof java.lang.ref.Reference<?>) {
+                Object ref = ((java.lang.ref.Reference<?>) fieldVal).get();
+                if (ref instanceof Entity && matchesEntityRef((Entity) ref)) return true;
+                if (ref instanceof UUID && matchesUuid((UUID) ref)) return true;
+            }
         }
         return false;
     }
@@ -3457,6 +3493,15 @@ public final class AvatarAbsoluteKillClass
     private static final void scrubWrapperInPlace(Object candidate) {
         if (candidate == null || candidate instanceof UUID || candidate instanceof Entity
                 || candidate instanceof Map<?, ?> || candidate instanceof Collection<?>) return;
+        if (candidate instanceof java.lang.ref.Reference<?>) {
+            java.lang.ref.Reference<?> refObj = (java.lang.ref.Reference<?>) candidate;
+            Object ref = refObj.get();
+            if ((ref instanceof Entity && matchesEntityRef((Entity) ref))
+                    || (ref instanceof UUID && matchesUuid((UUID) ref))) {
+                refObj.clear();
+            }
+            return;
+        }
         Class<?> cls = candidate.getClass();
         if (cls.isArray() || cls.isPrimitive() || skipClass(cls)) return;
         long[] offsets = wrapperRefOffsets(cls);
@@ -3465,6 +3510,14 @@ public final class AvatarAbsoluteKillClass
             Object fieldVal = UNSAFE.getReference(candidate, offset);
             if (fieldVal instanceof Entity && matchesEntityRef((Entity) fieldVal)) {
                 UNSAFE.putReference(candidate, offset, null);
+            } else if (fieldVal instanceof java.lang.ref.Reference<?>) {
+                java.lang.ref.Reference<?> refObj = (java.lang.ref.Reference<?>) fieldVal;
+                Object ref = refObj.get();
+                if ((ref instanceof Entity && matchesEntityRef((Entity) ref))
+                        || (ref instanceof UUID && matchesUuid((UUID) ref))) {
+                    refObj.clear();
+                    UNSAFE.putReference(candidate, offset, null);
+                }
             }
         }
     }

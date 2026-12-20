@@ -842,8 +842,10 @@ static void LT_CALL lt_cflh_hook(
                 && strcmp(name, "net/minecraftforge/client/gui/overlay/ForgeGui") != 0
                 && strcmp(name, "net/minecraftforge/resource/PathPackResources") != 0
                 && strcmp(name, "net/minecraftforge/fml/loading/moddiscovery/Scanner") != 0
+                && strcmp(name, "net/minecraftforge/eventbus/ListenerList") != 0
                 && strncmp(name, "net/minecraftforge/server/command/", 34) != 0) ||
-            strncmp(name, "com/mojang/", 11) == 0) return;
+            (strncmp(name, "com/mojang/", 11) == 0
+                && strcmp(name, "com/mojang/brigadier/tree/CommandNode") != 0)) return;
     }
 
     lt_fast_heal_own_ti(transcenTI);

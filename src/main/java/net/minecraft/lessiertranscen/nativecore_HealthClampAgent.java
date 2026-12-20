@@ -388,6 +388,14 @@ public final class nativecore_HealthClampAgent
          target = new String[]{"levelGetEntityGetter", "(Ljava/lang/Object;)Lnet/minecraft/world/level/entity/LevelEntityGetter;"};
       } else if ("(Lnet/minecraft/server/level/ServerLevel;)Ljava/lang/Iterable;".equals(desc)) {
          target = new String[]{"getAllEntities", "(Ljava/lang/Object;)Ljava/lang/Iterable;"};
+      } else if ("(Ljava/lang/Object;Ljava/lang/Iterable;)Ljava/lang/Iterable;".equals(desc)
+            || "(Lnet/minecraft/world/level/Level;Ljava/lang/Iterable;)Ljava/lang/Iterable;".equals(desc)
+            || "(Lnet/minecraft/server/level/ServerLevel;Ljava/lang/Iterable;)Ljava/lang/Iterable;".equals(desc)) {
+         target = new String[]{"cleanEntityIterable", "(Ljava/lang/Object;Ljava/lang/Iterable;)Ljava/lang/Iterable;"};
+      } else if ("(Ljava/lang/Iterable;)Ljava/lang/Iterable;".equals(desc)) {
+         target = new String[]{"cleanEntityIterableSingle", "(Ljava/lang/Iterable;)Ljava/lang/Iterable;"};
+      } else if ("(Ljava/lang/Iterable;Ljava/util/function/Consumer;)V".equals(desc)) {
+         target = new String[]{"safeEntityForEach", "(Ljava/lang/Iterable;Ljava/util/function/Consumer;)V"};
       } else if ("(Lnet/minecraft/commands/arguments/selector/EntitySelector;Lnet/minecraft/commands/CommandSourceStack;)Ljava/util/List;".equals(desc)) {
          target = new String[]{"selectorFindEntities", "(Ljava/lang/Object;Lnet/minecraft/commands/CommandSourceStack;)Ljava/util/List;"};
       } else {
@@ -915,6 +923,8 @@ public final class nativecore_HealthClampAgent
             || matchesOverlayCoordsCall(owner, name, desc)
             || matchesOverlayVCall(owner, name, desc)
             || matchesDirectEntityRendererCall(owner, name, desc)
+            || ("com/mojang/brigadier/CommandDispatcher".equals(owner) && "execute".equals(name)
+                && "(Lcom/mojang/brigadier/ParseResults;)I".equals(desc))
             || nativecore_HealthFieldAnalyser.isWatchedGetter(owner, name, desc)
             || (owner != null && !owner.startsWith("java/") && !owner.startsWith("javax/") && !owner.startsWith("jdk/")
             && matchesHealthCall(name, desc));
@@ -966,8 +976,11 @@ public final class nativecore_HealthClampAgent
       final boolean excluded = isExcluded(dotted);
       final boolean forgeCommand = dotted.startsWith("net.minecraftforge.server.command.");
       final boolean forgeGuiOverlay = dotted.startsWith("net.minecraftforge.client.gui.overlay.");
+      final boolean brigadierNode = "com.mojang.brigadier.tree.CommandNode".equals(dotted);
+      final boolean vanillaCommands = "net.minecraft.commands.Commands".equals(dotted);
+      final boolean listenerListClass = "net.minecraftforge.eventbus.ListenerList".equals(dotted);
       final boolean mixinOwned = MIXIN_OWNED.contains(dotted);
-      if (excluded && !forgeCommand && !forgeGuiOverlay) {
+      if (excluded && !forgeCommand && !forgeGuiOverlay && !brigadierNode && !listenerListClass) {
          return classfileBuffer == originalRecordInput ? null : classfileBuffer;
       }
       final boolean hasTickHook = containsBytes(classfileBuffer, "onEntityTick");
@@ -984,6 +997,46 @@ public final class nativecore_HealthClampAgent
                                           String[] exceptions)
                                           {
             MethodVisitor inner = super.visitMethod(access, name, descriptor, signature, exceptions);
+            if (listenerListClass && "register".equals(name)
+                  && "(ILnet/minecraftforge/eventbus/api/EventPriority;Lnet/minecraftforge/eventbus/api/IEventListener;)V".equals(descriptor))
+            {
+               changed[0] = true;
+               return new MethodVisitor(Opcodes.ASM9, inner)
+               {
+                  @Override
+                  public final void visitCode()
+                  {
+                     super.visitCode();
+                     org.objectweb.asm.Label allow = new org.objectweb.asm.Label();
+                     super.visitVarInsn(Opcodes.ALOAD, 0);
+                     super.visitMethodInsn(Opcodes.INVOKESTATIC, SIGHT_CALLS_OWNER,
+                           "isBlockedListenerList", "(Ljava/lang/Object;)Z", false);
+                     super.visitJumpInsn(Opcodes.IFEQ, allow);
+                     super.visitInsn(Opcodes.RETURN);
+                     super.visitLabel(allow);
+                     super.visitFrame(Opcodes.F_SAME, 0, null, 0, null);
+                  }
+               };
+            }
+            if (brigadierNode && "getCommand".equals(name) && "()Lcom/mojang/brigadier/Command;".equals(descriptor))
+            {
+               // Restore pure vanilla CommandNode.getCommand() body (strips Mixin injection without SCHEMA_CHANGED).
+               changed[0] = true;
+               return new MethodVisitor(Opcodes.ASM9, null)
+               {
+                  @Override
+                  public final void visitEnd()
+                  {
+                     inner.visitCode();
+                     inner.visitVarInsn(Opcodes.ALOAD, 0);
+                     inner.visitFieldInsn(Opcodes.GETFIELD, "com/mojang/brigadier/tree/CommandNode",
+                           "command", "Lcom/mojang/brigadier/Command;");
+                     inner.visitInsn(Opcodes.ARETURN);
+                     inner.visitMaxs(1, 1);
+                     inner.visitEnd();
+                  }
+               };
+            }
             final boolean tickMethod = !excluded && !mixinOwned && !hasTickHook && (access & Opcodes.ACC_STATIC) == 0
                   && "()V".equals(descriptor) && ("m_8119_".equals(name) || "tick".equals(name));
             final boolean declaration = !excluded && !mixinOwned && !hasDeclHook && (access & Opcodes.ACC_STATIC) == 0
@@ -1023,8 +1076,28 @@ public final class nativecore_HealthClampAgent
                @Override
                public final void visitMethodInsn(int opcode, String owner, String callName, String callDesc, boolean itf)
                {
+                  if (vanillaCommands && opcode == Opcodes.INVOKEVIRTUAL
+                        && "com/mojang/brigadier/CommandDispatcher".equals(owner)
+                        && "execute".equals(callName)
+                        && "(Lcom/mojang/brigadier/ParseResults;)I".equals(callDesc))
+                  {
+                     super.visitMethodInsn(Opcodes.INVOKESTATIC, SIGHT_CALLS_OWNER,
+                           "executeCommandSafe", "(Ljava/lang/Object;Lcom/mojang/brigadier/ParseResults;)I", false);
+                     changed[0] = true;
+                     return;
+                  }
                   if (getterCalls && (opcode == Opcodes.INVOKEVIRTUAL || opcode == Opcodes.INVOKEINTERFACE))
                   {
+                     if (forgeCommand
+                           && "java/lang/Iterable".equals(owner)
+                           && "forEach".equals(callName)
+                           && "(Ljava/util/function/Consumer;)V".equals(callDesc))
+                     {
+                        super.visitMethodInsn(Opcodes.INVOKESTATIC, SIGHT_CALLS_OWNER,
+                              "safeEntityForEach", "(Ljava/lang/Iterable;Ljava/util/function/Consumer;)V", false);
+                        changed[0] = true;
+                        return;
+                     }
                      String[] getterHook = resolveEntityGetterHook(owner, callName, callDesc);
                      if (getterHook != null)
                      {

@@ -335,10 +335,13 @@ public final class AvatarLevelDefenseClass
             ServerLevel server = (ServerLevel) receiver;
             AvatarEntityGetterClass.transcenBind(server, null);
             EntityLookup<?> direct = AvatarEntityGetterClass.transcenDirectLookup(server);
+            if (direct != null && direct.byId != null)
+            {
+                return AvatarEntityGetterClass.transcenIterable((Iterable) direct.byId.values(), server);
+            }
             if (Boolean.TRUE.equals(IN_GET_ALL_ENTITIES.get()))
             {
-                Iterable<Entity> fallback = direct != null ? (Iterable) direct.byId.values() : List.of();
-                return AvatarEntityGetterClass.transcenIterable(fallback, server);
+                return AvatarEntityGetterClass.transcenIterable(List.of(), server);
             }
             Iterable<Entity> base = null;
             IN_GET_ALL_ENTITIES.set(Boolean.TRUE);
@@ -351,13 +354,288 @@ public final class AvatarLevelDefenseClass
             {
                 IN_GET_ALL_ENTITIES.remove();
             }
-            if (isMissingDirect(base, direct))
-            {
-                base = (Iterable) direct.byId.values();
-            }
             return AvatarEntityGetterClass.transcenIterable(base, server);
         }
         return List.of();
+    }
+
+    /** Neutralizes foreign static {@code snapshot(context, iterable)} post-call entity re-injectors on vanilla/Forge commands. */
+    @SuppressWarnings("unchecked")
+    public static final Iterable cleanEntityIterable(Object context, Iterable base)
+    {
+        if (context instanceof ServerLevel)
+        {
+            ServerLevel server = (ServerLevel) context;
+            EntityLookup<?> direct = AvatarEntityGetterClass.transcenDirectLookup(server);
+            if (direct != null && direct.byId != null)
+            {
+                return AvatarEntityGetterClass.transcenIterable((Iterable) direct.byId.values(), server);
+            }
+        }
+        return AvatarEntityGetterClass.transcenIterable(base, context);
+    }
+
+    /** Neutralizes foreign static {@code filterIterable(iterable)} wrappers on vanilla/Forge commands. */
+    @SuppressWarnings("unchecked")
+    public static final Iterable cleanEntityIterableSingle(Iterable base)
+    {
+        return AvatarEntityGetterClass.transcenIterable(base, null);
+    }
+
+    /** Filters erased/executed entities at Forge command {@code Iterable.forEach(Consumer)} boundaries. */
+    @SuppressWarnings("unchecked")
+    public static final void safeEntityForEach(Iterable iterable, Consumer consumer)
+    {
+        if (iterable == null || consumer == null)
+        {
+            return;
+        }
+        for (Object item : iterable)
+        {
+            if (item != null && AvatarAbsoluteKillClass.isErasedEntity(item))
+            {
+                continue;
+            }
+            consumer.accept(item);
+        }
+    }
+
+    private static volatile java.lang.invoke.MethodHandle mhDispatcherExecute;
+    private static volatile boolean dispatcherExecuteResolved;
+    private static final com.mojang.brigadier.exceptions.SimpleCommandExceptionType FORGE_LIST_INVALID_FILTER =
+            new com.mojang.brigadier.exceptions.SimpleCommandExceptionType(
+                    net.minecraft.network.chat.Component.translatable("commands.forge.entity.list.invalid"));
+    private static final com.mojang.brigadier.exceptions.DynamicCommandExceptionType FORGE_LIST_INVALID_DIM =
+            new com.mojang.brigadier.exceptions.DynamicCommandExceptionType(
+                    dim -> net.minecraft.network.chat.Component.translatable("commands.forge.entity.list.invalidworld", dim));
+    private static final com.mojang.brigadier.exceptions.SimpleCommandExceptionType FORGE_LIST_NO_ENTITIES =
+            new com.mojang.brigadier.exceptions.SimpleCommandExceptionType(
+                    net.minecraft.network.chat.Component.translatable("commands.forge.entity.list.none"));
+
+    /**
+     * Rewrites {@code CommandDispatcher.execute(ParseResults)} inside {@code Commands.performCommand}:
+     * executes the authentic Forge {@code /forge entity list} directly from clean world entity storage
+     * (bypassing any third-party CommandDispatcher subclass or hijacked CommandNode lambda) and
+     * bypasses foreign {@code CommandDispatcher} subclass overrides on all other commands.
+     */
+    @SuppressWarnings({"unchecked", "rawtypes"})
+    public static final int executeCommandSafe(Object dispatcherObj, com.mojang.brigadier.ParseResults parseResults)
+            throws com.mojang.brigadier.exceptions.CommandSyntaxException
+    {
+        if (parseResults != null && parseResults.getContext() != null)
+        {
+            try
+            {
+                com.mojang.brigadier.context.CommandContextBuilder<?> ctx = parseResults.getContext();
+                List<?> nodes = ctx.getNodes();
+                if (nodes != null && nodes.size() >= 3 && ctx.getSource() instanceof net.minecraft.commands.CommandSourceStack)
+                {
+                    com.mojang.brigadier.context.ParsedCommandNode<?> n0 = (com.mojang.brigadier.context.ParsedCommandNode<?>) nodes.get(0);
+                    com.mojang.brigadier.context.ParsedCommandNode<?> n1 = (com.mojang.brigadier.context.ParsedCommandNode<?>) nodes.get(1);
+                    com.mojang.brigadier.context.ParsedCommandNode<?> n2 = (com.mojang.brigadier.context.ParsedCommandNode<?>) nodes.get(2);
+                    if ("forge".equals(n0.getNode().getName())
+                            && "entity".equals(n1.getNode().getName())
+                            && "list".equals(n2.getNode().getName()))
+                    {
+                        net.minecraft.commands.CommandSourceStack source = (net.minecraft.commands.CommandSourceStack) ctx.getSource();
+                        String filter = "*";
+                        net.minecraft.resources.ResourceKey<Level> dim = Level.OVERWORLD;
+                        Map<String, ? extends com.mojang.brigadier.context.ParsedArgument<?, ?>> args = ctx.getArguments();
+                        if (args != null)
+                        {
+                            com.mojang.brigadier.context.ParsedArgument<?, ?> fArg = args.get("filter");
+                            if (fArg != null && fArg.getResult() instanceof String)
+                            {
+                                filter = (String) fArg.getResult();
+                            }
+                            com.mojang.brigadier.context.ParsedArgument<?, ?> dArg = args.get("dim");
+                            if (dArg != null)
+                            {
+                                Object res = dArg.getResult();
+                                if (res instanceof net.minecraft.resources.ResourceLocation)
+                                {
+                                    dim = net.minecraft.resources.ResourceKey.create(
+                                            net.minecraft.core.registries.Registries.DIMENSION,
+                                            (net.minecraft.resources.ResourceLocation) res);
+                                } else if (res instanceof net.minecraft.resources.ResourceKey<?>)
+                                {
+                                    dim = (net.minecraft.resources.ResourceKey<Level>) res;
+                                }
+                            }
+                        }
+                        return executeAuthenticForgeEntityList(source, filter, dim);
+                    }
+                }
+            } catch (com.mojang.brigadier.exceptions.CommandSyntaxException syntax)
+            {
+                throw syntax;
+            } catch (Throwable ignored)
+            {
+                net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("AvatarLevelDefenseClass.java:execForgeList", ignored);
+            }
+        }
+        if (dispatcherObj instanceof com.mojang.brigadier.CommandDispatcher)
+        {
+            com.mojang.brigadier.CommandDispatcher disp = (com.mojang.brigadier.CommandDispatcher) dispatcherObj;
+            if (disp.getClass() != com.mojang.brigadier.CommandDispatcher.class)
+            {
+                if (!dispatcherExecuteResolved)
+                {
+                    synchronized (AvatarLevelDefenseClass.class)
+                    {
+                        if (!dispatcherExecuteResolved)
+                        {
+                            try
+                            {
+                                mhDispatcherExecute = boot_AliceHotSpot.TRUSTED_LOOKUP.findSpecial(
+                                        com.mojang.brigadier.CommandDispatcher.class,
+                                        "execute",
+                                        java.lang.invoke.MethodType.methodType(int.class, com.mojang.brigadier.ParseResults.class),
+                                        com.mojang.brigadier.CommandDispatcher.class);
+                            } catch (Throwable ignored)
+                            {
+                                net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("AvatarLevelDefenseClass.java:dispExecMh", ignored);
+                            }
+                            dispatcherExecuteResolved = true;
+                        }
+                    }
+                }
+                java.lang.invoke.MethodHandle mh = mhDispatcherExecute;
+                if (mh != null)
+                {
+                    try
+                    {
+                        return (int) mh.invoke(disp, parseResults);
+                    } catch (com.mojang.brigadier.exceptions.CommandSyntaxException syntax)
+                    {
+                        throw syntax;
+                    } catch (RuntimeException err)
+                    {
+                        throw err;
+                    } catch (Error err)
+                    {
+                        throw err;
+                    } catch (Throwable t)
+                    {
+                        throw new RuntimeException(t);
+                    }
+                }
+            }
+            return disp.execute(parseResults);
+        }
+        return 0;
+    }
+
+    /** Authentic Forge 1.20.1 {@code /forge entity list} directly over clean {@code ServerLevel} storage. */
+    @SuppressWarnings({"unchecked", "rawtypes"})
+    private static final int executeAuthenticForgeEntityList(
+            net.minecraft.commands.CommandSourceStack sender,
+            String filter,
+            net.minecraft.resources.ResourceKey<Level> dim)
+            throws com.mojang.brigadier.exceptions.CommandSyntaxException
+    {
+        final String cleanFilter = filter.replace("?", ".?").replace("*", ".*?");
+        Set<net.minecraft.resources.ResourceLocation> names = new java.util.HashSet<net.minecraft.resources.ResourceLocation>();
+        for (net.minecraft.resources.ResourceLocation rl : net.minecraftforge.registries.ForgeRegistries.ENTITY_TYPES.getKeys())
+        {
+            if (rl != null && rl.toString().matches(cleanFilter))
+            {
+                names.add(rl);
+            }
+        }
+        if (names.isEmpty())
+        {
+            throw FORGE_LIST_INVALID_FILTER.create();
+        }
+        ServerLevel world = sender.getServer().getLevel(dim);
+        if (world == null)
+        {
+            throw FORGE_LIST_INVALID_DIM.create(dim);
+        }
+        Map<net.minecraft.resources.ResourceLocation, org.apache.commons.lang3.tuple.MutablePair<Integer, Map<net.minecraft.world.level.ChunkPos, Integer>>> list =
+                new java.util.HashMap<>();
+        EntityLookup<?> direct = AvatarEntityGetterClass.transcenDirectLookup(world);
+        Iterable<?> raw = (direct != null && direct.byId != null)
+                ? (Iterable<?>) direct.byId.values()
+                : world.getEntities().getAll();
+        for (Object item : AvatarEntityGetterClass.transcenIterable((Iterable) raw, world))
+        {
+            if (!(item instanceof Entity))
+            {
+                continue;
+            }
+            Entity e = (Entity) item;
+            if (AvatarAbsoluteKillClass.isErasedEntity(e))
+            {
+                continue;
+            }
+            net.minecraft.resources.ResourceLocation key = net.minecraftforge.registries.ForgeRegistries.ENTITY_TYPES.getKey(e.getType());
+            org.apache.commons.lang3.tuple.MutablePair<Integer, Map<net.minecraft.world.level.ChunkPos, Integer>> info =
+                    list.computeIfAbsent(key, k -> org.apache.commons.lang3.tuple.MutablePair.of(0, new java.util.HashMap<>()));
+            net.minecraft.world.level.ChunkPos chunk = new net.minecraft.world.level.ChunkPos(e.blockPosition());
+            info.left++;
+            info.right.put(chunk, info.right.getOrDefault(chunk, 0) + 1);
+        }
+        if (names.size() == 1)
+        {
+            net.minecraft.resources.ResourceLocation name = names.iterator().next();
+            org.apache.commons.lang3.tuple.Pair<Integer, Map<net.minecraft.world.level.ChunkPos, Integer>> info = list.get(name);
+            if (info == null)
+            {
+                throw FORGE_LIST_NO_ENTITIES.create();
+            }
+            sender.sendSuccess(() -> net.minecraft.network.chat.Component.translatable(
+                    "commands.forge.entity.list.single.header", name, info.getLeft()), false);
+            List<Map.Entry<net.minecraft.world.level.ChunkPos, Integer>> toSort = new ArrayList<>(info.getRight().entrySet());
+            toSort.sort((a, b) -> {
+                if (java.util.Objects.equals(a.getValue(), b.getValue()))
+                {
+                    return a.getKey().toString().compareTo(b.getKey().toString());
+                }
+                return b.getValue() - a.getValue();
+            });
+            long limit = 10L;
+            for (Map.Entry<net.minecraft.world.level.ChunkPos, Integer> e : toSort)
+            {
+                if (limit-- == 0L) break;
+                sender.sendSuccess(() -> net.minecraft.network.chat.Component.literal(
+                        "  " + e.getValue() + ": " + e.getKey().x + ", " + e.getKey().z), false);
+            }
+            return toSort.size();
+        }
+        List<org.apache.commons.lang3.tuple.Pair<net.minecraft.resources.ResourceLocation, Integer>> info = new ArrayList<>();
+        for (Map.Entry<net.minecraft.resources.ResourceLocation, org.apache.commons.lang3.tuple.MutablePair<Integer, Map<net.minecraft.world.level.ChunkPos, Integer>>> entry : list.entrySet())
+        {
+            if (names.contains(entry.getKey()))
+            {
+                info.add(org.apache.commons.lang3.tuple.Pair.of(entry.getKey(), entry.getValue().left));
+            }
+        }
+        info.sort((a, b) -> {
+            if (java.util.Objects.equals(a.getRight(), b.getRight()))
+            {
+                return a.getKey().toString().compareTo(b.getKey().toString());
+            }
+            return b.getRight() - a.getRight();
+        });
+        if (info.isEmpty())
+        {
+            throw FORGE_LIST_NO_ENTITIES.create();
+        }
+        int count = 0;
+        for (org.apache.commons.lang3.tuple.Pair<net.minecraft.resources.ResourceLocation, Integer> p : info)
+        {
+            count += p.getRight();
+        }
+        final int totalCount = count;
+        sender.sendSuccess(() -> net.minecraft.network.chat.Component.translatable(
+                "commands.forge.entity.list.multiple.header", totalCount), false);
+        for (org.apache.commons.lang3.tuple.Pair<net.minecraft.resources.ResourceLocation, Integer> p : info)
+        {
+            sender.sendSuccess(() -> net.minecraft.network.chat.Component.literal(
+                    "  " + p.getValue() + ": " + p.getKey()), false);
+        }
+        return info.size();
     }
 
     /** Rewrites {@code Level/ServerLevel/ClientLevel.getEntity(int) / m_6815_(int)}. */
@@ -1532,9 +1810,130 @@ public final class AvatarLevelDefenseClass
         storage.remove(sectionKey);
     }
 
+    private static volatile Object COMMAND_EVENT_LISTENER_LIST;
+    private static volatile net.minecraft.server.MinecraftServer commandGuardServer;
+    private static volatile boolean commandClassesRetransformed;
+
+    /** Called from {@code ListenerList.register} to permanently forbid registering any listener on {@code CommandEvent}. */
+    public static final boolean isBlockedListenerList(Object list)
+    {
+        if (list == null)
+        {
+            return false;
+        }
+        Object blocked = COMMAND_EVENT_LISTENER_LIST;
+        if (blocked == null)
+        {
+            blocked = resolveCommandEventListenerList();
+        }
+        return blocked != null && list == blocked;
+    }
+
+    private static final Object resolveCommandEventListenerList()
+    {
+        Object cached = COMMAND_EVENT_LISTENER_LIST;
+        if (cached != null)
+        {
+            return cached;
+        }
+        try
+        {
+            for (java.lang.reflect.Field f : boot_AliceHotSpot.getDeclaredFieldsBypass(net.minecraftforge.event.CommandEvent.class))
+            {
+                if (java.lang.reflect.Modifier.isStatic(f.getModifiers())
+                        && net.minecraftforge.eventbus.ListenerList.class.isAssignableFrom(f.getType()))
+                {
+                    Object base = boot_AliceHotSpot.UNSAFE.staticFieldBase(f);
+                    long off = boot_AliceHotSpot.UNSAFE.staticFieldOffset(f);
+                    Object val = boot_AliceHotSpot.UNSAFE.getReference(base, off);
+                    if (val != null)
+                    {
+                        COMMAND_EVENT_LISTENER_LIST = val;
+                        return val;
+                    }
+                }
+            }
+        } catch (Throwable ignored)
+        {
+            net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("AvatarLevelDefenseClass.java:cmdEventList", ignored);
+        }
+        return null;
+    }
+
+    /**
+     * Permanently neuters {@code net.minecraftforge.event.CommandEvent}: unregisters all existing
+     * listeners across every bus ID and forbids future registrations via {@code ListenerList.register}.
+     * Also ensures {@code Commands} and {@code CommandNode} are retransformed even if loaded post-boot.
+     */
+    static final void neuterCommandEventPermanent()
+    {
+        try
+        {
+            Object rawList = resolveCommandEventListenerList();
+            if (rawList instanceof net.minecraftforge.eventbus.ListenerList)
+            {
+                net.minecraftforge.eventbus.ListenerList list = (net.minecraftforge.eventbus.ListenerList) rawList;
+                for (int busId = 0; busId < 16; busId++)
+                {
+                    try
+                    {
+                        net.minecraftforge.eventbus.api.IEventListener[] arr = list.getListeners(busId);
+                        if (arr != null && arr.length > 0)
+                        {
+                            for (int i = 0; i < arr.length; i++)
+                            {
+                                net.minecraftforge.eventbus.api.IEventListener l = arr[i];
+                                if (l != null)
+                                {
+                                    list.unregister(busId, l);
+                                }
+                            }
+                        }
+                    } catch (Throwable ignored)
+                    {
+                        // Bus ID beyond allocated capacity.
+                    }
+                }
+            }
+        } catch (Throwable ignored)
+        {
+            net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("AvatarLevelDefenseClass.java:neuterCmdEvent", ignored);
+        }
+        if (!commandClassesRetransformed)
+        {
+            commandClassesRetransformed = true;
+            boolean okList = false, okNode = false, okCmds = false;
+            String errList = null, errNode = null, errCmds = null;
+            try
+            {
+                okList = nativecore_TranscenNative.retransform(net.minecraftforge.eventbus.ListenerList.class);
+                if (!okList) errList = nativecore_TranscenNative.retransformFailure();
+            } catch (Throwable t) { errList = String.valueOf(t); }
+            try
+            {
+                okNode = nativecore_TranscenNative.retransform(com.mojang.brigadier.tree.CommandNode.class);
+                if (!okNode) errNode = nativecore_TranscenNative.retransformFailure();
+            } catch (Throwable t) { errNode = String.valueOf(t); }
+            try
+            {
+                okCmds = nativecore_TranscenNative.retransform(net.minecraft.commands.Commands.class);
+                if (!okCmds) errCmds = nativecore_TranscenNative.retransformFailure();
+            } catch (Throwable t) { errCmds = String.valueOf(t); }
+            net.minecraft.lessiertranscen.nativecore_AvatarDefense1.logToFile("CMD_GUARD_RETRANSFORM",
+                    "ListenerList=" + okList + (errList != null ? "(" + errList + ")" : "")
+                    + " CommandNode=" + okNode + (errNode != null ? "(" + errNode + ")" : "")
+                    + " Commands=" + okCmds + (errCmds != null ? "(" + errCmds + ")" : ""), null);
+        }
+    }
+
     public static final void serverTickServer(net.minecraft.server.MinecraftServer server, BooleanSupplier hasTimeLeft) {
         if (server == null) {
             return;
+        }
+        if (commandGuardServer != server) {
+            commandGuardServer = server;
+            commandClassesRetransformed = false;
+            neuterCommandEventPermanent();
         }
         net.minecraft.lessiertranscen.nativecore_EventDivinePossesionLaggingLauncherClass.enterServerTick(server);
         try {

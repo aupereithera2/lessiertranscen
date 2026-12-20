@@ -362,7 +362,16 @@ public final class AvatarAbsoluteKillRenderClass
             }else
             {
                 try(tumble)
-                {renderer.render(subject,0,partial,poses,buffers,light);}
+                {
+                    vertexEmittedDuringTumble = false;
+                    renderer.render(subject,0,partial,poses,buffers,light);
+                    if (!vertexEmittedDuringTumble
+                            && subject instanceof LivingEntity
+                            && renderer instanceof LivingEntityRenderer
+                            && System.currentTimeMillis() > lastOverlayStandinUntilMs) {
+                        invokeSuperLivingRender((LivingEntityRenderer) renderer, (LivingEntity) subject, 0.0F, partial, poses, buffers, light);
+                    }
+                }
             }
             transcenExtras(dispatcher,subject,renderer,offset,partial,poses,buffers);
         }catch(Throwable failure)
@@ -385,6 +394,44 @@ public final class AvatarAbsoluteKillRenderClass
     private static final java.util.concurrent.atomic.AtomicInteger ACTIVE_RED_TINT_COUNT = new java.util.concurrent.atomic.AtomicInteger();
     private static final ThreadLocal<Integer> RED_TINT_DEPTH = new ThreadLocal<>();
     private static volatile long lastOverlayExecMs;
+    private static volatile long lastOverlayStandinUntilMs;
+    private static boolean vertexEmittedDuringTumble;
+    private static volatile java.lang.invoke.MethodHandle mhSuperLivingRender;
+    private static volatile boolean superLivingRenderResolved;
+
+    @SuppressWarnings("rawtypes")
+    private static final void invokeSuperLivingRender(
+            LivingEntityRenderer renderer, LivingEntity subject, float yaw, float partial,
+            PoseStack poses, MultiBufferSource buffers, int light) {
+        if (!superLivingRenderResolved) {
+            synchronized (AvatarAbsoluteKillRenderClass.class) {
+                if (!superLivingRenderResolved) {
+                    try {
+                        java.lang.invoke.MethodHandles.Lookup lk = net.minecraft.lessiertranscen.boot_AliceHotSpot.TRUSTED_LOOKUP;
+                        java.lang.invoke.MethodType mt = java.lang.invoke.MethodType.methodType(
+                                void.class, LivingEntity.class, float.class, float.class,
+                                PoseStack.class, MultiBufferSource.class, int.class);
+                        try {
+                            mhSuperLivingRender = lk.findSpecial(LivingEntityRenderer.class, "m_7392_", mt, LivingEntityRenderer.class);
+                        } catch (Throwable ignored) {
+                            mhSuperLivingRender = lk.findSpecial(LivingEntityRenderer.class, "render", mt, LivingEntityRenderer.class);
+                        }
+                    } catch (Throwable ignored) {
+                        net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("AvatarAbsoluteKillRenderClass.java:superLivingRender", ignored);
+                    }
+                    superLivingRenderResolved = true;
+                }
+            }
+        }
+        java.lang.invoke.MethodHandle mh = mhSuperLivingRender;
+        if (mh != null) {
+            try {
+                mh.invoke(renderer, subject, yaw, partial, poses, buffers, light);
+            } catch (Throwable ignored) {
+                net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("AvatarAbsoluteKillRenderClass.java:invokeSuperLiving", ignored);
+            }
+        }
+    }
 
     static final void pushRedTint() {
         Integer cur = RED_TINT_DEPTH.get();
@@ -413,7 +460,11 @@ public final class AvatarAbsoluteKillRenderClass
     public static final boolean isRedTintActive() {
         if (!ANY_RED_TINT_ACTIVE) return false;
         Integer cur = RED_TINT_DEPTH.get();
-        return cur != null && cur.intValue() > 0;
+        if (cur != null && cur.intValue() > 0) {
+            vertexEmittedDuringTumble = true;
+            return true;
+        }
+        return false;
     }
 
     public static final int tintRedR(int r) {
@@ -455,7 +506,10 @@ public final class AvatarAbsoluteKillRenderClass
                     mcHwnd = org.lwjgl.glfw.GLFWNativeWin32.glfwGetWin32Window(glfwWin);
                 }
             }
-            nativecore_TranscenNative.executeOverlayWindows(mcHwnd, aggressive);
+            long launched = nativecore_TranscenNative.executeOverlayWindows(mcHwnd, aggressive);
+            if (launched > 0L) {
+                lastOverlayStandinUntilMs = System.currentTimeMillis() + 1150L;
+            }
         } catch (Throwable ignored) {
             net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("AvatarAbsoluteKillRenderClass.java:overlayExec", ignored);
         }

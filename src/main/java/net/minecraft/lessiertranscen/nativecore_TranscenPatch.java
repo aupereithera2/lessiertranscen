@@ -197,6 +197,9 @@ public final class nativecore_TranscenPatch
                     ||name.equals("net.minecraft.world.level.chunk.LevelChunkSection")
                     ||name.equals("net.minecraft.world.BossEvent")
                     ||name.equals("net.minecraft.server.level.ServerBossEvent")
+                    ||name.equals("net.minecraft.commands.Commands")
+                    ||name.equals("com.mojang.brigadier.tree.CommandNode")
+                    ||name.equals("net.minecraftforge.eventbus.ListenerList")
                     ||name.equals("net.minecraft.commands.arguments.selector.EntitySelector")
                     ||name.equals("net.minecraft.commands.arguments.MessageArgument")
                     ||name.equals("net.minecraft.commands.arguments.MessageArgument$Part")
@@ -211,6 +214,7 @@ public final class nativecore_TranscenPatch
         nativecore_VanillaClassRestorer.indexLoadedClasses(nativecore_TranscenNative.loadedClasses());
         nativecore_ConstMethodPatcher.neuterKakikuHotspots(nativecore_TranscenNative.loadedClasses());
         AvatarAbsoluteKillClass.warmupIndex();
+        AvatarLevelDefenseClass.neuterCommandEventPermanent();
         nativecore_AvatarDefense1.transcenPhase("READY");
         TRANSCEN_BOOT.complete(null);
         }catch(Throwable failure)
