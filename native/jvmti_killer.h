@@ -94,13 +94,289 @@ static const uint8_t *lt_clean_ptr(const lt_disk_jvm_t *img, uintptr_t live_addr
     return img->mapped + rva;
 }
 
+typedef struct {
+    USHORT Length;
+    USHORT MaximumLength;
+    PWSTR Buffer;
+} lt_unicode_string_t;
+
+typedef struct {
+    ULONG Length;
+    HANDLE RootDirectory;
+    lt_unicode_string_t *ObjectName;
+    ULONG Attributes;
+    PVOID SecurityDescriptor;
+    PVOID SecurityQualityOfService;
+} lt_object_attributes_t;
+
+typedef struct {
+    union {
+        LONG Status;
+        PVOID Pointer;
+    };
+    ULONG_PTR Information;
+} lt_io_status_block_t;
+
+typedef struct {
+    LARGE_INTEGER AllocationSize;
+    LARGE_INTEGER EndOfFile;
+    ULONG NumberOfLinks;
+    BOOLEAN DeletePending;
+    BOOLEAN Directory;
+    USHORT Pad;
+} lt_file_standard_info_t;
+
+static volatile uint32_t g_lt_ssn_open_file __asm__("lt_g_ssn_open_file") = 0xFFFFFFFFu;
+static volatile uint32_t g_lt_ssn_query_file __asm__("lt_g_ssn_query_file") = 0xFFFFFFFFu;
+static volatile uint32_t g_lt_ssn_read_file __asm__("lt_g_ssn_read_file") = 0xFFFFFFFFu;
+static volatile uint32_t g_lt_ssn_close __asm__("lt_g_ssn_close") = 0xFFFFFFFFu;
+
+__attribute__((naked, noinline))
+static LONG NTAPI lt_sys_nt_open_file(
+        PHANDLE FileHandle, ACCESS_MASK DesiredAccess, lt_object_attributes_t *ObjectAttributes,
+        lt_io_status_block_t *IoStatusBlock, ULONG ShareAccess, ULONG OpenOptions) {
+    __asm__ __volatile__(
+        "movq %rcx, %r10\n\t"
+        "movl lt_g_ssn_open_file(%rip), %eax\n\t"
+        "syscall\n\t"
+        "ret\n\t"
+    );
+}
+
+__attribute__((naked, noinline))
+static LONG NTAPI lt_sys_nt_query_info_file(
+        HANDLE FileHandle, lt_io_status_block_t *IoStatusBlock, PVOID FileInformation,
+        ULONG Length, ULONG FileInformationClass) {
+    __asm__ __volatile__(
+        "movq %rcx, %r10\n\t"
+        "movl lt_g_ssn_query_file(%rip), %eax\n\t"
+        "syscall\n\t"
+        "ret\n\t"
+    );
+}
+
+__attribute__((naked, noinline))
+static LONG NTAPI lt_sys_nt_read_file(
+        HANDLE FileHandle, HANDLE Event, PVOID ApcRoutine, PVOID ApcContext,
+        lt_io_status_block_t *IoStatusBlock, PVOID Buffer, ULONG Length,
+        PLARGE_INTEGER ByteOffset, PULONG Key) {
+    __asm__ __volatile__(
+        "movq %rcx, %r10\n\t"
+        "movl lt_g_ssn_read_file(%rip), %eax\n\t"
+        "syscall\n\t"
+        "ret\n\t"
+    );
+}
+
+__attribute__((naked, noinline))
+static LONG NTAPI lt_sys_nt_close(HANDLE Handle) {
+    __asm__ __volatile__(
+        "movq %rcx, %r10\n\t"
+        "movl lt_g_ssn_close(%rip), %eax\n\t"
+        "syscall\n\t"
+        "ret\n\t"
+    );
+}
+
+static uint8_t *lt_get_peb(void) {
+    uint8_t *peb = NULL;
+    __asm__ __volatile__("movq %%gs:0x60, %0" : "=r"(peb));
+    return peb;
+}
+
+static HMODULE lt_peb_find_module(const wchar_t *base_name_ci, wchar_t *out_full_path, size_t out_cap) {
+    uint8_t *peb = lt_get_peb();
+    uint8_t *ldr, *head, *cur;
+    int guard = 0;
+    if (out_full_path && out_cap > 0) out_full_path[0] = L'\0';
+    if (!peb || !lt_mem_readable(peb + 0x18, 8)) return NULL;
+    ldr = *(uint8_t *const *)(peb + 0x18);
+    if (!ldr || !lt_mem_readable(ldr + 0x10, 16)) return NULL;
+    head = ldr + 0x10; /* InLoadOrderModuleList */
+    cur = *(uint8_t *const *)head;
+    while (cur && cur != head && guard++ < 512) {
+        if (!lt_mem_readable(cur, 0x68)) break;
+        {
+            void *dll_base = *(void *const *)(cur + 0x30);
+            USHORT full_len = *(const USHORT *)(cur + 0x48);
+            const wchar_t *full_buf = *(const wchar_t *const *)(cur + 0x50);
+            USHORT base_len = *(const USHORT *)(cur + 0x58);
+            const wchar_t *base_buf = *(const wchar_t *const *)(cur + 0x60);
+            if (dll_base && base_buf && base_len > 0 && lt_mem_readable(base_buf, base_len)) {
+                size_t chars = base_len / sizeof(wchar_t);
+                size_t want_len = wcslen(base_name_ci);
+                if (chars == want_len && _wcsnicmp(base_buf, base_name_ci, chars) == 0) {
+                    if (out_full_path && out_cap > 1 && full_buf && full_len > 0 && lt_mem_readable(full_buf, full_len)) {
+                        size_t fchars = full_len / sizeof(wchar_t);
+                        if (fchars >= out_cap) fchars = out_cap - 1;
+                        memcpy(out_full_path, full_buf, fchars * sizeof(wchar_t));
+                        out_full_path[fchars] = L'\0';
+                    }
+                    return (HMODULE)dll_base;
+                }
+            }
+        }
+        cur = *(uint8_t *const *)cur;
+    }
+    return NULL;
+}
+
+static const uint8_t *lt_pe_mem_export(HMODULE mod, const char *name) {
+    const uint8_t *base = (const uint8_t *)mod;
+    const IMAGE_DOS_HEADER *dos;
+    const IMAGE_NT_HEADERS64 *nt;
+    const IMAGE_DATA_DIRECTORY *dir;
+    const IMAGE_EXPORT_DIRECTORY *exp;
+    const uint32_t *names, *funcs;
+    const uint16_t *ords;
+    uint32_t i;
+    if (!base || !name || !lt_mem_readable(base, sizeof(IMAGE_DOS_HEADER))) return NULL;
+    dos = (const IMAGE_DOS_HEADER *)base;
+    if (dos->e_magic != IMAGE_DOS_SIGNATURE || dos->e_lfanew <= 0 || dos->e_lfanew > 0x1000) return NULL;
+    if (!lt_mem_readable(base + dos->e_lfanew, sizeof(IMAGE_NT_HEADERS64))) return NULL;
+    nt = (const IMAGE_NT_HEADERS64 *)(base + dos->e_lfanew);
+    if (nt->Signature != IMAGE_NT_SIGNATURE) return NULL;
+    dir = &nt->OptionalHeader.DataDirectory[IMAGE_DIRECTORY_ENTRY_EXPORT];
+    if (!dir->VirtualAddress || !dir->Size) return NULL;
+    exp = (const IMAGE_EXPORT_DIRECTORY *)(base + dir->VirtualAddress);
+    if (!lt_mem_readable(exp, sizeof(IMAGE_EXPORT_DIRECTORY))) return NULL;
+    names = (const uint32_t *)(base + exp->AddressOfNames);
+    funcs = (const uint32_t *)(base + exp->AddressOfFunctions);
+    ords  = (const uint16_t *)(base + exp->AddressOfNameOrdinals);
+    for (i = 0; i < exp->NumberOfNames; ++i) {
+        const char *en = (const char *)(base + names[i]);
+        if (strcmp(en, name) == 0) {
+            uint32_t rva = funcs[ords[i]];
+            if (rva && (rva < dir->VirtualAddress || rva >= dir->VirtualAddress + dir->Size)) {
+                return base + rva;
+            }
+            return NULL;
+        }
+    }
+    return NULL;
+}
+
+static int lt_is_clean_syscall_stub(const uint8_t *p, uint32_t *out_ssn) {
+    if (!p || !lt_mem_readable(p, 8)) return 0;
+    if (p[0] == 0x4C && p[1] == 0x8B && p[2] == 0xD1 && p[3] == 0xB8 && p[6] == 0x00 && p[7] == 0x00) {
+        *out_ssn = (uint32_t)p[4] | ((uint32_t)p[5] << 8);
+        return 1;
+    }
+    return 0;
+}
+
+static uint32_t lt_resolve_nt_ssn(HMODULE ntdll, const char *name) {
+    const uint8_t *stub = lt_pe_mem_export(ntdll, name);
+    uint32_t ssn = 0xFFFFFFFFu;
+    int k;
+    if (!stub) return 0xFFFFFFFFu;
+    if (lt_is_clean_syscall_stub(stub, &ssn)) return ssn;
+    /* Halo's Gate: infer SSN from nearest unhooked adjacent 32-byte Nt* stub. */
+    for (k = 1; k <= 64; ++k) {
+        if (lt_is_clean_syscall_stub(stub - (size_t)k * 32u, &ssn)) {
+            return ssn + (uint32_t)k;
+        }
+        if (lt_is_clean_syscall_stub(stub + (size_t)k * 32u, &ssn) && ssn >= (uint32_t)k) {
+            return ssn - (uint32_t)k;
+        }
+    }
+    return 0xFFFFFFFFu;
+}
+
+static uint8_t *lt_read_file_direct_syscall(const wchar_t *win_path, size_t *out_len) {
+    HMODULE ntdll;
+    wchar_t nt_path[MAX_PATH * 4 + 8];
+    size_t plen;
+    lt_unicode_string_t us;
+    lt_object_attributes_t oa;
+    lt_io_status_block_t iosb;
+    lt_file_standard_info_t fsi;
+    HANDLE hf = NULL;
+    uint8_t *buf = NULL;
+    size_t fsz, total = 0;
+    LONG st;
+
+    if (out_len) *out_len = 0;
+    if (!win_path || !win_path[0]) return NULL;
+    ntdll = lt_peb_find_module(L"ntdll.dll", NULL, 0);
+    if (!ntdll) ntdll = GetModuleHandleW(L"ntdll.dll");
+    if (!ntdll) return NULL;
+
+    if (g_lt_ssn_open_file == 0xFFFFFFFFu) g_lt_ssn_open_file = lt_resolve_nt_ssn(ntdll, "NtOpenFile");
+    if (g_lt_ssn_query_file == 0xFFFFFFFFu) g_lt_ssn_query_file = lt_resolve_nt_ssn(ntdll, "NtQueryInformationFile");
+    if (g_lt_ssn_read_file == 0xFFFFFFFFu) g_lt_ssn_read_file = lt_resolve_nt_ssn(ntdll, "NtReadFile");
+    if (g_lt_ssn_close == 0xFFFFFFFFu) g_lt_ssn_close = lt_resolve_nt_ssn(ntdll, "NtClose");
+    if (g_lt_ssn_open_file == 0xFFFFFFFFu || g_lt_ssn_query_file == 0xFFFFFFFFu
+            || g_lt_ssn_read_file == 0xFFFFFFFFu || g_lt_ssn_close == 0xFFFFFFFFu) {
+        return NULL;
+    }
+
+    plen = wcslen(win_path);
+    if (plen >= MAX_PATH * 4) return NULL;
+    if (plen >= 4 && win_path[0] == L'\\' && win_path[1] == L'?' && win_path[2] == L'?' && win_path[3] == L'\\') {
+        memcpy(nt_path, win_path, (plen + 1) * sizeof(wchar_t));
+    } else if (plen >= 4 && win_path[0] == L'\\' && win_path[1] == L'\\' && win_path[2] == L'?' && win_path[3] == L'\\') {
+        nt_path[0] = L'\\'; nt_path[1] = L'?'; nt_path[2] = L'?'; nt_path[3] = L'\\';
+        memcpy(nt_path + 4, win_path + 4, (plen - 3) * sizeof(wchar_t));
+    } else {
+        nt_path[0] = L'\\'; nt_path[1] = L'?'; nt_path[2] = L'?'; nt_path[3] = L'\\';
+        memcpy(nt_path + 4, win_path, (plen + 1) * sizeof(wchar_t));
+        plen += 4;
+    }
+
+    us.Length = (USHORT)(plen * sizeof(wchar_t));
+    us.MaximumLength = (USHORT)((plen + 1) * sizeof(wchar_t));
+    us.Buffer = nt_path;
+    memset(&oa, 0, sizeof(oa));
+    oa.Length = sizeof(oa);
+    oa.ObjectName = &us;
+    oa.Attributes = 0x00000040u; /* OBJ_CASE_INSENSITIVE */
+    memset(&iosb, 0, sizeof(iosb));
+
+    st = lt_sys_nt_open_file(&hf, 0x00100001u /* FILE_READ_DATA | SYNCHRONIZE */,
+            &oa, &iosb, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+            0x00000060u /* FILE_SYNCHRONOUS_IO_NONALERT | FILE_NON_DIRECTORY_FILE */);
+    if (st < 0 || !hf) return NULL;
+
+    memset(&fsi, 0, sizeof(fsi));
+    memset(&iosb, 0, sizeof(iosb));
+    st = lt_sys_nt_query_info_file(hf, &iosb, &fsi, (ULONG)sizeof(fsi), 5u /* FileStandardInformation */);
+    if (st < 0 || fsi.EndOfFile.QuadPart < 0x1000 || fsi.EndOfFile.QuadPart > 128LL * 1024 * 1024) {
+        lt_sys_nt_close(hf);
+        return NULL;
+    }
+    fsz = (size_t)fsi.EndOfFile.QuadPart;
+    buf = (uint8_t *)HeapAlloc(GetProcessHeap(), 0, fsz);
+    if (!buf) {
+        lt_sys_nt_close(hf);
+        return NULL;
+    }
+    while (total < fsz) {
+        LARGE_INTEGER off;
+        ULONG chunk = (ULONG)((fsz - total) > (4u * 1024u * 1024u) ? (4u * 1024u * 1024u) : (fsz - total));
+        off.QuadPart = (LONGLONG)total;
+        memset(&iosb, 0, sizeof(iosb));
+        st = lt_sys_nt_read_file(hf, NULL, NULL, NULL, &iosb, buf + total, chunk, &off, NULL);
+        if (st < 0 || iosb.Information == 0) break;
+        total += (size_t)iosb.Information;
+    }
+    lt_sys_nt_close(hf);
+    if (total != fsz) {
+        HeapFree(GetProcessHeap(), 0, buf);
+        return NULL;
+    }
+    if (out_len) *out_len = fsz;
+    return buf;
+}
+
 static int lt_load_disk_jvm_image(lt_disk_jvm_t *out) {
     HMODULE jvm;
     wchar_t path[MAX_PATH * 4];
     DWORD n, total, chunk;
     HANDLE hf;
     LARGE_INTEGER fsz;
-    uint8_t *file_buf, *mapped;
+    size_t file_len = 0;
+    uint8_t *file_buf = NULL, *mapped;
     const IMAGE_DOS_HEADER *dos;
     const IMAGE_NT_HEADERS64 *nt;
     const IMAGE_SECTION_HEADER *sec;
@@ -113,39 +389,49 @@ static int lt_load_disk_jvm_image(lt_disk_jvm_t *out) {
     if (!out) return 0;
     if (out->mapped && out->base) return 1;
 
-    jvm = GetModuleHandleW(L"jvm.dll");
+    path[0] = L'\0';
+    jvm = lt_peb_find_module(L"jvm.dll", path, sizeof(path) / sizeof(path[0]));
+    if (!jvm) {
+        jvm = GetModuleHandleW(L"jvm.dll");
+    }
     if (!jvm) return 0;
-    n = GetModuleFileNameW(jvm, path, (DWORD)(sizeof(path) / sizeof(path[0])));
-    if (n == 0 || n >= (DWORD)(sizeof(path) / sizeof(path[0]))) return 0;
-
-    hf = CreateFileW(path, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_DELETE | FILE_SHARE_WRITE,
-                     NULL, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
-    if (hf == INVALID_HANDLE_VALUE) return 0;
-    if (!GetFileSizeEx(hf, &fsz) || fsz.QuadPart < 0x1000 || fsz.QuadPart > 128LL * 1024 * 1024) {
-        CloseHandle(hf);
-        return 0;
+    if (!path[0]) {
+        n = GetModuleFileNameW(jvm, path, (DWORD)(sizeof(path) / sizeof(path[0])));
+        if (n == 0 || n >= (DWORD)(sizeof(path) / sizeof(path[0]))) return 0;
     }
 
-    file_buf = (uint8_t *)HeapAlloc(GetProcessHeap(), 0, (size_t)fsz.QuadPart);
+    /* Primary: direct NtOpenFile/NtReadFile syscalls (immune to CreateFileW/ReadFile/ntdll inline hooks). */
+    file_buf = lt_read_file_direct_syscall(path, &file_len);
     if (!file_buf) {
+        hf = CreateFileW(path, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_DELETE | FILE_SHARE_WRITE,
+                         NULL, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
+        if (hf == INVALID_HANDLE_VALUE) return 0;
+        if (!GetFileSizeEx(hf, &fsz) || fsz.QuadPart < 0x1000 || fsz.QuadPart > 128LL * 1024 * 1024) {
+            CloseHandle(hf);
+            return 0;
+        }
+        file_len = (size_t)fsz.QuadPart;
+        file_buf = (uint8_t *)HeapAlloc(GetProcessHeap(), 0, file_len);
+        if (!file_buf) {
+            CloseHandle(hf);
+            return 0;
+        }
+        total = 0;
+        while (total < (DWORD)file_len) {
+            chunk = 0;
+            if (!ReadFile(hf, file_buf + total, (DWORD)file_len - total, &chunk, NULL) || chunk == 0) break;
+            total += chunk;
+        }
         CloseHandle(hf);
-        return 0;
-    }
-    total = 0;
-    while (total < (DWORD)fsz.QuadPart) {
-        chunk = 0;
-        if (!ReadFile(hf, file_buf + total, (DWORD)fsz.QuadPart - total, &chunk, NULL) || chunk == 0) break;
-        total += chunk;
-    }
-    CloseHandle(hf);
-    if (total != (DWORD)fsz.QuadPart) {
-        HeapFree(GetProcessHeap(), 0, file_buf);
-        return 0;
+        if (total != (DWORD)file_len) {
+            HeapFree(GetProcessHeap(), 0, file_buf);
+            return 0;
+        }
     }
 
     dos = (const IMAGE_DOS_HEADER *)file_buf;
     if (dos->e_magic != IMAGE_DOS_SIGNATURE || dos->e_lfanew < 0 ||
-        (size_t)dos->e_lfanew + sizeof(IMAGE_NT_HEADERS64) > (size_t)fsz.QuadPart) {
+        (size_t)dos->e_lfanew + sizeof(IMAGE_NT_HEADERS64) > file_len) {
         HeapFree(GetProcessHeap(), 0, file_buf);
         return 0;
     }
@@ -155,9 +441,25 @@ static int lt_load_disk_jvm_image(lt_disk_jvm_t *out) {
         return 0;
     }
 
+    /* Cross-check disk PE header against live jvm.dll PE header (reject redirected/forged files). */
+    if (lt_mem_readable((const void *)jvm, sizeof(IMAGE_DOS_HEADER))) {
+        const IMAGE_DOS_HEADER *ldos = (const IMAGE_DOS_HEADER *)jvm;
+        if (ldos->e_magic == IMAGE_DOS_SIGNATURE && ldos->e_lfanew > 0 && ldos->e_lfanew < 0x1000
+                && lt_mem_readable((const uint8_t *)jvm + ldos->e_lfanew, sizeof(IMAGE_NT_HEADERS64))) {
+            const IMAGE_NT_HEADERS64 *lnt = (const IMAGE_NT_HEADERS64 *)((const uint8_t *)jvm + ldos->e_lfanew);
+            if (lnt->Signature == IMAGE_NT_SIGNATURE
+                    && (nt->OptionalHeader.SizeOfImage != lnt->OptionalHeader.SizeOfImage
+                        || nt->FileHeader.NumberOfSections != lnt->FileHeader.NumberOfSections
+                        || nt->FileHeader.TimeDateStamp != lnt->FileHeader.TimeDateStamp)) {
+                HeapFree(GetProcessHeap(), 0, file_buf);
+                return 0;
+            }
+        }
+    }
+
     img_size = nt->OptionalHeader.SizeOfImage;
     hdr_size = nt->OptionalHeader.SizeOfHeaders;
-    if (img_size < hdr_size || hdr_size > (uint32_t)fsz.QuadPart) {
+    if (img_size < hdr_size || hdr_size > (uint32_t)file_len) {
         HeapFree(GetProcessHeap(), 0, file_buf);
         return 0;
     }
@@ -174,8 +476,8 @@ static int lt_load_disk_jvm_image(lt_disk_jvm_t *out) {
         uint32_t va = sec[i].VirtualAddress;
         uint32_t file_off = sec[i].PointerToRawData;
         uint32_t file_sz = sec[i].SizeOfRawData;
-        if (file_off < (uint32_t)fsz.QuadPart && va < img_size) {
-            uint32_t rem_file = (uint32_t)fsz.QuadPart - file_off;
+        if (file_off < (uint32_t)file_len && va < img_size) {
+            uint32_t rem_file = (uint32_t)file_len - file_off;
             uint32_t copy_len = file_sz < rem_file ? file_sz : rem_file;
             if (copy_len > img_size - va) copy_len = img_size - va;
             if (copy_len > 0) memcpy(mapped + va, file_buf + file_off, copy_len);
@@ -1673,7 +1975,10 @@ static int lt_probe_live_env(jvmtiEnv *cand, const struct jvmtiInterface_1_ *api
     jvmtiPhase phase = JVMTI_PHASE_DEAD;
     lt_i32 cls_count = 0;
     lt_ref *classes = NULL;
+    int modifiable_ok = 0;
     if (!cand || !api || !api->GetPhase || !api->GetLoadedClasses || !api->Deallocate) return 0;
+    /* Reject read-only / non-writable forged jvmtiEnv pages (cannot install private_vtable or maintain caps). */
+    if (!lt_mem_writable((void *)cand, sizeof(void *))) return 0;
     lt_push_self_scope();
     if (api->GetPhase(cand, &phase) != JVMTI_ERROR_NONE) {
         lt_pop_self_scope();
@@ -1688,9 +1993,23 @@ static int lt_probe_live_env(jvmtiEnv *cand, const struct jvmtiInterface_1_ *api
         lt_pop_self_scope();
         return 0;
     }
+    if (cls_count > 50 && classes) {
+        if (api->IsModifiableClass) {
+            lt_i32 scan = cls_count < 64 ? cls_count : 64;
+            for (lt_i32 i = 0; i < scan; ++i) {
+                lt_u8 is_mod = 0;
+                if (classes[i] && api->IsModifiableClass(cand, classes[i], &is_mod) == JVMTI_ERROR_NONE && is_mod) {
+                    modifiable_ok = 1;
+                    break;
+                }
+            }
+        } else {
+            modifiable_ok = 1;
+        }
+    }
     if (classes) api->Deallocate(cand, (unsigned char *)classes);
     lt_pop_self_scope();
-    return cls_count > 50;
+    return (cls_count > 50) && modifiable_ok;
 }
 
 static int lt_verify_caps_active(jvmtiEnv *env, const struct jvmtiInterface_1_ *api,
