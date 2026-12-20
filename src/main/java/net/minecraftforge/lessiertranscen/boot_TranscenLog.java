@@ -33,6 +33,7 @@ public final class boot_TranscenLog
     private static volatile long lastRenderHeartbeatNs;
     private static volatile long lastServerDumpNs;
     private static volatile long lastRenderDumpNs;
+    static volatile Thread modmainBootstrapThread;
 
     private boot_TranscenLog() {}
 

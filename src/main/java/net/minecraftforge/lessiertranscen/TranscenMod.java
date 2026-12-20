@@ -42,7 +42,6 @@ public final class TranscenMod
 {
     public static final String BINDER_PROP = "lt.nb.0";
     public static final String GATE_INSTALLED_PROP = "lt.jg.0";
-    private static final String MODMAIN_BOOT_PROP = "lt.modmain.boot";
     private static final AtomicBoolean BOOTSTRAPPED = new AtomicBoolean();
     private static final AtomicBoolean NATIVE_LOADED = new AtomicBoolean();
     private static final AtomicBoolean SUBSCRIBERS_REGISTERED = new AtomicBoolean();
@@ -850,14 +849,38 @@ public final class TranscenMod
                 }
             } else
             {
-                System.setProperty(MODMAIN_BOOT_PROP, "1");
-                loadNativeOnce(TranscenMod.class);
-                if (NATIVE_LOADED.get() && FN_CTL != 0L)
+                boot_TranscenLog.modmainBootstrapThread = Thread.currentThread();
+                try
                 {
-                    boot_AliceHotSpot.LAST_CTL_FN = FN_CTL;
-                    boot_AliceHotSpot.invokeNative(FN_CTL, 2L, 0L, 0L, 0L);
-                    boot_AliceHotSpot.configureNativeThreadOffsets(FN_CTL);
+                    loadNativeOnce(TranscenMod.class);
+                    if (NATIVE_LOADED.get() && FN_CTL != 0L)
+                    {
+                        boot_AliceHotSpot.LAST_CTL_FN = FN_CTL;
+                        boot_AliceHotSpot.invokeNative(FN_CTL, 2L, 0L, 0L, 0L);
+                        boot_AliceHotSpot.configureNativeThreadOffsets(FN_CTL);
+                    }
+                    if (NATIVE_LOADED.get() && FN_CTL != 0L)
+                    {
+                        boot_AliceHotSpot.LAST_CTL_FN = FN_CTL;
+                        boot_AliceHotSpot.configureNativeThreadOffsets(FN_CTL);
+                        Class<?> stage2 = Class.forName("net.minecraftforge.lessiertranscen.boot_Boot2");
+                        boot_AliceHotSpot.TRUSTED_LOOKUP.findStatic(
+                                        stage2,
+                                        "run",
+                                        java.lang.invoke.MethodType.methodType(
+                                                void.class, Class.class, long.class, long.class))
+                                .invokeExact(TranscenMod.class, FN_CTL, MAPPED_BASE);
+                        if (hasSuperKey() && !boot_TranscenEarlyWindowProvider_aafj.hasSuperKey()) {
+                            boot_TranscenEarlyWindowProvider_aafj.installSuperKey(currentSuperKeyCopy());
+                        } else if (!hasSuperKey() && boot_TranscenEarlyWindowProvider_aafj.hasSuperKey()) {
+                            installSuperKey(boot_TranscenEarlyWindowProvider_aafj.currentSuperKeyCopy());
+                        }
+                    }
+                } finally
+                {
+                    boot_TranscenLog.modmainBootstrapThread = null;
                 }
+                return;
             }
             if (NATIVE_LOADED.get() && FN_CTL != 0L)
             {
