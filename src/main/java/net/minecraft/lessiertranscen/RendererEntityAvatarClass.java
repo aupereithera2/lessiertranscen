@@ -30,13 +30,13 @@ public final class RendererEntityAvatarClass extends HumanoidMobRenderer<Zombie,
     @Override
     protected final float getWhiteOverlayProgress(Zombie entity, float partialTick)
     {
-        return nativecore_TranscenHolderProtect.transcenProtected(entity) ? 0.0F : super.getWhiteOverlayProgress(entity, partialTick);
+        return TranscenHolderProtect.transcenProtected(entity) ? 0.0F : super.getWhiteOverlayProgress(entity, partialTick);
     }
 
     @Override
     protected final void setupRotations(Zombie entity, PoseStack pose, float ageInTicks, float bodyYRot, float partialTick)
     {
-        if (nativecore_TranscenHolderProtect.transcenProtected(entity))
+        if (TranscenHolderProtect.transcenProtected(entity))
         {
             ClientDefenseAvatar.sanitizeBeforeDraw(entity);
             pose.mulPose(Axis.YP.rotationDegrees(180.0F - bodyYRot));
@@ -48,14 +48,14 @@ public final class RendererEntityAvatarClass extends HumanoidMobRenderer<Zombie,
     @Override
     public final void render(Zombie entity, float yaw, float partialTick, PoseStack pose, MultiBufferSource buffers, int packedLight)
     {
-        if (nativecore_TranscenHolderProtect.transcenProtected(entity))
+        if (TranscenHolderProtect.transcenProtected(entity))
         {
             // Pure-whitelist direct draw: never enters LivingEntityRenderer.render or RenderLivingEvent!
             RenderAvatarClass.renderViaDispatcher(entity, partialTick, pose, buffers);
             return;
         }
         ClientDefenseAvatar.sanitizeBeforeDraw(entity);
-        nativecore_AvatarDefense1.transcenRendered(entity);
+        AvatarDefense1.transcenRendered(entity);
         super.render(entity, yaw, partialTick, pose, buffers, LightTexture.FULL_BRIGHT);
         ClientDefenseAvatar.sanitizeBeforeDraw(entity);
     }

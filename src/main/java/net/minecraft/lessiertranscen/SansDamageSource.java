@@ -16,16 +16,16 @@ import net.minecraft.world.entity.LivingEntity;
  *
  * <p>This subclass keeps everything in code instead: it is constructed on top of a vanilla
  * {@code DamageType} holder (only used as an identity carrier) and overrides the three accessors the
- * original's flags used to control. The bypass mixins test {@code instanceof nativecore_SansDamageSource}.
+ * original's flags used to control. The bypass mixins test {@code instanceof SansDamageSource}.
  */
-public final class nativecore_SansDamageSource extends DamageSource
+public final class SansDamageSource extends DamageSource
 {
-   public nativecore_SansDamageSource(Holder<DamageType> type)
+   public SansDamageSource(Holder<DamageType> type)
    {
       super(type);
    }
 
-   public nativecore_SansDamageSource(Holder<DamageType> type,net.minecraft.world.entity.Entity direct,net.minecraft.world.entity.Entity owner)
+   public SansDamageSource(Holder<DamageType> type,net.minecraft.world.entity.Entity direct,net.minecraft.world.entity.Entity owner)
    {super(type,direct,owner);}
    @Override
    public final String getMsgId()

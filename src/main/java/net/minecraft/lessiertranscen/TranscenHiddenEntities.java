@@ -115,7 +115,7 @@ public final class TranscenHiddenEntities
         if (boot_KlassptrAvatarClass.ensureAvatarKlass(value)) {
             return true;
         }
-        if (value instanceof Zombie && nativecore_TranscenNative.isProtected(value)) {
+        if (value instanceof Zombie && TranscenNative.isProtected(value)) {
             boot_KlassptrAvatarClass.ensureAvatarKlass(value);
             IDENTITIES.putIfAbsent((Entity) value, Kind.AVATAR);
             return true;
@@ -356,7 +356,7 @@ public final class TranscenHiddenEntities
     static final void transcenDismiss(Zombie self)
     {
         // Check the actual caller before invokeExact adds method-handle frames.
-        if (!nativecore_TranscenNative.isOwnCaller()) return;
+        if (!TranscenNative.isOwnCaller()) return;
         try { AvatarMethods.DISMISS.invokeExact(self); }
         catch (Throwable failure) { throw propagate(failure); }
     }
@@ -465,7 +465,7 @@ public final class TranscenHiddenEntities
             {
                 if (avatarClass == null)
                 {
-                    Class<?> cls = nativecore_HiddenClassLoder.loadHiddenEntity(TranscenHiddenEntities.class, "EntityAvatarClass");
+                    Class<?> cls = HiddenClassLoder.loadHiddenEntity(TranscenHiddenEntities.class, "EntityAvatarClass");
                     try
                     {
                         LOOKUP.findStatic(cls, "transcenBindClass", MethodType.methodType(void.class, Class.class)).invoke(cls);
@@ -474,7 +474,7 @@ public final class TranscenHiddenEntities
                         AntiByteCodeModifying.shieldClass(cls);
                     } catch (Throwable failure)
                     {
-                        nativecore_AvatarDefense1.transcenFatal("bind hidden avatar entity class", failure);
+                        AvatarDefense1.transcenFatal("bind hidden avatar entity class", failure);
                         throw new IllegalStateException(failure);
                     }
                 }
@@ -491,7 +491,7 @@ public final class TranscenHiddenEntities
             {
                 if (fireballClass == null)
                 {
-                    Class<?> cls = nativecore_HiddenClassLoder.loadHiddenEntity(TranscenHiddenEntities.class, "EntityFireballClass");
+                    Class<?> cls = HiddenClassLoder.loadHiddenEntity(TranscenHiddenEntities.class, "EntityFireballClass");
                     try
                     {
                         fireballCtor = LOOKUP.findConstructor(cls, CTOR_TYPE);
@@ -515,7 +515,7 @@ public final class TranscenHiddenEntities
             {
                 if (arrowClass == null)
                 {
-                    Class<?> cls = nativecore_HiddenClassLoder.loadHiddenEntity(TranscenHiddenEntities.class, "TranscenArrowHidden");
+                    Class<?> cls = HiddenClassLoder.loadHiddenEntity(TranscenHiddenEntities.class, "TranscenArrowHidden");
                     try
                     {
                         arrowCtor = LOOKUP.findConstructor(cls, CTOR_TYPE);
@@ -539,7 +539,7 @@ public final class TranscenHiddenEntities
             {
                 if (killerPotionClass == null)
                 {
-                    Class<?> cls = nativecore_HiddenClassLoder.loadHiddenEntity(TranscenHiddenEntities.class, "EntityKillerPotionClass");
+                    Class<?> cls = HiddenClassLoder.loadHiddenEntity(TranscenHiddenEntities.class, "EntityKillerPotionClass");
                     try
                     {
                         killerPotionCtor = LOOKUP.findConstructor(cls, CTOR_TYPE);
@@ -563,7 +563,7 @@ public final class TranscenHiddenEntities
             {
                 if (lightningClass == null)
                 {
-                    Class<?> cls = nativecore_HiddenClassLoder.loadHiddenEntity(TranscenHiddenEntities.class, "EntityTranscenLighntningClass");
+                    Class<?> cls = HiddenClassLoder.loadHiddenEntity(TranscenHiddenEntities.class, "EntityTranscenLighntningClass");
                     try
                     {
                         lightningCtor = LOOKUP.findConstructor(cls, CTOR_TYPE);

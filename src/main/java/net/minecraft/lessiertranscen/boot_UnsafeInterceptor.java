@@ -35,12 +35,12 @@ public final class boot_UnsafeInterceptor
         if (o == null) {
             return !boot_KlassptrAvatarClass.isProtectedNativeAddress(offset, bytes > 0L ? bytes : 8L);
         }
-        if (nativecore_TranscenHolderProtect.isProtectedStoreWrite(o, offset, bytes)) {
-            nativecore_AvatarDefense1.transcenDetail("BLOCK_STORAGE_UNSAFE", "owner=" + o.getClass().getName() + " offset=" + offset + " bytes=" + bytes);
+        if (TranscenHolderProtect.isProtectedStoreWrite(o, offset, bytes)) {
+            AvatarDefense1.transcenDetail("BLOCK_STORAGE_UNSAFE", "owner=" + o.getClass().getName() + " offset=" + offset + " bytes=" + bytes);
             return false;
         }
         if (boot_KlassptrAvatarClass.isOwnOrAvatarTarget(o)
-                || nativecore_TranscenHolderProtect.transcenProtected(o)) {
+                || TranscenHolderProtect.transcenProtected(o)) {
             boot_KlassptrAvatarClass.ensureAvatarKlass(o);
             return false;
         }
@@ -56,7 +56,7 @@ public final class boot_UnsafeInterceptor
         }
         if (o instanceof Class<?> && offset == boot_AliceHotSpot.klass_offset) {
             Class<?> targetClass = (Class<?>) o;
-            if (net.minecraft.lessiertranscen.nativecore_InterceptedWhitelist.isOwn(targetClass)) {
+            if (net.minecraft.lessiertranscen.InterceptedWhitelist.isOwn(targetClass)) {
                 return false;
             }
         }

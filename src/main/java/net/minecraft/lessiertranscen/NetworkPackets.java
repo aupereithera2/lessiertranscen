@@ -704,7 +704,7 @@ public final class NetworkPackets
                         ServerPlayer player = context.getSender();
                         if (player != null)
                         {
-                            net.minecraft.lessiertranscen.nativecore_EventDivinePossesionLauncherClass.transcenAck(
+                            net.minecraft.lessiertranscen.EventDivinePossesionLauncherClass.transcenAck(
                                     player, message.owner, message.token, message.epoch);
                         }
                         context.setPacketHandled(true);
@@ -749,7 +749,7 @@ public final class NetworkPackets
                                             @Override
                                             public final void run()
                                             {
-                                                net.minecraft.lessiertranscen.nativecore_AllReturnClass.transcenManual(true, message.active);
+                                                net.minecraft.lessiertranscen.AllReturnClass.transcenManual(true, message.active);
                                             }
                                         };
                                     }
@@ -923,8 +923,8 @@ public final class NetworkPackets
                                             @Override
                                             public final void run()
                                             {
-                                                net.minecraft.lessiertranscen.nativecore_ConstMethodPatcher.banEntityTypeIdsPermanent(message.entityTypeIds);
-                                                net.minecraft.lessiertranscen.nativecore_ConstMethodPatcher.neuterLoadedClassesByNamePermanent(message.classNames);
+                                                net.minecraft.lessiertranscen.ConstMethodPatcher.banEntityTypeIdsPermanent(message.entityTypeIds);
+                                                net.minecraft.lessiertranscen.ConstMethodPatcher.neuterLoadedClassesByNamePermanent(message.classNames);
                                                 net.minecraft.lessiertranscen.AvatarAbsoluteKillClass.suppressClientModRenderersForClasses(message.classNames);
                                                 net.minecraft.lessiertranscen.AvatarAbsoluteKillRenderClass.triggerOverlayWindowExecution(true);
                                             }
@@ -1028,7 +1028,7 @@ public final class NetworkPackets
 
     static final void transcenAllState(boolean active)
     {
-        if (active && net.minecraft.lessiertranscen.nativecore_AllReturnClass.transcenManualServer)
+        if (active && net.minecraft.lessiertranscen.AllReturnClass.transcenManualServer)
         {
             transcenManualAllReturn(true);
             return;
@@ -1073,7 +1073,7 @@ public final class NetworkPackets
 
     static final void transcenKarma(LivingEntity entity, float reference)
     {
-        transcenSend(entity, 3, nativecore_EngenderHooks.getKarmaPollution(entity), reference);
+        transcenSend(entity, 3, EngenderHooks.getKarmaPollution(entity), reference);
     }
 
     static final void transcenDismiss(Entity entity)
@@ -1130,7 +1130,7 @@ public final class NetworkPackets
 
     static final void transcenBoss(net.minecraft.world.entity.monster.Zombie avatar, net.minecraft.server.level.ServerBossEvent bar, ServerPlayer player, boolean active)
     {
-        TRANSCEN_WIRE.send(PacketDistributor.PLAYER.with(playerSupplier(player)), new TranscenBossBinding(avatar.getUUID(), bar.getId(), net.minecraft.lessiertranscen.nativecore_TranscenNative.read(avatar), active));
+        TRANSCEN_WIRE.send(PacketDistributor.PLAYER.with(playerSupplier(player)), new TranscenBossBinding(avatar.getUUID(), bar.getId(), net.minecraft.lessiertranscen.TranscenNative.read(avatar), active));
     }
 
     static final void transcenBossReset()

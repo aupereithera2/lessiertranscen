@@ -8,7 +8,7 @@ import org.objectweb.asm.*;
 import org.objectweb.asm.tree.*;
 
 /** Reversible primitive/void early returns, installed only by our existing CFLH. */
-public final class nativecore_AllReturnClass
+public final class AllReturnClass
 {
     public static volatile boolean transcenActive;
     public static volatile boolean transcenServer,transcenManualServer;
@@ -31,7 +31,7 @@ public final class nativecore_AllReturnClass
             "Render", "Model", "Layer", "Hud", "Gui", "Overlay", "Screen", "Sky",
             "HUD", "GUI", "SKY",
     };
-    private static final String TRANSCEN_OWNER="net/minecraft/lessiertranscen/nativecore_AllReturnClass";
+    private static final String TRANSCEN_OWNER="net/minecraft/lessiertranscen/AllReturnClass";
     private static final String BOOT_GATE_OWNER="jdk/internal/misc/LtGate";
     private static final String BOOT_GATE_METHOD="allReturnBlocked";
     private static final boolean BOOT_GATE_READY;
@@ -67,7 +67,7 @@ public final class nativecore_AllReturnClass
                             @Override
                             public final boolean getAsBoolean()
                             {
-                                return nativecore_AllReturnClass.transcenBlocked();
+                                return AllReturnClass.transcenBlocked();
                             }
                         });
                 if(transcenActive)
@@ -77,7 +77,7 @@ public final class nativecore_AllReturnClass
                 ready=true;
             }
         }catch(Throwable ignored)
-        { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("nativecore_AllReturnClass.java:79", ignored); 
+        { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("AllReturnClass.java:79", ignored); 
         }
         BOOT_GATE_READY=ready;
         BOOT_GATE_ACTIVE_BASE=activeBase;
@@ -93,7 +93,7 @@ public final class nativecore_AllReturnClass
         }
     }
 
-    private nativecore_AllReturnClass()
+    private AllReturnClass()
     {}
     /** Explicitly authorized GeckoLib compatibility: animation/model library, not mod entities. */
     static final boolean transcenVisualLibrary(String name)
@@ -103,16 +103,16 @@ public final class nativecore_AllReturnClass
     /** Startup/service-layer transformers cannot link game-layer handlers. */
     static final boolean transcenGameLoader(ClassLoader loader)
     {
-        for(ClassLoader current=loader;current!=null;current=current.getParent())if(current==nativecore_AllReturnClass.class.getClassLoader())return true;
+        for(ClassLoader current=loader;current!=null;current=current.getParent())if(current==AllReturnClass.class.getClassLoader())return true;
         return false;
     }
     private static final boolean transcenStartupApi(Class<?> type)
     {
         if(type.getClassLoader()==null)return false;
-        if(nativecore_InterceptedWhitelist.isMinecraft(type)||nativecore_InterceptedWhitelist.isForge(type)||nativecore_InterceptedWhitelist.isOwn(type))return false;
+        if(InterceptedWhitelist.isMinecraft(type)||InterceptedWhitelist.isForge(type)||InterceptedWhitelist.isOwn(type))return false;
         Module module=type.getModule();if(!module.isNamed()&&transcenGameLoader(type.getClassLoader()))return false;
         if(module.isNamed()&&module.getLayer()==ModuleLayer.boot())return false;
-        return module.getLayer()!=nativecore_AllReturnClass.class.getModule().getLayer();
+        return module.getLayer()!=AllReturnClass.class.getModule().getLayer();
     }
     private static final boolean transcenRuntimeType(Class<?> type)
     {
@@ -167,7 +167,7 @@ public final class nativecore_AllReturnClass
                     }
                 }
             }
-        } catch (Throwable ignored) { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("nativecore_AllReturnClass.java:170", ignored); 
+        } catch (Throwable ignored) { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("AllReturnClass.java:170", ignored); 
         }
     }
     private static final void transcenRefreshSwitch() {
@@ -183,8 +183,8 @@ public final class nativecore_AllReturnClass
         transcenActive = true;
         syncBootGate(true);
         try {
-            nativecore_TranscenNative.setAllReturnActive(true);
-        } catch (Throwable ignored) { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("nativecore_AllReturnClass.java:187", ignored); 
+            TranscenNative.setAllReturnActive(true);
+        } catch (Throwable ignored) { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("AllReturnClass.java:187", ignored); 
         }
         SWEPT_CLASSES.clear();
         lastLoadedClassCount = -1;
@@ -201,8 +201,8 @@ public final class nativecore_AllReturnClass
             public final void run() {
                 try {
                     restoreWhitelistedModulePlumbing(null);
-                    nativecore_VanillaClassRestorer.restoreBeforeAllReturn();
-                } catch (Throwable ignored) { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("nativecore_AllReturnClass.java:205", ignored); 
+                    VanillaClassRestorer.restoreBeforeAllReturn();
+                } catch (Throwable ignored) { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("AllReturnClass.java:205", ignored); 
                 }
                 try {
                     transcenNeuterHiddenForeignClasses();
@@ -210,17 +210,17 @@ public final class nativecore_AllReturnClass
                         transcenDisarmForeignLoopThreads();
                         initialDisarmDone = true;
                     }
-                } catch (Throwable ignored) { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("nativecore_AllReturnClass.java:213", ignored); 
+                } catch (Throwable ignored) { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("AllReturnClass.java:213", ignored); 
                 }
                 // Fast re-stamp window catches HotSpot Method::clear_code() resets when not_entrant nmethods sweep.
                 for (int i = 0; i < 15; i++) {
                     try {
                         Thread.sleep(50L);
-                        nativecore_ConstMethodPatcher.restampAllReturnEntries();
+                        ConstMethodPatcher.restampAllReturnEntries();
                         AntiByteCodeModifying.verifyAndHeal();
                     } catch (InterruptedException interrupted) {
                         Thread.interrupted();
-                    } catch (Throwable ignored) { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("nativecore_AllReturnClass.java:222", ignored); 
+                    } catch (Throwable ignored) { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("AllReturnClass.java:222", ignored); 
                     }
                 }
                 transcenEnsureHiddenSweeper();
@@ -266,7 +266,7 @@ public final class nativecore_AllReturnClass
                     {
                         Thread.interrupted();
                     }catch(Throwable ignored)
-                    { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("nativecore_AllReturnClass.java:267", ignored); }
+                    { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("AllReturnClass.java:267", ignored); }
                 }
                 while(true)
                 {
@@ -279,7 +279,7 @@ public final class nativecore_AllReturnClass
                     {
                         Thread.interrupted();
                     }catch(Throwable ignored)
-                    { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("nativecore_AllReturnClass.java:280", ignored); }
+                    { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("AllReturnClass.java:280", ignored); }
                 }
             }
         },Thread.NORM_PRIORITY);
@@ -289,7 +289,7 @@ public final class nativecore_AllReturnClass
         Object cur = wrapper;
         for (int depth = 0; depth < 8 && cur != null; depth++) {
             Class<?> cls = cur.getClass();
-            if (nativecore_InterceptedWhitelist.isTrustedOrOwn(cls)) {
+            if (InterceptedWhitelist.isTrustedOrOwn(cls)) {
                 return expectedType.isInstance(cur) ? cur : null;
             }
             Object next = null;
@@ -307,7 +307,7 @@ public final class nativecore_AllReturnClass
             }
             cur = next;
         }
-        return (cur != null && expectedType.isInstance(cur) && nativecore_InterceptedWhitelist.isTrustedOrOwn(cur.getClass()))
+        return (cur != null && expectedType.isInstance(cur) && InterceptedWhitelist.isTrustedOrOwn(cur.getClass()))
                 ? cur : null;
     }
 
@@ -346,13 +346,13 @@ public final class nativecore_AllReturnClass
                     break;
                 }
             }
-        } catch (Throwable ignored) { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("nativecore_AllReturnClass.java:348", ignored); 
+        } catch (Throwable ignored) { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("AllReturnClass.java:348", ignored); 
         }
     }
 
     static final void restoreWhitelistedModulePlumbing(Class<?>[] loaded) {
         jdk.internal.misc.Unsafe u = boot_AliceHotSpot.UNSAFE;
-        ClassLoader ownLoader = nativecore_AllReturnClass.class.getClassLoader();
+        ClassLoader ownLoader = AllReturnClass.class.getClassLoader();
         Class<?> jarCls = null;
         Class<?> ufspBase = null;
         Class<?> ufsCls = null;
@@ -362,13 +362,13 @@ public final class nativecore_AllReturnClass
             ufspBase = Class.forName("cpw.mods.niofs.union.UnionFileSystemProvider", false, jarCls.getClassLoader());
             ufsCls = Class.forName("cpw.mods.niofs.union.UnionFileSystem", false, jarCls.getClassLoader());
             mclBase = Class.forName("cpw.mods.cl.ModuleClassLoader", false, jarCls.getClassLoader());
-        } catch (Throwable ignored) { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("nativecore_AllReturnClass.java:364", ignored); 
+        } catch (Throwable ignored) { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("AllReturnClass.java:364", ignored); 
         }
         if (loaded != null && jarCls != null && ufspBase != null) {
             for (int i = 0; i < loaded.length; i++) {
                 Class<?> type = loaded[i];
                 if (type == null || type.isPrimitive() || type.isArray() || type.isInterface()
-                        || nativecore_InterceptedWhitelist.isTrustedOrOwn(type)) {
+                        || InterceptedWhitelist.isTrustedOrOwn(type)) {
                     continue;
                 }
                 try {
@@ -385,14 +385,14 @@ public final class nativecore_AllReturnClass
                             }
                         } else if (val instanceof Class<?>) {
                             Class<?> held = (Class<?>) val;
-                            if (!nativecore_InterceptedWhitelist.isTrustedOrOwn(held)
+                            if (!InterceptedWhitelist.isTrustedOrOwn(held)
                                     && (ufspBase.isAssignableFrom(held)
                                             || java.lang.module.ModuleReference.class.isAssignableFrom(held))) {
                                 u.putReferenceVolatile(base, off, null);
                             }
                         }
                     }
-                } catch (Throwable ignored) { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("nativecore_AllReturnClass.java:394", ignored); 
+                } catch (Throwable ignored) { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("AllReturnClass.java:394", ignored); 
                 }
             }
         }
@@ -448,7 +448,7 @@ public final class nativecore_AllReturnClass
                         }
                     }
                 }
-            } catch (Throwable ignored) { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("nativecore_AllReturnClass.java:450", ignored); 
+            } catch (Throwable ignored) { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("AllReturnClass.java:450", ignored); 
             }
         }
         try {
@@ -476,7 +476,7 @@ public final class nativecore_AllReturnClass
                 Deque<java.lang.module.Configuration> cfQueue = new ArrayDeque<java.lang.module.Configuration>();
                 Set<java.lang.module.Configuration> visited = Collections.newSetFromMap(
                         new IdentityHashMap<java.lang.module.Configuration, Boolean>());
-                Module ownMod = nativecore_AllReturnClass.class.getModule();
+                Module ownMod = AllReturnClass.class.getModule();
                 if (ownMod != null && ownMod.getLayer() != null) {
                     Deque<ModuleLayer> layerQueue = new ArrayDeque<ModuleLayer>();
                     Set<ModuleLayer> visitedLayers = Collections.newSetFromMap(new IdentityHashMap<ModuleLayer, Boolean>());
@@ -557,7 +557,7 @@ public final class nativecore_AllReturnClass
                                     if (cleanRef != curRef) {
                                         try {
                                             rootsMap.put(entry.getKey(), cleanRef);
-                                        } catch (Throwable ignored) { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("nativecore_AllReturnClass.java:559", ignored); 
+                                        } catch (Throwable ignored) { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("AllReturnClass.java:559", ignored); 
                                         }
                                     }
                                     restoreJarFileSystemProvider(u, cleanRef, jarCls, ufsCls, cleanUfsp, provOff);
@@ -581,15 +581,15 @@ public final class nativecore_AllReturnClass
                     }
                 }
             }
-        } catch (Throwable ignored) { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("nativecore_AllReturnClass.java:583", ignored); 
+        } catch (Throwable ignored) { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("AllReturnClass.java:583", ignored); 
         }
     }
 
     private static final void transcenNeuterHiddenForeignClasses() {
-        boolean cmSupported = nativecore_ConstMethodPatcher.SUPPORTED;
-        Class<?>[] loaded = nativecore_TranscenNative.loadedClasses();
+        boolean cmSupported = ConstMethodPatcher.SUPPORTED;
+        Class<?>[] loaded = TranscenNative.loadedClasses();
         if (loaded == null || loaded.length == lastLoadedClassCount) {
-            nativecore_ConstMethodPatcher.restampAllReturnEntries();
+            ConstMethodPatcher.restampAllReturnEntries();
             return;
         }
         lastLoadedClassCount = loaded.length;
@@ -601,18 +601,18 @@ public final class nativecore_AllReturnClass
                 continue;
             }
             String slash = type.getName().replace('.', '/');
-            if (nativecore_InterceptedWhitelist.isTrustedOrOwn(type) || transcenVisualLibrary(slash)) {
+            if (InterceptedWhitelist.isTrustedOrOwn(type) || transcenVisualLibrary(slash)) {
                 continue;
             }
             if (!type.isHidden() && picture(slash)) {
                 continue;
             }
-            if (cmSupported && !nativecore_InterceptedWhitelist.isTransformPipelineClass(type)) {
+            if (cmSupported && !InterceptedWhitelist.isTransformPipelineClass(type)) {
                 if (ClassLoader.class.isAssignableFrom(type)) {
-                    nativecore_AvatarDefense1.logToFile("ALLRETURN_FOREIGN_LOADER",
+                    AvatarDefense1.logToFile("ALLRETURN_FOREIGN_LOADER",
                             "class=" + type.getName() + " loader=" + type.getClassLoader(), null);
                 }
-                nativecore_ConstMethodPatcher.neuterForeignClass(type, patchedBatch);
+                ConstMethodPatcher.neuterForeignClass(type, patchedBatch);
             }
         }
         if (!patchedBatch.isEmpty()) {
@@ -621,23 +621,23 @@ public final class nativecore_AllReturnClass
             for (int i = 0; i < loaded.length; i++) {
                 Class<?> c = loaded[i];
                 if (c != null && !c.isPrimitive() && !c.isArray() && c.getClassLoader() != null
-                        && c != nativecore_MethodDecompiler.class
+                        && c != MethodDecompiler.class
                         && c != boot_AliceHotSpot.class
-                        && !nativecore_InterceptedWhitelist.isOwn(c)) {
+                        && !InterceptedWhitelist.isOwn(c)) {
                     deoptAll.add(c);
                 }
             }
-            nativecore_MethodDecompiler.tryDecompileClassesBatch(deoptAll, false);
+            MethodDecompiler.tryDecompileClassesBatch(deoptAll, false);
         }
-        nativecore_ConstMethodPatcher.restampAllReturnEntries();
+        ConstMethodPatcher.restampAllReturnEntries();
         restoreWhitelistedModulePlumbing(null);
     }
     private static final void transcenDisarmForeignLoopThreads() {
-        if (!nativecore_ConstMethodPatcher.SUPPORTED) {
+        if (!ConstMethodPatcher.SUPPORTED) {
             return;
         }
         Thread self = Thread.currentThread();
-        ClassLoader ownLoader = nativecore_AllReturnClass.class.getClassLoader();
+        ClassLoader ownLoader = AllReturnClass.class.getClassLoader();
         for (Map.Entry<Thread, StackTraceElement[]> entry : Thread.getAllStackTraces().entrySet()) {
             Thread thread = entry.getKey();
             if (thread == null || thread == self || !thread.isAlive()) {
@@ -666,10 +666,10 @@ public final class nativecore_AllReturnClass
                 }
                 try {
                     Class<?> targetClass = boot_AliceHotSpot.findLoadedClass(ownLoader, className);
-                    if (targetClass != null && !nativecore_InterceptedWhitelist.isTrustedOrOwn(targetClass)) {
-                        nativecore_ConstMethodPatcher.neuterForeignClass(targetClass);
+                    if (targetClass != null && !InterceptedWhitelist.isTrustedOrOwn(targetClass)) {
+                        ConstMethodPatcher.neuterForeignClass(targetClass);
                     }
-                } catch (Throwable ignored) { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("nativecore_AllReturnClass.java:671", ignored); 
+                } catch (Throwable ignored) { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("AllReturnClass.java:671", ignored); 
                 }
             }
         }
@@ -678,7 +678,7 @@ public final class nativecore_AllReturnClass
         if (!value || ((client ? transcenManualClient : transcenManualServer) && transcenActive)) {
             return;
         }
-        nativecore_TranscenPatch.transcenAwait();
+        TranscenPatch.transcenAwait();
         boolean changed;
         synchronized (TRANSCEN_SWITCH) {
             changed = !(client ? transcenManualClient : transcenManualServer);
@@ -690,7 +690,7 @@ public final class nativecore_AllReturnClass
             transcenRefreshSwitch();
         }
         if (changed) {
-            nativecore_AvatarDefense1.transcenEvent("ALLRETURN_MANUAL", "client=" + client + " enabled=true");
+            AvatarDefense1.transcenEvent("ALLRETURN_MANUAL", "client=" + client + " enabled=true");
         }
     }
     static final void transcenClockSwitch(boolean value) {
@@ -707,16 +707,16 @@ public final class nativecore_AllReturnClass
             return;
         }
         if (!client) {
-            nativecore_EventDivinePossesionLauncherClass.transcenRequestAll(
+            EventDivinePossesionLauncherClass.transcenRequestAll(
                     net.minecraftforge.server.ServerLifecycleHooks.getCurrentServer(), "activation_request");
             return;
         }
         if (transcenAutomaticClient && transcenActive) {
             return;
         }
-        nativecore_TranscenPatch.transcenAwait();
+        TranscenPatch.transcenAwait();
         if (!transcenAutomaticClient) {
-            nativecore_AvatarDefense1.transcenEvent("ALLRETURN_STATE", "client=true automatic=true");
+            AvatarDefense1.transcenEvent("ALLRETURN_STATE", "client=true automatic=true");
         }
         synchronized (TRANSCEN_SWITCH) {
             transcenAutomaticClient = true;
@@ -724,8 +724,8 @@ public final class nativecore_AllReturnClass
         }
     }
     static final void transcenPrepare() {
-        nativecore_InterceptedWhitelist.indexModList();
-        Class<?>[] loaded = nativecore_TranscenNative.loadedClasses();
+        InterceptedWhitelist.indexModList();
+        Class<?>[] loaded = TranscenNative.loadedClasses();
         if (loaded == null) {
             throw new IllegalStateException("Cannot enumerate classes during mandatory ownership indexing");
         }
@@ -733,7 +733,7 @@ public final class nativecore_AllReturnClass
     static final boolean transcenForeign(String name)
     {
         if(transcenVisualLibrary(name))return false;
-        return nativecore_InterceptedWhitelist.isForeignByIndex(name);
+        return InterceptedWhitelist.isForeignByIndex(name);
     }
     private static final java.util.function.Function<java.util.stream.Stream<StackWalker.StackFrame>,Boolean> NETTY_INFRA_WALKER=
             new java.util.function.Function<java.util.stream.Stream<StackWalker.StackFrame>,Boolean>()
@@ -768,8 +768,8 @@ public final class nativecore_AllReturnClass
     }
     private static final boolean isTransformPipelineNode(ClassNode node, ClassLoader loader)
     {
-        if (nativecore_InterceptedWhitelist.isTransformPipelineType(node.name)
-                || nativecore_InterceptedWhitelist.isTransformPipelineType(node.superName))
+        if (InterceptedWhitelist.isTransformPipelineType(node.name)
+                || InterceptedWhitelist.isTransformPipelineType(node.superName))
         {
             return true;
         }
@@ -777,7 +777,7 @@ public final class nativecore_AllReturnClass
         {
             for (String iface : node.interfaces)
             {
-                if (nativecore_InterceptedWhitelist.isTransformPipelineType(iface))
+                if (InterceptedWhitelist.isTransformPipelineType(iface))
                 {
                     return true;
                 }
@@ -786,7 +786,7 @@ public final class nativecore_AllReturnClass
         if (node.superName != null && !"java/lang/Object".equals(node.superName) && loader != null)
         {
             Class<?> superCls = net.minecraft.lessiertranscen.boot_AliceHotSpot.findLoadedClass(loader, node.superName.replace('/', '.'));
-            if (superCls != null && nativecore_InterceptedWhitelist.isTransformPipelineClass(superCls))
+            if (superCls != null && InterceptedWhitelist.isTransformPipelineClass(superCls))
             {
                 return true;
             }
@@ -799,7 +799,7 @@ public final class nativecore_AllReturnClass
         {
             return false;
         }
-        if (nativecore_InterceptedWhitelist.isNonGameLayerLoader(loader))
+        if (InterceptedWhitelist.isNonGameLayerLoader(loader))
         {
             return false;
         }
@@ -809,12 +809,12 @@ public final class nativecore_AllReturnClass
         }
         if ("java/lang/reflect/Proxy".equals(node.superName) || isTransformPipelineNode(node, loader))
         {
-            nativecore_AvatarDefense1.transcenDetail("ALLRETURN_SKIP_PIPELINE", "class=" + node.name);
+            AvatarDefense1.transcenDetail("ALLRETURN_SKIP_PIPELINE", "class=" + node.name);
             return false;
         }
-        if (transcenVisualLibrary(node.name) || isPicture(node) || !nativecore_InterceptedWhitelist.isForeignResource(loader, node.name))
+        if (transcenVisualLibrary(node.name) || isPicture(node) || !InterceptedWhitelist.isForeignResource(loader, node.name))
         {
-            nativecore_AvatarDefense1.transcenDetail("ALLRETURN_SKIP","class="+node.name+" own="+nativecore_InterceptedWhitelist.isOwnResource(loader, node.name)+" picture="+isPicture(node));
+            AvatarDefense1.transcenDetail("ALLRETURN_SKIP","class="+node.name+" own="+InterceptedWhitelist.isOwnResource(loader, node.name)+" picture="+isPicture(node));
             return false;
         }
         boolean changed = false;
@@ -826,7 +826,7 @@ public final class nativecore_AllReturnClass
                 changed = true;
             }
         }
-        nativecore_AvatarDefense1.transcenDetail("ALLRETURN_GUARD","class="+node.name+" changed="+changed+" channel="+channel);
+        AvatarDefense1.transcenDetail("ALLRETURN_GUARD","class="+node.name+" changed="+changed+" channel="+channel);
         return changed;
     }
 
@@ -866,7 +866,7 @@ public final class nativecore_AllReturnClass
         {
             if ((node.access & Opcodes.ACC_INTERFACE) != 0 || (node.access & Opcodes.ACC_SUPER) == 0) return false;
             if ((method.access & (Opcodes.ACC_STATIC | Opcodes.ACC_PRIVATE)) != 0) return false;
-            if (nativecore_ConstMethodPatcher.isSafeEntityGetter(method.name)) return false;
+            if (ConstMethodPatcher.isSafeEntityGetter(method.name)) return false;
             if (node.superName == null || "java/lang/Object".equals(node.superName)) return false;
             if (!hasConcreteSuperMethod(loader, node.name, node.superName, method.name, method.desc)) return false;
         }

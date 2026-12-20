@@ -6,7 +6,7 @@ import java.util.concurrent.Callable;
 import java.util.function.*;
 
 /** Constant call sites retain the original VM-resolved operation and its access/dispatch rules. */
-public final class nativecore_TranscenFlowBridge
+public final class TranscenFlowBridge
 {
     private static final Map<Class<?>,String> TRANSCEN_WRAPPERS=Map.of(
             Runnable.class,"transcenRunnable",Callable.class,"transcenCallable",Supplier.class,"transcenSupplier",
@@ -22,7 +22,7 @@ public final class nativecore_TranscenFlowBridge
         }catch(ReflectiveOperationException failure)
         {throw new ExceptionInInitializerError(failure);}
     }
-    private nativecore_TranscenFlowBridge()
+    private TranscenFlowBridge()
     {}
     public static final CallSite transcenBootstrap(MethodHandles.Lookup caller,String name,MethodType type,MethodHandle original,int flags,Class<?> staticOwner)throws ReflectiveOperationException
     {

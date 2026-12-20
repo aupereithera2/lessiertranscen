@@ -276,7 +276,7 @@ public final class TranscenMod
                     public final void run()
                     {
                         TranscenHiddenEntities.transcenWarmAll();
-                        net.minecraft.lessiertranscen.nativecore_TranscenPatch.transcenStart();
+                        net.minecraft.lessiertranscen.TranscenPatch.transcenStart();
                     }
                 });
             }

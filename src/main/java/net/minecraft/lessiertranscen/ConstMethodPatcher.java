@@ -11,14 +11,14 @@ import java.util.concurrent.ConcurrentHashMap;
 
 /**
  * Reversible in-place HotSpot ConstMethod bytecode + VEP + access-flag patcher and on-demand
- * {@link nativecore_MethodDecompiler} trigger.
+ * {@link MethodDecompiler} trigger.
  *
  * <p>Primary kill/erasure engine for ALL third-party mod entity classes (both hidden and regular),
  * with JVMTI retained as fallback. Every class-level mutation is tracked and automatically restored
  * once erasure finishes, when {@code allReturn} deactivates, or immediately when a fresh legitimate
  * entity of the same class is spawned so killed mod bosses can always be summoned again.</p>
  */
-public final class nativecore_ConstMethodPatcher
+public final class ConstMethodPatcher
 {
     private static final Unsafe UNSAFE = boot_AliceHotSpot.UNSAFE;
     private static final long AUTO_RESTORE_DELAY_MS = 1000L;
@@ -95,7 +95,7 @@ public final class nativecore_ConstMethodPatcher
                         restampAllReturnEntries();
                     } catch (InterruptedException interrupted) {
                         Thread.interrupted();
-                    } catch (Throwable ignored) { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("nativecore_ConstMethodPatcher.java:98", ignored); 
+                    } catch (Throwable ignored) { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("ConstMethodPatcher.java:98", ignored); 
                     }
                 }
             }
@@ -159,7 +159,7 @@ public final class nativecore_ConstMethodPatcher
         if (HOOKED_ENTRY_METHODS.contains(method) || REVERSIBLE_HOOKED_ENTRIES.contains(method)) {
             return null;
         }
-        if (nativecore_MethodDecompiler.hasCompiledCode(method)) {
+        if (MethodDecompiler.hasCompiledCode(method)) {
             return null;
         }
         long i2iOff = boot_AliceHotSpot.Method_i2i_entry_offset;
@@ -171,7 +171,7 @@ public final class nativecore_ConstMethodPatcher
         if (origI2i <= 0x10000L || origComp <= 0x10000L || origInterp != origI2i) {
             return null;
         }
-        if (nativecore_MethodDecompiler.hasCompiledCode(method)) {
+        if (MethodDecompiler.hasCompiledCode(method)) {
             return null;
         }
         long[] stubs = boot_AliceHotSpot.entryHookStubsFor(ret, returnTrueBool);
@@ -221,7 +221,7 @@ public final class nativecore_ConstMethodPatcher
         try {
             java.nio.file.Path p = java.nio.file.Paths.get(url.toURI()).toAbsolutePath().normalize();
             return p.toString().replace('\\', '/').toLowerCase(java.util.Locale.ROOT);
-        } catch (Throwable ignored) { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("nativecore_ConstMethodPatcher.java:224", ignored); 
+        } catch (Throwable ignored) { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("ConstMethodPatcher.java:224", ignored); 
             return url.toString().replace('\\', '/').toLowerCase(java.util.Locale.ROOT);
         }
     }
@@ -241,7 +241,7 @@ public final class nativecore_ConstMethodPatcher
                 if (loc != null && !loc.isEmpty()) {
                     victimLocations.add(loc);
                 }
-            } catch (Throwable ignored) { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("nativecore_ConstMethodPatcher.java:244", ignored); 
+            } catch (Throwable ignored) { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("ConstMethodPatcher.java:244", ignored); 
             }
         }
         if (victimLocations.isEmpty()) {
@@ -280,7 +280,7 @@ public final class nativecore_ConstMethodPatcher
                     }
                 }
             }
-        } catch (Throwable ignored) { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("nativecore_ConstMethodPatcher.java:283", ignored); 
+        } catch (Throwable ignored) { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("ConstMethodPatcher.java:283", ignored); 
         }
         return modIds;
     }
@@ -350,7 +350,7 @@ public final class nativecore_ConstMethodPatcher
         if (targetModIds.isEmpty()) {
             return 0;
         }
-        Class<?>[] loaded = nativecore_TranscenNative.loadedClasses();
+        Class<?>[] loaded = TranscenNative.loadedClasses();
         if (loaded == null || loaded.length == 0) {
             return 0;
         }
@@ -407,7 +407,7 @@ public final class nativecore_ConstMethodPatcher
                 if (hostTouched && modifiedHostsOut != null) {
                     modifiedHostsOut.add(host);
                 }
-            } catch (Throwable ignored) { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("nativecore_ConstMethodPatcher.java:410", ignored); 
+            } catch (Throwable ignored) { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("ConstMethodPatcher.java:410", ignored); 
             }
         }
         return disarmed;
@@ -418,7 +418,7 @@ public final class nativecore_ConstMethodPatcher
      * (evicting C2-inlined static foreign calls) followed by immediate + burst 3-entry re-stamping.
      */
     static final void flushReinforcedDeoptAndRestamp(java.util.Collection<Class<?>> newlyPatched) {
-        Class<?>[] loaded = nativecore_TranscenNative.loadedClasses();
+        Class<?>[] loaded = TranscenNative.loadedClasses();
         Set<Class<?>> deoptAll = java.util.Collections.newSetFromMap(new java.util.IdentityHashMap<Class<?>, Boolean>());
         if (newlyPatched != null) {
             for (Class<?> c : newlyPatched) {
@@ -429,15 +429,15 @@ public final class nativecore_ConstMethodPatcher
             for (int i = 0; i < loaded.length; i++) {
                 Class<?> c = loaded[i];
                 if (c != null && !c.isPrimitive() && !c.isArray() && c.getClassLoader() != null
-                        && c != nativecore_MethodDecompiler.class
+                        && c != MethodDecompiler.class
                         && c != boot_AliceHotSpot.class
-                        && !nativecore_InterceptedWhitelist.isOwn(c)) {
+                        && !InterceptedWhitelist.isOwn(c)) {
                     deoptAll.add(c);
                 }
             }
         }
         if (!deoptAll.isEmpty()) {
-            nativecore_MethodDecompiler.tryDecompileClassesBatch(deoptAll, false);
+            MethodDecompiler.tryDecompileClassesBatch(deoptAll, false);
         }
         restampAllReturnEntries();
         triggerEntryRestampBurst();
@@ -504,7 +504,7 @@ public final class nativecore_ConstMethodPatcher
                     }
                 }
             } catch (Throwable ignored)
-            { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("nativecore_ConstMethodPatcher.java:506", ignored); 
+            { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("ConstMethodPatcher.java:506", ignored); 
             }
             deathStubsResolved = true;
             return deathStubFalse != 0L && deathStubTrue != 0L;
@@ -605,7 +605,7 @@ public final class nativecore_ConstMethodPatcher
 
     private static final boolean hasAnyCompiledMethod(List<long[]> items) {
         for (int i = 0; i < items.size(); i++) {
-            if (nativecore_MethodDecompiler.hasCompiledCode(items.get(i)[0])) {
+            if (MethodDecompiler.hasCompiledCode(items.get(i)[0])) {
                 return true;
             }
         }
@@ -615,16 +615,16 @@ public final class nativecore_ConstMethodPatcher
     private static final void drainCompiledMethods(Class<?> cls, Class<?> safeSuper, List<long[]> items, boolean hadVtable) {
         boolean flushed;
         if (hadVtable) {
-            flushed = nativecore_MethodDecompiler.tryDecompileHierarchy(cls, safeSuper, false);
+            flushed = MethodDecompiler.tryDecompileHierarchy(cls, safeSuper, false);
         } else {
-            flushed = nativecore_MethodDecompiler.tryDecompile(cls);
+            flushed = MethodDecompiler.tryDecompile(cls);
         }
         if (!flushed || !hasAnyCompiledMethod(items)) {
             return;
         }
         Thread.yield();
         if (hasAnyCompiledMethod(items)) {
-            nativecore_MethodDecompiler.tryDecompile(cls);
+            MethodDecompiler.tryDecompile(cls);
         }
     }
 
@@ -806,7 +806,7 @@ public final class nativecore_ConstMethodPatcher
             if (!RETRANSFORMED_DEOPT_ONCE.contains(cls)) {
                 synchronized (RETRANSFORM_LOCK) {
                     if (!RETRANSFORMED_DEOPT_ONCE.contains(cls)) {
-                        retransformed = nativecore_TranscenPatch.retransformDeopt(cls);
+                        retransformed = TranscenPatch.retransformDeopt(cls);
                         if (retransformed) {
                             RETRANSFORMED_DEOPT_ONCE.add(cls);
                         }
@@ -879,7 +879,7 @@ public final class nativecore_ConstMethodPatcher
                 boolean patchedLiveFallback = false;
                 for (int i = 0; i < targets.size(); i++) {
                     long[] target = targets.get(i);
-                    if (nativecore_MethodDecompiler.hasCompiledCode(target[0])) {
+                    if (MethodDecompiler.hasCompiledCode(target[0])) {
                         patchLiveNMethodFallback(target[0], targetDescs.get(i), false);
                         patchedLiveFallback = true;
                     }
@@ -890,7 +890,7 @@ public final class nativecore_ConstMethodPatcher
                 }
                 for (int i = 0; i < targets.size(); i++) {
                     long[] target = targets.get(i);
-                    boolean stillCompiled = nativecore_MethodDecompiler.hasCompiledCode(target[0]);
+                    boolean stillCompiled = MethodDecompiler.hasCompiledCode(target[0]);
                     byte[] aligned = alignedPatchBytes(target[2], boot_AliceHotSpot.getCodeSize(target[1]), targetPatches.get(i));
                     boot_AliceHotSpot.putBytes(target[2], aligned);
                     UNSAFE.fullFence();
@@ -904,10 +904,10 @@ public final class nativecore_ConstMethodPatcher
                 }
             }
             if (needPostDeopt) {
-                nativecore_MethodDecompiler.tryDecompile(cls);
+                MethodDecompiler.tryDecompile(cls);
             }
             return patchedCount;
-        } catch (Throwable ignored) { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("nativecore_ConstMethodPatcher.java:911", ignored); 
+        } catch (Throwable ignored) { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("ConstMethodPatcher.java:911", ignored); 
             return 0;
         }
     }
@@ -928,7 +928,7 @@ public final class nativecore_ConstMethodPatcher
     static final void neuterKakikuHotspots(ClassLoader loader)
     {
         if (!SUPPORTED) return;
-        for (ClassLoader currentLoader = loader != null ? loader : nativecore_ConstMethodPatcher.class.getClassLoader(); currentLoader != null; currentLoader = currentLoader.getParent())
+        for (ClassLoader currentLoader = loader != null ? loader : ConstMethodPatcher.class.getClassLoader(); currentLoader != null; currentLoader = currentLoader.getParent())
         {
             Class<?> helper = boot_AliceHotSpot.findLoadedClass(currentLoader, "kakiku.pig2mod.MyHelper");
             if (helper != null)
@@ -943,7 +943,7 @@ public final class nativecore_ConstMethodPatcher
             && boot_AliceHotSpot.Klass_vtable_len_offset > 0
             && boot_AliceHotSpot.vtableEntry_SIZE > 0;
 
-    private nativecore_ConstMethodPatcher()
+    private ConstMethodPatcher()
     {}
 
     static final boolean isClassNeutered(Class<?> cls)
@@ -978,7 +978,7 @@ public final class nativecore_ConstMethodPatcher
             if (key != null) return key.toString();
             return type.toString();
         } catch (Throwable ignored)
-        { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("nativecore_ConstMethodPatcher.java:981", ignored); 
+        { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("ConstMethodPatcher.java:981", ignored); 
             return null;
         }
     }
@@ -987,7 +987,7 @@ public final class nativecore_ConstMethodPatcher
     {
         if (entity == null || AvatarAbsoluteDamageClass.transcenIgnored(entity)
                 || TranscenHiddenEntities.isAvatar(entity)
-                || nativecore_InterceptedWhitelist.isOwn(entity.getClass()))
+                || InterceptedWhitelist.isOwn(entity.getClass()))
         {
             return;
         }
@@ -1022,7 +1022,7 @@ public final class nativecore_ConstMethodPatcher
         net.minecraft.world.entity.Entity entity = (net.minecraft.world.entity.Entity) candidate;
         if (AvatarAbsoluteDamageClass.transcenIgnored(entity)
                 || TranscenHiddenEntities.isAvatar(entity)
-                || nativecore_InterceptedWhitelist.isOwn(entity.getClass()))
+                || InterceptedWhitelist.isOwn(entity.getClass()))
         {
             return false;
         }
@@ -1095,7 +1095,7 @@ public final class nativecore_ConstMethodPatcher
                 wantedHiddenBases.add(n.substring(0, slash));
             }
         }
-        Class<?>[] loaded = nativecore_TranscenNative.loadedClasses();
+        Class<?>[] loaded = TranscenNative.loadedClasses();
         if (loaded == null) {
             return;
         }
@@ -1140,7 +1140,7 @@ public final class nativecore_ConstMethodPatcher
             return 0;
         }
         int total = 0;
-        boolean disarmNatives = nativecore_AllReturnClass.transcenActive;
+        boolean disarmNatives = AllReturnClass.transcenActive;
         List<Class<?>> chain = collectForeignHierarchyTopDown(cls);
         for (int i = 0; i < chain.size(); i++) {
             total += neuterSingleClassInternal(chain.get(i), true, disarmNatives, true, true, batchDeoptTargets);
@@ -1152,7 +1152,7 @@ public final class nativecore_ConstMethodPatcher
      * Reversible HotSpot vtable/itable superclass fallback for Object-returning overrides on any
      * loaded foreign class during {@code allReturn} (zero JVMTI, zero bytecode mutation).
      * Pass {@code deferDeopt = true} when batching many classes, then call
-     * {@link nativecore_MethodDecompiler#tryDecompileClassesBatch(java.util.Collection, boolean)} once.
+     * {@link MethodDecompiler#tryDecompileClassesBatch(java.util.Collection, boolean)} once.
      */
     private static final ClassPatchRecord getOrCreatePatchRecord(Class<?> cls)
     {
@@ -1191,7 +1191,7 @@ public final class nativecore_ConstMethodPatcher
                     PATCHED_CLASSES.remove(cls, rec);
                 }
             } catch (Throwable ignored)
-            { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("nativecore_ConstMethodPatcher.java:1171", ignored); 
+            { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("ConstMethodPatcher.java:1171", ignored); 
             }
         }
         return patched;
@@ -1224,9 +1224,9 @@ public final class nativecore_ConstMethodPatcher
             }
         }
         if (!vtableRestored.isEmpty()) {
-            nativecore_MethodDecompiler.tryDecompileClassesBatch(vtableRestored, true);
+            MethodDecompiler.tryDecompileClassesBatch(vtableRestored, true);
             for (Class<?> restoredClass : vtableRestored) {
-                nativecore_MethodDecompiler.resetClass(restoredClass);
+                MethodDecompiler.resetClass(restoredClass);
             }
         }
         restoreDanglingNativePointers();
@@ -1297,7 +1297,7 @@ public final class nativecore_ConstMethodPatcher
                     restoreLiveNMethodEntry(methodPatch);
                     PATCHED_CONST_METHODS.remove(methodPatch.constMethod);
                     restored++;
-                } catch (Throwable ignored) { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("nativecore_ConstMethodPatcher.java:1278", ignored); 
+                } catch (Throwable ignored) { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("ConstMethodPatcher.java:1278", ignored); 
                 }
             }
             rec.methods.clear();
@@ -1308,7 +1308,7 @@ public final class nativecore_ConstMethodPatcher
                     }
                     ORIGINAL_NATIVE_POINTERS.remove(nativePatch.method);
                     restored++;
-                } catch (Throwable ignored) { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("nativecore_ConstMethodPatcher.java:1289", ignored); 
+                } catch (Throwable ignored) { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("ConstMethodPatcher.java:1289", ignored); 
                 }
             }
             rec.natives.clear();
@@ -1324,18 +1324,18 @@ public final class nativecore_ConstMethodPatcher
                     }
                     PATCHED_VTABLE_SLOTS.remove(vtablePatch.slotAddr);
                     restored++;
-                } catch (Throwable ignored) { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("nativecore_ConstMethodPatcher.java:1305", ignored); 
+                } catch (Throwable ignored) { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("ConstMethodPatcher.java:1305", ignored); 
                 }
             }
             rec.vtableSlots.clear();
-            nativecore_MethodDecompiler.resetClass(cls);
+            MethodDecompiler.resetClass(cls);
             if (!deferDeopt && (hadMethods || hadVtable)) {
                 safeSuper = findNearestSafeSuperclass(cls);
                 needHierarchyDeopt = true;
             }
         }
         if (needHierarchyDeopt) {
-            nativecore_MethodDecompiler.tryDecompileHierarchy(cls, safeSuper, true);
+            MethodDecompiler.tryDecompileHierarchy(cls, safeSuper, true);
             resetHierarchy(cls, safeSuper);
         }
         return restored;
@@ -1360,7 +1360,7 @@ public final class nativecore_ConstMethodPatcher
     private static final boolean isProtectedOrVanilla(Class<?> cls)
     {
         if (cls == null) return true;
-        return nativecore_InterceptedWhitelist.isTrustedOrOwn(cls) || nativecore_AllReturnClass.transcenVisualLibrary(cls.getName());
+        return InterceptedWhitelist.isTrustedOrOwn(cls) || AllReturnClass.transcenVisualLibrary(cls.getName());
     }
 
     private static final int neuterSingleClassInternal(
@@ -1420,7 +1420,7 @@ public final class nativecore_ConstMethodPatcher
                         && !RETRANSFORMED_DEOPT_ONCE.contains(cls)
                         && hasUnpatchedBytecodeTarget(cls, entitySafeMode);
                 if (stillNeedsDeopt) {
-                    retransformed = nativecore_TranscenPatch.retransformDeopt(cls);
+                    retransformed = TranscenPatch.retransformDeopt(cls);
                     if (retransformed) {
                         RETRANSFORMED_DEOPT_ONCE.add(cls);
                     }
@@ -1435,7 +1435,7 @@ public final class nativecore_ConstMethodPatcher
                         MethodPatchRecord existingPatch = rec.methods.get(m);
                         boot_AliceHotSpot.restoreMethodCompilable(existingPatch.method, existingPatch.origAccessFlags);
                     }
-                    nativecore_MethodDecompiler.resetClass(cls);
+                    MethodDecompiler.resetClass(cls);
                 }
                 long[] methods = boot_AliceHotSpot.listMethods(cls);
                 for (long method : methods) {
@@ -1508,7 +1508,7 @@ public final class nativecore_ConstMethodPatcher
                     vtablePatched += deathStubs;
                     patched += deathStubs;
                 }
-            } catch (Throwable ignored) { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("nativecore_ConstMethodPatcher.java:1489", ignored); 
+            } catch (Throwable ignored) { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("ConstMethodPatcher.java:1489", ignored); 
             }
         }
         boolean hasPendingEntries = pendingEntryHooks != null && !pendingEntryHooks.isEmpty();
@@ -1531,7 +1531,7 @@ public final class nativecore_ConstMethodPatcher
                 Object[][] liveFallbacks = new Object[pendingBytecodes.size()][];
                 for (int i = 0; i < pendingBytecodes.size(); i++) {
                     long[] item = pendingBytecodes.get(i);
-                    if (nativecore_MethodDecompiler.hasCompiledCode(item[0])) {
+                    if (MethodDecompiler.hasCompiledCode(item[0])) {
                         liveFallbacks[i] = patchLiveNMethodFallback(item[0], pendingDescs.get(i), item[2] != 0L);
                         patchedLiveFallback = true;
                     }
@@ -1542,7 +1542,7 @@ public final class nativecore_ConstMethodPatcher
                 }
                 for (int i = 0; i < pendingBytecodes.size(); i++) {
                     long[] item = pendingBytecodes.get(i);
-                    boolean stillCompiled = nativecore_MethodDecompiler.hasCompiledCode(item[0]);
+                    boolean stillCompiled = MethodDecompiler.hasCompiledCode(item[0]);
                     long[] reversibleOrigEntries = null;
                     if (!usePermanentEntryHook && !stillCompiled) {
                         String pDesc = pendingDescs.get(i);
@@ -1585,11 +1585,11 @@ public final class nativecore_ConstMethodPatcher
                 if (patched == 0 && rec.methods.isEmpty() && rec.natives.isEmpty() && rec.vtableSlots.isEmpty()) {
                     PATCHED_CLASSES.remove(cls, rec);
                 }
-            } catch (Throwable ignored) { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("nativecore_ConstMethodPatcher.java:1566", ignored); 
+            } catch (Throwable ignored) { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("ConstMethodPatcher.java:1566", ignored); 
             }
         }
         if (needPostDeopt) {
-            nativecore_MethodDecompiler.tryDecompile(cls);
+            MethodDecompiler.tryDecompile(cls);
         }
         if (hasPendingEntries) {
             for (int i = 0; i < pendingEntryHooks.size(); i++) {
@@ -1602,16 +1602,16 @@ public final class nativecore_ConstMethodPatcher
 
     private static final void resetHierarchy(Class<?> cls, Class<?> safeSuper)
     {
-        nativecore_MethodDecompiler.resetClass(cls);
+        MethodDecompiler.resetClass(cls);
         if (safeSuper != null && safeSuper != Object.class)
         {
-            nativecore_MethodDecompiler.resetClass(safeSuper);
+            MethodDecompiler.resetClass(safeSuper);
         }
         for (Class<?> cur = cls; cur != null && cur != Object.class; cur = cur.getSuperclass())
         {
             for (Class<?> iface : cur.getInterfaces())
             {
-                nativecore_MethodDecompiler.resetClass(iface);
+                MethodDecompiler.resetClass(iface);
             }
             if (cur == safeSuper) break;
         }
@@ -1619,7 +1619,7 @@ public final class nativecore_ConstMethodPatcher
 
     private static final void decompileHierarchy(Class<?> cls, Class<?> safeSuper)
     {
-        nativecore_MethodDecompiler.tryDecompileHierarchy(cls, safeSuper, false);
+        MethodDecompiler.tryDecompileHierarchy(cls, safeSuper, false);
     }
 
     private static final Class<?> findNearestSafeSuperclass(Class<?> cls)
@@ -1866,7 +1866,7 @@ public final class nativecore_ConstMethodPatcher
                         return m;
                     }
                 }
-            } catch (Throwable ignored) { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("nativecore_ConstMethodPatcher.java:1844", ignored); 
+            } catch (Throwable ignored) { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("ConstMethodPatcher.java:1844", ignored); 
             }
         }
         return 0L;
@@ -1879,7 +1879,7 @@ public final class nativecore_ConstMethodPatcher
         try {
             long ik = boot_AliceHotSpot.getKlass(cls);
             return ik != 0L && UNSAFE.getLong(ik + boot_AliceHotSpot.InstanceKlass_osr_nmethods_head_offset) != 0L;
-        } catch (Throwable ignored) { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("nativecore_ConstMethodPatcher.java:1857", ignored); 
+        } catch (Throwable ignored) { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("ConstMethodPatcher.java:1857", ignored); 
             return false;
         }
     }
@@ -1892,7 +1892,7 @@ public final class nativecore_ConstMethodPatcher
             long[] methods = boot_AliceHotSpot.listMethods(cls);
             for (int i = 0; i < methods.length; i++) {
                 long method = methods[i];
-                if (method == 0L || !nativecore_MethodDecompiler.hasCompiledCode(method)) {
+                if (method == 0L || !MethodDecompiler.hasCompiledCode(method)) {
                     continue;
                 }
                 int acc = boot_AliceHotSpot.getMethodAccessFlags(method);
@@ -1920,7 +1920,7 @@ public final class nativecore_ConstMethodPatcher
                     return true;
                 }
             }
-        } catch (Throwable ignored) { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("nativecore_ConstMethodPatcher.java:1898", ignored); 
+        } catch (Throwable ignored) { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("ConstMethodPatcher.java:1898", ignored); 
         }
         return false;
     }
@@ -1958,7 +1958,7 @@ public final class nativecore_ConstMethodPatcher
                     return true;
                 }
             }
-        } catch (Throwable ignored) { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("nativecore_ConstMethodPatcher.java:1936", ignored); 
+        } catch (Throwable ignored) { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("ConstMethodPatcher.java:1936", ignored); 
         }
         return false;
     }

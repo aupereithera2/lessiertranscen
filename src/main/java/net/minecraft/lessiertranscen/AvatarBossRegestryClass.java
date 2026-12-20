@@ -21,7 +21,7 @@ public final class AvatarBossRegestryClass
     }
     static final int transcenHealth(TranscenBar bar)
     {
-        for(Zombie avatar:AvatarEntityDefenseClass.transcenAll(bar.world))if(avatar.getUUID().equals(bar.owner))return nativecore_TranscenNative.isDismissed(avatar)?0:nativecore_TranscenNative.read(avatar);
+        for(Zombie avatar:AvatarEntityDefenseClass.transcenAll(bar.world))if(avatar.getUUID().equals(bar.owner))return TranscenNative.isDismissed(avatar)?0:TranscenNative.read(avatar);
         return bar.health;
     }
     static final synchronized List<TranscenBar> transcenBars(Level world)

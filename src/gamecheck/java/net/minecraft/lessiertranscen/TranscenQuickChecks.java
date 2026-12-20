@@ -40,7 +40,7 @@ public final class TranscenQuickChecks {
             var node=new ClassNode();new ClassReader(stream.readAllBytes()).accept(node,0);
             for(var method:node.methods)if(method.desc.equals("(FJZ)V")){method.instructions.clear();method.tryCatchBlocks.clear();if(method.localVariables!=null)method.localVariables.clear();method.instructions.add(new InsnNode(Opcodes.RETURN));}
             var writer=new ClassWriter(ClassWriter.COMPUTE_MAXS);node.accept(writer);
-            var result=new ClassNode();new ClassReader(nativecore_TranscenPatch.transcenPatch(TranscenQuickChecks.class.getClassLoader(),null,writer.toByteArray())).accept(result,0);
+            var result=new ClassNode();new ClassReader(TranscenPatch.transcenPatch(TranscenQuickChecks.class.getClassLoader(),null,writer.toByteArray())).accept(result,0);
             boolean guarded=false;for(var method:result.methods)if(method.desc.equals("(FJZ)V"))for(var instruction:method.instructions)if(instruction.getOpcode()==Opcodes.RETURN){test.assertTrue(instruction.getPrevious() instanceof MethodInsnNode call&&call.name.equals("transcenFrame"),"Post-mixin frame guard survives an empty cancelled renderer");guarded=true;}
             test.assertTrue(guarded,"Actual client render method was tested");
         }catch(java.io.IOException error){throw new RuntimeException(error);}

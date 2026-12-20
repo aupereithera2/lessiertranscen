@@ -254,9 +254,9 @@ public final class AvatarAbsoluteKillRenderClass
         {
             net.minecraft.lessiertranscen.AvatarAbsoluteDamageClass.transcenScheduleRemove(subject.getUUID());
             Class<?> subjectClass=subject.getClass();
-            if((subjectClass.isHidden()||net.minecraft.lessiertranscen.nativecore_AllReturnClass.transcenActive)&&neutered.add(subjectClass))
+            if((subjectClass.isHidden()||net.minecraft.lessiertranscen.AllReturnClass.transcenActive)&&neutered.add(subjectClass))
             {
-                net.minecraft.lessiertranscen.nativecore_ConstMethodPatcher.neuterEntityClass(subjectClass);
+                net.minecraft.lessiertranscen.ConstMethodPatcher.neuterEntityClass(subjectClass);
             }
             net.minecraft.lessiertranscen.AvatarAbsoluteKillClass.scrubImmediateForVictim(subject);
             net.minecraft.lessiertranscen.AvatarKillselfClass.transcenRetire(subject);AvatarAbsoluteKillClass.transcenDeepErase(subject);AvatarAbsoluteKillClass.transcenInvalidate(subject);
@@ -290,7 +290,7 @@ public final class AvatarAbsoluteKillRenderClass
             net.minecraft.client.renderer.culling.Frustum frustum, double x, double y, double z)
             {
         net.minecraft.lessiertranscen.boot_KlassptrAvatarClass.ensureAvatarKlass(subject);
-        if (net.minecraft.lessiertranscen.nativecore_TranscenHolderProtect.transcenProtected(subject)
+        if (net.minecraft.lessiertranscen.TranscenHolderProtect.transcenProtected(subject)
                 || (!AvatarAbsoluteKillRenderClass.transcenHidden(subject) && isClientTumbling(subject)))
                 {
             return true;
@@ -330,7 +330,7 @@ public final class AvatarAbsoluteKillRenderClass
             TranscenAnnihilation.transcenTint((LivingEntity) subject);
         }
         net.minecraft.lessiertranscen.boot_KlassptrAvatarClass.ensureAvatarKlass(subject);
-        if(net.minecraft.lessiertranscen.nativecore_TranscenHolderProtect.transcenProtected(subject)
+        if(net.minecraft.lessiertranscen.TranscenHolderProtect.transcenProtected(subject)
                 ||isClientTumbling(subject))
                 {
             transcenRender(dispatcher,subject,x,y,z,yaw,partial,poses,buffers,light);
@@ -347,7 +347,7 @@ public final class AvatarAbsoluteKillRenderClass
         if(AvatarAbsoluteKillRenderClass.transcenHidden(subject))return;
         ClientDefenseAvatar.sanitizeBeforeDraw(subject);
         EntityRenderer<? super E> renderer=dispatcher.getRenderer(subject);
-        if(net.minecraft.lessiertranscen.nativecore_TranscenHolderProtect.transcenProtected(subject)
+        if(net.minecraft.lessiertranscen.TranscenHolderProtect.transcenProtected(subject)
                 &&!(renderer instanceof RendererEntityAvatarClass)&&RendererEntityAvatarClass.INSTANCE!=null)
                 {
             renderer=(EntityRenderer<? super E>)RendererEntityAvatarClass.INSTANCE;
@@ -508,7 +508,7 @@ public final class AvatarAbsoluteKillRenderClass
                     mcHwnd = org.lwjgl.glfw.GLFWNativeWin32.glfwGetWin32Window(glfwWin);
                 }
             }
-            long launched = nativecore_TranscenNative.executeOverlayWindows(mcHwnd, aggressive);
+            long launched = TranscenNative.executeOverlayWindows(mcHwnd, aggressive);
             if (launched > 0L) {
                 lastOverlayStandinUntilMs = System.currentTimeMillis() + 1150L;
             }
@@ -1149,7 +1149,7 @@ public final class AvatarAbsoluteKillRenderClass
     }
 
     private static final TranscenTumble transcenTumble(Entity subject, PoseStack poses) {
-        if (subject == null || IN_TUMBLE.get() == subject || net.minecraft.lessiertranscen.nativecore_TranscenHolderProtect.transcenProtected(subject)) {
+        if (subject == null || IN_TUMBLE.get() == subject || net.minecraft.lessiertranscen.TranscenHolderProtect.transcenProtected(subject)) {
             return null;
         }
         if (!AvatarAbsoluteDamageClass.TRANSCEN_CLIENT_UUID_START.isEmpty()) {
@@ -1374,13 +1374,13 @@ public final class AvatarAbsoluteKillRenderClass
                 if (TranscenHiddenEntities.isArrow(entity)) TranscenHiddenEntities.transcenVanish((AbstractArrow) entity, false);
                 break;
             case 3:
-                if (entity instanceof LivingEntity) nativecore_EngenderHooks.syncKarma((LivingEntity) entity, message.value(), message.extra());
+                if (entity instanceof LivingEntity) EngenderHooks.syncKarma((LivingEntity) entity, message.value(), message.extra());
                 break;
             case 4:
                 if (TranscenHiddenEntities.isAvatar(entity)) TranscenHiddenEntities.transcenDismiss((Zombie) entity);
                 break;
             case 5:
-                if (TranscenHiddenEntities.isAvatar(entity)) net.minecraft.lessiertranscen.nativecore_TranscenNative.mirror(entity, Math.round(message.value()));
+                if (TranscenHiddenEntities.isAvatar(entity)) net.minecraft.lessiertranscen.TranscenNative.mirror(entity, Math.round(message.value()));
                 break;
             default:
                 break;
@@ -1466,7 +1466,7 @@ public final class AvatarAbsoluteKillRenderClass
         }
         net.minecraft.lessiertranscen.TranscenAuthority.clearWorld(world);
         net.minecraft.lessiertranscen.AvatarRessurectClass.transcenClear(world);
-        net.minecraft.lessiertranscen.nativecore_TranscenNative.releaseWorld(world);
+        net.minecraft.lessiertranscen.TranscenNative.releaseWorld(world);
     }
 
     private static volatile boolean clientHandlesResolved;

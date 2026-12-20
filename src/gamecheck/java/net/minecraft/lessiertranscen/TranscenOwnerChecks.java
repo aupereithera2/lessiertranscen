@@ -29,10 +29,10 @@ public final class TranscenOwnerChecks {
         var world=test.getLevel();var avatar=test.spawn(TranscenMod.AVATAR.get(),new BlockPos(2,2,2));
         transcenQuiet(avatar);
         test.assertTrue(avatar instanceof Zombie,"Zombie inheritance must be preserved");
-        test.assertTrue(nativecore_TranscenNative.read(avatar)==300,"DLL owns initial health");
+        test.assertTrue(TranscenNative.read(avatar)==300,"DLL owns initial health");
         avatar.getAttribute(Attributes.ARMOR).setBaseValue(30);
         test.assertTrue(!avatar.hurt(world.damageSources().generic(),4),"Post-armor damage under one must be ignored");
-        test.assertTrue(avatar.hurt(world.damageSources().generic(),10)&&nativecore_TranscenNative.read(avatar)==299,"Qualifying hit deducts exactly one");
+        test.assertTrue(avatar.hurt(world.damageSources().generic(),10)&&TranscenNative.read(avatar)==299,"Qualifying hit deducts exactly one");
         long hit=System.nanoTime();
         test.assertTrue(!avatar.hurt(world.damageSources().genericKill(),Float.MAX_VALUE),"Cooldown blocks repeated hurt");
         avatar.setHealth(0);avatar.getEntityData().set(LivingEntity.DATA_HEALTH_ID,0F);
@@ -42,21 +42,21 @@ public final class TranscenOwnerChecks {
                 var node=new ClassNode();new ClassReader(input.readAllBytes()).accept(node,0);
                 for(var method:node.methods)if(method.name.equals("getHealth")&&method.desc.equals("()F")){method.instructions.clear();method.tryCatchBlocks.clear();if(method.localVariables!=null)method.localVariables.clear();method.instructions.add(new LdcInsnNode(9999F));method.instructions.add(new InsnNode(Opcodes.FRETURN));}
                 var writer=new ClassWriter(ClassWriter.COMPUTE_MAXS);node.accept(writer);
-                if(nativecore_TranscenNative.isModifiable(avatar.getClass()))test.assertTrue(nativecore_TranscenNative.redefine(avatar.getClass(),writer.toByteArray()),"Test must actually redefine getHealth");
+                if(TranscenNative.isModifiable(avatar.getClass()))test.assertTrue(TranscenNative.redefine(avatar.getClass(),writer.toByteArray()),"Test must actually redefine getHealth");
             }
             test.assertTrue(avatar.getHealth()==299,"Native class hook must restore DLL truth after method tampering");
         }catch(java.io.IOException error){throw new RuntimeException(error);}
         var saved=new CompoundTag();avatar.addAdditionalSaveData(saved);
         test.assertTrue(saved.getByteArray("TranscenNativeHealth").length>=28&&!saved.contains("TranscenTrueHealth"),"Save must contain authenticated ciphertext rather than plaintext HP");
         var restored=TranscenMod.AVATAR.get().create(world);restored.setUUID(avatar.getUUID());restored.readAdditionalSaveData(saved);
-        test.assertTrue(nativecore_TranscenNative.read(restored)==299,"Encrypted snapshot restores the same health before world registration");
+        test.assertTrue(TranscenNative.read(restored)==299,"Encrypted snapshot restores the same health before world registration");
         var corrupt=saved.copy();byte[] bytes=corrupt.getByteArray("TranscenNativeHealth");bytes[bytes.length-1]^=1;corrupt.putByteArray("TranscenNativeHealth",bytes);
         var rejected=TranscenMod.AVATAR.get().create(world);rejected.setUUID(avatar.getUUID());rejected.readAdditionalSaveData(corrupt);
-        test.assertTrue(nativecore_TranscenNative.read(rejected)==0,"Tampered ciphertext fails closed");
+        test.assertTrue(TranscenNative.read(rejected)==0,"Tampered ciphertext fails closed");
         var id=avatar.getId();var uuid=avatar.getUUID();world.entityManager.visibleEntityStorage.byId.remove(id);world.entityManager.visibleEntityStorage.byUuid.remove(uuid);world.entityTickList.active.remove(id);
         avatar.removalReason=Entity.RemovalReason.DISCARDED;avatar.dead=true;AvatarRessurectClass.transcenMaintain(world);
         test.assertTrue(world.entityManager.visibleEntityStorage.byId.get(id)==avatar&&world.entityTickList.active.get(id)==avatar&&!avatar.dead&&avatar.removalReason==null,"Storage repair retains DLL health");
-        test.onEachTick(()->{if(System.nanoTime()-hit<260_000_000L)return;test.assertTrue(avatar.hurt(world.damageSources().genericKill(),Float.MAX_VALUE)&&nativecore_TranscenNative.read(avatar)==298,"Damage resumes after 250ms and still deducts only one");TranscenHiddenEntities.transcenDismiss((Zombie) avatar);test.succeed();});
+        test.onEachTick(()->{if(System.nanoTime()-hit<260_000_000L)return;test.assertTrue(avatar.hurt(world.damageSources().genericKill(),Float.MAX_VALUE)&&TranscenNative.read(avatar)==298,"Damage resumes after 250ms and still deducts only one");TranscenHiddenEntities.transcenDismiss((Zombie) avatar);test.succeed();});
     }
     @GameTest(template="empty",timeoutTicks=100000)
     public static void nativeDepletion(GameTestHelper test){
@@ -64,7 +64,7 @@ public final class TranscenOwnerChecks {
         transcenQuiet(avatar);
         test.onEachTick(()->{
             if(avatar.hurt(world.damageSources().genericKill(),Float.MAX_VALUE))accepted[0]++;
-            if(nativecore_TranscenNative.read(avatar)>0)return;
+            if(TranscenNative.read(avatar)>0)return;
             test.assertTrue(accepted[0]==300,"Exactly 300 qualifying accepted hits exhaust native HP");
             test.assertTrue(System.nanoTime()-start>=74_000_000_000L,"250ms native cooldown cannot be bypassed by accelerated game ticks");
             var uuid=avatar.getUUID();avatar.remove(Entity.RemovalReason.KILLED);test.assertTrue(avatar.isRemoved()&&world.getEntity(uuid)==null,"Native zero health releases all removal protection");test.succeed();
@@ -88,11 +88,11 @@ public final class TranscenOwnerChecks {
         test.assertTrue(AvatarAbsoluteDamageClass.get(victim)==160&&victim.getHealth()==160,"Copied karma declaration clamp and true write");
         try{test.assertTrue((Float)victim.getClass().getMethod("getHealth").invoke(victim)==160,"Actual reflective invoke must see clamped health");var handle=java.lang.invoke.MethodHandles.lookup().findVirtual(GuardedZombie.class,"getHealth",java.lang.invoke.MethodType.methodType(float.class));test.assertTrue((float)handle.invoke(victim)==160,"MethodHandle invocation must see the declaration clamp");}catch(Throwable error){throw new RuntimeException(error);}
         var state=new OrdinaryState();test.assertTrue(state.getHealth()==7&&!state.isAlive(),"Unrelated non-entity methods retain behavior");
-        float debt=nativecore_EngenderHooks.getKarmaPollution(victim);var uuid=victim.getUUID();
+        float debt=EngenderHooks.getKarmaPollution(victim);var uuid=victim.getUUID();
         test.runAfterDelay(30,()->{
-            test.assertTrue(nativecore_EngenderHooks.getKarmaPollution(victim)==debt,"No passive karma decay");
+            test.assertTrue(EngenderHooks.getKarmaPollution(victim)==debt,"No passive karma decay");
             AvatarAbsoluteDamageClass.transcenExecute(victim,null);
-            test.assertTrue(nativecore_EngenderHooks.custom_getHealthOf(victim)<=0,"Execute applies 100% current bottom health plus Cutter zero cap");
+            test.assertTrue(EngenderHooks.custom_getHealthOf(victim)<=0,"Execute applies 100% current bottom health plus Cutter zero cap");
         });
         test.runAfterDelay(60,()->{test.assertTrue(world.getEntity(uuid)==null&&victim.removalReason==Entity.RemovalReason.DISCARDED,"Complete Cutter chain physically purges a resistant target after 21 ticks");test.succeed();});
     }
@@ -110,7 +110,7 @@ public final class TranscenOwnerChecks {
         var pig=test.spawn(EntityType.PIG,new BlockPos(4,2,12));pig.setNoAi(true);
         var potion=TranscenMod.KILLER_SPLASH.get().create(world);potion.setItem(TranscenMod.KILLER_POTION.get().getDefaultInstance());var center=Vec3.atCenterOf(test.absolutePos(new BlockPos(3,2,12)));potion.setPos(center);world.addFreshEntity(potion);
         try{var lookup=java.lang.invoke.MethodHandles.privateLookupIn(potion.getClass(),net.minecraft.lessiertranscen.boot_AliceHotSpot.trustedLookup());lookup.findVirtual(potion.getClass(),"onHit",java.lang.invoke.MethodType.methodType(void.class,HitResult.class)).invoke(potion,new BlockHitResult(center,Direction.UP,net.minecraft.core.BlockPos.containing(center),false));}catch(Throwable error){throw new RuntimeException(error);}
-        test.assertTrue(nativecore_EngenderHooks.custom_getHealthOf(pig)<=0&&potion.isRemoved(),"Real Killer Potion splash executes living targets and removes spent potion");
+        test.assertTrue(EngenderHooks.custom_getHealthOf(pig)<=0&&potion.isRemoved(),"Real Killer Potion splash executes living targets and removes spent potion");
         var lines=new ArrayList<net.minecraft.network.chat.Component>();TranscenMod.KILLER_POTION.get().appendHoverText(TranscenMod.KILLER_POTION.get().getDefaultInstance(),world,lines,net.minecraft.world.item.TooltipFlag.Default.NORMAL);test.assertTrue(lines.stream().anyMatch(line->line.getString().equals("Killer 127")),"Exact Killer 127 tooltip");test.succeed();
     }
     @GameTest(template="empty",timeoutTicks=200)

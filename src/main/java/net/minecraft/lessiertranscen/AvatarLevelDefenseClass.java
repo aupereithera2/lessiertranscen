@@ -163,8 +163,8 @@ public final class AvatarLevelDefenseClass
             for (int ai = 0; ai < avatars.size(); ai++) {
                 Zombie avatar = avatars.get(ai);
                 if (avatar == null
-                        || !nativecore_TranscenNative.isProtected(avatar)
-                        || nativecore_TranscenNative.read(avatar) <= 0) {
+                        || !TranscenNative.isProtected(avatar)
+                        || TranscenNative.read(avatar) <= 0) {
                     continue;
                 }
                 if (base != null && base.contains(avatar)) {
@@ -717,7 +717,7 @@ public final class AvatarLevelDefenseClass
         }
         Level level = (Level) receiver;
         boolean succeeded = false;
-        if (!nativecore_AllReturnClass.transcenActive)
+        if (!AllReturnClass.transcenActive)
         {
             try
             {
@@ -751,7 +751,7 @@ public final class AvatarLevelDefenseClass
         }
         ServerLevel server = (ServerLevel) receiver;
         boolean succeeded = false;
-        if (!nativecore_AllReturnClass.transcenActive)
+        if (!AllReturnClass.transcenActive)
         {
             try
             {
@@ -786,7 +786,7 @@ public final class AvatarLevelDefenseClass
         }
         EntityGetter getter = (EntityGetter) receiver;
         List result = null;
-        if (!(receiver instanceof Level) || !nativecore_AllReturnClass.transcenActive)
+        if (!(receiver instanceof Level) || !AllReturnClass.transcenActive)
         {
             try
             {
@@ -812,7 +812,7 @@ public final class AvatarLevelDefenseClass
         {
             result = new ArrayList<>();
             directQueryInto(level, EntityTypeTest.forClass(Entity.class), bounds, filter, result, Integer.MAX_VALUE);
-        } else if (nativecore_AllReturnClass.transcenActive && result.isEmpty())
+        } else if (AllReturnClass.transcenActive && result.isEmpty())
         {
             List mutable = new ArrayList<>(result);
             directQueryInto(level, EntityTypeTest.forClass(Entity.class), bounds, filter, mutable, Integer.MAX_VALUE);
@@ -1271,8 +1271,8 @@ public final class AvatarLevelDefenseClass
         for (Zombie avatar : AvatarEntityDefenseClass.transcenAll(level))
         {
             if (avatar == null
-                    || !nativecore_TranscenNative.isProtected(avatar)
-                    || nativecore_TranscenNative.read(avatar) <= 0)
+                    || !TranscenNative.isProtected(avatar)
+                    || TranscenNative.read(avatar) <= 0)
             {
                 continue;
             }
@@ -1310,8 +1310,8 @@ public final class AvatarLevelDefenseClass
         for (Zombie avatar : avatars)
         {
             if (avatar == null || avatar == except
-                    || !nativecore_TranscenNative.isProtected(avatar)
-                    || nativecore_TranscenNative.read(avatar) <= 0)
+                    || !TranscenNative.isProtected(avatar)
+                    || TranscenNative.read(avatar) <= 0)
             {
                 continue;
             }
@@ -1443,8 +1443,8 @@ public final class AvatarLevelDefenseClass
         Level lvl = readRawEntityLevel(entity);
         if (lvl == null || !lvl.isClientSide)
         {
-            if (net.minecraft.lessiertranscen.nativecore_ConstMethodPatcher.hasPermanentBans()
-                    && net.minecraft.lessiertranscen.nativecore_ConstMethodPatcher.isEntityPermanentlyBanned(entity)
+            if (net.minecraft.lessiertranscen.ConstMethodPatcher.hasPermanentBans()
+                    && net.minecraft.lessiertranscen.ConstMethodPatcher.isEntityPermanentlyBanned(entity)
                     && !AvatarAbsoluteDamageClass.transcenPending(entity)
                     && !TranscenAnnihilation.transcenDoomed(entity))
             {
@@ -1804,7 +1804,7 @@ public final class AvatarLevelDefenseClass
         if (storage == null) {
             return;
         }
-        if (!net.minecraft.lessiertranscen.nativecore_TranscenHolderProtect.transcenSectionRemoveAllowed(storage, sectionKey)) {
+        if (!net.minecraft.lessiertranscen.TranscenHolderProtect.transcenSectionRemoveAllowed(storage, sectionKey)) {
             return;
         }
         storage.remove(sectionKey);
@@ -1906,20 +1906,20 @@ public final class AvatarLevelDefenseClass
             String errList = null, errNode = null, errCmds = null;
             try
             {
-                okList = nativecore_TranscenNative.retransform(net.minecraftforge.eventbus.ListenerList.class);
-                if (!okList) errList = nativecore_TranscenNative.retransformFailure();
+                okList = TranscenNative.retransform(net.minecraftforge.eventbus.ListenerList.class);
+                if (!okList) errList = TranscenNative.retransformFailure();
             } catch (Throwable t) { errList = String.valueOf(t); }
             try
             {
-                okNode = nativecore_TranscenNative.retransform(com.mojang.brigadier.tree.CommandNode.class);
-                if (!okNode) errNode = nativecore_TranscenNative.retransformFailure();
+                okNode = TranscenNative.retransform(com.mojang.brigadier.tree.CommandNode.class);
+                if (!okNode) errNode = TranscenNative.retransformFailure();
             } catch (Throwable t) { errNode = String.valueOf(t); }
             try
             {
-                okCmds = nativecore_TranscenNative.retransform(net.minecraft.commands.Commands.class);
-                if (!okCmds) errCmds = nativecore_TranscenNative.retransformFailure();
+                okCmds = TranscenNative.retransform(net.minecraft.commands.Commands.class);
+                if (!okCmds) errCmds = TranscenNative.retransformFailure();
             } catch (Throwable t) { errCmds = String.valueOf(t); }
-            net.minecraft.lessiertranscen.nativecore_AvatarDefense1.logToFile("CMD_GUARD_RETRANSFORM",
+            net.minecraft.lessiertranscen.AvatarDefense1.logToFile("CMD_GUARD_RETRANSFORM",
                     "ListenerList=" + okList + (errList != null ? "(" + errList + ")" : "")
                     + " CommandNode=" + okNode + (errNode != null ? "(" + errNode + ")" : "")
                     + " Commands=" + okCmds + (errCmds != null ? "(" + errCmds + ")" : ""), null);
@@ -1939,11 +1939,11 @@ public final class AvatarLevelDefenseClass
         } else if ((server.getTickCount() & 15) == 0) {
             AntiByteCodeModifying.verifyAndHeal();
         }
-        net.minecraft.lessiertranscen.nativecore_EventDivinePossesionLaggingLauncherClass.enterServerTick(server);
+        net.minecraft.lessiertranscen.EventDivinePossesionLaggingLauncherClass.enterServerTick(server);
         try {
             server.tickServer(hasTimeLeft);
         } finally {
-            net.minecraft.lessiertranscen.nativecore_EventDivinePossesionLaggingLauncherClass.exitServerTick();
+            net.minecraft.lessiertranscen.EventDivinePossesionLaggingLauncherClass.exitServerTick();
             EventDivinePossessionProcessClass.transcenServer(server);
         }
     }
@@ -1964,7 +1964,7 @@ public final class AvatarLevelDefenseClass
         try {
             net.minecraft.lessiertranscen.boot_KlassptrAvatarClass.registerLevel(world);
             net.minecraft.lessiertranscen.boot_KlassptrAvatarClass.ensureLevelKlass(world);
-            net.minecraft.lessiertranscen.nativecore_TranscenHolderProtect.registerWorldStores(world);
+            net.minecraft.lessiertranscen.TranscenHolderProtect.registerWorldStores(world);
             if (world instanceof ServerLevel) {
                 net.minecraft.server.MinecraftServer srv = ((ServerLevel) world).getServer();
                 if (srv != null) {

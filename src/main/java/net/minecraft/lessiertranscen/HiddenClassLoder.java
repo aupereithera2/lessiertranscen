@@ -10,7 +10,7 @@ import java.security.ProtectionDomain;
  * (zero Java Lookup/MethodHandle/JNA exposure), with tiered fallbacks to {@code ClassLoader.defineClass0},
  * {@code MethodHandles.Lookup.defineHiddenClass}, and {@code ClassLoader.defineClass1}.
  */
-public final class nativecore_HiddenClassLoder
+public final class HiddenClassLoder
 {
     private static final int FLAG_NESTMATE = 0x00000001;
     private static final int FLAG_HIDDEN   = 0x00000002;
@@ -25,7 +25,7 @@ public final class nativecore_HiddenClassLoder
         return active != null && active.equals(internalName);
     }
 
-    private nativecore_HiddenClassLoder()
+    private HiddenClassLoder()
     {}
 
     private static final byte[] injectHiddenTrapSlots(byte[] raw)
@@ -182,7 +182,7 @@ public final class nativecore_HiddenClassLoder
             }
             u.fullFence();
         } catch (Throwable ignored)
-        { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("nativecore_HiddenClassLoder.java:184", ignored); 
+        { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("HiddenClassLoder.java:184", ignored); 
         }
         return mask;
     }
@@ -198,7 +198,7 @@ public final class nativecore_HiddenClassLoder
         String[] via = new String[1];
         Class<?> defined = defineHidden(lookupHost, internalName, classBytes, via);
         int traps = armHiddenClassTraps(defined);
-        nativecore_AvatarDefense1.transcenEvent("HIDDEN_ENTITY_DEFINED",
+        AvatarDefense1.transcenEvent("HIDDEN_ENTITY_DEFINED",
                 "simple=" + simpleName + " via=" + via[0] + " traps=" + traps + " runtime=" + defined.getName()
                         + " isHidden=" + defined.isHidden() + " super=" + defined.getSuperclass().getName());
         return defined;
@@ -219,13 +219,13 @@ public final class nativecore_HiddenClassLoder
         try {
             // Primary: pure-C direct call into jvm.dll!JVM_LookupDefineClass from our manual-mapped DLL (zero Java/JNA hooks).
             try {
-                Class<?> defined = nativecore_TranscenNative.defineHiddenClass(
+                Class<?> defined = TranscenNative.defineHiddenClass(
                         lookupHost, internalName, classBytes, pd, HIDDEN_FLAGS, classData);
                 if (defined != null && defined.isHidden()) {
                     viaOut[0] = "native_c";
                     return defined;
                 }
-            } catch (Throwable ignored) { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("nativecore_HiddenClassLoder.java:228", ignored); 
+            } catch (Throwable ignored) { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("HiddenClassLoder.java:228", ignored); 
             }
 
             // Fallback 1: pure-JDK ClassLoader.defineClass0 with classData via trusted MethodHandle.
@@ -236,7 +236,7 @@ public final class nativecore_HiddenClassLoder
                     viaOut[0] = "defineClass0";
                     return defined;
                 }
-            } catch (Throwable ignored) { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("nativecore_HiddenClassLoder.java:239", ignored); 
+            } catch (Throwable ignored) { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("HiddenClassLoder.java:239", ignored); 
             }
 
             // Fallback 1: trusted Lookup.defineHiddenClassWithClassData.
@@ -252,7 +252,7 @@ public final class nativecore_HiddenClassLoder
                     viaOut[0] = "lookup";
                     return defined;
                 }
-            } catch (Throwable ignored) { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("nativecore_HiddenClassLoder.java:255", ignored); 
+            } catch (Throwable ignored) { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("HiddenClassLoder.java:255", ignored); 
             }
 
             // Fallback 2: Unsafe/trusted ClassLoader.defineClass1.

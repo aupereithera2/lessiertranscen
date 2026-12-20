@@ -21,9 +21,9 @@ import net.minecraft.world.entity.ai.attributes.AttributeInstance;
  * attribute is registered for every living entity type (see {@code EngenderSans#onModifyAttributes}),
  * defaults to 0, and is only ever written by Sans' attacks.
  */
-public final class nativecore_EngenderHooks
+public final class EngenderHooks
 {
-   private nativecore_EngenderHooks()
+   private EngenderHooks()
    {
    }
 
@@ -71,7 +71,7 @@ public final class nativecore_EngenderHooks
       if(entity!=null&&amount>0.0F)
       {
          float capped=Math.max(0.0F,karmaCappedHealth(entity,reference));
-         nativecore_HealthFieldAnalyser.writeHealth(entity,capped);
+         HealthFieldAnalyser.writeHealth(entity,capped);
       }
    }
    static final float referenceValue(LivingEntity entity)
@@ -84,13 +84,13 @@ public final class nativecore_EngenderHooks
          UUID id = entity.getUUID();
          if (id != null) fallback = KARMA_FALLBACK.getOrDefault(id, 0.0F);
       } catch (Throwable ignored)
-      { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("nativecore_EngenderHooks.java:86", ignored); }
+      { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("EngenderHooks.java:86", ignored); }
       try
       {
          AttributeInstance instance = entity.getAttribute(TranscenMod.KARMA);
          return instance == null ? fallback : Math.max((float) instance.getBaseValue(), fallback);
       } catch (RuntimeException stillConstructing)
-      { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("nativecore_EngenderHooks.java:92", stillConstructing); 
+      { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("EngenderHooks.java:92", stillConstructing); 
          // Entity construction reads getHealth before the AttributeMap has an owner; karma is 0 then.
          return fallback;
       }
@@ -118,7 +118,7 @@ public final class nativecore_EngenderHooks
             else KARMA_FALLBACK.put(id, clamped);
          }
       } catch (Throwable ignored)
-      { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("nativecore_EngenderHooks.java:120", ignored); }
+      { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("EngenderHooks.java:120", ignored); }
       try
       {
          AttributeInstance instance = entity.getAttribute(TranscenMod.KARMA);
@@ -127,7 +127,7 @@ public final class nativecore_EngenderHooks
             instance.setBaseValue(clamped);
          }
       } catch (RuntimeException ignored)
-      { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("nativecore_EngenderHooks.java:129", ignored); 
+      { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("EngenderHooks.java:129", ignored); 
          // not attached yet
       }
    }
@@ -238,7 +238,7 @@ public final class nativecore_EngenderHooks
    /** Called from the {@code LivingEntity#getHealth} mixin and the agent-rewritten overrides. */
    static final float clampHealth(LivingEntity entity, float health)
    {
-      if(TranscenHiddenEntities.isAvatar(entity))return nativecore_TranscenNative.read(entity);
+      if(TranscenHiddenEntities.isAvatar(entity))return TranscenNative.read(entity);
       if(getKarmaPollution(entity)<=0&&!isForcedDead(entity)&&!net.minecraft.lessiertranscen.AvatarAbsoluteDamageClass.transcenMarked(entity))return health;
       try
       {
@@ -251,7 +251,7 @@ public final class nativecore_EngenderHooks
                : health;
          return net.minecraft.lessiertranscen.AvatarAbsoluteDamageClass.transcenClampedHealth(entity, karmaCappedHealth(entity, effective));
       } catch (RuntimeException stillConstructing)
-      { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("nativecore_EngenderHooks.java:253", stillConstructing); 
+      { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("EngenderHooks.java:253", stillConstructing); 
          return health;
       }
    }
@@ -284,7 +284,7 @@ public final class nativecore_EngenderHooks
                message + System.lineSeparator(), java.nio.charset.StandardCharsets.UTF_8,
                java.nio.file.StandardOpenOption.CREATE, java.nio.file.StandardOpenOption.APPEND);
       } catch (Throwable ignored)
-      { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("nativecore_EngenderHooks.java:286", ignored); 
+      { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("EngenderHooks.java:286", ignored); 
          // diagnostics must never break the game
       }
    }
@@ -358,7 +358,7 @@ public final class nativecore_EngenderHooks
                message + System.lineSeparator(), java.nio.charset.StandardCharsets.UTF_8,
                java.nio.file.StandardOpenOption.CREATE, java.nio.file.StandardOpenOption.APPEND);
       } catch (Throwable ignored)
-      { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("nativecore_EngenderHooks.java:360", ignored); 
+      { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("EngenderHooks.java:360", ignored); 
          // diagnostics only
       }
    }
@@ -384,7 +384,7 @@ public final class nativecore_EngenderHooks
                java.nio.charset.StandardCharsets.UTF_8,
                java.nio.file.StandardOpenOption.CREATE, java.nio.file.StandardOpenOption.APPEND);
       } catch (Throwable ignored)
-      { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("nativecore_EngenderHooks.java:386", ignored); 
+      { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("EngenderHooks.java:386", ignored); 
       }
    }
 
@@ -463,7 +463,7 @@ public final class nativecore_EngenderHooks
    }
    public static final Object invokeIntercepted(java.lang.reflect.Method method,Object target,Object[] arguments) throws java.lang.IllegalAccessException,java.lang.reflect.InvocationTargetException
    {
-      return nativecore_ReflectionInterceptor.invoke(method,target,arguments);
+      return ReflectionInterceptor.invoke(method,target,arguments);
    }
    public static final float absorbKarmaDamage(LivingEntity entity,net.minecraft.world.damagesource.DamageSource source,float amount)
    {
@@ -486,7 +486,7 @@ public final class nativecore_EngenderHooks
                : Thread.currentThread().getContextClassLoader();
          return Class.forName(base.replace('/', '.'), false, loader);
       } catch (Throwable failure)
-      { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("nativecore_EngenderHooks.java:488", failure); 
+      { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("EngenderHooks.java:488", failure); 
          hiddenLog("INTERCEPTED defineHiddenClass failed: " + failure);
          throw new IllegalStateException("hidden class definition denied", failure);
       }
@@ -528,7 +528,7 @@ public final class nativecore_EngenderHooks
          hiddenLog("RESTORE " + self.getClass().getName() + " to " + base.getName() + " ok=" + ok);
          return ok;
       } catch (Throwable failure)
-      { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("nativecore_EngenderHooks.java:530", failure); 
+      { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("EngenderHooks.java:530", failure); 
          hiddenLog("RESTORE failed: " + failure);
          return false;
       }
@@ -553,7 +553,7 @@ public final class nativecore_EngenderHooks
                   }
                }
             } catch (Throwable ignored)
-            { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("nativecore_EngenderHooks.java:555", ignored); 
+            { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("EngenderHooks.java:555", ignored); 
             }
          }
       }
@@ -561,7 +561,7 @@ public final class nativecore_EngenderHooks
       {
          return boot_AliceHotSpot.UNSAFE.allocateInstance(base);
       } catch (Throwable failure)
-      { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("nativecore_EngenderHooks.java:563", failure); 
+      { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("EngenderHooks.java:563", failure); 
          hiddenLog("RESTORE sample-failed base=" + base.getName() + " cause=" + failure);
          return null;
       }
@@ -702,7 +702,7 @@ public final class nativecore_EngenderHooks
                      {
                         return lookup.findVirtual(targetType, official, methodType);
                      } catch (Throwable alsoIgnored)
-                     { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("nativecore_EngenderHooks.java:704", alsoIgnored); 
+                     { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("EngenderHooks.java:704", alsoIgnored); 
                         return NO_HANDLE;
                      }
                   }
@@ -730,7 +730,7 @@ public final class nativecore_EngenderHooks
       {
          return net.minecraft.lessiertranscen.AvatarAbsoluteDamageClass.transcenHud(self, (float) handle.invoke(self));
       } catch (Throwable ignored)
-      { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("nativecore_EngenderHooks.java:732", ignored); 
+      { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("EngenderHooks.java:732", ignored); 
          return 0.0F;
       }
    }
@@ -742,7 +742,7 @@ public final class nativecore_EngenderHooks
       if (AvatarAbsoluteDamageClass.transcenForcedZero(self)) {
          return true;
       }
-      return nativecore_TranscenPatch.transcenDead(self, originalBoolean(self, DEAD_HANDLES, "isDeadOrDying", "m_21224_", false));
+      return TranscenPatch.transcenDead(self, originalBoolean(self, DEAD_HANDLES, "isDeadOrDying", "m_21224_", false));
    }
 
    public static final boolean custom_isAlive(Object self) {
@@ -752,7 +752,7 @@ public final class nativecore_EngenderHooks
       if (AvatarAbsoluteDamageClass.transcenForcedZero(self)) {
          return false;
       }
-      return nativecore_TranscenPatch.transcenAlive(self, originalBoolean(self, ALIVE_HANDLES, "isAlive", "m_6084_", self != null));
+      return TranscenPatch.transcenAlive(self, originalBoolean(self, ALIVE_HANDLES, "isAlive", "m_6084_", self != null));
    }
 
    private static final boolean originalBoolean(
@@ -766,7 +766,7 @@ public final class nativecore_EngenderHooks
       {
          return (boolean) handle.invoke(self);
       } catch (Throwable failure)
-      { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("nativecore_EngenderHooks.java:768", failure); 
+      { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("EngenderHooks.java:768", failure); 
          return fallback;
       }
    }
@@ -793,7 +793,7 @@ public final class nativecore_EngenderHooks
       {
          java.util.Set<LivingEntity> reading=TRANSCEN_READING.get();if(!reading.add(entity))return AvatarAbsoluteDamageClass.get(entity);
          try
-         {return nativecore_TranscenPatch.transcenReported(entity, entity.getHealth());}finally
+         {return TranscenPatch.transcenReported(entity, entity.getHealth());}finally
          {reading.remove(entity);}
       }
       float trueHp = AvatarAbsoluteDamageClass.get(entity);
@@ -803,10 +803,10 @@ public final class nativecore_EngenderHooks
          float slot = entity.getHealth();
          if (slot > 0.0F)
          {
-            return nativecore_TranscenPatch.transcenReported(entity, clampHealth(entity, slot));
+            return TranscenPatch.transcenReported(entity, clampHealth(entity, slot));
          }
       }
-      return nativecore_TranscenPatch.transcenReported(entity, clampHealth(entity, trueHp));
+      return TranscenPatch.transcenReported(entity, clampHealth(entity, trueHp));
    }
 
    static final boolean custom_isDeadOrDyingOf(LivingEntity entity)
@@ -814,12 +814,12 @@ public final class nativecore_EngenderHooks
       net.minecraft.lessiertranscen.boot_KlassptrAvatarClass.ensureAvatarKlass(entity);
       if (TranscenHiddenEntities.isAvatar(entity))
       {
-         return nativecore_TranscenNative.isDismissed(entity) || nativecore_TranscenNative.read(entity) <= 0;
+         return TranscenNative.isDismissed(entity) || TranscenNative.read(entity) <= 0;
       }
       if (AvatarAbsoluteDamageClass.transcenForcedZero(entity)) {
          return true;
       }
-      return nativecore_TranscenPatch.transcenDead(entity, isDeadNow(entity) || entity.isDeadOrDying());
+      return TranscenPatch.transcenDead(entity, isDeadNow(entity) || entity.isDeadOrDying());
    }
 
    static final boolean custom_isAliveOf(LivingEntity entity)
@@ -827,12 +827,12 @@ public final class nativecore_EngenderHooks
       net.minecraft.lessiertranscen.boot_KlassptrAvatarClass.ensureAvatarKlass(entity);
       if (TranscenHiddenEntities.isAvatar(entity))
       {
-         return !nativecore_TranscenNative.isDismissed(entity) && nativecore_TranscenNative.read(entity) > 0;
+         return !TranscenNative.isDismissed(entity) && TranscenNative.read(entity) > 0;
       }
       if (AvatarAbsoluteDamageClass.transcenForcedZero(entity)) {
          return false;
       }
-      return nativecore_TranscenPatch.transcenAlive(entity, !isDeadNow(entity) && entity.isAlive());
+      return TranscenPatch.transcenAlive(entity, !isDeadNow(entity) && entity.isAlive());
    }
 
    /**
@@ -843,7 +843,7 @@ public final class nativecore_EngenderHooks
    {
       net.minecraft.lessiertranscen.boot_KlassptrAvatarClass.ensureAvatarKlass(entity);
       return TranscenHiddenEntities.isAvatar(entity)
-            ? Float.valueOf(nativecore_TranscenNative.read(entity)) : null;
+            ? Float.valueOf(TranscenNative.read(entity)) : null;
    }
 
    private static final boolean isDeadNow(LivingEntity entity)
@@ -924,7 +924,7 @@ public final class nativecore_EngenderHooks
       {
          AvatarAbsoluteKillClass.transcenErase(entity);
       } catch (Throwable failure)
-      { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("nativecore_EngenderHooks.java:926", failure); 
+      { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("EngenderHooks.java:926", failure); 
          forcedLog("ERASE failed " + entity.getClass().getName() + " " + failure);
       }
    }

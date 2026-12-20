@@ -12,7 +12,7 @@ import org.objectweb.asm.*;
 import org.objectweb.asm.tree.RecordComponentNode;
 
 /** Repairs Record metadata only; the incoming methods and their constant-pool indices survive. */
-public final class nativecore_TranscenRecords
+public final class TranscenRecords
 {
     private record TranscenKey(ClassLoader loader,String name)
     {}
@@ -25,7 +25,7 @@ public final class nativecore_TranscenRecords
     private static final class TranscenProbe
     {final Class<?> type;byte[] bytes;TranscenProbe(Class<?> type)
     {this.type=type;}}
-    private nativecore_TranscenRecords()
+    private TranscenRecords()
     {}
 
     /** Called outside the native callback, so resolving component types cannot bypass load guards. */
@@ -44,7 +44,7 @@ public final class nativecore_TranscenRecords
                 {
                     TranscenProbe probe=new TranscenProbe(type);TRANSCEN_PROBE.set(probe);
                     try
-                    {if(!nativecore_TranscenNative.retransform(type)||probe.bytes==null)throw new IllegalStateException("Record metadata capture failed: "+name+" "+nativecore_TranscenNative.retransformFailure());}
+                    {if(!TranscenNative.retransform(type)||probe.bytes==null)throw new IllegalStateException("Record metadata capture failed: "+name+" "+TranscenNative.retransformFailure());}
                     finally
                     {TRANSCEN_PROBE.remove();}
                     ClassReader reader=new ClassReader(probe.bytes);TranscenSlice slice=transcenRecordSlice(probe.bytes,reader);
@@ -67,7 +67,7 @@ public final class nativecore_TranscenRecords
                 throw new IllegalStateException("Loaded Record/resource component differs: "+name+" index="+i);
         }
         TRANSCEN_IMAGES.putIfAbsent(key,image);
-        nativecore_AvatarDefense1.transcenDetail("RECORD_METADATA_READY","name="+name+" components="+actual.length+" origin="+image.origin);
+        AvatarDefense1.transcenDetail("RECORD_METADATA_READY","name="+name+" components="+actual.length+" origin="+image.origin);
     }
     /** Metadata-only probe; the normal mandatory rewrite still follows preparation. */
     static final boolean transcenCapture(Class<?> type,byte[] bytes)
@@ -102,7 +102,7 @@ public final class nativecore_TranscenRecords
             }
             malformed=new IllegalArgumentException("Record component shape differs from the saved loaded shape");
         }catch(IndexOutOfBoundsException|IllegalArgumentException failure)
-        { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("nativecore_TranscenRecords.java:104", failure); 
+        { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("TranscenRecords.java:104", failure); 
             malformed=failure;
         }
         // Never substitute the resource's methods: only its verified component metadata is used.
@@ -120,7 +120,7 @@ public final class nativecore_TranscenRecords
         TranscenImage checked=transcenRead(new ClassReader(repaired),"normalized Record input");
         if(!transcenSameShape(saved,checked))throw new IllegalStateException("Record normalization changed component shape: "+name);
         transcenDump(name,"incoming",incoming);transcenDump(name,"normalized",repaired);
-        nativecore_AvatarDefense1.transcenEvent("RECORD_REPAIRED","name="+name+" components="+saved.components.size()
+        AvatarDefense1.transcenEvent("RECORD_REPAIRED","name="+name+" components="+saved.components.size()
                 +" origin="+saved.origin+" inputBytes="+incoming.length+" outputBytes="+repaired.length
                 +" incomingMethodsPreserved=true cause="+malformed);
         return repaired;
@@ -260,7 +260,7 @@ public final class nativecore_TranscenRecords
             String hash=HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(bytes));
             String filename=name.replaceAll("[^A-Za-z0-9_$-]","_")+"-"+kind+"-"+hash+".class";
             java.nio.file.Path file=folder.resolve(filename);if(!Files.exists(file))Files.write(file,bytes);
-            nativecore_AvatarDefense1.transcenDetail("RECORD_DUMP",file.toAbsolutePath().toString());
+            AvatarDefense1.transcenDetail("RECORD_DUMP",file.toAbsolutePath().toString());
         }catch(IOException|NoSuchAlgorithmException failure)
         {
             throw new IllegalStateException("Cannot save Record compatibility diagnostics for "+name,failure);

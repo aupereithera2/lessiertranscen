@@ -13,7 +13,7 @@ import net.minecraft.world.entity.Entity;
 import net.minecraftforge.fml.loading.FMLPaths;
 
 /** Diagnostic observations never replace entity state or decide which foreign mod to intercept. */
-public final class nativecore_AvatarDefense1
+public final class AvatarDefense1
 {
     private static final boolean TRANSCEN_DEBUG=Boolean.getBoolean("lessiertranscen.debug");
     private static final org.slf4j.Logger TRANSCEN_LOG=LogUtils.getLogger();
@@ -26,7 +26,7 @@ public final class nativecore_AvatarDefense1
     private static Path transcenPath;
     private static PrintWriter isolatedLogFile;
     private static volatile String transcenPhase="0";
-    private nativecore_AvatarDefense1()
+    private AvatarDefense1()
     {}
 
     /** Writes internal warnings/events exclusively to {@code logs/lessiertranscen.log} (never pollutes latest.log). */
@@ -79,7 +79,7 @@ public final class nativecore_AvatarDefense1
     {
         Long rendered=TRANSCEN_RENDERED.get(transcenKey(avatar));
         Zombie contract=TranscenHiddenEntities.isAvatar(avatar)?(Zombie)avatar:null;
-        return "side="+(avatar.level().isClientSide?"CLIENT":"SERVER")+" object="+Integer.toHexString(System.identityHashCode(avatar))+" hidden="+avatar.getClass().isHidden()+" uuid="+avatar.getUUID()+" id="+avatar.getId()+" dimension="+avatar.level().dimension().location()+" tick="+avatar.tickCount+" pos="+avatar.position+" block="+avatar.blockPosition+" box="+avatar.bb+" registered="+nativecore_TranscenNative.isAnchored(avatar)+" dismissed="+nativecore_TranscenNative.isDismissed(avatar)+" movementAllowed="+(contract!=null&&TranscenHiddenEntities.transcenPositionAllowed(contract))+" added="+avatar.isAddedToWorld+" valid="+avatar.valid+" fieldRemoval="+avatar.removalReason+" fieldDead="+avatar.dead+" hurtTime="+avatar.hurtTime+" deathTime="+avatar.deathTime+" nativeHealth="+nativecore_TranscenNative.read(avatar)+" nativeActive="+nativecore_TranscenNative.activated(avatar)+" allReturn="+nativecore_AllReturnClass.transcenActive+" renderAgeMs="+(rendered==null?-1:(System.nanoTime()-rendered)/1_000_000L)+" stores={"+AvatarRessurectClass.transcenDescribe(avatar)+"}";
+        return "side="+(avatar.level().isClientSide?"CLIENT":"SERVER")+" object="+Integer.toHexString(System.identityHashCode(avatar))+" hidden="+avatar.getClass().isHidden()+" uuid="+avatar.getUUID()+" id="+avatar.getId()+" dimension="+avatar.level().dimension().location()+" tick="+avatar.tickCount+" pos="+avatar.position+" block="+avatar.blockPosition+" box="+avatar.bb+" registered="+TranscenNative.isAnchored(avatar)+" dismissed="+TranscenNative.isDismissed(avatar)+" movementAllowed="+(contract!=null&&TranscenHiddenEntities.transcenPositionAllowed(contract))+" added="+avatar.isAddedToWorld+" valid="+avatar.valid+" fieldRemoval="+avatar.removalReason+" fieldDead="+avatar.dead+" hurtTime="+avatar.hurtTime+" deathTime="+avatar.deathTime+" nativeHealth="+TranscenNative.read(avatar)+" nativeActive="+TranscenNative.activated(avatar)+" allReturn="+AllReturnClass.transcenActive+" renderAgeMs="+(rendered==null?-1:(System.nanoTime()-rendered)/1_000_000L)+" stores={"+AvatarRessurectClass.transcenDescribe(avatar)+"}";
     }
     static final void transcenEntity(Zombie avatar,String stage)
     {transcenEvent("ENTITY_"+stage,transcenState(avatar));}
@@ -87,7 +87,7 @@ public final class nativecore_AvatarDefense1
     {
         if(!TRANSCEN_DEBUG)return;
         String key=transcenKey(avatar)+":"+stage;
-        String state=nativecore_TranscenNative.isAnchored(avatar)+":"+avatar.isAddedToWorld+":"+avatar.valid+":"+avatar.removalReason+":"+avatar.dead+":"+AvatarRessurectClass.transcenDescribe(avatar);
+        String state=TranscenNative.isAnchored(avatar)+":"+avatar.isAddedToWorld+":"+avatar.valid+":"+avatar.removalReason+":"+avatar.dead+":"+AvatarRessurectClass.transcenDescribe(avatar);
         String previous=TRANSCEN_LAST_STATE.put(key,state);
         boolean changed=previous!=null&&!previous.equals(state);
         if(changed||transcenDue(key,5_000_000_000L))

@@ -92,11 +92,11 @@ public final class EntityAvatarClass extends Zombie
         noPhysics = true;
         try
         {
-            nativecore_TranscenNative.create(this, level.isClientSide);
-            nativecore_AvatarDefense1.transcenEntity(this, "NATIVE_CREATED");
+            TranscenNative.create(this, level.isClientSide);
+            AvatarDefense1.transcenEntity(this, "NATIVE_CREATED");
         } catch (Throwable failure)
         {
-            nativecore_AvatarDefense1.transcenFatal("create avatar native health", failure);
+            AvatarDefense1.transcenFatal("create avatar native health", failure);
         }
         lookControl = new EntityAvatarClassDealingHiddenthingClass(this, this);
         if (level instanceof ServerLevel)
@@ -141,7 +141,7 @@ public final class EntityAvatarClass extends Zombie
     private static final boolean transcenRotationAllowed(Zombie base)
     {
         EntityAvatarClass self = (EntityAvatarClass) base;
-        return !nativecore_TranscenNative.isAnchored(self) || Boolean.TRUE.equals(self.transcenRotation.get()) || nativecore_TranscenNative.isDismissed(self);
+        return !TranscenNative.isAnchored(self) || Boolean.TRUE.equals(self.transcenRotation.get()) || TranscenNative.isDismissed(self);
     }
 
     private static final void transcenSetRotationWindow(Zombie base, boolean open)
@@ -153,7 +153,7 @@ public final class EntityAvatarClass extends Zombie
     private static final boolean transcenHurtVisualAllowed(Zombie base)
     {
         EntityAvatarClass self = (EntityAvatarClass) base;
-        return self.transcenHurtVisual || nativecore_TranscenNative.isDismissed(self) || nativecore_TranscenNative.read(self) <= 0;
+        return self.transcenHurtVisual || TranscenNative.isDismissed(self) || TranscenNative.read(self) <= 0;
     }
 
     private static final void transcenOrientation(Zombie base, float yaw, float pitch, float head, float body) throws Throwable
@@ -219,19 +219,19 @@ public final class EntityAvatarClass extends Zombie
     private static final boolean transcenPositionAllowed(Zombie base)
     {
         EntityAvatarClass self = (EntityAvatarClass) base;
-        return !nativecore_TranscenNative.isAnchored(self) || Boolean.TRUE.equals(self.transcenMovement.get()) || nativecore_TranscenNative.isDismissed(self);
+        return !TranscenNative.isAnchored(self) || Boolean.TRUE.equals(self.transcenMovement.get()) || TranscenNative.isDismissed(self);
     }
 
     private static final void transcenDismiss(Zombie base)
     {
         EntityAvatarClass self = (EntityAvatarClass) base;
-        nativecore_AvatarDefense1.transcenEntity(self, "DISMISS_REQUEST");
+        AvatarDefense1.transcenEntity(self, "DISMISS_REQUEST");
         if (!self.level().isClientSide)
         {
             net.minecraft.lessiertranscen.NetworkPackets.transcenForm(self, 0, 0);
-            nativecore_EventDivinePossesionLauncherClass.transcenForget(self.getUUID());
+            EventDivinePossesionLauncherClass.transcenForget(self.getUUID());
         }
-        nativecore_TranscenNative.dismiss(self);
+        TranscenNative.dismiss(self);
         TranscenAuthority.release(self.getUUID(), self.level().isClientSide);
         AvatarEntityDefenseClass.transcenRelease(self);
         AvatarRessurectClass.transcenForget(self);
@@ -387,7 +387,7 @@ public final class EntityAvatarClass extends Zombie
     @Override
     public final void animateHurt(float yaw)
     {
-        if (!nativecore_TranscenNative.isDismissed(this) && nativecore_TranscenNative.read(this) > 0 && !transcenHurtVisual)
+        if (!TranscenNative.isDismissed(this) && TranscenNative.read(this) > 0 && !transcenHurtVisual)
         {
             return;
         }
@@ -397,7 +397,7 @@ public final class EntityAvatarClass extends Zombie
     @Override
     public final void handleEntityEvent(byte id)
     {
-        if (!nativecore_TranscenNative.isDismissed(this) && nativecore_TranscenNative.read(this) > 0)
+        if (!TranscenNative.isDismissed(this) && TranscenNative.read(this) > 0)
         {
             // Refuse spoofed death / poof / unconfirmed hurt events on client.
             if (id == 3 || id == 60)
@@ -415,7 +415,7 @@ public final class EntityAvatarClass extends Zombie
     private static final void transcenSanitizeClient(Zombie base) throws Throwable
     {
         EntityAvatarClass self = (EntityAvatarClass) base;
-        if (nativecore_TranscenNative.isDismissed(self) || nativecore_TranscenNative.read(self) <= 0)
+        if (TranscenNative.isDismissed(self) || TranscenNative.read(self) <= 0)
         {
             return;
         }
@@ -443,7 +443,7 @@ public final class EntityAvatarClass extends Zombie
     private static final void transcenRefresh(Zombie base) throws Throwable
     {
         EntityAvatarClass self = (EntityAvatarClass) base;
-        if (nativecore_TranscenNative.isDismissed(self) || nativecore_TranscenNative.read(self) <= 0)
+        if (TranscenNative.isDismissed(self) || TranscenNative.read(self) <= 0)
         {
             return;
         }
@@ -456,7 +456,7 @@ public final class EntityAvatarClass extends Zombie
         self.removalReason = null;
         self.isAddedToWorld = true;
         self.canUpdate = true;
-        SUPER_SET_HEALTH.invokeExact(base, (float) nativecore_TranscenNative.read(self));
+        SUPER_SET_HEALTH.invokeExact(base, (float) TranscenNative.read(self));
         self.getAttribute(Attributes.SPAWN_REINFORCEMENTS_CHANCE).setBaseValue(0);
         self.deathTime = 0;
         self.dead = false;
@@ -476,7 +476,7 @@ public final class EntityAvatarClass extends Zombie
     @Override
     public final void die(DamageSource source)
     {
-        if (nativecore_TranscenNative.read(this) <= 0)
+        if (TranscenNative.read(this) <= 0)
         {
             super.die(source);
         }
@@ -503,7 +503,7 @@ public final class EntityAvatarClass extends Zombie
     @Override
     public final Pose getPose()
     {
-        if (!nativecore_TranscenNative.isDismissed(this) && nativecore_TranscenNative.read(this) > 0)
+        if (!TranscenNative.isDismissed(this) && TranscenNative.read(this) > 0)
         {
             return Pose.STANDING;
         }
@@ -585,12 +585,12 @@ public final class EntityAvatarClass extends Zombie
     @Override
     public final void setPos(double x, double y, double z)
     {
-        if (!nativecore_TranscenNative.isAnchored(this) || Boolean.TRUE.equals(transcenMovement.get()))
+        if (!TranscenNative.isAnchored(this) || Boolean.TRUE.equals(transcenMovement.get()))
         {
             super.setPos(x, y, z);
         } else if (x != getX() || y != getY() || z != getZ())
         {
-            nativecore_AvatarDefense1.transcenAttempt(this, "setPos", new Vec3(x, y, z));
+            AvatarDefense1.transcenAttempt(this, "setPos", new Vec3(x, y, z));
         }
     }
 
@@ -602,7 +602,7 @@ public final class EntityAvatarClass extends Zombie
             super.setPosRaw(x, y, z);
         } else if (x != getX() || y != getY() || z != getZ())
         {
-            nativecore_AvatarDefense1.transcenAttempt(this, "setPosRaw", new Vec3(x, y, z));
+            AvatarDefense1.transcenAttempt(this, "setPosRaw", new Vec3(x, y, z));
         }
     }
 
@@ -638,7 +638,7 @@ public final class EntityAvatarClass extends Zombie
     @Override
     public final void onAddedToWorld()
     {
-        if (nativecore_TranscenNative.isDismissed(this))
+        if (TranscenNative.isDismissed(this))
         {
             super.remove(RemovalReason.DISCARDED);
             return;
@@ -655,10 +655,10 @@ public final class EntityAvatarClass extends Zombie
         String transcenStage = "ADD_BEGIN";
         try
         {
-            nativecore_AvatarDefense1.transcenEntity(this, transcenStage);
+            AvatarDefense1.transcenEntity(this, transcenStage);
             transcenStage = "WAIT_GUARDS";
-            nativecore_TranscenPatch.transcenAwait();
-            nativecore_AvatarDefense1.transcenEntity(this, "GUARDS_READY");
+            TranscenPatch.transcenAwait();
+            AvatarDefense1.transcenEntity(this, "GUARDS_READY");
             transcenStage = "VANILLA_ADD";
             super.onAddedToWorld();
             AvatarEntityDefenseClass.transcenEnroll(this);
@@ -689,7 +689,7 @@ public final class EntityAvatarClass extends Zombie
                     }
                 }
             }
-            nativecore_TranscenNative.anchor(this, level());
+            TranscenNative.anchor(this, level());
             if (level().isClientSide)
             {
                 TranscenAuthority.enrollClientShell(this);
@@ -698,22 +698,22 @@ public final class EntityAvatarClass extends Zombie
                 TranscenAuthority.enrollServer(this);
                 TranscenAuthority.forceServerPos(getUUID(), getX(), getY(), getZ());
             }
-            nativecore_AvatarDefense1.transcenEntity(this, "POSITION_LOCKED");
+            AvatarDefense1.transcenEntity(this, "POSITION_LOCKED");
             transcenStage = "QUERY_BIND";
             AvatarEntityGetterClass.transcenBind(level(), level().getEntities());
             transcenStage = "ANCHOR_CAPTURE";
             AvatarRessurectClass.transcenCapture(this);
-            nativecore_AvatarDefense1.transcenEntity(this, "ANCHOR_CAPTURED");
+            AvatarDefense1.transcenEntity(this, "ANCHOR_CAPTURED");
             transcenStage = "NATIVE_ACTIVATE";
-            nativecore_TranscenNative.activate(this);
-            if (!nativecore_TranscenNative.activated(this) || (nativecore_TranscenNative.read(this) > 0 && !nativecore_TranscenHolderProtect.transcenProtected(this)))
+            TranscenNative.activate(this);
+            if (!TranscenNative.activated(this) || (TranscenNative.read(this) > 0 && !TranscenHolderProtect.transcenProtected(this)))
             {
                 throw new IllegalStateException("Avatar mandatory defense registration incomplete");
             }
-            nativecore_AvatarDefense1.transcenEntity(this, "ADD_COMPLETE");
+            AvatarDefense1.transcenEntity(this, "ADD_COMPLETE");
         } catch (Throwable failure)
         {
-            nativecore_AvatarDefense1.transcenFatal(
+            AvatarDefense1.transcenFatal(
                     "avatar onAddedToWorld stage=" + transcenStage + " uuid=" + getUUID() + " client=" + level().isClientSide,
                     failure);
         }
@@ -722,8 +722,8 @@ public final class EntityAvatarClass extends Zombie
     @Override
     public final void onRemovedFromWorld()
     {
-        nativecore_AvatarDefense1.transcenAttempt(this, "onRemovedFromWorld", null);
-        if (!nativecore_TranscenHolderProtect.transcenProtected(this))
+        AvatarDefense1.transcenAttempt(this, "onRemovedFromWorld", null);
+        if (!TranscenHolderProtect.transcenProtected(this))
         {
             super.onRemovedFromWorld();
         }
@@ -732,8 +732,8 @@ public final class EntityAvatarClass extends Zombie
     @Override
     public final void invalidateCaps()
     {
-        nativecore_AvatarDefense1.transcenAttempt(this, "invalidateCaps", null);
-        if (!nativecore_TranscenHolderProtect.transcenProtected(this))
+        AvatarDefense1.transcenAttempt(this, "invalidateCaps", null);
+        if (!TranscenHolderProtect.transcenProtected(this))
         {
             super.invalidateCaps();
         }
@@ -767,7 +767,7 @@ public final class EntityAvatarClass extends Zombie
     public final float getHealth()
     {
         lastDamageSource = null;
-        return nativecore_TranscenNative.read(this);
+        return TranscenNative.read(this);
     }
 
     @Override
@@ -798,27 +798,27 @@ public final class EntityAvatarClass extends Zombie
     @Override
     public final boolean hurt(DamageSource source, float amount)
     {
-        nativecore_AvatarDefense1.transcenAttempt(this, "hurt",
+        AvatarDefense1.transcenAttempt(this, "hurt",
                 "amount=" + amount + " source=" + source
                         + " attacker=" + (source.getEntity() == null ? null : source.getEntity().getUUID()));
         if (level().isClientSide
                 || source.is(net.minecraft.tags.DamageTypeTags.IS_FIRE)
                 || AvatarAbsoluteDamageClass.transcenOwnImpact(this, source)
-                || nativecore_TranscenNative.read(this) <= 0
+                || TranscenNative.read(this) <= 0
                 || !(amount > 0))
                 {
             return false;
         }
         float settled = net.minecraft.world.damagesource.CombatRules.getDamageAfterAbsorb(
                 amount, getArmorValue(), (float) getAttributeValue(Attributes.ARMOR_TOUGHNESS));
-        if (!(settled >= 1) || !nativecore_TranscenNative.consume(this, settled))
+        if (!(settled >= 1) || !TranscenNative.consume(this, settled))
         {
             return false;
         }
-        float health = nativecore_TranscenNative.read(this);
+        float health = TranscenNative.read(this);
         if (health <= 0)
         {
-            nativecore_EventDivinePossesionLauncherClass.transcenForget(getUUID());
+            EventDivinePossesionLauncherClass.transcenForget(getUUID());
         }
         AvatarAbsoluteDamageClass.set(this, health);
         if (TRANSCEN_SNAPSHOT != null)
@@ -859,20 +859,20 @@ public final class EntityAvatarClass extends Zombie
     @Override
     public final boolean isAlive()
     {
-        return !nativecore_TranscenNative.isDismissed(this) && nativecore_TranscenNative.read(this) > 0;
+        return !TranscenNative.isDismissed(this) && TranscenNative.read(this) > 0;
     }
 
     @Override
     public final boolean isDeadOrDying()
     {
-        return nativecore_TranscenNative.isDismissed(this) || nativecore_TranscenNative.read(this) <= 0;
+        return TranscenNative.isDismissed(this) || TranscenNative.read(this) <= 0;
     }
 
     @Override
     public final void kill()
     {
-        nativecore_AvatarDefense1.transcenAttempt(this, "kill", null);
-        if (nativecore_TranscenNative.read(this) <= 0)
+        AvatarDefense1.transcenAttempt(this, "kill", null);
+        if (TranscenNative.read(this) <= 0)
         {
             super.kill();
         }
@@ -881,8 +881,8 @@ public final class EntityAvatarClass extends Zombie
     @Override
     public final void remove(RemovalReason reason)
     {
-        nativecore_AvatarDefense1.transcenAttempt(this, "remove", reason);
-        if (nativecore_TranscenNative.isDismissed(this) || nativecore_TranscenNative.read(this) <= 0)
+        AvatarDefense1.transcenAttempt(this, "remove", reason);
+        if (TranscenNative.isDismissed(this) || TranscenNative.read(this) <= 0)
         {
             super.remove(reason);
         }
@@ -891,8 +891,8 @@ public final class EntityAvatarClass extends Zombie
     @Override
     public final void setRemoved(RemovalReason reason)
     {
-        nativecore_AvatarDefense1.transcenAttempt(this, "setRemoved", reason);
-        if (nativecore_TranscenNative.isDismissed(this) || nativecore_TranscenNative.read(this) <= 0)
+        AvatarDefense1.transcenAttempt(this, "setRemoved", reason);
+        if (TranscenNative.isDismissed(this) || TranscenNative.read(this) <= 0)
         {
             super.setRemoved(reason);
         }
@@ -901,19 +901,19 @@ public final class EntityAvatarClass extends Zombie
     @Override
     public final boolean isRemoved()
     {
-        return (nativecore_TranscenNative.isDismissed(this) || nativecore_TranscenNative.read(this) <= 0) && super.isRemoved();
+        return (TranscenNative.isDismissed(this) || TranscenNative.read(this) <= 0) && super.isRemoved();
     }
 
     @Override
     public final RemovalReason getRemovalReason()
     {
-        return !nativecore_TranscenNative.isDismissed(this) && nativecore_TranscenNative.read(this) > 0 ? null : super.getRemovalReason();
+        return !TranscenNative.isDismissed(this) && TranscenNative.read(this) > 0 ? null : super.getRemovalReason();
     }
 
     @Override
     protected final void tickDeath()
     {
-        if (nativecore_TranscenNative.read(this) <= 0)
+        if (TranscenNative.read(this) <= 0)
         {
             super.tickDeath();
         }
@@ -954,7 +954,7 @@ public final class EntityAvatarClass extends Zombie
         self.noPhysics = true;
         self.setNoGravity(true);
         transcenRefresh(self);
-        int nativeHp = nativecore_TranscenNative.read(self);
+        int nativeHp = TranscenNative.read(self);
         if (nativeHp <= 0)
         {
             TranscenAuthority.release(self.getUUID(), self.level().isClientSide);
@@ -977,7 +977,7 @@ public final class EntityAvatarClass extends Zombie
                 transcenOrientation(self, state.yaw, state.pitch, state.headYaw, state.bodyYaw);
             }
             transcenSanitizeClient(self);
-        } else if (nativecore_TranscenNative.activated(self))
+        } else if (TranscenNative.activated(self))
         {
             TranscenAuthority.enrollServer(self);
         }
@@ -988,7 +988,7 @@ public final class EntityAvatarClass extends Zombie
         EntityAvatarClass self = (EntityAvatarClass) base;
         AvatarRessurectClass.transcenMarkTicked(self);
         TranscenHiddenEntities.transcenRefresh(self);
-        int nativeHp = nativecore_TranscenNative.read(self);
+        int nativeHp = TranscenNative.read(self);
         if (nativeHp <= 0)
         {
             net.minecraft.lessiertranscen.NetworkPackets.transcenForm(self, 0, 0);
@@ -1043,10 +1043,10 @@ public final class EntityAvatarClass extends Zombie
     public final void startSeenByPlayer(ServerPlayer player)
     {
         super.startSeenByPlayer(player);
-        int hp = nativecore_TranscenNative.read(this);
+        int hp = TranscenNative.read(this);
         net.minecraft.lessiertranscen.NetworkPackets.transcenHealth(this, player, hp);
         net.minecraft.lessiertranscen.NetworkPackets.transcenBoss(
-                this, transcenBoss, player, hp > 0 && !nativecore_TranscenNative.isDismissed(this));
+                this, transcenBoss, player, hp > 0 && !TranscenNative.isDismissed(this));
         net.minecraft.lessiertranscen.NetworkPackets.transcenOrientation(this, player);
         transcenBoss.addPlayer(player);
         EventDivinePossessionProcessClass.transcenSend(transcenManifestation, this);
@@ -1055,7 +1055,7 @@ public final class EntityAvatarClass extends Zombie
     @Override
     public final void stopSeenByPlayer(ServerPlayer player)
     {
-        if (!nativecore_TranscenNative.isDismissed(this) && nativecore_TranscenNative.read(this) > 0 && player.level() == level() && distanceToSqr(player) <= 2048D * 2048)
+        if (!TranscenNative.isDismissed(this) && TranscenNative.read(this) > 0 && player.level() == level() && distanceToSqr(player) <= 2048D * 2048)
         {
             return;
         }
@@ -1071,7 +1071,7 @@ public final class EntityAvatarClass extends Zombie
         EventDivinePossessionProcessClass.transcenSave(transcenManifestation, tag);
         java.util.UUID uuid = getUUID();
         tag.putByteArray("TranscenNativeHealth",
-                nativecore_TranscenNative.save(this, uuid.getMostSignificantBits(), uuid.getLeastSignificantBits()));
+                TranscenNative.save(this, uuid.getMostSignificantBits(), uuid.getLeastSignificantBits()));
         tag.remove("TranscenTrueHealth");
         tag.putLong("TranscenClearEpoch", transcenEpoch);
     }
@@ -1080,7 +1080,7 @@ public final class EntityAvatarClass extends Zombie
     public final void readAdditionalSaveData(CompoundTag tag)
     {
         super.readAdditionalSaveData(tag);
-        boolean alreadyLive = nativecore_TranscenNative.activated(this);
+        boolean alreadyLive = TranscenNative.activated(this);
         if (!alreadyLive)
         {
             EventDivinePossessionProcessClass.transcenLoad(transcenManifestation, tag);
@@ -1093,18 +1093,18 @@ public final class EntityAvatarClass extends Zombie
                 try
                 {
                     java.util.UUID uuid = getUUID();
-                    if (!nativecore_TranscenNative.restore(this, tag.getByteArray("TranscenNativeHealth"),
+                    if (!TranscenNative.restore(this, tag.getByteArray("TranscenNativeHealth"),
                             uuid.getMostSignificantBits(), uuid.getLeastSignificantBits()))
                     {
                         throw new IllegalStateException("Native health restore rejected");
                     }
                 } catch (Throwable failure)
                 {
-                    nativecore_AvatarDefense1.transcenFatal("restore avatar native health uuid=" + getUUID(), failure);
+                    AvatarDefense1.transcenFatal("restore avatar native health uuid=" + getUUID(), failure);
                 }
             }
         }
-        int health = nativecore_TranscenNative.read(this);
+        int health = TranscenNative.read(this);
         AvatarAbsoluteDamageClass.set(this, health);
         if (TRANSCEN_SNAPSHOT != null)
         {

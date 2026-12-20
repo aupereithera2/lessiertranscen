@@ -24,8 +24,8 @@ public final class TranscenCompatibilityChecks {
         ItemAvatarSpawnEggClass.transcenClear(net.minecraftforge.common.util.FakePlayerFactory.getMinecraft(world));
         test.assertTrue(old.isRemoved()&&AvatarEntityDefenseClass.transcenAll(world).isEmpty(),"Spawn egg authorized clear removes every retained avatar");
         var restored=TranscenMod.AVATAR.get().create(world);restored.setUUID(old.getUUID());restored.readAdditionalSaveData(saved);
-        test.assertTrue(restored.isRemoved()&&TranscenHiddenEntities.isAvatar(restored)&&net.minecraft.lessiertranscen.nativecore_TranscenNative.isDismissed(restored),"An older unloaded snapshot cannot resurrect after an egg clear");
-        var fresh=test.spawn(TranscenMod.AVATAR.get(),new BlockPos(4,4,2));test.assertTrue(fresh.isAlive()&&TranscenHiddenEntities.isAvatar(fresh)&&!net.minecraft.lessiertranscen.nativecore_TranscenNative.isDismissed(fresh),"Fresh spawn eggs still work after a global clear");TranscenHiddenEntities.transcenDismiss((Zombie) fresh);test.succeed();
+        test.assertTrue(restored.isRemoved()&&TranscenHiddenEntities.isAvatar(restored)&&net.minecraft.lessiertranscen.TranscenNative.isDismissed(restored),"An older unloaded snapshot cannot resurrect after an egg clear");
+        var fresh=test.spawn(TranscenMod.AVATAR.get(),new BlockPos(4,4,2));test.assertTrue(fresh.isAlive()&&TranscenHiddenEntities.isAvatar(fresh)&&!net.minecraft.lessiertranscen.TranscenNative.isDismissed(fresh),"Fresh spawn eggs still work after a global clear");TranscenHiddenEntities.transcenDismiss((Zombie) fresh);test.succeed();
     }
     @GameTest(template="empty",timeoutTicks=200)
     public static void directTopologyDefense(GameTestHelper test){
@@ -53,7 +53,7 @@ public final class TranscenCompatibilityChecks {
         test.assertTrue(world.entityManager.visibleEntityStorage.byId.get(id)==entity&&world.entityManager.visibleEntityStorage.byUuid.get(uuid)==entity&&world.entityManager.knownUuids.contains(uuid),"Both lookup maps and UUID membership remain physically present");
         test.assertTrue(world.entityTickList.active.get(id)==entity&&section.storage.contains(entity)&&world.getChunkSource().chunkMap.entityMap.get(id)!=null,"Ticking, physical section and tracking survive without resurrection");
         test.assertTrue(entity.position().equals(start)&&entity.blockPosition().equals(BlockPos.containing(start)),"Direct far-world teleport is rejected");
-        var guarded=net.minecraft.lessiertranscen.nativecore_TranscenHolderProtect.transcenList(new ArrayList<Entity>(List.of(entity)),nativecore_TranscenHolderProtect::transcenProtected);
+        var guarded=net.minecraft.lessiertranscen.TranscenHolderProtect.transcenList(new ArrayList<Entity>(List.of(entity)),TranscenHolderProtect::transcenProtected);
         int visited=0;for(var iterator=guarded.iterator();iterator.hasNext();){iterator.next();iterator.remove();if(++visited>2)throw new AssertionError("Guard iterator must advance");}
         guarded.clear();guarded.removeIf(value->true);test.assertTrue(guarded.size()==1,"Bulk and iterator list removal are refused without looping");
         var ordinary=test.spawn(EntityType.PIG,new BlockPos(4,4,2));ordinary.discard();test.assertTrue(ordinary.isRemoved(),"Ordinary entity removal is unaffected");
@@ -69,7 +69,7 @@ public final class TranscenCompatibilityChecks {
     @GameTest(template="empty",timeoutTicks=200)
     public static void privateLedgerCoexistence(GameTestHelper test){
         var pig=new PrivateLedgerPig(test.getLevel());
-        test.assertTrue(nativecore_EngenderHooks.custom_getHealthOf(pig)==200&&nativecore_EngenderHooks.custom_isAliveOf(pig)&&!nativecore_EngenderHooks.custom_isDeadOrDyingOf(pig),"Untouched private ledgers cannot be misclassified as dead by the true health decoy");
+        test.assertTrue(EngenderHooks.custom_getHealthOf(pig)==200&&EngenderHooks.custom_isAliveOf(pig)&&!EngenderHooks.custom_isDeadOrDyingOf(pig),"Untouched private ledgers cannot be misclassified as dead by the true health decoy");
         test.succeed();
     }
     public static final class CountedPig extends Pig {

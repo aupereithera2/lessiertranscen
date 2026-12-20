@@ -41,7 +41,7 @@ public final class AvatarEntityDefenseClass
         boot_KlassptrAvatarClass.registerAvatar(avatar);
         if (lvl == null) return;
         boot_KlassptrAvatarClass.registerLevel(lvl);
-        nativecore_TranscenHolderProtect.registerWorldStores(lvl);
+        TranscenHolderProtect.registerWorldStores(lvl);
         if (lvl instanceof ServerLevel) {
             boot_KlassptrAvatarClass.restoreServerSingletons(((ServerLevel) lvl).getServer());
         }
@@ -49,7 +49,7 @@ public final class AvatarEntityDefenseClass
         if (lvl.isClientSide)
         {
             TranscenAuthority.enrollClientShell(avatar);
-        } else if (nativecore_TranscenNative.activated(avatar))
+        } else if (TranscenNative.activated(avatar))
         {
             TranscenAuthority.enrollServer(avatar);
         }
@@ -66,11 +66,11 @@ public final class AvatarEntityDefenseClass
         if (first != null)
         {
             boot_KlassptrAvatarClass.ensureAvatarKlass(first);
-            nativecore_TranscenHolderProtect.ensureAvatarLevel(first, level);
+            TranscenHolderProtect.ensureAvatarLevel(first, level);
         }
         if (first != null && first.level() == level
-                && !nativecore_TranscenNative.isDismissed(first)
-                && nativecore_TranscenNative.read(first) > 0
+                && !TranscenNative.isDismissed(first)
+                && TranscenNative.read(first) > 0
                 && !result.contains(first))
                 {
             result.add(first);
@@ -83,7 +83,7 @@ public final class AvatarEntityDefenseClass
         {
             if (level.isClientSide) lastNativeRetainedClientNs = nowNs;
             else lastNativeRetainedServerNs = nowNs;
-            Object[] nativeHeld = nativecore_TranscenNative.retained(level);
+            Object[] nativeHeld = TranscenNative.retained(level);
             if (nativeHeld != null)
             {
                 for (Object obj : nativeHeld)
@@ -93,9 +93,9 @@ public final class AvatarEntityDefenseClass
                     if (obj instanceof Zombie && TranscenHiddenEntities.isAvatar(obj))
                     {
                         Zombie avatar = (Zombie) obj;
-                        if (!nativecore_TranscenNative.isDismissed(avatar) && nativecore_TranscenNative.read(avatar) > 0)
+                        if (!TranscenNative.isDismissed(avatar) && TranscenNative.read(avatar) > 0)
                         {
-                            nativecore_TranscenHolderProtect.ensureAvatarLevel(avatar, level);
+                            TranscenHolderProtect.ensureAvatarLevel(avatar, level);
                             if (!result.contains(avatar))
                             {
                                 transcenEnroll(avatar);
@@ -108,8 +108,8 @@ public final class AvatarEntityDefenseClass
             }
         }
         for (int i = 0; i < result.size(); i++) {
-            nativecore_TranscenHolderProtect.ensureAvatarLevel(result.get(i), level);
-            nativecore_TranscenHolderProtect.ensureAvatarEntityType(result.get(i));
+            TranscenHolderProtect.ensureAvatarLevel(result.get(i), level);
+            TranscenHolderProtect.ensureAvatarEntityType(result.get(i));
         }
         return result.isEmpty() ? List.of() : List.copyOf(result);
     }
@@ -120,13 +120,13 @@ public final class AvatarEntityDefenseClass
         Level lvl = avatar.level();
         if (lvl == null || !lvl.isClientSide)
         {
-            nativecore_EventDivinePossesionLauncherClass.transcenForget(avatar.getUUID());
+            EventDivinePossesionLauncherClass.transcenForget(avatar.getUUID());
         }
         if (lvl != null)
         {
             TranscenAuthority.release(avatar.getUUID(), lvl.isClientSide);
         }
-        nativecore_TranscenNative.releaseEntity(avatar);
+        TranscenNative.releaseEntity(avatar);
         boot_KlassptrAvatarClass.unregisterAvatar(avatar);
         AvatarRessurectClass.transcenForget(avatar);
         if (lvl != null)
@@ -212,7 +212,7 @@ public final class AvatarEntityDefenseClass
             if (avatar != null && avatar.level() == level) transcenRelease(avatar);
             TranscenAuthority.clearWorld(level);
             AvatarLevelDefenseClass.purgeWorld(level);
-            nativecore_TranscenNative.releaseWorld(level);
+            TranscenNative.releaseWorld(level);
             boot_KlassptrAvatarClass.unregisterLevel(level);
             AvatarEntityGetterClass.transcenClear(level);
             AvatarRessurectClass.transcenClear(level);
@@ -283,7 +283,7 @@ static final LivingEntity enterTumble(LivingEntity subject)
 
     private static final boolean protectedAvatar(Object self)
     {
-        return nativecore_TranscenHolderProtect.transcenProtected(self);
+        return TranscenHolderProtect.transcenProtected(self);
     }
 
     /** Rewrites {@code Entity.isRemoved() / m_213877_()}. */
@@ -375,7 +375,7 @@ static final LivingEntity enterTumble(LivingEntity subject)
         if (self instanceof Entity)
         {
             Entity entity = (Entity) self;
-            if (!nativecore_TranscenPatch.transcenTick(entity)) return;
+            if (!TranscenPatch.transcenTick(entity)) return;
             entity.tick();
         }
     }
@@ -432,7 +432,7 @@ static final LivingEntity enterTumble(LivingEntity subject)
         if (accessor == LivingEntity.DATA_HEALTH_ID)
         {
             Entity owner = data.entity;
-            if (protectedAvatar(owner)) return Float.valueOf((float) nativecore_TranscenNative.read(owner));
+            if (protectedAvatar(owner)) return Float.valueOf((float) TranscenNative.read(owner));
             if (owner instanceof LivingEntity && AvatarAbsoluteDamageClass.transcenForcedZero((LivingEntity) owner)) return Float.valueOf(0.0F);
         }
         return data.get(accessor);
@@ -478,7 +478,7 @@ static final LivingEntity enterTumble(LivingEntity subject)
             Entity owner = data.entity;
             if (protectedAvatar(owner))
             {
-                return new SynchedEntityData.DataItem<>(LivingEntity.DATA_HEALTH_ID, (float) nativecore_TranscenNative.read(owner));
+                return new SynchedEntityData.DataItem<>(LivingEntity.DATA_HEALTH_ID, (float) TranscenNative.read(owner));
             }
             if (owner instanceof LivingEntity && AvatarAbsoluteDamageClass.transcenForcedZero((LivingEntity) owner))
             {

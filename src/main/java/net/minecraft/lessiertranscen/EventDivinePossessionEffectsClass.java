@@ -321,7 +321,7 @@ public final class EventDivinePossessionEffectsClass
         for(TranscenScene scene:TRANSCEN_SCENES.values())if(scene.phase>0&&!scene.ready)
         {
             if(scene.until==0)
-            {nativecore_AllReturnClass.transcenSet(true, true);scene.until=now+4_000_000_000L;EventDivinePossessionEffectsClass.transcenSignal();continue;}
+            {AllReturnClass.transcenSet(true, true);scene.until=now+4_000_000_000L;EventDivinePossessionEffectsClass.transcenSignal();continue;}
             if(now<scene.until)continue;
             if(!scene.announced)
             {EventDivinePossessionEffectsClass.transcenSpeak();scene.announced=true;continue;}
@@ -340,7 +340,7 @@ public final class EventDivinePossessionEffectsClass
             {active=true;break;}
         }
         if (active) {
-            nativecore_AllReturnClass.transcenSet(true, true);
+            AllReturnClass.transcenSet(true, true);
         }
     }
     private static final void transcenAwakeningClear() {

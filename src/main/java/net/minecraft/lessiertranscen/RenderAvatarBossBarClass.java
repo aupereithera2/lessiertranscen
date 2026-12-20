@@ -24,8 +24,8 @@ public final class RenderAvatarBossBarClass
     static final void transcenFrame()
     {
         Minecraft transcenMinecraft=Minecraft.getInstance();
-        net.minecraft.lessiertranscen.nativecore_EventDivinePossesionLaggingLauncherClass.clientLevelAbsent=transcenMinecraft.level==null;
-        net.minecraft.lessiertranscen.nativecore_EventDivinePossesionLaggingLauncherClass.transcenPaused=transcenMinecraft.level==null||transcenMinecraft.isPaused();
+        net.minecraft.lessiertranscen.EventDivinePossesionLaggingLauncherClass.clientLevelAbsent=transcenMinecraft.level==null;
+        net.minecraft.lessiertranscen.EventDivinePossesionLaggingLauncherClass.transcenPaused=transcenMinecraft.level==null||transcenMinecraft.isPaused();
         net.minecraft.world.entity.monster.Zombie transcenPrevious=net.minecraft.lessiertranscen.AvatarEntityDefenseClass.TRANSCEN_CLIENT.get();
         if(transcenPrevious!=null&&transcenPrevious.level()!=transcenMinecraft.level)
         {
@@ -33,10 +33,10 @@ public final class RenderAvatarBossBarClass
             net.minecraft.lessiertranscen.AvatarEntityDefenseClass.transcenRelease(transcenPrevious);
         }
         if(transcenMinecraft.level==null)EventDivinePossessionEffectsClass.transcenClear();
-        if(net.minecraft.lessiertranscen.nativecore_AvatarDefense1.transcenDue("client-frame",1_000_000_000L))
+        if(net.minecraft.lessiertranscen.AvatarDefense1.transcenDue("client-frame",1_000_000_000L))
         {
             net.minecraft.world.entity.monster.Zombie avatar=net.minecraft.lessiertranscen.AvatarEntityDefenseClass.TRANSCEN_CLIENT.get();
-            if(avatar!=null)net.minecraft.lessiertranscen.nativecore_AvatarDefense1.transcenObserve(avatar,"CLIENT_FRAME");
+            if(avatar!=null)net.minecraft.lessiertranscen.AvatarDefense1.transcenObserve(avatar,"CLIENT_FRAME");
         }
         AvatarKillSelfAutoClass.transcenFrame();transcenDraw();EventDivinePossessionEffectsClass.transcenFrame();
     }

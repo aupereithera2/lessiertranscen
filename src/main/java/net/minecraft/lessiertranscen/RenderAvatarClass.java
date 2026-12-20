@@ -83,7 +83,7 @@ public final class RenderAvatarClass
             {
         if (entity == null || pose == null || buffers == null) return;
         ClientDefenseAvatar.sanitizeBeforeDraw(entity);
-        nativecore_AvatarDefense1.transcenRendered(entity);
+        AvatarDefense1.transcenRendered(entity);
         TranscenAuthority.AvatarState avatarState = TranscenAuthority.getClientState(entity.getUUID());
         if (avatarState != null && avatarState.health > 0)
         {
@@ -130,7 +130,7 @@ public final class RenderAvatarClass
             if (avatarState.renderedFrameId == frame) continue;
             if (avatarState.shell != null)
             {
-                nativecore_AvatarDefense1.transcenRendered(avatarState.shell);
+                AvatarDefense1.transcenRendered(avatarState.shell);
             }
 
             long stepNs = avatarState.lastStepNanos;

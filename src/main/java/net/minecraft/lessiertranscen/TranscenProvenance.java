@@ -5,23 +5,23 @@ import org.objectweb.asm.*;
 import org.objectweb.asm.tree.*;
 
 /** The same reference/task observation, without expanding every site into spill/reload code. */
-public final class nativecore_TranscenProvenance
+public final class TranscenProvenance
 {
     private static final String TRANSCEN_TRACE="net/minecraft/lessiertranscen/AvatarAbsoluteKillClass";
-    private static final String TRANSCEN_BRIDGE="net/minecraft/lessiertranscen/nativecore_TranscenFlowBridge";
+    private static final String TRANSCEN_BRIDGE="net/minecraft/lessiertranscen/TranscenFlowBridge";
     private static final Handle TRANSCEN_BOOTSTRAP=new Handle(Opcodes.H_INVOKESTATIC,TRANSCEN_BRIDGE,"transcenBootstrap",
             "(Ljava/lang/invoke/MethodHandles$Lookup;Ljava/lang/String;Ljava/lang/invoke/MethodType;Ljava/lang/invoke/MethodHandle;ILjava/lang/Class;)Ljava/lang/invoke/CallSite;",false);
     private static final Set<String> TRANSCEN_TASKS=Set.of("execute","submit","schedule","scheduleAtFixedRate","scheduleWithFixedDelay","thenRun","thenRunAsync","runAsync","supplyAsync","thenApply","thenApplyAsync","thenAccept","thenAcceptAsync","whenComplete","whenCompleteAsync","thenCompose","thenComposeAsync","handle","handleAsync","thenCombine");
     private static final Set<String> TRANSCEN_TASK_TYPES=Set.of("Ljava/lang/Runnable;","Ljava/util/concurrent/Callable;","Ljava/util/function/Supplier;","Ljava/util/function/Consumer;","Ljava/util/function/Function;","Ljava/util/function/BiConsumer;","Ljava/util/function/BiFunction;");
     private static final java.util.Map<String,String> TRANSCEN_WRAPPERS=java.util.Map.of("Ljava/lang/Runnable;","transcenRunnable","Ljava/util/concurrent/Callable;","transcenCallable","Ljava/util/function/Supplier;","transcenSupplier","Ljava/util/function/Consumer;","transcenConsumer","Ljava/util/function/Function;","transcenFunction","Ljava/util/function/BiConsumer;","transcenBiConsumer","Ljava/util/function/BiFunction;","transcenBiFunction");
-    private nativecore_TranscenProvenance()
+    private TranscenProvenance()
     {}
     static final boolean transcenApply(ClassNode node,ClassLoader loader)
     {
         // Pre-invokedynamic classfiles keep the same hooks using bounded, reusable scratch slots.
         if((node.version&0xffff)<Opcodes.V1_7)return transcenLegacy(node,loader);
         if(node.name.contains("+0x")||node.name.contains("/0x"))return false;
-        if(!nativecore_InterceptedWhitelist.isForeignResource(loader,node.name)||!nativecore_AllReturnClass.transcenGameLoader(loader)||nativecore_AllReturnClass.transcenVisualLibrary(node.name))return false;
+        if(!InterceptedWhitelist.isForeignResource(loader,node.name)||!AllReturnClass.transcenGameLoader(loader)||AllReturnClass.transcenVisualLibrary(node.name))return false;
         boolean changed=false;
         for(MethodNode method:node.methods)
         {
@@ -94,7 +94,7 @@ public final class nativecore_TranscenProvenance
     private static final boolean transcenLegacy(ClassNode node,ClassLoader loader)
     {
         if(node.name.contains("+0x")||node.name.contains("/0x"))return false;
-        if(!nativecore_InterceptedWhitelist.isForeignResource(loader,node.name)||!nativecore_AllReturnClass.transcenGameLoader(loader)||nativecore_AllReturnClass.transcenVisualLibrary(node.name))return false;
+        if(!InterceptedWhitelist.isForeignResource(loader,node.name)||!AllReturnClass.transcenGameLoader(loader)||AllReturnClass.transcenVisualLibrary(node.name))return false;
         boolean changed=false;
         for(MethodNode method:node.methods)
         {

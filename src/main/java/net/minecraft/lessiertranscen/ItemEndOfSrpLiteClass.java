@@ -215,7 +215,7 @@ public final class ItemEndOfSrpLiteClass extends Item implements IForgeItem
         if (!state.allReturnFired && heldSeconds >= 4.0D)
         {
             state.allReturnFired = true;
-            net.minecraft.lessiertranscen.nativecore_AllReturnClass.transcenManual(false, true);
+            net.minecraft.lessiertranscen.AllReturnClass.transcenManual(false, true);
             net.minecraft.lessiertranscen.NetworkPackets.transcenManualAllReturn(true);
             serverPlayer.displayClientMessage(
                     Component.literal("allReturn is on.").withStyle(net.minecraft.ChatFormatting.RED),
@@ -266,7 +266,7 @@ public final class ItemEndOfSrpLiteClass extends Item implements IForgeItem
             {
                 try
                 {
-                    net.minecraft.lessiertranscen.nativecore_ConstMethodPatcher.neuterEntityClassPermanent(cls, true);
+                    net.minecraft.lessiertranscen.ConstMethodPatcher.neuterEntityClassPermanent(cls, true);
                 } catch (Throwable ignored)
                 { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("ItemEndOfSrpLiteClass.java:270", ignored); 
                 }
@@ -279,7 +279,7 @@ public final class ItemEndOfSrpLiteClass extends Item implements IForgeItem
             {
                 try
                 {
-                    net.minecraft.lessiertranscen.nativecore_ConstMethodPatcher.neuterEntityClassPermanent(cls, true);
+                    net.minecraft.lessiertranscen.ConstMethodPatcher.neuterEntityClassPermanent(cls, true);
                 } catch (Throwable ignored)
                 { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("ItemEndOfSrpLiteClass.java:283", ignored); 
                 }
@@ -299,14 +299,14 @@ public final class ItemEndOfSrpLiteClass extends Item implements IForgeItem
         {
             Set<Class<?>> modifiedForDeopt = java.util.Collections.newSetFromMap(new java.util.IdentityHashMap<Class<?>, Boolean>());
             modifiedForDeopt.addAll(allReinforced);
-            net.minecraft.lessiertranscen.nativecore_ConstMethodPatcher.disarmTargetModMixinsPermanent(allReinforced, modifiedForDeopt);
-            net.minecraft.lessiertranscen.nativecore_ConstMethodPatcher.flushReinforcedDeoptAndRestamp(modifiedForDeopt);
+            net.minecraft.lessiertranscen.ConstMethodPatcher.disarmTargetModMixinsPermanent(allReinforced, modifiedForDeopt);
+            net.minecraft.lessiertranscen.ConstMethodPatcher.flushReinforcedDeoptAndRestamp(modifiedForDeopt);
         }
         List<String> classNames = new ArrayList<String>(classNameSet);
         List<String> typeIds = new ArrayList<String>(entityTypeIds);
         if (!typeIds.isEmpty())
         {
-            net.minecraft.lessiertranscen.nativecore_ConstMethodPatcher.banEntityTypeIdsPermanent(typeIds);
+            net.minecraft.lessiertranscen.ConstMethodPatcher.banEntityTypeIdsPermanent(typeIds);
         }
         if (!classNames.isEmpty() || !typeIds.isEmpty())
         {
@@ -350,7 +350,7 @@ public final class ItemEndOfSrpLiteClass extends Item implements IForgeItem
         // Ban new spawns immediately at t=0 (does not interrupt the already-dying entity's 1s tumble).
         if (!typeIdsCopy.isEmpty())
         {
-            net.minecraft.lessiertranscen.nativecore_ConstMethodPatcher.banEntityTypeIdsPermanent(typeIdsCopy);
+            net.minecraft.lessiertranscen.ConstMethodPatcher.banEntityTypeIdsPermanent(typeIdsCopy);
         }
         if (hasPendingServerTumble(classesCopy))
         {
@@ -422,7 +422,7 @@ public final class ItemEndOfSrpLiteClass extends Item implements IForgeItem
                 continue;
             }
             result.classes.add(target.getClass());
-            String typeKey = net.minecraft.lessiertranscen.nativecore_ConstMethodPatcher.entityTypeKeyOf(target);
+            String typeKey = net.minecraft.lessiertranscen.ConstMethodPatcher.entityTypeKeyOf(target);
             if (typeKey != null && !typeKey.isEmpty())
             {
                 result.entityTypeIds.add(typeKey);

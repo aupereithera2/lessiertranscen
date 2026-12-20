@@ -41,10 +41,10 @@ public final class TranscenAnnihilation
             return false;
         }
         Entity entity = (Entity) value;
-        if (AvatarAbsoluteDamageClass.transcenIgnored(entity) || net.minecraft.lessiertranscen.nativecore_InterceptedWhitelist.isOwn(entity.getClass())) {
+        if (AvatarAbsoluteDamageClass.transcenIgnored(entity) || net.minecraft.lessiertranscen.InterceptedWhitelist.isOwn(entity.getClass())) {
             return false;
         }
-        if (net.minecraft.lessiertranscen.nativecore_ConstMethodPatcher.isEntityPermanentlyBanned(entity)
+        if (net.minecraft.lessiertranscen.ConstMethodPatcher.isEntityPermanentlyBanned(entity)
                 && !AvatarAbsoluteDamageClass.transcenPending(entity) && !transcenDoomed(entity)) {
             return true;
         }

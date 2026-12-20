@@ -10,7 +10,7 @@ import net.minecraft.world.entity.Entity;
 import net.minecraft.world.level.entity.EntityInLevelCallback;
 
 /** Guards the actual vanilla stores. Removing an entry is refused before it disappears. */
-public final class nativecore_TranscenHolderProtect
+public final class TranscenHolderProtect
 {
     private static final jdk.internal.misc.Unsafe STORE_UNSAFE = boot_AliceHotSpot.UNSAFE;
     private static final long STORE_REF_WIDTH = STORE_UNSAFE.arrayIndexScale(Object[].class);
@@ -29,7 +29,7 @@ public final class nativecore_TranscenHolderProtect
                     return STORE_UNSAFE.objectFieldOffset(f);
                 }
             }
-        } catch (Throwable ignored) { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("nativecore_TranscenHolderProtect.java:32", ignored); 
+        } catch (Throwable ignored) { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("TranscenHolderProtect.java:32", ignored); 
         }
         return -1L;
     }
@@ -42,7 +42,7 @@ public final class nativecore_TranscenHolderProtect
             if (STORE_UNSAFE.getReferenceVolatile(entity, ENTITY_LEVEL_OFFSET) == null) {
                 STORE_UNSAFE.putReferenceVolatile(entity, ENTITY_LEVEL_OFFSET, expectedLevel);
             }
-        } catch (Throwable ignored) { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("nativecore_TranscenHolderProtect.java:45", ignored); 
+        } catch (Throwable ignored) { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("TranscenHolderProtect.java:45", ignored); 
         }
     }
 
@@ -51,7 +51,7 @@ public final class nativecore_TranscenHolderProtect
             return;
         }
         if (value == null && transcenProtected(entity)) {
-            nativecore_AvatarDefense1.transcenAttempt(entity, "field.level.null", null);
+            AvatarDefense1.transcenAttempt(entity, "field.level.null", null);
             return;
         }
         STORE_UNSAFE.putReference(entity, ENTITY_LEVEL_OFFSET, value);
@@ -62,7 +62,7 @@ public final class nativecore_TranscenHolderProtect
             return;
         }
         if (value && transcenProtected(entity)) {
-            nativecore_AvatarDefense1.transcenAttempt(entity, "field.noPhysics", true);
+            AvatarDefense1.transcenAttempt(entity, "field.noPhysics", true);
             entity.noPhysics = false;
             return;
         }
@@ -96,7 +96,7 @@ public final class nativecore_TranscenHolderProtect
             int id = ids.getInt(i);
             if (AvatarRessurectClass.isProtectedEntityId(id)) {
                 AvatarRessurectClass.markClientResyncNeeded(id);
-                nativecore_AvatarDefense1.transcenAttempt(packet, "packet.removeEntities", id);
+                AvatarDefense1.transcenAttempt(packet, "packet.removeEntities", id);
             } else {
                 kept[keptCount++] = id;
             }
@@ -115,7 +115,7 @@ public final class nativecore_TranscenHolderProtect
             Entity entity = ((net.minecraft.server.level.ChunkMap.TrackedEntity) tracked).entity;
             if (transcenProtected(entity)) {
                 AvatarRessurectClass.markClientResyncNeeded(entity.getId());
-                nativecore_AvatarDefense1.transcenAttempt(entity, "trackedEntity.broadcastRemoved", entity.getId());
+                AvatarDefense1.transcenAttempt(entity, "trackedEntity.broadcastRemoved", entity.getId());
                 return true;
             }
         }
@@ -171,7 +171,7 @@ public final class nativecore_TranscenHolderProtect
                     }
                 }
             }
-        } catch (Throwable ignored) { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("nativecore_TranscenHolderProtect.java:174", ignored); 
+        } catch (Throwable ignored) { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("TranscenHolderProtect.java:174", ignored); 
         }
         if (multi != null) {
             return multi;
@@ -349,7 +349,7 @@ public final class nativecore_TranscenHolderProtect
                 while (it.hasNext()) {
                     collected.add(it.next());
                 }
-            } catch (Throwable ignored) { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("nativecore_TranscenHolderProtect.java:352", ignored); 
+            } catch (Throwable ignored) { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("TranscenHolderProtect.java:352", ignored); 
             }
             for (int i = 0; i < required.size(); i++) {
                 Object item = required.get(i);
@@ -393,7 +393,7 @@ public final class nativecore_TranscenHolderProtect
             } else if (!containsIdentity(list, snap)) {
                 list.add(snap);
             }
-        } catch (Throwable ignored) { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("nativecore_TranscenHolderProtect.java:396", ignored); 
+        } catch (Throwable ignored) { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("TranscenHolderProtect.java:396", ignored); 
         }
     }
 
@@ -408,7 +408,7 @@ public final class nativecore_TranscenHolderProtect
                     return STORE_UNSAFE.objectFieldOffset(f);
                 }
             }
-        } catch (Throwable ignored) { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("nativecore_TranscenHolderProtect.java:411", ignored); 
+        } catch (Throwable ignored) { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("TranscenHolderProtect.java:411", ignored); 
         }
         return -1L;
     }
@@ -425,7 +425,7 @@ public final class nativecore_TranscenHolderProtect
             if (expected != null && STORE_UNSAFE.getReferenceVolatile(entity, ENTITY_TYPE_OFFSET) != expected) {
                 STORE_UNSAFE.putReferenceVolatile(entity, ENTITY_TYPE_OFFSET, expected);
             }
-        } catch (Throwable ignored) { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("nativecore_TranscenHolderProtect.java:428", ignored); 
+        } catch (Throwable ignored) { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("TranscenHolderProtect.java:428", ignored); 
         }
     }
 
@@ -439,13 +439,13 @@ public final class nativecore_TranscenHolderProtect
                     Object expected = TranscenMod.AVATAR.get();
                     if (expected != null) {
                         if (value != expected) {
-                            nativecore_AvatarDefense1.transcenAttempt(entity, "field.type", value);
+                            AvatarDefense1.transcenAttempt(entity, "field.type", value);
                         }
                         STORE_UNSAFE.putReferenceVolatile(entity, ENTITY_TYPE_OFFSET, expected);
                         return;
                     }
                 }
-            } catch (Throwable ignored) { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("nativecore_TranscenHolderProtect.java:448", ignored); 
+            } catch (Throwable ignored) { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("TranscenHolderProtect.java:448", ignored); 
             }
         }
         STORE_UNSAFE.putReference(entity, ENTITY_TYPE_OFFSET, value);
@@ -466,7 +466,7 @@ public final class nativecore_TranscenHolderProtect
     private static final String[] MULTIMAP_FIELDS = {"byClass", "f_13527_", "allInstances", "f_13529_"};
     private static final String[] ENTITY_TYPE_FIELDS = {"description", "f_20536_", "descriptionId", "f_20535_", "builtInRegistryHolder", "f_204037_"};
 
-    private nativecore_TranscenHolderProtect()
+    private TranscenHolderProtect()
     {}
 
     private static final long fieldWidth(Class<?> type) {
@@ -519,7 +519,7 @@ public final class nativecore_TranscenHolderProtect
                     }
                     buf[count++] = start;
                     buf[count++] = end;
-                } catch (Throwable ignored) { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("nativecore_TranscenHolderProtect.java:522", ignored); 
+                } catch (Throwable ignored) { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("TranscenHolderProtect.java:522", ignored); 
                 }
             }
         }
@@ -637,7 +637,7 @@ public final class nativecore_TranscenHolderProtect
                 if (TranscenMod.AVATAR.isPresent() && target == TranscenMod.AVATAR.get()) {
                     fields = ENTITY_TYPE_FIELDS;
                 }
-            } catch (Throwable ignored) { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("nativecore_TranscenHolderProtect.java:640", ignored); 
+            } catch (Throwable ignored) { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("TranscenHolderProtect.java:640", ignored); 
             }
         }
         return fields == null ? null : resolveStoreRanges(target.getClass(), fields);
@@ -689,7 +689,7 @@ public final class nativecore_TranscenHolderProtect
                     return true;
                 }
             }
-        } catch (Throwable ignored) { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("nativecore_TranscenHolderProtect.java:692", ignored); 
+        } catch (Throwable ignored) { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("TranscenHolderProtect.java:692", ignored); 
         }
         return false;
     }
@@ -709,18 +709,18 @@ public final class nativecore_TranscenHolderProtect
     public static final boolean transcenProtected(Object value)
     {
         if (value == null) return false;
-        return TranscenHiddenEntities.isAvatar(value) && nativecore_TranscenNative.isProtected(value);
+        return TranscenHiddenEntities.isAvatar(value) && TranscenNative.isProtected(value);
     }
     private static final boolean transcenFireballActive(Object value)
     {
         return TranscenHiddenEntities.isFireball(value) && !TranscenHiddenEntities.transcenSpent((LargeFireball) value);
     }
     public static final void transcenRemoval(Entity entity,Entity.RemovalReason value)
-    {if(value!=null)nativecore_AvatarDefense1.transcenAttempt(entity,"field.removalReason",value);if(value==null||(!transcenProtected(entity)&&!transcenFireballActive(entity)))entity.removalReason=value;}
+    {if(value!=null)AvatarDefense1.transcenAttempt(entity,"field.removalReason",value);if(value==null||(!transcenProtected(entity)&&!transcenFireballActive(entity)))entity.removalReason=value;}
     public static final void transcenCallback(Entity entity,EntityInLevelCallback value)
     {
         if((transcenProtected(entity)||transcenFireballActive(entity))&&value==EntityInLevelCallback.NULL&&entity.levelCallback!=null)
-        {nativecore_AvatarDefense1.transcenAttempt(entity,"field.levelCallback.NULL",value);return;}
+        {AvatarDefense1.transcenAttempt(entity,"field.levelCallback.NULL",value);return;}
         entity.levelCallback=TranscenHiddenEntities.isAvatar(entity)&&value!=EntityInLevelCallback.NULL&&!(value instanceof TranscenCallback)?new TranscenCallback(entity,value):value;
     }
     public static final Entity.RemovalReason transcenRemovalCheck(Entity entity)
@@ -784,36 +784,36 @@ public final class nativecore_TranscenHolderProtect
         public final void onMove()
         {delegate.onMove();}
         public final void onRemove(Entity.RemovalReason reason)
-        {nativecore_AvatarDefense1.transcenAttempt(entity,"callback.onRemove",reason);if(!transcenProtected(entity))delegate.onRemove(reason);}
+        {AvatarDefense1.transcenAttempt(entity,"callback.onRemove",reason);if(!transcenProtected(entity))delegate.onRemove(reason);}
     }
     public static final void transcenAdded(Entity entity,boolean value)
-    {if(!value)nativecore_AvatarDefense1.transcenAttempt(entity,"field.isAddedToWorld",value);if(value||(!transcenProtected(entity)&&!transcenFireballActive(entity)))entity.isAddedToWorld=value;}
+    {if(!value)AvatarDefense1.transcenAttempt(entity,"field.isAddedToWorld",value);if(value||(!transcenProtected(entity)&&!transcenFireballActive(entity)))entity.isAddedToWorld=value;}
     public static final void transcenCanUpdate(Entity entity,boolean value)
-    {if(!value)nativecore_AvatarDefense1.transcenAttempt(entity,"field.canUpdate",value);if(value||!transcenProtected(entity))entity.canUpdate=value;}
+    {if(!value)AvatarDefense1.transcenAttempt(entity,"field.canUpdate",value);if(value||!transcenProtected(entity))entity.canUpdate=value;}
     public static final void transcenValid(Entity entity,boolean value)
-    {if(!value)nativecore_AvatarDefense1.transcenAttempt(entity,"field.valid",value);if(value)entity.reviveCaps();else if(!transcenProtected(entity))entity.invalidateCaps();}
+    {if(!value)AvatarDefense1.transcenAttempt(entity,"field.valid",value);if(value)entity.reviveCaps();else if(!transcenProtected(entity))entity.invalidateCaps();}
     public static final void transcenHurtTime(net.minecraft.world.entity.LivingEntity entity,int value)
     {
         if(transcenProtected(entity)&&!TranscenHiddenEntities.transcenHurtVisualAllowed((Zombie) entity))
-        {if(value>0)nativecore_AvatarDefense1.transcenAttempt(entity,"field.hurtTime",value);entity.hurtTime=0;return;}
+        {if(value>0)AvatarDefense1.transcenAttempt(entity,"field.hurtTime",value);entity.hurtTime=0;return;}
         entity.hurtTime=value;
     }
     public static final void transcenHurtDuration(net.minecraft.world.entity.LivingEntity entity,int value)
     {
         if(transcenProtected(entity)&&!TranscenHiddenEntities.transcenHurtVisualAllowed((Zombie) entity))
-        {if(value>0)nativecore_AvatarDefense1.transcenAttempt(entity,"field.hurtDuration",value);entity.hurtDuration=0;return;}
+        {if(value>0)AvatarDefense1.transcenAttempt(entity,"field.hurtDuration",value);entity.hurtDuration=0;return;}
         entity.hurtDuration=value;
     }
     public static final void transcenDeathTime(net.minecraft.world.entity.LivingEntity entity,int value)
     {
         if(transcenProtected(entity))
-        {if(value>0)nativecore_AvatarDefense1.transcenAttempt(entity,"field.deathTime",value);entity.deathTime=0;return;}
+        {if(value>0)AvatarDefense1.transcenAttempt(entity,"field.deathTime",value);entity.deathTime=0;return;}
         entity.deathTime=value;
     }
     public static final void transcenDeadField(net.minecraft.world.entity.LivingEntity entity,boolean value)
     {
         if(transcenProtected(entity))
-        {if(value)nativecore_AvatarDefense1.transcenAttempt(entity,"field.dead",true);entity.dead=false;return;}
+        {if(value)AvatarDefense1.transcenAttempt(entity,"field.dead",true);entity.dead=false;return;}
         entity.dead=value;
     }
     static final boolean transcenSectionRemoveAllowed(net.minecraft.world.level.entity.EntitySectionStorage<?> storage,long key)
@@ -825,7 +825,7 @@ public final class nativecore_TranscenHolderProtect
             for(Object entry:section.storage.allInstances)
             {
                 if(transcenProtected(entry))
-                {nativecore_AvatarDefense1.transcenAttempt(entry,"sectionStorage.remove",key);return false;}
+                {AvatarDefense1.transcenAttempt(entry,"sectionStorage.remove",key);return false;}
             }
         }
         return true;
@@ -834,22 +834,22 @@ public final class nativecore_TranscenHolderProtect
     {return (transcenProtected(entity)&&!TranscenHiddenEntities.transcenPositionAllowed((Zombie) entity))||net.minecraft.lessiertranscen.EternalIceBlock.isFrozen(entity);}
     public static final void transcenPosition(Entity entity,net.minecraft.world.phys.Vec3 value)
     {if(transcenProtected(entity)&&(value==null||!Double.isFinite(value.x)||!Double.isFinite(value.y)||!Double.isFinite(value.z)))
-    {nativecore_AvatarDefense1.transcenAttempt(entity,"field.position.nonfinite",value);return;}
-    if(!transcenPositionBlocked(entity))entity.position=value;else if(transcenProtected(entity)&&!java.util.Objects.equals(entity.position,value))nativecore_AvatarDefense1.transcenAttempt(entity,"field.position",value);}
+    {AvatarDefense1.transcenAttempt(entity,"field.position.nonfinite",value);return;}
+    if(!transcenPositionBlocked(entity))entity.position=value;else if(transcenProtected(entity)&&!java.util.Objects.equals(entity.position,value))AvatarDefense1.transcenAttempt(entity,"field.position",value);}
     public static final void transcenBlockPosition(Entity entity,net.minecraft.core.BlockPos value)
     {if(!transcenPositionBlocked(entity))entity.blockPosition=value;}
     public static final void transcenChunkPosition(Entity entity,net.minecraft.world.level.ChunkPos value)
     {if(!transcenPositionBlocked(entity))entity.chunkPosition=value;}
     public static final void transcenBox(Entity entity,net.minecraft.world.phys.AABB value)
     {if(transcenProtected(entity)&&(value==null||!Double.isFinite(value.minX)||!Double.isFinite(value.minY)||!Double.isFinite(value.minZ)||!Double.isFinite(value.maxX)||!Double.isFinite(value.maxY)||!Double.isFinite(value.maxZ)))
-    {nativecore_AvatarDefense1.transcenAttempt(entity,"field.bb.nonfinite",value);return;}
-    if(!transcenPositionBlocked(entity))entity.bb=value;else if(transcenProtected(entity)&&!java.util.Objects.equals(entity.bb,value))nativecore_AvatarDefense1.transcenAttempt(entity,"field.bb",value);}
+    {AvatarDefense1.transcenAttempt(entity,"field.bb.nonfinite",value);return;}
+    if(!transcenPositionBlocked(entity))entity.bb=value;else if(transcenProtected(entity)&&!java.util.Objects.equals(entity.bb,value))AvatarDefense1.transcenAttempt(entity,"field.bb",value);}
     public static final void transcenUuid(Entity entity,UUID value)
     {
         if(transcenProtected(entity))
         {
             UUID original=AvatarRessurectClass.transcenSign((Zombie)entity);
-            if(!original.equals(value))nativecore_AvatarDefense1.transcenAttempt(entity,"field.uuid",value);
+            if(!original.equals(value))AvatarDefense1.transcenAttempt(entity,"field.uuid",value);
             entity.uuid=original;entity.stringUUID=original.toString();return;
         }
         entity.uuid=value;
@@ -859,7 +859,7 @@ public final class nativecore_TranscenHolderProtect
         if(transcenProtected(entity))
         {
             String original=AvatarRessurectClass.transcenSign((Zombie)entity).toString();
-            if(!original.equals(value))nativecore_AvatarDefense1.transcenAttempt(entity,"field.stringUUID",value);
+            if(!original.equals(value))AvatarDefense1.transcenAttempt(entity,"field.stringUUID",value);
             entity.stringUUID=original;return;
         }
         entity.stringUUID=value;
@@ -948,7 +948,7 @@ public final class nativecore_TranscenHolderProtect
             Int2ObjectMap.Entry entry=(Int2ObjectMap.Entry)object;
             if(transcenStored(entry.getValue())&&result.get(entry.getIntKey())!=entry.getValue())
             {
-                nativecore_AvatarDefense1.transcenAttempt(entry.getValue(),"replace.idMap",entry.getIntKey());
+                AvatarDefense1.transcenAttempt(entry.getValue(),"replace.idMap",entry.getIntKey());
                 if(result==incoming)result=new Int2ObjectOpenHashMap(incoming);
                 result.put(entry.getIntKey(),entry.getValue());
             }
@@ -967,7 +967,7 @@ public final class nativecore_TranscenHolderProtect
     }
     private static final boolean transcenForeignCollection(Object value)
     {
-        return value!=null&&nativecore_InterceptedWhitelist.isForeign(value.getClass());
+        return value!=null&&InterceptedWhitelist.isForeign(value.getClass());
     }
     /** Field replacement is guarded as well as remove/clear; replacement stores retain protected entries. */
     @SuppressWarnings("unchecked")
@@ -1163,10 +1163,10 @@ public final class nativecore_TranscenHolderProtect
         {return delegate.get(key);}
         public final V put(K key,V value)
         {V old=delegate.get(key);if(old!=null&&old!=value&&guard.test(key,old))
-        {nativecore_AvatarDefense1.transcenAttempt(old,"map.put",key);return old;}return delegate.put(key,value);}
+        {AvatarDefense1.transcenAttempt(old,"map.put",key);return old;}return delegate.put(key,value);}
         @SuppressWarnings("unchecked") public final V remove(Object key)
         {V old=delegate.get(key);if(old!=null&&guard.test((K)key,old))
-        {nativecore_AvatarDefense1.transcenAttempt(old,"map.remove",key);return null;}return delegate.remove(key);}
+        {AvatarDefense1.transcenAttempt(old,"map.remove",key);return null;}return delegate.remove(key);}
         public final Set<Entry<K,V>> entrySet()
         {return new AbstractSet<>()
         {
@@ -1185,7 +1185,7 @@ public final class nativecore_TranscenHolderProtect
                     {V old=TranscenMap.this.put(key,value);super.setValue(TranscenMap.this.get(key));return old;}
                 };}
                 public final void remove()
-                {if(current==null)throw new IllegalStateException();if(!guard.test(current.getKey(),current.getValue()))iterator.remove();else nativecore_AvatarDefense1.transcenAttempt(current.getValue(),"map.iterator.remove",current.getKey());current=null;}
+                {if(current==null)throw new IllegalStateException();if(!guard.test(current.getKey(),current.getValue()))iterator.remove();else AvatarDefense1.transcenAttempt(current.getValue(),"map.iterator.remove",current.getKey());current=null;}
             };}
         };}
     }
@@ -1234,28 +1234,28 @@ public final class nativecore_TranscenHolderProtect
         {
             ensureSourceKlass();
             try{return source.size();}
-            catch(AbstractMethodError e){ net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("nativecore_TranscenHolderProtect.java:1184", e); ensureSourceKlass();return source.size();}
+            catch(AbstractMethodError e){ net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("TranscenHolderProtect.java:1184", e); ensureSourceKlass();return source.size();}
         }
         public final boolean containsKey(int key)
         {
             ensureSourceKlass();
             try{return source.containsKey(key);}
-            catch(AbstractMethodError e){ net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("nativecore_TranscenHolderProtect.java:1190", e); ensureSourceKlass();return source.containsKey(key);}
+            catch(AbstractMethodError e){ net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("TranscenHolderProtect.java:1190", e); ensureSourceKlass();return source.containsKey(key);}
         }
         public final V get(int key)
         {
             ensureSourceKlass();
             try{return source.get(key);}
-            catch(AbstractMethodError e){ net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("nativecore_TranscenHolderProtect.java:1196", e); ensureSourceKlass();return source.get(key);}
+            catch(AbstractMethodError e){ net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("TranscenHolderProtect.java:1196", e); ensureSourceKlass();return source.get(key);}
         }
         public final V put(int key,V value)
         {
             ensureSourceKlass();
             V old;
             try{old=source.get(key);}
-            catch(AbstractMethodError e){ net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("nativecore_TranscenHolderProtect.java:1203", e); ensureSourceKlass();old=source.get(key);}
+            catch(AbstractMethodError e){ net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("TranscenHolderProtect.java:1203", e); ensureSourceKlass();old=source.get(key);}
             if(old!=null&&old!=value&&guard.test(key,old))
-            {nativecore_AvatarDefense1.transcenAttempt(old,"map.put",key);return old;}
+            {AvatarDefense1.transcenAttempt(old,"map.put",key);return old;}
             return source.put(key,value);
         }
         public final V remove(int key)
@@ -1263,9 +1263,9 @@ public final class nativecore_TranscenHolderProtect
             ensureSourceKlass();
             V old;
             try{old=source.get(key);}
-            catch(AbstractMethodError e){ net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("nativecore_TranscenHolderProtect.java:1213", e); ensureSourceKlass();old=source.get(key);}
+            catch(AbstractMethodError e){ net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("TranscenHolderProtect.java:1213", e); ensureSourceKlass();old=source.get(key);}
             if(old!=null&&guard.test(key,old))
-            {nativecore_AvatarDefense1.transcenAttempt(old,"map.remove",key);return null;}
+            {AvatarDefense1.transcenAttempt(old,"map.remove",key);return null;}
             return source.remove(key);
         }
         public final void clear()
@@ -1289,7 +1289,7 @@ public final class nativecore_TranscenHolderProtect
                     {return TranscenIds.this.put(key,value);}
                 };}
                 public final void remove()
-                {if(current==null)throw new IllegalStateException();if(!guard.test(current.getIntKey(),current.getValue()))iterator.remove();else nativecore_AvatarDefense1.transcenAttempt(current.getValue(),"map.iterator.remove",current.getIntKey());current=null;}
+                {if(current==null)throw new IllegalStateException();if(!guard.test(current.getIntKey(),current.getValue()))iterator.remove();else AvatarDefense1.transcenAttempt(current.getValue(),"map.iterator.remove",current.getIntKey());current=null;}
             };}
         };}
     }
@@ -1305,15 +1305,15 @@ public final class nativecore_TranscenHolderProtect
         {return delegate.size();}
         public final V set(int index,V value)
         {V old=get(index);if(old!=value&&guard.test(old))
-        {nativecore_AvatarDefense1.transcenAttempt(old,"list.set",index);return old;}return delegate.set(index,value);}
+        {AvatarDefense1.transcenAttempt(old,"list.set",index);return old;}return delegate.set(index,value);}
         public final void add(int index,V value)
         {delegate.add(index,value);}
         public final V remove(int index)
         {V old=get(index);if(guard.test(old))
-        {nativecore_AvatarDefense1.transcenAttempt(old,"list.removeIndex",index);return old;}return delegate.remove(index);}
+        {AvatarDefense1.transcenAttempt(old,"list.removeIndex",index);return old;}return delegate.remove(index);}
         public final boolean remove(Object value)
         {int index=delegate.indexOf(value);if(index<0)return false;if(guard.test(delegate.get(index)))
-        {nativecore_AvatarDefense1.transcenAttempt(value,"list.remove",index);return false;}delegate.remove(index);return true;}
+        {AvatarDefense1.transcenAttempt(value,"list.remove",index);return false;}delegate.remove(index);return true;}
         public final boolean removeIf(final Predicate<? super V> filter)
         {
             return delegate.removeIf(new Predicate<V>()
@@ -1322,7 +1322,7 @@ public final class nativecore_TranscenHolderProtect
                 public final boolean test(V value)
                 {
                     if(guard.test(value))
-                    {nativecore_AvatarDefense1.transcenAttempt(value,"list.protectedFilterSkip",filter.getClass().getName());return false;}
+                    {AvatarDefense1.transcenAttempt(value,"list.protectedFilterSkip",filter.getClass().getName());return false;}
                     return filter.test(value);
                 }
             });
@@ -1373,7 +1373,7 @@ public final class nativecore_TranscenHolderProtect
                 {if(!hasPrevious())throw new NoSuchElementException();last=--cursor;return get(last);}
                 public final void remove()
                 {if(last<0)throw new IllegalStateException();if(!guard.test(delegate.get(last)))
-                {delegate.remove(last);if(last<cursor)cursor--;}else nativecore_AvatarDefense1.transcenAttempt(delegate.get(last),"list.iterator.remove",last);last=-1;}
+                {delegate.remove(last);if(last<cursor)cursor--;}else AvatarDefense1.transcenAttempt(delegate.get(last),"list.iterator.remove",last);last=-1;}
                 public final void set(V value)
                 {if(last<0)throw new IllegalStateException();TranscenList.this.set(last,value);}
                 public final void add(V value)
@@ -1435,7 +1435,7 @@ public final class nativecore_TranscenHolderProtect
             public final V next()
             {ready=true;return current=iterator.next();}
             public final void remove()
-            {if(!ready)throw new IllegalStateException();if(!guard.test(current))iterator.remove();else nativecore_AvatarDefense1.transcenAttempt(current,"set.iterator.remove",null);ready=false;}
+            {if(!ready)throw new IllegalStateException();if(!guard.test(current))iterator.remove();else AvatarDefense1.transcenAttempt(current,"set.iterator.remove",null);ready=false;}
         };}
     }
 }

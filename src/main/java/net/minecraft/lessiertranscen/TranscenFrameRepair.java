@@ -8,7 +8,7 @@ import org.objectweb.asm.tree.*;
 import org.objectweb.asm.tree.analysis.*;
 
 /** Repairs dead pure-load operands left by a deleted cancellation callback, not its effects. */
-public final class nativecore_TranscenFrameRepair
+public final class TranscenFrameRepair
 {
     private static final Map<ClassLoader,Map<String,String[]>> TRANSCEN_TYPES=Collections.synchronizedMap(new IdentityHashMap<>());
     private static boolean transcenIndexed;
@@ -23,21 +23,21 @@ public final class nativecore_TranscenFrameRepair
         public final List<Class<?>> get()
         {return new ArrayList<>();}
     });
-    private nativecore_TranscenFrameRepair()
+    private TranscenFrameRepair()
     {}
     /** Metadata-only frame writer shared by narrowly scoped constructor rewrites. */
     static final ClassWriter transcenFrameWriter(ClassReader reader,ClassLoader loader)
     {return new TranscenWriter(reader,loader);}
     static final void transcenWarm()
-    {new Analyzer<>(new BasicVerifier());ClassReader reader=new ClassReader(transcenOwnBytes());ClassNode own=new ClassNode();reader.accept(own,ClassReader.SKIP_CODE|ClassReader.SKIP_DEBUG|ClassReader.SKIP_FRAMES);new TranscenVerifier(own,new TranscenWriter(reader,nativecore_TranscenFrameRepair.class.getClassLoader()));}
+    {new Analyzer<>(new BasicVerifier());ClassReader reader=new ClassReader(transcenOwnBytes());ClassNode own=new ClassNode();reader.accept(own,ClassReader.SKIP_CODE|ClassReader.SKIP_DEBUG|ClassReader.SKIP_FRAMES);new TranscenVerifier(own,new TranscenWriter(reader,TranscenFrameRepair.class.getClassLoader()));}
     private static final byte[] transcenOwnBytes()
-    {try(InputStream input=nativecore_TranscenFrameRepair.class.getResourceAsStream("nativecore_TranscenFrameRepair.class"))
+    {try(InputStream input=TranscenFrameRepair.class.getResourceAsStream("TranscenFrameRepair.class"))
     {return input.readAllBytes();}catch(IOException failure)
     {throw new IllegalStateException(failure);}}
     private static final synchronized void transcenPrepare()
     {
         if(transcenIndexed)return;
-        Class<?>[] loaded=nativecore_TranscenNative.loadedClasses();if(loaded==null)throw new IllegalStateException("Cannot index loaded verification hierarchy");
+        Class<?>[] loaded=TranscenNative.loadedClasses();if(loaded==null)throw new IllegalStateException("Cannot index loaded verification hierarchy");
         for(Class<?> type:loaded)
         {
             if(type.isArray()||type.isPrimitive())continue;
@@ -53,17 +53,17 @@ public final class nativecore_TranscenFrameRepair
         transcenPrepare();TRANSCEN_CAPTURE.set(new LinkedHashMap<>());
         try
         {
-            boolean ok=nativecore_TranscenNative.retransform(type);
+            boolean ok=TranscenNative.retransform(type);
             if(!ok)
             {
-                String fail=nativecore_TranscenNative.retransformFailure();
+                String fail=TranscenNative.retransformFailure();
                 if(fail!=null&&(fail.contains("jvmtiError=62")||fail.contains("jvmtiError=60")||fail.contains("jvmtiError=113")))
                 {
                     // Layer 2: discard corrupted StackMapTables from upstream/downstream transformers and recompute cleanly.
                     FORCE_RECOMPUTE_FRAMES.set(Boolean.TRUE);
                     try
                     {
-                        ok=nativecore_TranscenNative.retransform(type);
+                        ok=TranscenNative.retransform(type);
                     }finally
                     {
                         FORCE_RECOMPUTE_FRAMES.remove();
@@ -74,7 +74,7 @@ public final class nativecore_TranscenFrameRepair
                         FORCE_RECOMPUTE_FRAMES.set(Boolean.TRUE);
                         try
                         {
-                            ok=nativecore_TranscenPatch.tryRedefineFromCleanResource(type);
+                            ok=TranscenPatch.tryRedefineFromCleanResource(type);
                         }finally
                         {
                             FORCE_RECOMPUTE_FRAMES.remove();
@@ -91,13 +91,13 @@ public final class nativecore_TranscenFrameRepair
     {
         transcenPrepare();TRANSCEN_CAPTURE.set(new LinkedHashMap<>());
         try
-        {boolean ok=nativecore_TranscenNative.retransformBatch(types);if(!ok)transcenDump();return ok;}finally
+        {boolean ok=TranscenNative.retransformBatch(types);if(!ok)transcenDump();return ok;}finally
         {transcenClearCapture();}
     }
     static final boolean transcenBatchQuiet(Class<?>[] types)
     {
         transcenPrepare();
-        return nativecore_TranscenNative.retransformBatch(types);
+        return TranscenNative.retransformBatch(types);
     }
     static final void transcenCaptureInput(ClassLoader loader,Class<?> type,byte[] bytes)
     {
@@ -112,7 +112,7 @@ public final class nativecore_TranscenFrameRepair
             {
                 try
                 {map.put(new ClassReader(bytes).getClassName(),shape);}catch(Throwable ignored)
-                { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("nativecore_TranscenFrameRepair.java:114", ignored); }
+                { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("TranscenFrameRepair.java:114", ignored); }
             }
         }
         Map<Class<?>,byte[][]> images=TRANSCEN_CAPTURE.get();if(images==null)return;
@@ -137,7 +137,7 @@ public final class nativecore_TranscenFrameRepair
         {
             java.nio.file.Path game=net.minecraftforge.fml.loading.FMLPaths.GAMEDIR.get();if(game==null)game=java.nio.file.Path.of(System.getProperty("user.dir"));
             java.nio.file.Path root=game.resolve("logs").resolve("lessiertranscen-failed-classes").resolve("failure-"+System.nanoTime());java.nio.file.Files.createDirectories(root);
-            java.nio.file.Files.writeString(root.resolve("failure.txt"),nativecore_TranscenNative.retransformFailure()+"\nthread="+Thread.currentThread().getName()+"\n");
+            java.nio.file.Files.writeString(root.resolve("failure.txt"),TranscenNative.retransformFailure()+"\nthread="+Thread.currentThread().getName()+"\n");
             String[] names={"00-vm-input.class","05-repaired-input.class","99-submitted-output.class"};
             for(Map.Entry<Class<?>,byte[][]> entry:TRANSCEN_CAPTURE.get().entrySet())
             {
@@ -146,16 +146,16 @@ public final class nativecore_TranscenFrameRepair
             }
             
         }catch(IOException|RuntimeException failure)
-        { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("nativecore_TranscenFrameRepair.java:148", failure); }
+        { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("TranscenFrameRepair.java:148", failure); }
     }
     static final byte[] transcenNormalize(ClassLoader loader,Class<?> type,byte[] bytes)
     {
-        byte[] result=transcenRepair(loader,nativecore_TranscenRecords.transcenNormalize(loader,type,bytes));transcenCaptureStage(1,result);return result;
+        byte[] result=transcenRepair(loader,TranscenRecords.transcenNormalize(loader,type,bytes));transcenCaptureStage(1,result);return result;
     }
     private static final byte[] transcenRepair(ClassLoader loader,byte[] bytes)
     {
         ClassReader reader=new ClassReader(bytes);
-        if(!nativecore_InterceptedWhitelist.isForeignResource(loader,reader.getClassName())||!nativecore_AllReturnClass.transcenGameLoader(loader)||nativecore_AllReturnClass.transcenVisualLibrary(reader.getClassName()))return bytes;
+        if(!InterceptedWhitelist.isForeignResource(loader,reader.getClassName())||!AllReturnClass.transcenGameLoader(loader)||AllReturnClass.transcenVisualLibrary(reader.getClassName()))return bytes;
         ClassNode node=new ClassNode();reader.accept(node,ClassReader.SKIP_FRAMES);
         TranscenWriter hierarchy=new TranscenWriter(reader,loader);
         Map<String,MethodNode> repaired=new LinkedHashMap<>();int loads=0;
@@ -187,7 +187,7 @@ public final class nativecore_TranscenFrameRepair
             try
             {new Analyzer<>(new TranscenVerifier(node,hierarchy)).analyze(node.name,method);continue;}
             catch(AnalyzerException invalid)
-            { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("nativecore_TranscenFrameRepair.java:189", invalid); 
+            { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("TranscenFrameRepair.java:189", invalid); 
                 for(AbstractInsnNode load:orphaned)method.instructions.remove(load);
                 try
                 {new Analyzer<>(new TranscenVerifier(node,hierarchy)).analyze(node.name,method);}

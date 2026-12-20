@@ -8,20 +8,20 @@ public final class AvatarCoreModDefenseClass
     private AvatarCoreModDefenseClass()
     {}
     public static final boolean transcenProtected(Object entity)
-    {return net.minecraft.lessiertranscen.nativecore_TranscenHolderProtect.transcenProtected(entity);}
+    {return net.minecraft.lessiertranscen.TranscenHolderProtect.transcenProtected(entity);}
     public static final boolean transcenHurtBlocked(Object entity)
     {return transcenProtected(entity);}
     public static final float transcenMaximum(Object entity)
     {return 300F;}
     public static final float transcenHealth(Object entity)
-    {return net.minecraft.lessiertranscen.nativecore_TranscenHealthProtect.transcenRead(entity);}
+    {return net.minecraft.lessiertranscen.TranscenHealthProtect.transcenRead(entity);}
     public static final Object transcenData(Object original,SynchedEntityData data,EntityDataAccessor<?> accessor)
     {
         if(TranscenHiddenEntities.isAvatar(data.entity))
         {
             Zombie avatar=(Zombie)data.entity;
-            if(accessor==LivingEntity.DATA_HEALTH_ID)return (float)net.minecraft.lessiertranscen.nativecore_TranscenNative.read(avatar);
-            if(accessor==LivingEntity.DATA_EFFECT_COLOR_ID&&net.minecraft.lessiertranscen.nativecore_TranscenNative.read(avatar)>0)return 0;
+            if(accessor==LivingEntity.DATA_HEALTH_ID)return (float)net.minecraft.lessiertranscen.TranscenNative.read(avatar);
+            if(accessor==LivingEntity.DATA_EFFECT_COLOR_ID&&net.minecraft.lessiertranscen.TranscenNative.read(avatar)>0)return 0;
         }
         return original;
     }

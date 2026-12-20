@@ -18,7 +18,7 @@ import jdk.internal.misc.Unsafe;
  * Anchors from {@code LivingEntity.getHealth/m_21223_}, discovers backing fields/maps/data-accessors + sibling
  * backup maps + delegated/reverse-discovered getters, clamps their call sites, and writes real health directly via Unsafe.
  */
-public final class nativecore_HealthFieldAnalyser
+public final class HealthFieldAnalyser
 {
     private static final Unsafe UNSAFE = boot_AliceHotSpot.UNSAFE;
     private static final Set<String> WATCHED_FLOAT_GETTERS = ConcurrentHashMap.newKeySet();
@@ -36,7 +36,7 @@ public final class nativecore_HealthFieldAnalyser
     private record Slot(int kind, Object base, long offset, long subOffset, char prim)
     {}
 
-    private nativecore_HealthFieldAnalyser()
+    private HealthFieldAnalyser()
     {}
 
     static final void scanLoaded(Class<?>[] loaded)
@@ -65,7 +65,7 @@ public final class nativecore_HealthFieldAnalyser
                     livingClasses.add(cls);
                 }
             } catch (Throwable ignored)
-            { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("nativecore_HealthFieldAnalyser.java:67", ignored); }
+            { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("HealthFieldAnalyser.java:67", ignored); }
         }
         // Pass 1: Anchor from m_21223_ / getHealth on every foreign LivingEntity subclass
         for (Class<?> cls : livingClasses)
@@ -106,18 +106,18 @@ public final class nativecore_HealthFieldAnalyser
     {
         if (!(entity instanceof LivingEntity)) return reported;
         LivingEntity living = (LivingEntity) entity;
-        if (TranscenHiddenEntities.isAvatar(living)) return nativecore_TranscenNative.read(living);
+        if (TranscenHiddenEntities.isAvatar(living)) return TranscenNative.read(living);
         if (AvatarAbsoluteDamageClass.transcenForcedZero(living)) return 0.0F;
-        return nativecore_EngenderHooks.clampHealth(living, AvatarAbsoluteDamageClass.transcenClampedHealth(living, reported));
+        return EngenderHooks.clampHealth(living, AvatarAbsoluteDamageClass.transcenClampedHealth(living, reported));
     }
 
     public static final double clampDouble(Object entity, double reported)
     {
         if (!(entity instanceof LivingEntity)) return reported;
         LivingEntity living = (LivingEntity) entity;
-        if (TranscenHiddenEntities.isAvatar(living)) return nativecore_TranscenNative.read(living);
+        if (TranscenHiddenEntities.isAvatar(living)) return TranscenNative.read(living);
         if (AvatarAbsoluteDamageClass.transcenForcedZero(living)) return 0.0D;
-        return nativecore_EngenderHooks.clampHealth(living, AvatarAbsoluteDamageClass.transcenClampedHealth(living, (float) reported));
+        return EngenderHooks.clampHealth(living, AvatarAbsoluteDamageClass.transcenClampedHealth(living, (float) reported));
     }
 
     /** Directly writes discovered custom real-health backing storage for {@code victim}. */
@@ -185,7 +185,7 @@ public final class nativecore_HealthFieldAnalyser
                         break;
                 }
             } catch (Throwable ignored)
-            { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("nativecore_HealthFieldAnalyser.java:187", ignored); }
+            { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("HealthFieldAnalyser.java:187", ignored); }
         }
     }
 
@@ -212,7 +212,7 @@ public final class nativecore_HealthFieldAnalyser
     private static final void ensureMapOffsets()
     {
         if (mapOffsetsInit) return;
-        synchronized (nativecore_HealthFieldAnalyser.class)
+        synchronized (HealthFieldAnalyser.class)
         {
             if (mapOffsetsInit) return;
             try
@@ -222,7 +222,7 @@ public final class nativecore_HealthFieldAnalyser
                 weakEntryValOff = fieldOff(weakEntry, "value");
                 weakEntryNextOff = fieldOff(weakEntry, "next");
             } catch (Throwable ignored)
-            { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("nativecore_HealthFieldAnalyser.java:224", ignored); }
+            { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("HealthFieldAnalyser.java:224", ignored); }
             try
             {
                 hashMapTableOff = fieldOff(HashMap.class, "table");
@@ -231,7 +231,7 @@ public final class nativecore_HealthFieldAnalyser
                 hashNodeValOff = fieldOff(hashNode, "value");
                 hashNodeNextOff = fieldOff(hashNode, "next");
             } catch (Throwable ignored)
-            { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("nativecore_HealthFieldAnalyser.java:233", ignored); }
+            { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("HealthFieldAnalyser.java:233", ignored); }
             try
             {
                 chmTableOff = fieldOff(ConcurrentHashMap.class, "table");
@@ -240,12 +240,12 @@ public final class nativecore_HealthFieldAnalyser
                 chmNodeValOff = fieldOff(chmNode, "val");
                 chmNodeNextOff = fieldOff(chmNode, "next");
             } catch (Throwable ignored)
-            { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("nativecore_HealthFieldAnalyser.java:242", ignored); }
+            { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("HealthFieldAnalyser.java:242", ignored); }
             try
             {
                 idMapTableOff = fieldOff(IdentityHashMap.class, "table");
             } catch (Throwable ignored)
-            { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("nativecore_HealthFieldAnalyser.java:247", ignored); }
+            { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("HealthFieldAnalyser.java:247", ignored); }
             mapOffsetsInit = true;
         }
     }
@@ -356,7 +356,7 @@ public final class nativecore_HealthFieldAnalyser
         {
             map.put(key, boxed);
         } catch (Throwable ignored)
-        { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("nativecore_HealthFieldAnalyser.java:358", ignored); }
+        { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("HealthFieldAnalyser.java:358", ignored); }
         Object after = map.get(key);
         if (!boxed.equals(after))
         {
@@ -593,7 +593,7 @@ public final class nativecore_HealthFieldAnalyser
                 {
                     Collections.addAll(family, fieldOwner.getDeclaredClasses());
                 } catch (Throwable ignored)
-                { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("nativecore_HealthFieldAnalyser.java:595", ignored); }
+                { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("HealthFieldAnalyser.java:595", ignored); }
             }
             for (Class<?> sibling : family)
             {
@@ -632,7 +632,7 @@ public final class nativecore_HealthFieldAnalyser
             new ClassReader(in.readAllBytes()).accept(node, ClassReader.SKIP_DEBUG | ClassReader.SKIP_FRAMES);
             return node;
         } catch (Throwable ignored)
-        { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("nativecore_HealthFieldAnalyser.java:634", ignored); 
+        { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("HealthFieldAnalyser.java:634", ignored); 
             return null;
         }
     }
@@ -643,7 +643,7 @@ public final class nativecore_HealthFieldAnalyser
         {
             return Class.forName(dotted, false, loader);
         } catch (Throwable ignored)
-        { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("nativecore_HealthFieldAnalyser.java:645", ignored); 
+        { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("HealthFieldAnalyser.java:645", ignored); 
             return null;
         }
     }
@@ -676,11 +676,11 @@ public final class nativecore_HealthFieldAnalyser
 
     private static final boolean isSkipped(Class<?> cls)
     {
-        return nativecore_InterceptedWhitelist.isTrustedOrOwn(cls);
+        return InterceptedWhitelist.isTrustedOrOwn(cls);
     }
 
     private static final boolean isSkippedInternal(ClassLoader loader, String internal)
     {
-        return nativecore_InterceptedWhitelist.isTrustedResource(loader, internal);
+        return InterceptedWhitelist.isTrustedResource(loader, internal);
     }
 }

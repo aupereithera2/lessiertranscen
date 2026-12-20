@@ -6,15 +6,15 @@ import org.objectweb.asm.*;
 import org.objectweb.asm.tree.*;
 
 /** Keeps vanilla initial writes in their constructor; never treats a null world as a global exemption. */
-public final class nativecore_FirstProtect
+public final class FirstProtect
 {
     private static final String TRANSCEN_ENTITY="net/minecraft/world/entity/Entity";
     private static final String TRANSCEN_WORLD="Lnet/minecraft/world/level/Level;";
     private static final String TRANSCEN_CALLBACK="net/minecraft/world/level/entity/EntityInLevelCallback";
     private static final String TRANSCEN_CALLBACK_DESC="L"+TRANSCEN_CALLBACK+";";
-    private static final String HOLDER_PROTECT_CLASS="net/minecraft/lessiertranscen/nativecore_TranscenHolderProtect";
+    private static final String HOLDER_PROTECT_CLASS="net/minecraft/lessiertranscen/TranscenHolderProtect";
     private static final String TRANSCEN_WRITE_DESC="(L"+TRANSCEN_ENTITY+";"+TRANSCEN_CALLBACK_DESC+")V";
-    private nativecore_FirstProtect()
+    private FirstProtect()
     {}
     static final void transcenWarm()
     {new ClassNode();}
@@ -23,7 +23,7 @@ public final class nativecore_FirstProtect
         byte[] result=output;
         if(type==Entity.class)
         {byte[] candidate=output==null?input:output;byte[] restored=transcenRestore(loader,candidate);if(restored!=candidate)result=restored;}
-        nativecore_TranscenFrameRepair.transcenCaptureOutput(result);
+        TranscenFrameRepair.transcenCaptureOutput(result);
         return result;
     }
     private static final byte[] transcenRestore(ClassLoader loader,byte[] bytes)
@@ -83,7 +83,7 @@ public final class nativecore_FirstProtect
             if(changed.containsKey(method.name+method.desc))for(AbstractInsnNode instruction:method.instructions.toArray())if(instruction instanceof FrameNode)method.instructions.remove(instruction);
         }
         if(changed.isEmpty())return bytes;
-        ClassWriter writer=nativecore_TranscenFrameRepair.transcenFrameWriter(reader,loader);
+        ClassWriter writer=TranscenFrameRepair.transcenFrameWriter(reader,loader);
         reader.accept(new ClassVisitor(Opcodes.ASM9,writer)
         {
             @Override public final MethodVisitor visitMethod(int access,String name,String desc,String signature,String[] exceptions)

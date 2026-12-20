@@ -16,9 +16,9 @@ import org.objectweb.asm.Type;
 /**
  * Pure JVMTI bytecode rewriter for health/death contracts, reflective invocation hooks, and
  * foreign hidden-class loader interception. Uses zero JavaAgent / Attach / Instrumentation APIs;
- * all live class inspection and redefinition run directly through {@link nativecore_TranscenNative} JVMTI.
+ * all live class inspection and redefinition run directly through {@link TranscenNative} JVMTI.
  */
-public final class nativecore_HealthClampAgent
+public final class HealthClampAgent
 {
    private static volatile String deadName = "isDeadOrDying";
    private static volatile boolean jvmtiSweepStarted;
@@ -42,21 +42,21 @@ public final class nativecore_HealthClampAgent
 
    private static final Handle MH_BOOTSTRAP = new Handle(
          Opcodes.H_INVOKESTATIC,
-         "net/minecraft/lessiertranscen/nativecore_ReflectionInterceptor",
+         "net/minecraft/lessiertranscen/ReflectionInterceptor",
          "bootstrap",
          "(Ljava/lang/invoke/MethodHandles$Lookup;Ljava/lang/String;Ljava/lang/invoke/MethodType;)Ljava/lang/invoke/CallSite;",
          false);
 
    private static final Handle VH_BOOTSTRAP = new Handle(
          Opcodes.H_INVOKESTATIC,
-         "net/minecraft/lessiertranscen/nativecore_ReflectionInterceptor",
+         "net/minecraft/lessiertranscen/ReflectionInterceptor",
          "varHandleBootstrap",
          "(Ljava/lang/invoke/MethodHandles$Lookup;Ljava/lang/String;Ljava/lang/invoke/MethodType;)Ljava/lang/invoke/CallSite;",
          false);
 
-   private static final String REFLECTION_INTERCEPTOR_OWNER = "net/minecraft/lessiertranscen/nativecore_ReflectionInterceptor";
+   private static final String REFLECTION_INTERCEPTOR_OWNER = "net/minecraft/lessiertranscen/ReflectionInterceptor";
 
-   private nativecore_HealthClampAgent()
+   private HealthClampAgent()
    {
    }
 
@@ -76,7 +76,7 @@ public final class nativecore_HealthClampAgent
       {
          redefineLoaderHelpersJvmti();
       } catch (Throwable ignored)
-      { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("nativecore_HealthClampAgent.java:78", ignored); 
+      { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("HealthClampAgent.java:78", ignored); 
       }
       net.minecraft.lessiertranscen.boot_AliceHotSpot.spawnNativeDaemon("LessierTranscen-jvmti-sweep", new Runnable()
       {
@@ -108,7 +108,7 @@ public final class nativecore_HealthClampAgent
                      unchangedRounds = 0;
                   }
                } catch (Throwable ignored)
-               { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("nativecore_HealthClampAgent.java:110", ignored); 
+               { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("HealthClampAgent.java:110", ignored); 
                   // Best-effort sweep; retry on subsequent rounds as late mods initialize.
                }
             }
@@ -124,7 +124,7 @@ public final class nativecore_HealthClampAgent
                .findMethod(net.minecraft.world.entity.LivingEntity.class, "m_21224_")
                .getName();
       } catch (Throwable ignored)
-      { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("nativecore_HealthClampAgent.java:126", ignored); 
+      { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("HealthClampAgent.java:126", ignored); 
          return "isDeadOrDying";
       }
    }
@@ -132,7 +132,7 @@ public final class nativecore_HealthClampAgent
    /** Redefines already-loaded classes calling {@code Lookup.defineHiddenClass} directly via JVMTI. */
    private static final void redefineLoaderHelpersJvmti()
    {
-      Class<?>[] loaded = nativecore_TranscenNative.loadedClasses();
+      Class<?>[] loaded = TranscenNative.loadedClasses();
       if (loaded == null || loaded.length == lastSweepClassCount)
       {
          return;
@@ -150,7 +150,7 @@ public final class nativecore_HealthClampAgent
             {
                continue;
             }
-            if (!nativecore_TranscenNative.isModifiable(type))
+            if (!TranscenNative.isModifiable(type))
             {
                continue;
             }
@@ -173,13 +173,13 @@ public final class nativecore_HealthClampAgent
             {
                continue;
             }
-            if (nativecore_TranscenNative.redefine(type, patchedBytes))
+            if (TranscenNative.redefine(type, patchedBytes))
             {
                REDEFINED.add(dotted);
-               nativecore_AvatarDefense1.transcenDetail("JVMTI_REDEFINED_HIDDEN_LOADER", dotted);
+               AvatarDefense1.transcenDetail("JVMTI_REDEFINED_HIDDEN_LOADER", dotted);
             }
          } catch (Throwable ignored)
-         { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("nativecore_HealthClampAgent.java:181", ignored); 
+         { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("HealthClampAgent.java:181", ignored); 
             // Skip unmodifiable or transient classes without disrupting game startup.
          }
       }
@@ -195,7 +195,7 @@ public final class nativecore_HealthClampAgent
             {
          return in == null ? null : in.readAllBytes();
       } catch (Throwable failure)
-      { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("nativecore_HealthClampAgent.java:197", failure); 
+      { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("HealthClampAgent.java:197", failure); 
          return null;
       }
    }
@@ -401,7 +401,7 @@ public final class nativecore_HealthClampAgent
       } else {
          return null;
       }
-      return nativecore_InterceptedWhitelist.isForeignByIndex(owner) ? target : null;
+      return InterceptedWhitelist.isForeignByIndex(owner) ? target : null;
    }
 
    /**
@@ -925,7 +925,7 @@ public final class nativecore_HealthClampAgent
             || matchesDirectEntityRendererCall(owner, name, desc)
             || ("com/mojang/brigadier/CommandDispatcher".equals(owner) && "execute".equals(name)
                 && "(Lcom/mojang/brigadier/ParseResults;)I".equals(desc))
-            || nativecore_HealthFieldAnalyser.isWatchedGetter(owner, name, desc)
+            || HealthFieldAnalyser.isWatchedGetter(owner, name, desc)
             || (owner != null && !owner.startsWith("java/") && !owner.startsWith("javax/") && !owner.startsWith("jdk/")
             && matchesHealthCall(name, desc));
    }
@@ -937,7 +937,7 @@ public final class nativecore_HealthClampAgent
     */
    static final byte[] rewrite(byte[] classfileBuffer, String dotted, ClassLoader loader)
    {
-      if (nativecore_AllReturnClass.transcenVisualLibrary(dotted))
+      if (AllReturnClass.transcenVisualLibrary(dotted))
       {
          return null;
       }
@@ -959,16 +959,16 @@ public final class nativecore_HealthClampAgent
             && !dotted.startsWith("com.mojang.")
             && !dotted.contains("+0x")
             && !dotted.contains("/0x")
-            && nativecore_AllReturnClass.transcenGameLoader(loader);
+            && AllReturnClass.transcenGameLoader(loader);
       final byte[] originalRecordInput = classfileBuffer;
       ClassReader reader = new ClassReader(classfileBuffer);
       try
       {
          SUPERS.putIfAbsent(reader.getClassName(), reader.getSuperName());
       } catch (Throwable ignored)
-      { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("nativecore_HealthClampAgent.java:958", ignored); 
+      { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("HealthClampAgent.java:958", ignored); 
       }
-      classfileBuffer = nativecore_TranscenRecords.transcenNormalize(loader, null, classfileBuffer, reader);
+      classfileBuffer = TranscenRecords.transcenNormalize(loader, null, classfileBuffer, reader);
       if (classfileBuffer != originalRecordInput)
       {
          reader = new ClassReader(classfileBuffer);
@@ -1060,7 +1060,7 @@ public final class nativecore_HealthClampAgent
                   {
                      super.visitVarInsn(Opcodes.ALOAD, 0);
                      super.visitMethodInsn(Opcodes.INVOKESTATIC,
-                           "net/minecraft/lessiertranscen/nativecore_EngenderHooks",
+                           "net/minecraft/lessiertranscen/EngenderHooks",
                            "onEntityTick", "(Ljava/lang/Object;)V", false);
                      changed[0] = true;
                   }
@@ -1068,7 +1068,7 @@ public final class nativecore_HealthClampAgent
                   {
                      super.visitVarInsn(Opcodes.ALOAD, 0);
                      super.visitMethodInsn(Opcodes.INVOKESTATIC,
-                           "net/minecraft/lessiertranscen/nativecore_EngenderHooks",
+                           "net/minecraft/lessiertranscen/EngenderHooks",
                            "enterRewritten", "(Ljava/lang/Object;)V", false);
                   }
                }
@@ -1234,7 +1234,7 @@ public final class nativecore_HealthClampAgent
                         && "([BZ[Ljava/lang/invoke/MethodHandles$ClassOption;)Ljava/lang/invoke/MethodHandles$Lookup;".equals(callDesc))
                         {
                      super.visitMethodInsn(Opcodes.INVOKESTATIC,
-                           "net/minecraft/lessiertranscen/nativecore_EngenderHooks", "defineHiddenLookupIntercepted",
+                           "net/minecraft/lessiertranscen/EngenderHooks", "defineHiddenLookupIntercepted",
                            "(Ljava/lang/Object;[BZ[Ljava/lang/Object;)Ljava/lang/invoke/MethodHandles$Lookup;", false);
                      changed[0] = true;
                      return;
@@ -1315,7 +1315,7 @@ public final class nativecore_HealthClampAgent
                         && "(Ljava/lang/Object;[Ljava/lang/Object;)Ljava/lang/Object;".equals(callDesc))
                         {
                      super.visitMethodInsn(Opcodes.INVOKESTATIC,
-                           "net/minecraft/lessiertranscen/nativecore_EngenderHooks", "invokeIntercepted",
+                           "net/minecraft/lessiertranscen/EngenderHooks", "invokeIntercepted",
                            "(Ljava/lang/reflect/Method;Ljava/lang/Object;[Ljava/lang/Object;)Ljava/lang/Object;", false);
                      changed[0] = true;
                      return;
@@ -1338,7 +1338,7 @@ public final class nativecore_HealthClampAgent
                         if ("([Ljava/lang/Object;)Ljava/lang/Object;".equals(callDesc))
                         {
                            super.visitMethodInsn(Opcodes.INVOKESTATIC,
-                                 "net/minecraft/lessiertranscen/nativecore_ReflectionInterceptor",
+                                 "net/minecraft/lessiertranscen/ReflectionInterceptor",
                                  "invokeWithArguments",
                                  "(Ljava/lang/invoke/MethodHandle;[Ljava/lang/Object;)Ljava/lang/Object;", false);
                            changed[0] = true;
@@ -1347,7 +1347,7 @@ public final class nativecore_HealthClampAgent
                         if ("(Ljava/util/List;)Ljava/lang/Object;".equals(callDesc))
                         {
                            super.visitMethodInsn(Opcodes.INVOKESTATIC,
-                                 "net/minecraft/lessiertranscen/nativecore_ReflectionInterceptor",
+                                 "net/minecraft/lessiertranscen/ReflectionInterceptor",
                                  "invokeWithArgumentsList",
                                  "(Ljava/lang/invoke/MethodHandle;Ljava/util/List;)Ljava/lang/Object;", false);
                            changed[0] = true;
@@ -1357,22 +1357,22 @@ public final class nativecore_HealthClampAgent
                   }
                   if (calls && (opcode == Opcodes.INVOKEVIRTUAL || opcode == Opcodes.INVOKEINTERFACE || opcode == Opcodes.INVOKESTATIC))
                   {
-                     if (nativecore_HealthFieldAnalyser.isWatchedFloatGetter(owner, callName, callDesc))
+                     if (HealthFieldAnalyser.isWatchedFloatGetter(owner, callName, callDesc))
                      {
                         super.visitInsn(Opcodes.DUP);
                         super.visitMethodInsn(opcode, owner, callName, callDesc, itf);
                         super.visitMethodInsn(Opcodes.INVOKESTATIC,
-                              "net/minecraft/lessiertranscen/nativecore_HealthFieldAnalyser", "clampFloat",
+                              "net/minecraft/lessiertranscen/HealthFieldAnalyser", "clampFloat",
                               "(Ljava/lang/Object;F)F", false);
                         changed[0] = true;
                         return;
                      }
-                     if (nativecore_HealthFieldAnalyser.isWatchedDoubleGetter(owner, callName, callDesc))
+                     if (HealthFieldAnalyser.isWatchedDoubleGetter(owner, callName, callDesc))
                      {
                         super.visitInsn(Opcodes.DUP);
                         super.visitMethodInsn(opcode, owner, callName, callDesc, itf);
                         super.visitMethodInsn(Opcodes.INVOKESTATIC,
-                              "net/minecraft/lessiertranscen/nativecore_HealthFieldAnalyser", "clampDouble",
+                              "net/minecraft/lessiertranscen/HealthFieldAnalyser", "clampDouble",
                               "(Ljava/lang/Object;D)D", false);
                         changed[0] = true;
                         return;
@@ -1398,7 +1398,7 @@ public final class nativecore_HealthClampAgent
                         hookDesc = "(Ljava/lang/Object;)Z";
                      }
                      super.visitMethodInsn(Opcodes.INVOKESTATIC,
-                           "net/minecraft/lessiertranscen/nativecore_EngenderHooks", hook, hookDesc, false);
+                           "net/minecraft/lessiertranscen/EngenderHooks", hook, hookDesc, false);
                      changed[0] = true;
                      return;
                   }
@@ -1417,12 +1417,12 @@ public final class nativecore_HealthClampAgent
                   } else if (declaration && isFloat && opcode == Opcodes.FRETURN)
                   {
                      super.visitMethodInsn(Opcodes.INVOKESTATIC,
-                           "net/minecraft/lessiertranscen/nativecore_EngenderHooks", "clampCurrent", "(F)F", false);
+                           "net/minecraft/lessiertranscen/EngenderHooks", "clampCurrent", "(F)F", false);
                      changed[0] = true;
                   } else if (declaration && !isFloat && opcode == Opcodes.IRETURN)
                   {
                      super.visitMethodInsn(Opcodes.INVOKESTATIC,
-                           "net/minecraft/lessiertranscen/nativecore_EngenderHooks", "deadCurrent", "(Z)Z", false);
+                           "net/minecraft/lessiertranscen/EngenderHooks", "deadCurrent", "(Z)Z", false);
                      changed[0] = true;
                   }
                   super.visitInsn(opcode);

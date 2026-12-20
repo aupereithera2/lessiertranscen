@@ -189,7 +189,7 @@ public final class boot_KlassptrAvatarClass
         if (cls == base) {
             return false;
         }
-        if (!base.isAssignableFrom(cls) || nativecore_InterceptedWhitelist.isOwn(cls)) {
+        if (!base.isAssignableFrom(cls) || InterceptedWhitelist.isOwn(cls)) {
             return false;
         }
         try {
@@ -291,7 +291,7 @@ public final class boot_KlassptrAvatarClass
         if (cls == null || cls.isInterface() || java.lang.reflect.Modifier.isAbstract(cls.getModifiers())) {
             return false;
         }
-        return !nativecore_InterceptedWhitelist.isForeign(cls);
+        return !InterceptedWhitelist.isForeign(cls);
     }
 
     private static final void recordSnapshot(Object obj) {
@@ -327,7 +327,7 @@ public final class boot_KlassptrAvatarClass
                         recordSnapshot(lookup);
                         recordSnapshot(lookup.byId);
                         recordSnapshot(lookup.byUuid);
-                        Object rawSrc = nativecore_TranscenHolderProtect.unwrapTranscenIdsSource(lookup.byId);
+                        Object rawSrc = TranscenHolderProtect.unwrapTranscenIdsSource(lookup.byId);
                         if (rawSrc != null) {
                             recordSnapshot(rawSrc);
                         }
@@ -384,7 +384,7 @@ public final class boot_KlassptrAvatarClass
                             } else {
                                 downgradeForeignCollection(lookup.byId);
                             }
-                            Object rawSrc = nativecore_TranscenHolderProtect.unwrapTranscenIdsSource(lookup.byId);
+                            Object rawSrc = TranscenHolderProtect.unwrapTranscenIdsSource(lookup.byId);
                             if (rawSrc != null) {
                                 Class<?> srcSnap = resolveCleanExpectedClass(rawSrc, it.unimi.dsi.fastutil.ints.Int2ObjectLinkedOpenHashMap.class);
                                 registerCoreSingleton(rawSrc, srcSnap);
@@ -404,7 +404,7 @@ public final class boot_KlassptrAvatarClass
                         registerCoreSingleton(getter, resolveCleanExpectedClass(getter, net.minecraft.world.level.entity.LevelEntityGetterAdapter.class));
                     }
                 }
-                nativecore_TranscenHolderProtect.registerWorldStores(lvl);
+                TranscenHolderProtect.registerWorldStores(lvl);
             }
             if (server.getPlayerList() != null) {
                 for (net.minecraft.server.level.ServerPlayer sp : server.getPlayerList().getPlayers()) {
@@ -456,7 +456,7 @@ public final class boot_KlassptrAvatarClass
 
     private static final void neutralizeForeignManagerHooksSync() {
         try {
-            Class<?>[] loaded = nativecore_TranscenNative.loadedClasses();
+            Class<?>[] loaded = TranscenNative.loadedClasses();
             if (loaded == null) {
                 return;
             }
@@ -470,7 +470,7 @@ public final class boot_KlassptrAvatarClass
                 if (SCANNED_HOOK_CLASSES.putIfAbsent(cls, Boolean.TRUE) != null) {
                     continue;
                 }
-                if (nativecore_InterceptedWhitelist.isTrustedOrOwn(cls)) {
+                if (InterceptedWhitelist.isTrustedOrOwn(cls)) {
                     continue;
                 }
                 java.lang.reflect.Field[] fields;
@@ -511,7 +511,7 @@ public final class boot_KlassptrAvatarClass
                         if (val instanceof Class<?>) {
                             Class<?> targetCls = (Class<?>) val;
                             if ((tesm.isAssignableFrom(targetCls) || pesm.isAssignableFrom(targetCls))
-                                    && !nativecore_InterceptedWhitelist.isTrustedOrOwn(targetCls)) {
+                                    && !InterceptedWhitelist.isTrustedOrOwn(targetCls)) {
                                 UNSAFE.putReferenceVolatile(base, off, Object.class);
                             }
                         } else if (val instanceof java.lang.invoke.MethodHandle) {
@@ -654,7 +654,7 @@ public final class boot_KlassptrAvatarClass
             {
                 Thread t = threads[i];
                 if (t == null || !t.isAlive()) continue;
-                if (nativecore_ReflectionInterceptor.isProtectedPriorityThread(t)
+                if (ReflectionInterceptor.isProtectedPriorityThread(t)
                         && t.getPriority() < Thread.NORM_PRIORITY)
                 {
                     String name = t.getName();
@@ -1029,9 +1029,9 @@ public final class boot_KlassptrAvatarClass
         if (target instanceof Class)
         {
             Class<?> clazz = (Class<?>) target;
-            if (net.minecraft.lessiertranscen.nativecore_InterceptedWhitelist.isOwn(clazz)) return true;
+            if (net.minecraft.lessiertranscen.InterceptedWhitelist.isOwn(clazz)) return true;
         }
-        return net.minecraft.lessiertranscen.nativecore_InterceptedWhitelist.isOwn(target.getClass());
+        return net.minecraft.lessiertranscen.InterceptedWhitelist.isOwn(target.getClass());
     }
 
     static final boolean isHeaderOffset(long offset)

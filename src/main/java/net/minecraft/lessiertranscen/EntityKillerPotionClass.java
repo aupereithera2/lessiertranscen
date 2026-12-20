@@ -143,9 +143,9 @@ public final class EntityKillerPotionClass extends ThrownPotion
         TRANSCEN_IMPACTS.increment();
         TRANSCEN_CANDIDATES.add(victims.size());
         TRANSCEN_EXECUTIONS.add(applied);
-        if (net.minecraft.lessiertranscen.nativecore_AvatarDefense1.transcenDue("potion-impact-summary", 1_000_000_000L))
+        if (net.minecraft.lessiertranscen.AvatarDefense1.transcenDue("potion-impact-summary", 1_000_000_000L))
         {
-            net.minecraft.lessiertranscen.nativecore_AvatarDefense1.transcenEvent("KILLER_SPLASH",
+            net.minecraft.lessiertranscen.AvatarDefense1.transcenEvent("KILLER_SPLASH",
                     "impacts=" + TRANSCEN_IMPACTS.sumThenReset()
                             + " candidates=" + TRANSCEN_CANDIDATES.sumThenReset()
                             + " executionRequests=" + TRANSCEN_EXECUTIONS.sumThenReset()

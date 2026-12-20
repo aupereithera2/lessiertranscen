@@ -109,7 +109,7 @@ private static final boolean transcenSkill(Entity entity)
     /** Hardcoded direct container detachment for our own Avatar/skill self-clear (never loosens AvatarEntityDefenseClass). */
     static final void transcenHardDetachOwn(Entity entity)
     {
-        if(entity==null||!net.minecraft.lessiertranscen.nativecore_TranscenNative.isOwnCaller())return;
+        if(entity==null||!net.minecraft.lessiertranscen.TranscenNative.isOwnCaller())return;
         Level level=entity.level();
         if(level instanceof ServerLevel)
         {
@@ -261,7 +261,7 @@ public static final SynchedEntityData.DataItem<?> transcenItem(Object data,Entit
     {
         try
         {action.run();}catch(RuntimeException|LinkageError failure)
-        {net.minecraft.lessiertranscen.nativecore_AvatarDefense1.logToFile("RETIRE_FAIL","stage="+stage+" uuid="+entity.getUUID(),failure);}
+        {net.minecraft.lessiertranscen.AvatarDefense1.logToFile("RETIRE_FAIL","stage="+stage+" uuid="+entity.getUUID(),failure);}
     }
     @SuppressWarnings("unchecked") private static final void transcenEraseItem(SynchedEntityData.DataItem item)
     {

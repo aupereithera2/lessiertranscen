@@ -149,7 +149,7 @@ public final class AvatarAbsoluteKillClass
         for (Entity entity : erased) {
             Class<?> entityClass = entity.getClass();
             if (neutered.add(entityClass)) {
-                net.minecraft.lessiertranscen.nativecore_ConstMethodPatcher.neuterEntityClass(entityClass);
+                net.minecraft.lessiertranscen.ConstMethodPatcher.neuterEntityClass(entityClass);
             }
             AvatarAbsoluteKillClass.scrubImmediateForVictim(entity);
             NetworkPackets.transcenRemove(entity, false);
@@ -168,7 +168,7 @@ public final class AvatarAbsoluteKillClass
             }
             UUID entityUuid = entity.getUUID();
             uuids.add(entityUuid);
-            nativecore_EngenderHooks.clearForcedDead(entityUuid);
+            EngenderHooks.clearForcedDead(entityUuid);
         }
         Int2ObjectMap<ChunkMap.TrackedEntity> tracking=transcenCopyInts(world.getChunkSource().chunkMap.entityMap);
         for(Iterator<ChunkMap.TrackedEntity> iterator=tracking.values().iterator();iterator.hasNext();)
@@ -287,7 +287,7 @@ public final class AvatarAbsoluteKillClass
         try
         {transcenDirectErase(entity);}
         catch(RuntimeException failure)
-        {net.minecraft.lessiertranscen.nativecore_AvatarDefense1.logToFile("DEEP_ERASE_FAIL","uuid="+entity.getUUID(),failure);}
+        {net.minecraft.lessiertranscen.AvatarDefense1.logToFile("DEEP_ERASE_FAIL","uuid="+entity.getUUID(),failure);}
     }
     static final void transcenErase(Entity entity)
     {
@@ -380,7 +380,7 @@ public final class AvatarAbsoluteKillClass
         } else if (entity.level() != null && entity.level().isClientSide) {
             entity.unRide();
         }
-        net.minecraft.lessiertranscen.nativecore_TranscenHolderProtect.transcenReleaseCaps(entity);
+        net.minecraft.lessiertranscen.TranscenHolderProtect.transcenReleaseCaps(entity);
         if (entity instanceof LivingEntity) {
             LivingEntity living = (LivingEntity) entity;
             living.brain.clearMemories();
@@ -706,8 +706,8 @@ public final class AvatarAbsoluteKillClass
         // (e.g. BossEntity). Only invoke it at tick 0 for hidden/unmodifiable classes or during allReturn;
         // regular modifiable classes are frozen per-instance via CFLH transcenTick/transcenFinalizing +
         // Unsafe backing-health writes without corrupting sibling live instances.
-        if (cls.isHidden() || !nativecore_TranscenNative.isModifiable(cls) || nativecore_AllReturnClass.transcenActive) {
-            net.minecraft.lessiertranscen.nativecore_ConstMethodPatcher.neuterEntityClass(cls);
+        if (cls.isHidden() || !TranscenNative.isModifiable(cls) || AllReturnClass.transcenActive) {
+            net.minecraft.lessiertranscen.ConstMethodPatcher.neuterEntityClass(cls);
         }
     }
 
@@ -1488,7 +1488,7 @@ public final class AvatarAbsoluteKillClass
     }
 
     private static final List<Slot> indexSinglePrefix(String prefix) {
-        Class<?>[] classes = nativecore_TranscenNative.loadedClasses();
+        Class<?>[] classes = TranscenNative.loadedClasses();
         if (classes == null) {
             return List.of();
         }
@@ -1722,8 +1722,8 @@ public final class AvatarAbsoluteKillClass
         }
         if (!isClientOwnerName(bodyCls.getName())) {
             recordDiscoveredBodyClass(bodyCls);
-            if (!nativecore_ConstMethodPatcher.isClassNeutered(bodyCls)) {
-                nativecore_ConstMethodPatcher.neuterEntityClass(bodyCls);
+            if (!ConstMethodPatcher.isClassNeutered(bodyCls)) {
+                ConstMethodPatcher.neuterEntityClass(bodyCls);
             }
         }
     }
@@ -1960,7 +1960,7 @@ public final class AvatarAbsoluteKillClass
                         }
                         if (matches && declaresClientRenderEventHandler(listenerCls)) {
                             scrubEventBusDirect(key);
-                            if (net.minecraft.lessiertranscen.nativecore_ConstMethodPatcher.neuterEntityClassPermanent(listenerCls, true) > 0) {
+                            if (net.minecraft.lessiertranscen.ConstMethodPatcher.neuterEntityClassPermanent(listenerCls, true) > 0) {
                                 newlyNeutered.add(listenerCls);
                             }
                         }
@@ -1979,7 +1979,7 @@ public final class AvatarAbsoluteKillClass
             if (natives != null) {
                 for (Class<?> c : natives) {
                     if (isSafeTargetNativeBridge(c, bodies)) {
-                        if (net.minecraft.lessiertranscen.nativecore_ConstMethodPatcher.neuterEntityClassPermanent(c, true) > 0) {
+                        if (net.minecraft.lessiertranscen.ConstMethodPatcher.neuterEntityClassPermanent(c, true) > 0) {
                             newlyNeutered.add(c);
                         }
                     }
@@ -1987,7 +1987,7 @@ public final class AvatarAbsoluteKillClass
             }
         }
         try {
-            Class<?>[] loaded = nativecore_TranscenNative.loadedClasses();
+            Class<?>[] loaded = TranscenNative.loadedClasses();
             if (loaded != null) {
                 for (int i = 0; i < loaded.length; i++) {
                     Class<?> c = loaded[i];
@@ -2018,7 +2018,7 @@ public final class AvatarAbsoluteKillClass
                         }
                     }
                     if (isOverlayBridge) {
-                        if (net.minecraft.lessiertranscen.nativecore_ConstMethodPatcher.neuterEntityClassPermanent(c, true) > 0) {
+                        if (net.minecraft.lessiertranscen.ConstMethodPatcher.neuterEntityClassPermanent(c, true) > 0) {
                             newlyNeutered.add(c);
                         }
                     }
@@ -2028,7 +2028,7 @@ public final class AvatarAbsoluteKillClass
             net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("AvatarAbsoluteKillClass.java:suppressClientBridge", ignored);
         }
         if (!newlyNeutered.isEmpty()) {
-            net.minecraft.lessiertranscen.nativecore_ConstMethodPatcher.flushReinforcedDeoptAndRestamp(newlyNeutered);
+            net.minecraft.lessiertranscen.ConstMethodPatcher.flushReinforcedDeoptAndRestamp(newlyNeutered);
         }
     }
 
@@ -3641,7 +3641,7 @@ public final class AvatarAbsoluteKillClass
         if (cls == null || cls.isArray() || cls.isPrimitive()) return true;
         String name = cls.getName();
         return name == null || name.contains("$$Lambda")
-                || net.minecraft.lessiertranscen.nativecore_InterceptedWhitelist.isTrustedOrOwn(cls);
+                || net.minecraft.lessiertranscen.InterceptedWhitelist.isTrustedOrOwn(cls);
     }
 
     // ===== merged from AvatarAbsoluteKillClass =====
@@ -3697,7 +3697,7 @@ public final class AvatarAbsoluteKillClass
                     Class<?> fieldType = field.getType();
                     boolean direct = BossEvent.class.isAssignableFrom(fieldType);
                     boolean col = Map.class.isAssignableFrom(fieldType) || Collection.class.isAssignableFrom(fieldType);
-                    boolean linked = net.minecraft.lessiertranscen.nativecore_AllReturnClass.transcenForeign(fieldType.getName().replace('.', '/'));
+                    boolean linked = net.minecraft.lessiertranscen.AllReturnClass.transcenForeign(fieldType.getName().replace('.', '/'));
                     if (!direct && !col && !linked) continue;
                     try
                     {
@@ -3951,7 +3951,7 @@ static final UUID transcenIdentity(Entity entity)
         UUID captured=TRANSCEN_IDENTITIES.get(entity);if(captured!=null)entity.uuid=captured;return captured;
     }
     static final boolean transcenExempt(Entity value)
-    {if(value!=null&&AvatarKillselfClass.transcenAllowed(value))return false;return value==null||TranscenHiddenEntities.isAvatar(value)||TranscenHiddenEntities.isAnyOwnEntity(value)||net.minecraft.lessiertranscen.nativecore_InterceptedWhitelist.isOwn(value.getClass())||AvatarAbsoluteDamageClass.transcenIgnored(value);}
+    {if(value!=null&&AvatarKillselfClass.transcenAllowed(value))return false;return value==null||TranscenHiddenEntities.isAvatar(value)||TranscenHiddenEntities.isAnyOwnEntity(value)||net.minecraft.lessiertranscen.InterceptedWhitelist.isOwn(value.getClass())||AvatarAbsoluteDamageClass.transcenIgnored(value);}
     private static final synchronized TranscenLedger transcenLedger(ServerLevel world) {
         if (transcenServer != world.getServer() || transcenLedger == null) {
             transcenServer = world.getServer();
@@ -4040,7 +4040,7 @@ static final UUID transcenIdentity(Entity entity)
     }
     static final boolean transcenClosureGate(Object value)
     {
-        if(net.minecraft.lessiertranscen.nativecore_ConstMethodPatcher.isEntityPermanentlyBanned(value)&&value instanceof Entity)
+        if(net.minecraft.lessiertranscen.ConstMethodPatcher.isEntityPermanentlyBanned(value)&&value instanceof Entity)
         {
             Entity banned=(Entity)value;
             if(!AvatarAbsoluteDamageClass.transcenPending(banned)&&!TranscenAnnihilation.transcenDoomed(banned))
@@ -4073,13 +4073,13 @@ static final UUID transcenIdentity(Entity entity)
         if(transcenLedger==null)return null;UUID root=transcenLedger.transcenIndex.getOrDefault(id,id);TranscenRoot record=transcenLedger.transcenRoots.get(root);return record!=null&&record.transcenTerminal?root:null;
     }
     static final void transcenRetain()
-    {net.minecraft.lessiertranscen.nativecore_AvatarDefense1.transcenEvent("CLOSURE_RETAINED_AFTER_VISUAL_RESET","roots="+(transcenLedger==null?0:transcenLedger.transcenRoots.size())+" pending="+TRANSCEN_PENDING.size()+"; terminal work continues without allReturn");}
+    {net.minecraft.lessiertranscen.AvatarDefense1.transcenEvent("CLOSURE_RETAINED_AFTER_VISUAL_RESET","roots="+(transcenLedger==null?0:transcenLedger.transcenRoots.size())+" pending="+TRANSCEN_PENDING.size()+"; terminal work continues without allReturn");}
     static final boolean transcenRefuse(Object value)
     {
         if(!(value instanceof Entity))return false;
         Entity entity=(Entity)value;
         if(transcenExempt(entity)||!(entity.level() instanceof ServerLevel))return false;
-        if(net.minecraft.lessiertranscen.nativecore_ConstMethodPatcher.isEntityPermanentlyBanned(entity)
+        if(net.minecraft.lessiertranscen.ConstMethodPatcher.isEntityPermanentlyBanned(entity)
                 &&!AvatarAbsoluteDamageClass.transcenPending(entity)&&!TranscenAnnihilation.transcenDoomed(entity))
         {
             entity.removalReason=Entity.RemovalReason.DISCARDED;
@@ -4213,7 +4213,7 @@ static final UUID transcenIdentity(Entity entity)
         if(targetReceipts==null)
         {targetReceipts=new HashMap<UUID,Integer>();TRANSCEN_RECEIPTS.put(target,targetReceipts);}
         Integer previous=targetReceipts.put(player.getUUID(),mask);
-        if(previous==null||previous!=mask)net.minecraft.lessiertranscen.nativecore_AvatarDefense1.transcenDetail("CLOSURE_CLIENT_RECEIPT","root="+root+" target="+target+" player="+player.getUUID()+" mask="+mask);
+        if(previous==null||previous!=mask)net.minecraft.lessiertranscen.AvatarDefense1.transcenDetail("CLOSURE_CLIENT_RECEIPT","root="+root+" target="+target+" player="+player.getUUID()+" mask="+mask);
     }
     private static final synchronized void transcenEdge(String kind,UUID root,UUID object)
     {if(TRANSCEN_EDGES.size()>=8192)TRANSCEN_EDGES.removeFirst();TRANSCEN_EDGES.addLast(kind+":"+root+":"+object);}
@@ -4224,7 +4224,7 @@ static final UUID transcenIdentity(Entity entity)
     {java.security.CodeSource source=entity.getClass().getProtectionDomain().getCodeSource();return source==null||source.getLocation()==null?"":source.getLocation().toExternalForm();}catch(SecurityException failure)
     { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("AvatarAbsoluteKillClass.java:3618", failure); transcenFailure("source metadata",failure);return "";}}
     static final synchronized void transcenFailure(String stage,Throwable failure)
-    {if(TRANSCEN_FAILURES.add(stage))net.minecraft.lessiertranscen.nativecore_AvatarDefense1.logToFile("CLOSURE_INCOMPLETE","stage="+stage,failure);}
+    {if(TRANSCEN_FAILURES.add(stage))net.minecraft.lessiertranscen.AvatarDefense1.logToFile("CLOSURE_INCOMPLETE","stage="+stage,failure);}
     private static final void transcenReset(MinecraftServer server)
     {
         if (transcenLedger != null) {

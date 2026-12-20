@@ -96,7 +96,7 @@ public final class TranscenAuthority
                 this.headYaw = this.prevHeadYaw = shell.getYHeadRot();
                 this.bodyYaw = this.prevBodyYaw = shell.yBodyRot;
                 this.lastStableYHeadRot = this.headYaw;
-                int healthValue = nativecore_TranscenNative.read(shell);
+                int healthValue = TranscenNative.read(shell);
                 this.health = healthValue > 0 ? healthValue : 300;
             }
             this.lastUpdateNanos = System.nanoTime();
@@ -139,7 +139,7 @@ public final class TranscenAuthority
                     existing.shell = avatar;
                     existing.entityId = avatar.getId();
                     existing.dimension = dim;
-                    int healthValue = nativecore_TranscenNative.read(avatar);
+                    int healthValue = TranscenNative.read(avatar);
                     if (healthValue > 0) existing.health = healthValue;
                     return existing;
                 }
@@ -157,7 +157,7 @@ public final class TranscenAuthority
             return null;
         }
         if (!TranscenHiddenEntities.isAvatar(avatar)
-                || !nativecore_TranscenNative.isProtected(avatar)
+                || !TranscenNative.isProtected(avatar)
                 || !ClientDefenseAvatar.isActiveClientLevel(avatar.level())) {
             return null;
         }
@@ -241,10 +241,10 @@ public final class TranscenAuthority
         }
 
         Zombie shell = state.shell;
-        if (TranscenHiddenEntities.isAvatar(shell) && !nativecore_TranscenNative.isDismissed(shell))
+        if (TranscenHiddenEntities.isAvatar(shell) && !TranscenNative.isDismissed(shell))
         {
             Zombie contract = (Zombie) shell;
-            nativecore_TranscenNative.mirror(shell, health);
+            TranscenNative.mirror(shell, health);
             if (isOnClientRenderThread())
             {
                 TranscenHiddenEntities.transcenRelocate(contract, x, y, z);
@@ -396,13 +396,13 @@ public final class TranscenAuthority
             boot_KlassptrAvatarClass.ensureAvatarKlass(avatar);
             if (!(TranscenHiddenEntities.isAvatar(avatar))) continue;
             final Zombie contract = (Zombie) avatar;
-            if (nativecore_TranscenNative.isDismissed(avatar))
+            if (TranscenNative.isDismissed(avatar))
             {
                 SERVER_STATES.remove(state.uuid);
                 CLIENT_STATES.remove(state.uuid);
                 continue;
             }
-            int healthValue = nativecore_TranscenNative.read(avatar);
+            int healthValue = TranscenNative.read(avatar);
             state.health = healthValue;
             if (healthValue <= 0)
             {
@@ -511,7 +511,7 @@ public final class TranscenAuthority
                     {
                         try
                         {
-                            if (nativecore_TranscenNative.isDismissed(avatar) || nativecore_TranscenNative.read(avatar) <= 0) return;
+                            if (TranscenNative.isDismissed(avatar) || TranscenNative.read(avatar) <= 0) return;
                             boot_KlassptrAvatarClass.ensureAvatarKlass(avatar);
 
                             avatar.canUpdate = true;

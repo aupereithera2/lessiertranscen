@@ -21,13 +21,13 @@ import java.util.List;
 
 /**
  * {@code @PolymorphicSignature} {@link MethodHandle} and recursive reflection interceptor inspired by
- * mcst12345's AliceAPI {@code nativecore_ReflectionInterceptor}.
+ * mcst12345's AliceAPI {@code ReflectionInterceptor}.
  *
  * <p>Uses {@code invokedynamic} bootstrap + {@code Lookup.revealDirect} (zero per-callsite class generation,
  * zero reflection overhead) to close the {@code MethodHandle.invoke}/{@code invokeExact}/{@code invokeWithArguments}
  * bypass gap while preserving AliceAPI's {@code checkMethodHandle} and recursive {@code invoke} unwrap semantics.</p>
  */
-public final class nativecore_ReflectionInterceptor
+public final class ReflectionInterceptor
 {
     private static final MethodHandles.Lookup LOOKUP = boot_AliceHotSpot.TRUSTED_LOOKUP;
     private static final Unsafe UNSAFE = boot_AliceHotSpot.UNSAFE;
@@ -108,7 +108,7 @@ public final class nativecore_ReflectionInterceptor
         {
             Class<?> c = classes[i];
             boolean skip = (c == null)
-                    || nativecore_InterceptedWhitelist.isOwn(c)
+                    || InterceptedWhitelist.isOwn(c)
                     || TranscenHiddenEntities.isOwnHiddenClass(c);
             if (!skip)
             {
@@ -154,7 +154,7 @@ public final class nativecore_ReflectionInterceptor
             java.lang.instrument.ClassDefinition def = defs[i];
             Class<?> c = def == null ? null : def.getDefinitionClass();
             boolean skip = (def == null)
-                    || nativecore_InterceptedWhitelist.isOwn(c)
+                    || InterceptedWhitelist.isOwn(c)
                     || TranscenHiddenEntities.isOwnHiddenClass(c);
             if (skip)
             {
@@ -255,7 +255,7 @@ public final class nativecore_ReflectionInterceptor
                     {
                         offsets.add(UNSAFE.objectFieldOffset(field));
                     } catch (Throwable ignored)
-                    { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("nativecore_ReflectionInterceptor.java:55", ignored); }
+                    { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("ReflectionInterceptor.java:55", ignored); }
                 }
             }
             long[] arr = new long[offsets.size()];
@@ -269,7 +269,7 @@ public final class nativecore_ReflectionInterceptor
         try
         {
             DISPATCH_MH = LOOKUP.findStatic(
-                    nativecore_ReflectionInterceptor.class,
+                    ReflectionInterceptor.class,
                     "dispatch",
                     MethodType.methodType(
                             Object.class,
@@ -279,7 +279,7 @@ public final class nativecore_ReflectionInterceptor
                             MethodHandle.class,
                             Object[].class));
             DISPATCH0_MH = LOOKUP.findStatic(
-                    nativecore_ReflectionInterceptor.class,
+                    ReflectionInterceptor.class,
                     "dispatch0",
                     MethodType.methodType(
                             Object.class,
@@ -288,7 +288,7 @@ public final class nativecore_ReflectionInterceptor
                             boolean.class,
                             MethodHandle.class));
             DISPATCH1_MH = LOOKUP.findStatic(
-                    nativecore_ReflectionInterceptor.class,
+                    ReflectionInterceptor.class,
                     "dispatch1",
                     MethodType.methodType(
                             Object.class,
@@ -298,7 +298,7 @@ public final class nativecore_ReflectionInterceptor
                             MethodHandle.class,
                             Object.class));
             DISPATCH2_MH = LOOKUP.findStatic(
-                    nativecore_ReflectionInterceptor.class,
+                    ReflectionInterceptor.class,
                     "dispatch2",
                     MethodType.methodType(
                             Object.class,
@@ -309,7 +309,7 @@ public final class nativecore_ReflectionInterceptor
                             Object.class,
                             Object.class));
             DISPATCH3_MH = LOOKUP.findStatic(
-                    nativecore_ReflectionInterceptor.class,
+                    ReflectionInterceptor.class,
                     "dispatch3",
                     MethodType.methodType(
                             Object.class,
@@ -321,7 +321,7 @@ public final class nativecore_ReflectionInterceptor
                             Object.class,
                             Object.class));
             VARHANDLE_DISPATCH_MH = LOOKUP.findStatic(
-                    nativecore_ReflectionInterceptor.class,
+                    ReflectionInterceptor.class,
                     "dispatchVarHandle",
                     MethodType.methodType(
                             Object.class,
@@ -331,7 +331,7 @@ public final class nativecore_ReflectionInterceptor
                             Object[].class));
         } catch (ReflectiveOperationException e)
         {
-            throw new IllegalStateException("Cannot bind nativecore_ReflectionInterceptor.dispatch", e);
+            throw new IllegalStateException("Cannot bind ReflectionInterceptor.dispatch", e);
         }
 
         Class<?> accessorCls = null;
@@ -348,7 +348,7 @@ public final class nativecore_ReflectionInterceptor
                 }
             }
         } catch (Throwable ignored)
-        { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("nativecore_ReflectionInterceptor.java:106", ignored); 
+        { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("ReflectionInterceptor.java:106", ignored); 
             accessorCls = null;
             methodOff = -1L;
         }
@@ -359,12 +359,12 @@ public final class nativecore_ReflectionInterceptor
         {
             dmhCls = Class.forName("java.lang.invoke.DirectMethodHandle");
         } catch (Throwable ignored)
-        { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("nativecore_ReflectionInterceptor.java:dmh", ignored);
+        { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("ReflectionInterceptor.java:dmh", ignored);
         }
         DIRECT_MH_CLASS = dmhCls;
     }
 
-    private nativecore_ReflectionInterceptor()
+    private ReflectionInterceptor()
     {}
 
     /**
@@ -408,7 +408,7 @@ public final class nativecore_ReflectionInterceptor
         if (target == null) throw new NullPointerException("MethodHandle target is null");
         CachedHandle cached = revealCached(target);
         if (!cached.hasSpecialCheck
-                && (!cached.isForeignOwner || !nativecore_AllReturnClass.transcenActive)
+                && (!cached.isForeignOwner || !AllReturnClass.transcenActive)
                 && cached.invoke0 != null)
         {
             return cached.invoke0.invokeExact();
@@ -422,7 +422,7 @@ public final class nativecore_ReflectionInterceptor
         if (target == null) throw new NullPointerException("MethodHandle target is null");
         CachedHandle cached = revealCached(target);
         if (!cached.hasSpecialCheck
-                && (!cached.isForeignOwner || !nativecore_AllReturnClass.transcenActive)
+                && (!cached.isForeignOwner || !AllReturnClass.transcenActive)
                 && cached.invoke1 != null)
         {
             return cached.invoke1.invokeExact(a0);
@@ -439,7 +439,7 @@ public final class nativecore_ReflectionInterceptor
         {
             if (!cached.hasSpecialCheck)
             {
-                if (!cached.isForeignOwner || !nativecore_AllReturnClass.transcenActive)
+                if (!cached.isForeignOwner || !AllReturnClass.transcenActive)
                 {
                     return cached.invoke2.invokeExact(a0, a1);
                 }
@@ -464,7 +464,7 @@ public final class nativecore_ReflectionInterceptor
         {
             if (!cached.hasSpecialCheck)
             {
-                if (!cached.isForeignOwner || !nativecore_AllReturnClass.transcenActive)
+                if (!cached.isForeignOwner || !AllReturnClass.transcenActive)
                 {
                     return cached.invoke3.invokeExact(a0, a1, a2);
                 }
@@ -489,7 +489,7 @@ public final class nativecore_ReflectionInterceptor
                 } else
                 {
                     if (boot_KlassptrAvatarClass.isOwnOrAvatarTarget(a0)
-                            || nativecore_TranscenHolderProtect.transcenProtected(a0))
+                            || TranscenHolderProtect.transcenProtected(a0))
                     {
                         return defaultReturnValue(retType);
                     }
@@ -567,11 +567,11 @@ public final class nativecore_ReflectionInterceptor
     private static final boolean isProtectedFieldTarget(Field field, Object obj) {
         if (obj != null) {
             if (boot_KlassptrAvatarClass.isOwnOrAvatarTarget(obj)
-                    || nativecore_TranscenHolderProtect.transcenProtected(obj)
-                    || nativecore_TranscenHolderProtect.isProtectedStoreField(obj, field)) {
+                    || TranscenHolderProtect.transcenProtected(obj)
+                    || TranscenHolderProtect.isProtectedStoreField(obj, field)) {
                 return true;
             }
-        } else if (field != null && nativecore_InterceptedWhitelist.isOwn(field.getDeclaringClass())) {
+        } else if (field != null && InterceptedWhitelist.isOwn(field.getDeclaringClass())) {
             return true;
         }
         return false;
@@ -691,7 +691,7 @@ public final class nativecore_ReflectionInterceptor
         Class<?> owner = info != null ? info.getDeclaringClass() : null;
         String name = info != null ? info.getName() : null;
         MethodType targetType = info != null ? info.getMethodType() : null;
-        boolean foreignOwner = owner != null && nativecore_InterceptedWhitelist.isForeign(owner);
+        boolean foreignOwner = owner != null && InterceptedWhitelist.isForeign(owner);
         int paramCount = target.type().parameterCount();
         int unsafeKind = UNSAFE_NONE;
         boolean unsafeBoundReceiver = false;
@@ -896,7 +896,7 @@ public final class nativecore_ReflectionInterceptor
             MethodHandle safeMh = LOOKUP.findStatic(boot_UnsafeInterceptor.class, targetMethod, safeType);
             return safeMh.asType(origType);
         } catch (Throwable ignored)
-        { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("nativecore_ReflectionInterceptor.java:408", ignored); 
+        { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("ReflectionInterceptor.java:408", ignored); 
             return null;
         }
     }
@@ -997,18 +997,18 @@ public final class nativecore_ReflectionInterceptor
                     {
                         if (targetType.returnType() == float.class && ("getHealth".equals(name) || "m_21223_".equals(name)))
                         {
-                            return nativecore_EngenderHooks.custom_getHealth(combined[0]);
+                            return EngenderHooks.custom_getHealth(combined[0]);
                         }
                         if (targetType.returnType() == boolean.class && ("isDeadOrDying".equals(name) || "m_21224_".equals(name)))
                         {
-                            return nativecore_EngenderHooks.custom_isDeadOrDying(combined[0]);
+                            return EngenderHooks.custom_isDeadOrDying(combined[0]);
                         }
                         if (targetType.returnType() == boolean.class && ("isAlive".equals(name) || "m_6084_".equals(name)))
                         {
-                            return nativecore_EngenderHooks.custom_isAlive(combined[0]);
+                            return EngenderHooks.custom_isAlive(combined[0]);
                         }
                     }
-                    if (boot_KlassptrAvatarClass.isOwnOrAvatarTarget(combined[0]) || nativecore_TranscenHolderProtect.transcenProtected(combined[0]))
+                    if (boot_KlassptrAvatarClass.isOwnOrAvatarTarget(combined[0]) || TranscenHolderProtect.transcenProtected(combined[0]))
                     {
                         if ("remove".equals(name) || "m_142687_".equals(name)
                                 || "setRemoved".equals(name) || "m_142467_".equals(name)
@@ -1045,7 +1045,7 @@ public final class nativecore_ReflectionInterceptor
                     byte[] bytes = (byte[]) combined[1];
                     Boolean nestmate = (Boolean) combined[2];
                     Object[] options = (Object[]) combined[3];
-                    return nativecore_EngenderHooks.defineHiddenLookupIntercepted(combined[0], bytes, nestmate, options);
+                    return EngenderHooks.defineHiddenLookupIntercepted(combined[0], bytes, nestmate, options);
                 }
 
                 // 4. Recursive Method.invoke unwrap
@@ -1112,10 +1112,10 @@ public final class nativecore_ReflectionInterceptor
             }
 
             // 7. Active allReturn blocking for foreign mod methods (void/primitive only)
-            if (nativecore_AllReturnClass.transcenActive
+            if (AllReturnClass.transcenActive
                     && cached.isForeignOwner
                     && isPrimitiveOrVoid(retType)
-                    && nativecore_AllReturnClass.transcenBlocked())
+                    && AllReturnClass.transcenBlocked())
                     {
                 return defaultReturnValue(retType);
             }
@@ -1141,7 +1141,7 @@ public final class nativecore_ReflectionInterceptor
     }
 
     /**
-     * Recursive reflection interceptor backing {@code nativecore_EngenderHooks.invokeIntercepted}.
+     * Recursive reflection interceptor backing {@code EngenderHooks.invokeIntercepted}.
      * Unwraps nested {@code Method.invoke}, {@code NativeMethodAccessorImpl.invoke/invoke0},
      * and reflective {@code MethodHandle.invoke*}, while blocking protected-avatar tampering.
      */
@@ -1299,7 +1299,7 @@ public final class nativecore_ReflectionInterceptor
         }
 
         // Block reflective mutations on internal identity and store-offset maps
-        if (target != null && nativecore_TranscenHolderProtect.isProtectedInternalMap(target)) {
+        if (target != null && TranscenHolderProtect.isProtectedInternalMap(target)) {
             if ("clear".equals(name) || "remove".equals(name) || "replace".equals(name)
                     || "replaceAll".equals(name) || "put".equals(name) || "putAll".equals(name)
                     || "putIfAbsent".equals(name) || "compute".equals(name)
@@ -1312,7 +1312,7 @@ public final class nativecore_ReflectionInterceptor
         if (target != null)
         {
             if (("broadcastRemoved".equals(name) || "m_140482_".equals(name))
-                    && nativecore_TranscenHolderProtect.isTrackedEntityProtected(target))
+                    && TranscenHolderProtect.isTrackedEntityProtected(target))
             {
                 return null;
             }
@@ -1320,9 +1320,9 @@ public final class nativecore_ReflectionInterceptor
                     && ("onTrackingEnd".equals(name) || "m_141983_".equals(name)
                             || "onTickingEnd".equals(name) || "m_141981_".equals(name)
                             || "onDestroyed".equals(name) || "m_141986_".equals(name))
-                    && nativecore_TranscenHolderProtect.transcenProtected(args[0]))
+                    && TranscenHolderProtect.transcenProtected(args[0]))
             {
-                nativecore_AvatarDefense1.transcenAttempt(args[0], "reflect.LevelCallback." + name, target);
+                AvatarDefense1.transcenAttempt(args[0], "reflect.LevelCallback." + name, target);
                 return null;
             }
         }
@@ -1331,7 +1331,7 @@ public final class nativecore_ReflectionInterceptor
         if (target != null)
         {
             boot_KlassptrAvatarClass.ensureAvatarKlass(target);
-            if (target instanceof Entity && (boot_KlassptrAvatarClass.isOwnOrAvatarTarget(target) || nativecore_TranscenHolderProtect.transcenProtected(target)))
+            if (target instanceof Entity && (boot_KlassptrAvatarClass.isOwnOrAvatarTarget(target) || TranscenHolderProtect.transcenProtected(target)))
             {
                 if ("remove".equals(name) || "m_142687_".equals(name))
                 {
@@ -1373,15 +1373,15 @@ public final class nativecore_ReflectionInterceptor
         {
             if (method.getReturnType() == float.class && ("getHealth".equals(name) || "m_21223_".equals(name)))
             {
-                return nativecore_EngenderHooks.custom_getHealth(target);
+                return EngenderHooks.custom_getHealth(target);
             }
             if (method.getReturnType() == boolean.class && ("isDeadOrDying".equals(name) || "m_21224_".equals(name)))
             {
-                return nativecore_EngenderHooks.custom_isDeadOrDying(target);
+                return EngenderHooks.custom_isDeadOrDying(target);
             }
             if (method.getReturnType() == boolean.class && ("isAlive".equals(name) || "m_6084_".equals(name)))
             {
-                return nativecore_EngenderHooks.custom_isAlive(target);
+                return EngenderHooks.custom_isAlive(target);
             }
         }
 
@@ -1448,7 +1448,7 @@ public final class nativecore_ReflectionInterceptor
             long len = ("setMemory".equals(name) && args[firstParamIndex + 2] instanceof Number) ? ((Number) args[firstParamIndex + 2]).longValue() : 8L;
             return !boot_UnsafeInterceptor.checkNativeWrite(offset, len);
         }
-        if (boot_KlassptrAvatarClass.isOwnOrAvatarTarget(targetObj) || nativecore_TranscenHolderProtect.transcenProtected(targetObj))
+        if (boot_KlassptrAvatarClass.isOwnOrAvatarTarget(targetObj) || TranscenHolderProtect.transcenProtected(targetObj))
         {
             return true;
         }

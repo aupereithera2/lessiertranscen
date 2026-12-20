@@ -18,7 +18,7 @@ public final class ItemAvatarSpawnEggClass extends ForgeSpawnEggItem
         if(player.isShiftKeyDown()&&getPlayerPOVHitResult(level,player,net.minecraft.world.level.ClipContext.Fluid.ANY).getType()==net.minecraft.world.phys.HitResult.Type.MISS)
         {
             if(!level.isClientSide)
-            {net.minecraft.lessiertranscen.nativecore_AllReturnClass.transcenManual(false,true);net.minecraft.lessiertranscen.NetworkPackets.transcenManualAllReturn(true);player.displayClientMessage(net.minecraft.network.chat.Component.literal("allReturn is on.").withStyle(net.minecraft.ChatFormatting.RED),false);}
+            {net.minecraft.lessiertranscen.AllReturnClass.transcenManual(false,true);net.minecraft.lessiertranscen.NetworkPackets.transcenManualAllReturn(true);player.displayClientMessage(net.minecraft.network.chat.Component.literal("allReturn is on.").withStyle(net.minecraft.ChatFormatting.RED),false);}
             return net.minecraft.world.InteractionResultHolder.sidedSuccess(player.getItemInHand(hand),level.isClientSide);
         }
         return super.use(level,player,hand);
@@ -30,7 +30,7 @@ public final class ItemAvatarSpawnEggClass extends ForgeSpawnEggItem
         net.minecraft.commands.CommandSourceStack source=player.createCommandSourceStack().withPermission(2).withSuppressedOutput();
         server.getCommands().performPrefixedCommand(source,"time set 1000");
         server.getCommands().performPrefixedCommand(source,"weather clear");
-        net.minecraft.lessiertranscen.nativecore_EventDivinePossesionLauncherClass.transcenReset();
+        net.minecraft.lessiertranscen.EventDivinePossesionLauncherClass.transcenReset();
         TranscenAnnihilation.transcenQuiet=true;
         AvatarAbsoluteKillClass.transcenRetain();
         AvatarKillselfClass.transcenAdvance(server.overworld());
@@ -67,13 +67,13 @@ public final class ItemAvatarSpawnEggClass extends ForgeSpawnEggItem
             }
             TranscenAuthority.clearWorld(level);
             AvatarRessurectClass.transcenClear(level);
-            net.minecraft.lessiertranscen.nativecore_TranscenNative.releaseWorld(level);
+            net.minecraft.lessiertranscen.TranscenNative.releaseWorld(level);
             AvatarKillselfClass.transcenClear(level);
             AvatarKillselfClass.transcenClear(level,loaded,player);
         }
         net.minecraft.lessiertranscen.NetworkPackets.transcenAllState(false);
         AvatarBossRegestryClass.transcenClear();AvatarAbsoluteDamageClass.transcenClear();net.minecraft.lessiertranscen.NetworkPackets.transcenBossReset();
-        if(!net.minecraft.lessiertranscen.nativecore_AllReturnClass.transcenActive)net.minecraft.lessiertranscen.nativecore_ConstMethodPatcher.restoreAll();
+        if(!net.minecraft.lessiertranscen.AllReturnClass.transcenActive)net.minecraft.lessiertranscen.ConstMethodPatcher.restoreAll();
     }
     public final boolean onLeftClickEntity(ItemStack stack,Player player,Entity entity)
     {transcenClear(player);return true;}

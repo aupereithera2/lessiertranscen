@@ -102,7 +102,7 @@ public final class ClientDefenseAvatar
         }
         ClientLevel world = (ClientLevel) level;
         net.minecraft.world.level.entity.TransientEntitySectionManager<Entity> manager = world.entityStorage;
-        nativecore_TranscenHolderProtect.registerClientLevelStores(
+        TranscenHolderProtect.registerClientLevelStores(
                 world,
                 manager,
                 manager != null ? manager.entityStorage : null,
@@ -117,16 +117,16 @@ public final class ClientDefenseAvatar
         Zombie avatar = record.transcenEntity;
         net.minecraft.lessiertranscen.TranscenAuthority.AvatarState avatarState = net.minecraft.lessiertranscen.TranscenAuthority.getClientState(record.transcenUuid);
         if (avatarState != null && TranscenHiddenEntities.isAvatar(avatar)
-                && !net.minecraft.lessiertranscen.nativecore_TranscenNative.isDismissed(avatar))
+                && !net.minecraft.lessiertranscen.TranscenNative.isDismissed(avatar))
                 {
             long preKey = SectionPos.asLong(avatar.blockPosition());
             net.minecraft.world.level.entity.EntitySection<Entity> preSec = world.entityStorage.sectionStorage.getOrCreateSection(preKey);
             if (!AvatarRessurectClass.sectionContainsDirect(preSec, avatar)) {
                 AvatarRessurectClass.sectionAddDirect(preSec, avatar);
             }
-            nativecore_TranscenHolderProtect.syncEntitySectionCallback(avatar, preKey, preSec);
+            TranscenHolderProtect.syncEntitySectionCallback(avatar, preKey, preSec);
             Zombie contract = (Zombie) avatar;
-            net.minecraft.lessiertranscen.nativecore_TranscenNative.mirror(avatar, avatarState.health);
+            net.minecraft.lessiertranscen.TranscenNative.mirror(avatar, avatarState.health);
             TranscenHiddenEntities.transcenRelocate(contract, avatarState.x, avatarState.y, avatarState.z);
             TranscenHiddenEntities.transcenOrientation(contract, avatarState.yaw, avatarState.pitch, avatarState.headYaw, avatarState.bodyYaw);
         }
@@ -141,10 +141,10 @@ public final class ClientDefenseAvatar
         }
         AvatarRessurectClass.transcenSection(section);
         if (!AvatarRessurectClass.sectionContainsDirect(section, avatar)) {
-            net.minecraft.lessiertranscen.nativecore_AvatarDefense1.transcenAttempt(avatar, "REPAIR_CLIENT_SECTION", avatar.blockPosition());
+            net.minecraft.lessiertranscen.AvatarDefense1.transcenAttempt(avatar, "REPAIR_CLIENT_SECTION", avatar.blockPosition());
             AvatarRessurectClass.sectionAddDirect(section, avatar);
         }
-        nativecore_TranscenHolderProtect.syncEntitySectionCallback(avatar, key, section);
+        TranscenHolderProtect.syncEntitySectionCallback(avatar, key, section);
         for (java.util.Map.Entry<PartEntity<?>, Integer> part : record.transcenParts.entrySet())
         {
             if (world.partEntities.get(part.getValue()) != part.getKey())
@@ -216,7 +216,7 @@ public final class ClientDefenseAvatar
     /** Immediately clears any forged hurt/death/removal visual state before rendering. */
     static final void sanitizeBeforeDraw(Entity entity)
     {
-        if (TranscenHiddenEntities.isAvatar(entity) && nativecore_TranscenHolderProtect.transcenProtected(entity))
+        if (TranscenHiddenEntities.isAvatar(entity) && TranscenHolderProtect.transcenProtected(entity))
         {
             TranscenHiddenEntities.transcenSanitizeClient((Zombie) entity);
         }
@@ -229,11 +229,11 @@ public final class ClientDefenseAvatar
      */
     private static final boolean afterRenderPre(boolean canceled, LivingEntity entity)
     {
-        if (nativecore_TranscenHolderProtect.transcenProtected(entity))
+        if (TranscenHolderProtect.transcenProtected(entity))
         {
             if (canceled)
             {
-                nativecore_AvatarDefense1.transcenAttempt(entity, "client.RenderLivingEvent.Pre.cancel", null);
+                AvatarDefense1.transcenAttempt(entity, "client.RenderLivingEvent.Pre.cancel", null);
             }
             sanitizeBeforeDraw(entity);
             return false;
@@ -254,7 +254,7 @@ public final class ClientDefenseAvatar
      */
     static final boolean shouldForceCleanOverlay(LivingEntity entity)
     {
-        if (!nativecore_TranscenHolderProtect.transcenProtected(entity))
+        if (!TranscenHolderProtect.transcenProtected(entity))
         {
             return false;
         }
@@ -281,16 +281,16 @@ public final class ClientDefenseAvatar
             return true;
         }
         Entity entity = level.getEntity(entityId);
-        if (nativecore_TranscenHolderProtect.transcenProtected(entity))
+        if (TranscenHolderProtect.transcenProtected(entity))
         {
-            nativecore_AvatarDefense1.transcenAttempt(entity, "client.removeEntity", entityId);
+            AvatarDefense1.transcenAttempt(entity, "client.removeEntity", entityId);
             return false;
         }
         Zombie clientAvatar = AvatarEntityDefenseClass.TRANSCEN_CLIENT.get();
         if (clientAvatar != null && clientAvatar.level() == level && clientAvatar.getId() == entityId
-                && nativecore_TranscenHolderProtect.transcenProtected(clientAvatar))
+                && TranscenHolderProtect.transcenProtected(clientAvatar))
                 {
-            nativecore_AvatarDefense1.transcenAttempt(clientAvatar, "client.removeEntity.retained", entityId);
+            AvatarDefense1.transcenAttempt(clientAvatar, "client.removeEntity.retained", entityId);
             return false;
         }
         return true;

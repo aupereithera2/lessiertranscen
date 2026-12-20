@@ -4,7 +4,7 @@ import java.util.concurrent.*;
 import net.minecraft.server.MinecraftServer;
 
 /** Independent TPS decision and automatic long-tick stack evidence. */
-public final class nativecore_EventDivinePossesionLaggingLauncherClass
+public final class EventDivinePossesionLaggingLauncherClass
 {
     private static volatile MinecraftServer transcenOwner;
     private static volatile Thread transcenServerThread;
@@ -32,12 +32,12 @@ public final class nativecore_EventDivinePossesionLaggingLauncherClass
                     {
                         Thread.interrupted();
                     } catch (Throwable ignored)
-                    { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("nativecore_EventDivinePossesionLaggingLauncherClass.java:34", ignored); }
+                    { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("EventDivinePossesionLaggingLauncherClass.java:34", ignored); }
                 }
             }
         });
     }
-    private nativecore_EventDivinePossesionLaggingLauncherClass()
+    private EventDivinePossesionLaggingLauncherClass()
     {}
     static final void enterServerTick(MinecraftServer server) {
         if (server == null) {
@@ -48,7 +48,7 @@ public final class nativecore_EventDivinePossesionLaggingLauncherClass
         serverInTick = true;
         Thread cur = Thread.currentThread();
         if (transcenOwner != server || transcenServerThread != cur) {
-            synchronized (nativecore_EventDivinePossesionLaggingLauncherClass.class) {
+            synchronized (EventDivinePossesionLaggingLauncherClass.class) {
                 if (transcenOwner != server) {
                     transcenOwner = server;
                     transcenSampleTime = now;
@@ -110,7 +110,7 @@ public final class nativecore_EventDivinePossesionLaggingLauncherClass
             boolean inTick = serverInTick;
             long entered = inTick ? serverTickEnteredAt : 0L;
             boolean singleTickStalled = inTick && entered != 0L && (now - entered) >= 5_000_000_000L;
-            synchronized(nativecore_EventDivinePossesionLaggingLauncherClass.class)
+            synchronized(EventDivinePossesionLaggingLauncherClass.class)
             {
                 long previous=transcenSampleTime;transcenSampleTime=now;int ticks=transcenTicks;transcenTicks=0;
                 if(transcenOwner==null||!transcenEligible||paused||previous==0)
@@ -140,18 +140,18 @@ public final class nativecore_EventDivinePossesionLaggingLauncherClass
             }
             // Request before diagnostics: a slow log writer cannot postpone the activation decision.
             if(trigger)
-            {nativecore_EventDivinePossesionLauncherClass.transcenRequestAll(owner,reason);nativecore_AvatarDefense1.transcenEvent("LOW_TPS_MANIFESTATION_REQUESTED","tps="+tps+" reason="+reason+"; independent clock, signal/dialogue acknowledgement before allReturn");}
+            {EventDivinePossesionLauncherClass.transcenRequestAll(owner,reason);AvatarDefense1.transcenEvent("LOW_TPS_MANIFESTATION_REQUESTED","tps="+tps+" reason="+reason+"; independent clock, signal/dialogue acknowledgement before allReturn");}
             long stackInterval = owner != null ? 2_000_000_000L : 5_000_000_000L;
-            if(stalled!=null&&nativecore_AvatarDefense1.transcenDue("long-server-tick-stack",stackInterval))
+            if(stalled!=null&&AvatarDefense1.transcenDue("long-server-tick-stack",stackInterval))
             {
                 StringBuilder stack=new StringBuilder("tps=").append(tps);
                 if (owner == null && entered != 0L) {
                     stack.append(" singleTickMs=").append((now - entered) / 1_000_000L);
                 }
                 for(StackTraceElement frame:stalled.getStackTrace())stack.append("\n  at ").append(frame);
-                nativecore_AvatarDefense1.transcenDetail("LONG_TICK_STACK",stack.toString());
+                AvatarDefense1.transcenDetail("LONG_TICK_STACK",stack.toString());
             }
         }catch(Throwable failure)
-        {nativecore_AvatarDefense1.transcenFatal("TPS monitor",failure);}
+        {AvatarDefense1.transcenFatal("TPS monitor",failure);}
     }
 }

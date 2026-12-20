@@ -19,7 +19,7 @@ import net.minecraftforge.fml.loading.FMLPaths;
  * {@link boot_AliceHotSpot#invokeNative} ({@code Method::_from_compiled_entry} CodeCache stub)
  * and driving bare-C JVMTI operations via {@link boot_AliceHotSpot#setNativePointer}.
  */
-public final class nativecore_TranscenNative
+public final class TranscenNative
 {
     private static final long BYTE_ARRAY_BASE = boot_AliceHotSpot.UNSAFE.arrayBaseOffset(byte[].class);
     private static final long FN_CTL;
@@ -154,9 +154,9 @@ public final class nativecore_TranscenNative
             FN_NATIVE_J = boot_AliceHotSpot.invokeNative(FN_CTL, 35L, 0L, 0L, 0L);
             FN_NATIVE_O = boot_AliceHotSpot.invokeNative(FN_CTL, 36L, 0L, 0L, 0L);
             METHOD_NATIVE_J = boot_AliceHotSpot.findMethod(
-                    nativecore_TranscenNative.class, "nativeJ", "(ILjava/lang/Object;Ljava/lang/Object;JJ)J");
+                    TranscenNative.class, "nativeJ", "(ILjava/lang/Object;Ljava/lang/Object;JJ)J");
             METHOD_NATIVE_O = boot_AliceHotSpot.findMethod(
-                    nativecore_TranscenNative.class, "nativeO", "(ILjava/lang/Object;Ljava/lang/Object;Ljava/lang/Object;JJ)Ljava/lang/Object;");
+                    TranscenNative.class, "nativeO", "(ILjava/lang/Object;Ljava/lang/Object;Ljava/lang/Object;JJ)Ljava/lang/Object;");
             if (FN_NATIVE_J == 0L || FN_NATIVE_O == 0L || METHOD_NATIVE_J == 0L || METHOD_NATIVE_O == 0L
                     || boot_AliceHotSpot.Method_SIZE <= 0L)
             {
@@ -173,10 +173,10 @@ public final class nativecore_TranscenNative
                 Class<?> ppr = Class.forName(
                         "net.minecraftforge.resource.PathPackResources",
                         false,
-                        nativecore_TranscenNative.class.getClassLoader());
+                        TranscenNative.class.getClassLoader());
                 doRetransformSingle(ppr);
             } catch (Throwable ignored)
-            { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("nativecore_TranscenNative.java:178", ignored); 
+            { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("TranscenNative.java:178", ignored); 
             }
         } catch (Exception failure)
         {
@@ -187,7 +187,7 @@ public final class nativecore_TranscenNative
     private static final StackWalker CALLER_WALKER = StackWalker.getInstance(
             EnumSet.of(StackWalker.Option.RETAIN_CLASS_REFERENCE, StackWalker.Option.SHOW_HIDDEN_FRAMES));
 
-    private nativecore_TranscenNative()
+    private TranscenNative()
     {}
 
     static final boolean isOwnCaller()
@@ -207,9 +207,9 @@ public final class nativecore_TranscenNative
                         continue;
                     }
                     Class<?> callerClass = frame.getDeclaringClass();
-                    if (callerClass != nativecore_TranscenNative.class)
+                    if (callerClass != TranscenNative.class)
                     {
-                        return Boolean.valueOf(nativecore_InterceptedWhitelist.isOwn(callerClass));
+                        return Boolean.valueOf(InterceptedWhitelist.isOwn(callerClass));
                     }
                 }
                 return Boolean.FALSE;
@@ -444,7 +444,7 @@ public final class nativecore_TranscenNative
             boot_AliceHotSpot.invokeNative(FN_CTL, 32L, 0L, 0L, 0L);
             return true;
         } catch (Throwable failure)
-        { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("nativecore_TranscenNative.java:446", failure); 
+        { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("TranscenNative.java:446", failure); 
             LAST_RETRANSFORM_FAILURE = String.valueOf(failure);
             return false;
         }
@@ -493,7 +493,7 @@ public final class nativecore_TranscenNative
             int count = (int) Math.min(n, buf.length);
             return count == buf.length ? buf : java.util.Arrays.copyOf(buf, count);
         } catch (Throwable ignored)
-        { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("nativecore_TranscenNative.java:495", ignored); 
+        { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("TranscenNative.java:495", ignored); 
             return new Class<?>[0];
         }
     }
@@ -541,7 +541,7 @@ public final class nativecore_TranscenNative
     private static final long foreignKlassPtr(Class<?> type)
     {
         if (type == null || type.isArray() || type.isPrimitive()) return 0L;
-        if (nativecore_InterceptedWhitelist.isTrustedOrOwn(type)) return 0L;
+        if (InterceptedWhitelist.isTrustedOrOwn(type)) return 0L;
         String name = type.getName();
         if (name.contains("$$Lambda") || name.contains("$Lambda$")) return 0L;
         return boot_AliceHotSpot.getKlass(type);
@@ -549,7 +549,7 @@ public final class nativecore_TranscenNative
 
     static final boolean redefine(Class<?> type, byte[] bytes)
     {
-        if (type == null || bytes == null || bytes.length < 8 || nativecore_ConstMethodPatcher.isClassNeutered(type))
+        if (type == null || bytes == null || bytes.length < 8 || ConstMethodPatcher.isClassNeutered(type))
         {
             return false;
         }
@@ -568,7 +568,7 @@ public final class nativecore_TranscenNative
             LAST_RETRANSFORM_FAILURE = ok ? null : (type.getName() + ": jvmtiError=" + nativeJ(37, null, null, 0L, 0L));
             return ok;
         } catch (Throwable failure)
-        { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("nativecore_TranscenNative.java:570", failure); 
+        { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("TranscenNative.java:570", failure); 
             LAST_RETRANSFORM_FAILURE = type.getName() + ": " + failure;
             return false;
         } finally
@@ -593,7 +593,7 @@ public final class nativecore_TranscenNative
             {
                 return false;
             }
-            if (checkNeutered && nativecore_ConstMethodPatcher.isClassNeutered(types[i]))
+            if (checkNeutered && ConstMethodPatcher.isClassNeutered(types[i]))
             {
                 return false;
             }
@@ -636,7 +636,7 @@ public final class nativecore_TranscenNative
             LAST_RETRANSFORM_FAILURE = ok ? null : ("redefBatch(" + n + "): jvmtiError=" + nativeJ(37, null, null, 0L, 0L));
             return ok;
         } catch (Throwable failure)
-        { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("nativecore_TranscenNative.java:638", failure); 
+        { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("TranscenNative.java:638", failure); 
             LAST_RETRANSFORM_FAILURE = "redefBatch(" + n + "): " + failure;
             return false;
         } finally
@@ -670,7 +670,7 @@ public final class nativecore_TranscenNative
 
     static final boolean retransform(Class<?> type)
     {
-        if (type == null || nativecore_ConstMethodPatcher.isClassNeutered(type))
+        if (type == null || ConstMethodPatcher.isClassNeutered(type))
         {
             return false;
         }
@@ -686,7 +686,7 @@ public final class nativecore_TranscenNative
         }
         for (Class<?> cur = type; cur != null && cur != Object.class; cur = cur.getSuperclass())
         {
-            if (nativecore_ConstMethodPatcher.isClassNeutered(cur))
+            if (ConstMethodPatcher.isClassNeutered(cur))
             {
                 return false;
             }
@@ -703,7 +703,7 @@ public final class nativecore_TranscenNative
         int n = types.length;
         for (int i = 0; i < n; i++)
         {
-            if (types[i] == null || nativecore_ConstMethodPatcher.isClassNeutered(types[i]))
+            if (types[i] == null || ConstMethodPatcher.isClassNeutered(types[i]))
             {
                 return false;
             }
@@ -735,7 +735,7 @@ public final class nativecore_TranscenNative
             LAST_RETRANSFORM_FAILURE = ok ? null : ("batch(" + n + "): jvmtiError=" + nativeJ(37, null, null, 0L, 0L));
             return ok;
         } catch (Throwable failure)
-        { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("nativecore_TranscenNative.java:737", failure); 
+        { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("TranscenNative.java:737", failure); 
             LAST_RETRANSFORM_FAILURE = "batch(" + n + "): " + failure;
             return false;
         } finally
@@ -780,7 +780,7 @@ public final class nativecore_TranscenNative
             return (int) boot_AliceHotSpot.invokeNative(FN_CTL, 39L, mcHwnd, aggressive ? 1L : 0L, 0L);
         } catch (Throwable ignored)
         {
-            net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("nativecore_TranscenNative.java:execOverlay", ignored);
+            net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("TranscenNative.java:execOverlay", ignored);
             return 0;
         }
     }

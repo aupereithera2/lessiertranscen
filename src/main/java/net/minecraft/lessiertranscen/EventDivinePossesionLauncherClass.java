@@ -7,7 +7,7 @@ import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerPlayer;
 
 /** Independent monotonic decisions; only immutable observations and network writes leave the world thread. */
-public final class nativecore_EventDivinePossesionLauncherClass
+public final class EventDivinePossesionLauncherClass
 {
     private static final Object TRANSCEN_GATE=new Object();
     private static final Map<UUID,TranscenSlot> TRANSCEN_SLOTS=new HashMap<>();
@@ -29,7 +29,7 @@ public final class nativecore_EventDivinePossesionLauncherClass
                     {
                         Thread.interrupted();
                     }catch(Throwable ignored)
-                    { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("nativecore_EventDivinePossesionLauncherClass.java:31", ignored); }
+                    { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("EventDivinePossesionLauncherClass.java:31", ignored); }
                 }
             }
         });
@@ -59,12 +59,12 @@ public final class nativecore_EventDivinePossesionLauncherClass
             }
         }
     }
-    private nativecore_EventDivinePossesionLauncherClass()
+    private EventDivinePossesionLauncherClass()
     {}
     static final void transcenPublish(net.minecraft.world.entity.monster.Zombie avatar,EventDivinePossessionProcessClass state,Set<UUID> existing,Boolean overflow)
     {
         if(avatar.level().isClientSide)return;
-        if(nativecore_TranscenNative.isDismissed(avatar)||nativecore_TranscenNative.read(avatar)<=0)
+        if(TranscenNative.isDismissed(avatar)||TranscenNative.read(avatar)<=0)
         {transcenForget(avatar.getUUID());return;}
         MinecraftServer server = avatar.getServer();
         if (server == null) {
@@ -108,7 +108,7 @@ public final class nativecore_EventDivinePossesionLauncherClass
             {slot.combat=slot.time;}}
         }
         for(TranscenViewer viewer:joining)NetworkPackets.transcenAwakening(viewer.player,published.owner,published.world,published.token,published.epoch,published.phase);
-        if(state.transcenPhase<3)nativecore_EventDivinePossesionLaggingLauncherClass.transcenEnroll(avatar.getServer());
+        if(state.transcenPhase<3)EventDivinePossesionLaggingLauncherClass.transcenEnroll(avatar.getServer());
     }
     static final Set<UUID> transcenLocks(UUID owner)
     {synchronized(TRANSCEN_GATE)
@@ -165,7 +165,7 @@ public final class nativecore_EventDivinePossesionLauncherClass
             synchronized(TRANSCEN_GATE)
             {
                 boolean active=false;
-                boolean clockPaused = nativecore_EventDivinePossesionLaggingLauncherClass.isEffectivelyPaused();
+                boolean clockPaused = EventDivinePossesionLaggingLauncherClass.isEffectivelyPaused();
                 for(TranscenSlot slot:TRANSCEN_SLOTS.values())
                 {
                     long elapsed=Math.max(0,now-slot.previous);slot.previous=now;if(clockPaused)
@@ -182,7 +182,7 @@ public final class nativecore_EventDivinePossesionLauncherClass
                                 }
                                 slot.viewers = List.copyOf(refreshed);
                             }
-                        } catch (Throwable ignored) { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("nativecore_EventDivinePossesionLauncherClass.java:185", ignored); 
+                        } catch (Throwable ignored) { net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("EventDivinePossesionLauncherClass.java:185", ignored); 
                         }
                     }
                     if(slot.phase==0)
@@ -206,15 +206,15 @@ public final class nativecore_EventDivinePossesionLauncherClass
                     active|=slot.phase>=1;
                 }
                 if (active) {
-                    nativecore_AllReturnClass.transcenClockSwitch(true);
+                    AllReturnClass.transcenClockSwitch(true);
                 }
             }
             for(TranscenDelivery delivery:outgoing)
             {TranscenSlot slot=delivery.slot;if(slot.epoch!=transcenEpoch)continue;for(TranscenViewer viewer:slot.viewers)NetworkPackets.transcenAwakening(viewer.player,slot.owner,slot.world,slot.token,slot.epoch,delivery.phase);
-                nativecore_AvatarDefense1.transcenEvent("MANIFEST_CLOCK_STAGE","owner="+slot.owner+" phase="+delivery.phase+" reason="+slot.requested+" token="+slot.token);
+                AvatarDefense1.transcenEvent("MANIFEST_CLOCK_STAGE","owner="+slot.owner+" phase="+delivery.phase+" reason="+slot.requested+" token="+slot.token);
             }
         }catch(Throwable failure)
-        {nativecore_AvatarDefense1.transcenFatal("independent manifestation clock",failure);}
+        {AvatarDefense1.transcenFatal("independent manifestation clock",failure);}
     }
     static final void transcenForget(UUID owner)
     {

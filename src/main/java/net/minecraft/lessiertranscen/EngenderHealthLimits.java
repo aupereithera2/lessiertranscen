@@ -2,11 +2,11 @@ package net.minecraft.lessiertranscen;
 
 /**
  * Sans' health channels. Only the values Sans actually uses are carried over from the fork; the
- * numeric values are copied verbatim from {@code nativecore_EngenderHealthLimits} of the 1.12.2 source.
+ * numeric values are copied verbatim from {@code EngenderHealthLimits} of the 1.12.2 source.
  */
-public final class nativecore_EngenderHealthLimits
+public final class EngenderHealthLimits
 {
-   private nativecore_EngenderHealthLimits()
+   private EngenderHealthLimits()
    {
    }
 

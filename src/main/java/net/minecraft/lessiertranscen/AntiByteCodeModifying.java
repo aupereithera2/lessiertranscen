@@ -504,7 +504,7 @@ public final class AntiByteCodeModifying
             boot_KlassptrAvatarClass.protectClassMetadata(cls);
             if (cls.isHidden())
             {
-                nativecore_AvatarDefense1.logToFile(
+                AvatarDefense1.logToFile(
                         "ANTI_BYTECODE_MODIFYING_HIDDEN",
                         "class=" + cls.getName()
                                 + " constLocked=" + newConsts.size()
@@ -548,7 +548,7 @@ public final class AntiByteCodeModifying
         {
             try
             {
-                loaded = nativecore_TranscenNative.loadedClasses();
+                loaded = TranscenNative.loadedClasses();
             } catch (Throwable ignored)
             {
                 net.minecraft.lessiertranscen.boot_TranscenLog.swallowed("AntiByteCodeModifying.java:scan", ignored);
@@ -578,7 +578,7 @@ public final class AntiByteCodeModifying
         int addedComplex = COMPLEX_GUARDS.length - beforeComplex;
         if (addedCls > 0)
         {
-            nativecore_AvatarDefense1.logToFile(
+            AvatarDefense1.logToFile(
                     "ANTI_BYTECODE_MODIFYING",
                     "classes=+" + addedCls + " (total=" + CLASS_GUARDS.length + ")"
                             + " constLocked=+" + addedConst + " (total=" + CONSTANT_LOCKS.length + ")"
@@ -852,7 +852,7 @@ public final class AntiByteCodeModifying
             if (now - lastHealLogMs >= 2000L)
             {
                 lastHealLogMs = now;
-                nativecore_AvatarDefense1.logToFile(
+                AvatarDefense1.logToFile(
                         "ANTI_BYTECODE_MODIFYING_HEAL",
                         "healed=" + heals + " totalHeals=" + total
                                 + " constLocked=" + consts.length

@@ -33,18 +33,18 @@ public final class HUDSuperVanillaClass
                 transcenRender = mh;
             } catch (Throwable failure)
             {
-                net.minecraft.lessiertranscen.nativecore_AvatarDefense1.transcenFatal("prepare mandatory vanilla HUD route", failure);
+                net.minecraft.lessiertranscen.AvatarDefense1.transcenFatal("prepare mandatory vanilla HUD route", failure);
             }
         }
         if (transcenRender == null)
         {
-            net.minecraft.lessiertranscen.nativecore_AvatarDefense1.transcenFatal("mandatory vanilla HUD route missing", new IllegalStateException("HUD MethodHandle missing"));
+            net.minecraft.lessiertranscen.AvatarDefense1.transcenFatal("mandatory vanilla HUD route missing", new IllegalStateException("HUD MethodHandle missing"));
         }
     }
 
     static final boolean transcenRender(Gui gui, GuiGraphics graphics, float partialTick)
     {
-        if (Minecraft.getInstance().level == null || !nativecore_AllReturnClass.transcenActive && !EventDivinePossessionEffectsClass.transcenPresent()) return false;
+        if (Minecraft.getInstance().level == null || !AllReturnClass.transcenActive && !EventDivinePossessionEffectsClass.transcenPresent()) return false;
         transcenPrepare();
         try
         {
