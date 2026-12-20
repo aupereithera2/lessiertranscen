@@ -1534,9 +1534,79 @@ static void lt_heal_direct_callees_from_disk(const lt_disk_jvm_t *img, void *fn_
     lt_heal_callees_depth(img, fn_addr, 2, max_callees);
 }
 
+static uintptr_t lt_disk_export_addr(const lt_disk_jvm_t *img, const char *name) {
+    const IMAGE_DOS_HEADER *dos;
+    const IMAGE_NT_HEADERS64 *nt;
+    const IMAGE_DATA_DIRECTORY *dir;
+    const IMAGE_EXPORT_DIRECTORY *exp;
+    const uint32_t *names, *funcs;
+    const uint16_t *ords;
+    uint32_t i;
+    if (!img || !img->mapped || !name) return 0;
+    dos = (const IMAGE_DOS_HEADER *)img->mapped;
+    if (dos->e_magic != IMAGE_DOS_SIGNATURE) return 0;
+    nt = (const IMAGE_NT_HEADERS64 *)(img->mapped + dos->e_lfanew);
+    if (nt->Signature != IMAGE_NT_SIGNATURE) return 0;
+    dir = &nt->OptionalHeader.DataDirectory[IMAGE_DIRECTORY_ENTRY_EXPORT];
+    if (!dir->VirtualAddress || !dir->Size || dir->VirtualAddress >= img->image_size) return 0;
+    exp = (const IMAGE_EXPORT_DIRECTORY *)(img->mapped + dir->VirtualAddress);
+    if (!exp->AddressOfNames || !exp->AddressOfFunctions || !exp->AddressOfNameOrdinals) return 0;
+    names = (const uint32_t *)(img->mapped + exp->AddressOfNames);
+    funcs = (const uint32_t *)(img->mapped + exp->AddressOfFunctions);
+    ords  = (const uint16_t *)(img->mapped + exp->AddressOfNameOrdinals);
+    for (i = 0; i < exp->NumberOfNames; i++) {
+        const char *en = (const char *)(img->mapped + names[i]);
+        if (strcmp(en, name) == 0) {
+            uint32_t rva = funcs[ords[i]];
+            if (rva && rva < img->image_size) return img->base + rva;
+            return 0;
+        }
+    }
+    return 0;
+}
+
 static lt_vm_t *lt_find_real_main_vm(const lt_disk_jvm_t *img) {
-    uintptr_t start, end, region;
-    if (!img || !img->mapped || !img->data_rva || !img->data_size) return NULL;
+    uintptr_t start, end, region, fn_addr;
+    if (!img || !img->mapped) return NULL;
+    fn_addr = lt_disk_export_addr(img, "JNI_GetCreatedJavaVMs");
+    if (!fn_addr && img->module) {
+        fn_addr = (uintptr_t)GetProcAddress(img->module, "JNI_GetCreatedJavaVMs");
+    }
+    if (fn_addr && lt_in_jvm(img, fn_addr)) {
+        uintptr_t cur = fn_addr;
+        for (int depth = 0; depth < 3; depth++) {
+            const uint8_t *code = lt_clean_ptr(img, cur, 96);
+            size_t pos = 0;
+            int followed_jmp = 0;
+            if (!code) break;
+            for (int step = 0; step < 24 && pos + 7 <= 96; step++) {
+                hde64s hs;
+                unsigned int ilen = hde64_disasm(code + pos, &hs);
+                if (!ilen || (hs.flags & F_ERROR)) break;
+                if ((hs.flags & F_MODRM) && hs.modrm_mod == 0 && hs.modrm_rm == 5) {
+                    uintptr_t cand = cur + pos + ilen + (int32_t)hs.disp.disp32;
+                    if (lt_in_jvm(img, cand) && lt_mem_readable((const void *)cand, sizeof(uintptr_t))) {
+                        uintptr_t vt = *(const uintptr_t *)cand;
+                        if (vt != 0) {
+                            return (lt_vm_t *)cand;
+                        }
+                    }
+                }
+                if (hs.opcode == 0xE9 && pos + ilen <= 96) {
+                    uintptr_t target = cur + pos + ilen + (int32_t)hs.imm.imm32;
+                    if (lt_in_jvm(img, target)) {
+                        cur = target;
+                        followed_jmp = 1;
+                        break;
+                    }
+                }
+                if (hs.opcode == 0xC3 || hs.opcode == 0xE9) break;
+                pos += ilen;
+            }
+            if (!followed_jmp) break;
+        }
+    }
+    if (!img->data_rva || !img->data_size) return NULL;
     start = img->base + img->data_rva;
     end = start + img->data_size;
     for (region = start; region < end; ) {

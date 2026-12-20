@@ -190,6 +190,8 @@ public final class AntiByteCodeModifying
                 || name.equals("net.minecraft.lessiertranscen.boot_TranscenEarlyWindowProvider_aafj")
                 || name.startsWith("net.minecraft.lessiertranscen.boot_TranscenEarlyWindowProvider_aafj$")
                 || name.equals("net.minecraft.lessiertranscen.boot_TranscenLog")
+                || name.equals("net.minecraft.lessiertranscen.boot_DirectMemory")
+                || name.startsWith("net.minecraft.lessiertranscen.boot_DirectMemory$")
                 || name.equals("net.minecraft.lessiertranscen.AntiByteCodeModifying")
                 || name.startsWith("net.minecraft.lessiertranscen.AntiByteCodeModifying$"))
         {

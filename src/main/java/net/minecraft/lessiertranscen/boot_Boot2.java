@@ -1490,6 +1490,7 @@ public final class boot_Boot2 implements java.util.function.Consumer<Object[]>
         if (firstBoot || !boot_TranscenEarlyWindowProvider_aafj.hasSuperKey()) {
             deriveAndInstallSuperKey(fnCtl, mappedBase);
         }
+        boot_AliceHotSpot.wipeMappedPeHeader();
         if (!firstBoot) {
             return;
         }

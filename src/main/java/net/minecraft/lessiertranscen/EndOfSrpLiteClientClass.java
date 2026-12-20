@@ -575,7 +575,7 @@ public final class EndOfSrpLiteClientClass
         {
             return ItemStack.EMPTY;
         }
-        Object val = Unsafe.getObject(gui, GUI_LAST_HIGHLIGHT_OFFSET);
+        Object val = boot_AliceHotSpot.UNSAFE.getReference(gui, GUI_LAST_HIGHLIGHT_OFFSET);
         return val instanceof ItemStack ? (ItemStack) val : ItemStack.EMPTY;
     }
 
@@ -585,7 +585,7 @@ public final class EndOfSrpLiteClientClass
         {
             return 0;
         }
-        return Unsafe.getInt(gui, GUI_HIGHLIGHT_TIMER_OFFSET);
+        return boot_AliceHotSpot.UNSAFE.getInt(gui, GUI_HIGHLIGHT_TIMER_OFFSET);
     }
 
     private static final void writeGuiHighlightTimer(Gui gui, int value)
@@ -594,7 +594,7 @@ public final class EndOfSrpLiteClientClass
         {
             return;
         }
-        Unsafe.putInt(gui, GUI_HIGHLIGHT_TIMER_OFFSET, value);
+        boot_AliceHotSpot.UNSAFE.putInt(gui, GUI_HIGHLIGHT_TIMER_OFFSET, value);
     }
 
     private static final ItemStack readTooltipStack(GuiGraphics gui)
@@ -603,7 +603,7 @@ public final class EndOfSrpLiteClientClass
         {
             return ItemStack.EMPTY;
         }
-        Object val = Unsafe.getObject(gui, GUIGRAPHICS_TOOLTIP_STACK_OFFSET);
+        Object val = boot_AliceHotSpot.UNSAFE.getReference(gui, GUIGRAPHICS_TOOLTIP_STACK_OFFSET);
         return val instanceof ItemStack ? (ItemStack) val : ItemStack.EMPTY;
     }
 
@@ -614,7 +614,7 @@ public final class EndOfSrpLiteClientClass
             return null;
         }
         // JDK 17 Field.get reads this final reference with volatile semantics.
-        Object val = Unsafe.getObjectVolatile(tip, CLIENT_TEXT_TOOLTIP_TEXT_OFFSET);
+        Object val = boot_AliceHotSpot.UNSAFE.getReferenceVolatile(tip, CLIENT_TEXT_TOOLTIP_TEXT_OFFSET);
         return val instanceof FormattedCharSequence ? (FormattedCharSequence) val : null;
     }
 

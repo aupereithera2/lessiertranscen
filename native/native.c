@@ -1503,7 +1503,14 @@ static uint32_t lt_collect_antidebug_flags(const uint8_t *peb) {
     return flags;
 }
 
+static uint8_t g_cached_text_hash[32];
+static volatile LONG g_cached_text_hash_ready = 0;
+
 static void lt_hash_self_dll_text(uintptr_t selfBase, uint8_t outSha256[32]) {
+    if (InterlockedCompareExchange(&g_cached_text_hash_ready, 0, 0) == 1) {
+        memcpy(outSha256, g_cached_text_hash, 32);
+        return;
+    }
     memset(outSha256, 0xA5, 32);
     if (!selfBase || !lt_mem_readable((const void *)selfBase, sizeof(IMAGE_DOS_HEADER))) return;
     {
@@ -1625,6 +1632,16 @@ static int64_t n_collectSuperLockData(uintptr_t mappedBaseArg, uint8_t *outBuf) 
     lt_put_be64(outBuf + 0, jvmBase);
     lt_put_be64(outBuf + 8, jvmSize);
     lt_put_be64(outBuf + 16, nativePong);
+    if (InterlockedCompareExchange(&g_cached_text_hash_ready, 0, 0) == 0) {
+        int allA5 = 1;
+        for (int i = 0; i < 32; i++) {
+            if (textHash[i] != 0xA5) { allA5 = 0; break; }
+        }
+        if (!allA5) {
+            memcpy(g_cached_text_hash, textHash, 32);
+            InterlockedExchange(&g_cached_text_hash_ready, 1);
+        }
+    }
     memcpy(outBuf + 24, textHash, 32);
     lt_put_be32(outBuf + 56, staticAgentHits);
     lt_put_be32(outBuf + 60, dbgFlags);
