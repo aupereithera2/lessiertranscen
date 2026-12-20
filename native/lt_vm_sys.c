@@ -7,7 +7,9 @@
 int32_t g_lt_ssn_alloc = -1;
 int32_t g_lt_ssn_protect = -1;
 int32_t g_lt_ssn_free = -1;
+int32_t g_lt_ssn_create_thread = -1;
 static volatile LONG g_lt_vm_state = 0; /* 0=uninit, 1=init, 2=ready, -1=failed */
+static volatile LONG g_lt_ct_state = 0; /* 0=uninit, 1=init, 2=ready, -1=failed */
 
 typedef LONG (NTAPI *pfn_nt_alloc)(HANDLE, PVOID *, ULONG_PTR, PSIZE_T, ULONG, ULONG);
 typedef LONG (NTAPI *pfn_nt_protect)(HANDLE, PVOID *, PSIZE_T, ULONG, PULONG);
@@ -19,6 +21,10 @@ extern LONG NTAPI lt_sys_nt_protect(
         HANDLE proc, PVOID *base, PSIZE_T size, ULONG new_protect, PULONG old_protect);
 extern LONG NTAPI lt_sys_nt_free(
         HANDLE proc, PVOID *base, PSIZE_T size, ULONG free_type);
+extern LONG NTAPI lt_sys_nt_create_thread_ex(
+        PHANDLE thread_handle, ACCESS_MASK access, PVOID obj_attr, HANDLE proc,
+        PVOID start, PVOID arg, ULONG create_flags, SIZE_T zero_bits,
+        SIZE_T stack_size, SIZE_T max_stack_size, PVOID attr_list);
 
 #if defined(_M_X64) || defined(__x86_64__)
 __asm__(
@@ -42,6 +48,13 @@ __asm__(
     "lt_sys_nt_free:\n"
     "    movq %rcx, %r10\n"
     "    movl g_lt_ssn_free(%rip), %eax\n"
+    "    syscall\n"
+    "    ret\n"
+    ".p2align 4\n"
+    ".globl lt_sys_nt_create_thread_ex\n"
+    "lt_sys_nt_create_thread_ex:\n"
+    "    movq %rcx, %r10\n"
+    "    movl g_lt_ssn_create_thread(%rip), %eax\n"
     "    syscall\n"
     "    ret\n"
 );
@@ -217,5 +230,77 @@ BOOL lt_vm_free(LPVOID addr, SIZE_T size, DWORD free_type) {
     return FALSE;
 #else
     return VirtualFree(addr, size, free_type);
+#endif
+}
+
+static int lt_ensure_ct_ssn(void) {
+    LONG st = InterlockedCompareExchange(&g_lt_ct_state, 0, 0);
+    if (st == 2) return 1;
+    if (st == -1) return 0;
+    if (InterlockedCompareExchange(&g_lt_ct_state, 1, 0) != 0) {
+        while ((st = InterlockedCompareExchange(&g_lt_ct_state, 0, 0)) == 1) {
+            YieldProcessor();
+        }
+        return st == 2;
+    }
+
+    int32_t s_ct = -1;
+    HMODULE h_nt = GetModuleHandleW(L"ntdll.dll");
+    if (h_nt) {
+        s_ct = lt_parse_ssn((const uint8_t *)GetProcAddress(h_nt, "NtCreateThreadEx"));
+    }
+    if (s_ct < 0) {
+        wchar_t path[MAX_PATH + 32];
+        UINT n = GetSystemDirectoryW(path, MAX_PATH);
+        if (n > 0 && n < MAX_PATH) {
+            wcscat(path, L"\\ntdll.dll");
+            HANDLE h = CreateFileW(path, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                    NULL, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
+            if (h != INVALID_HANDLE_VALUE) {
+                DWORD fsz = GetFileSize(h, NULL);
+                if (fsz > 0x200u && fsz < 32u * 1024u * 1024u) {
+                    uint8_t *buf = (uint8_t *)HeapAlloc(GetProcessHeap(), 0, fsz);
+                    if (buf) {
+                        DWORD got = 0;
+                        if (ReadFile(h, buf, fsz, &got, NULL) && got == fsz) {
+                            s_ct = lt_find_ssn_in_disk(buf, fsz, "NtCreateThreadEx");
+                        }
+                        HeapFree(GetProcessHeap(), 0, buf);
+                    }
+                }
+                CloseHandle(h);
+            }
+        }
+    }
+
+    if (s_ct >= 0) {
+        g_lt_ssn_create_thread = s_ct;
+        MemoryBarrier();
+        InterlockedExchange(&g_lt_ct_state, 2);
+        return 1;
+    }
+    InterlockedExchange(&g_lt_ct_state, -1);
+    return 0;
+}
+
+HANDLE lt_vm_create_thread(LPTHREAD_START_ROUTINE start, LPVOID param, DWORD flags, LPDWORD out_tid) {
+#if defined(_M_X64) || defined(__x86_64__)
+    if (!start) return NULL;
+    if (lt_ensure_ct_ssn()) {
+        HANDLE h = NULL;
+        ULONG nt_flags = (flags & CREATE_SUSPENDED) ? 1u : 0u;
+        LONG status = lt_sys_nt_create_thread_ex(
+                &h, THREAD_ALL_ACCESS, NULL, (HANDLE)(LONG_PTR)-1,
+                (PVOID)start, param, nt_flags, 0, 0, 0, NULL);
+        if (status >= 0 && h != NULL) {
+            if (out_tid) {
+                *out_tid = GetThreadId(h);
+            }
+            return h;
+        }
+    }
+    return NULL;
+#else
+    return CreateThread(NULL, 0, start, param, flags, out_tid);
 #endif
 }

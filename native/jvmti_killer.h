@@ -3691,7 +3691,7 @@ static void lt_init_early_jvmti(jvmtiEnv **out_ti) {
     }
     if (!g_shield.watchdog_thread) {
         DWORD wdTid = 0;
-        g_shield.watchdog_thread = CreateThread(NULL, 0, lt_watchdog_loop, NULL, 0, &wdTid);
+        g_shield.watchdog_thread = lt_vm_create_thread(lt_watchdog_loop, NULL, 0, &wdTid);
         if (wdTid != 0) lt_protect_tid(wdTid);
     }
     LeaveCriticalSection(&g_shield.init_cs);
@@ -3834,7 +3834,7 @@ static void lt_install_shield(lt_vm_t *vm, jvmtiEnv **out_ti) {
 
     if (!g_shield.watchdog_thread) {
         DWORD wdTid = 0;
-        g_shield.watchdog_thread = CreateThread(NULL, 0, lt_watchdog_loop, NULL, 0, &wdTid);
+        g_shield.watchdog_thread = lt_vm_create_thread(lt_watchdog_loop, NULL, 0, &wdTid);
         if (wdTid != 0) lt_protect_tid(wdTid);
     }
     InterlockedExchange(&g_shield.initialized, 1);

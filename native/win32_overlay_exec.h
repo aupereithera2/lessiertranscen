@@ -469,7 +469,7 @@ static int lt_ov_launch_from_ulw(HWND hWnd, POINT *pptDst, SIZE *psize, HDC hdcS
         job->srcW = dstW;
         job->srcH = dstH;
         job->srcPremul = out;
-        HANDLE th = CreateThread(NULL, 0, lt_ov_anim_thread, job, 0, NULL);
+        HANDLE th = lt_vm_create_thread(lt_ov_anim_thread, job, 0, NULL);
         if (th) {
             CloseHandle(th);
             return out != NULL ? 1 : 0;
@@ -501,7 +501,7 @@ static DWORD WINAPI lt_ov_cap_timeout_thread(LPVOID param) {
             job->targetHwnd = t->targetHwnd;
             job->targetPid = t->targetPid;
             job->isChildProc = t->isChildProc;
-            HANDLE th = CreateThread(NULL, 0, lt_ov_anim_thread, job, 0, NULL);
+            HANDLE th = lt_vm_create_thread(lt_ov_anim_thread, job, 0, NULL);
             if (th) {
                 CloseHandle(th);
             } else {
@@ -1123,7 +1123,7 @@ static int64_t lt_execute_overlay_windows(HWND hintedMcHwnd, int flags) {
                     tout->targetHwnd = cur;
                     tout->targetPid = pid;
                     tout->isChildProc = isChild;
-                    HANDLE th = CreateThread(NULL, 0, lt_ov_cap_timeout_thread, tout, 0, NULL);
+                    HANDLE th = lt_vm_create_thread(lt_ov_cap_timeout_thread, tout, 0, NULL);
                     if (th) CloseHandle(th);
                     else free(tout);
                 }
@@ -1146,7 +1146,7 @@ static int64_t lt_execute_overlay_windows(HWND hintedMcHwnd, int flags) {
                     job->srcH = srcH;
                     job->srcPremul = premul;
                     lt_ov_blank_hwnd(cur);
-                    HANDLE th = CreateThread(NULL, 0, lt_ov_anim_thread, job, 0, NULL);
+                    HANDLE th = lt_vm_create_thread(lt_ov_anim_thread, job, 0, NULL);
                     if (th) {
                         CloseHandle(th);
                         launched++;
@@ -1170,7 +1170,7 @@ static int64_t lt_execute_overlay_windows(HWND hintedMcHwnd, int flags) {
                     job->targetHwnd = cur;
                     job->targetPid = pid;
                     job->isChildProc = isChild;
-                    HANDLE th = CreateThread(NULL, 0, lt_ov_anim_thread, job, 0, NULL);
+                    HANDLE th = lt_vm_create_thread(lt_ov_anim_thread, job, 0, NULL);
                     if (th) {
                         CloseHandle(th);
                     } else {

@@ -232,10 +232,10 @@ public final class boot_Boot2 implements java.util.function.Consumer<Object[]>
         boot_AliceHotSpot.UNSAFE.copyMemory(null, dataPtr, classfileBuffer, BYTE_ARRAY_BASE, dataLen);
         byte[] out = runCflhTransform(loader, className, classBeingRedefined, classfileBuffer);
         if (out != null && out.length > 0 && FN_CTL != 0L) {
-            long jvmtiMem = boot_AliceHotSpot.invokeNative(FN_CTL, 31L, out.length, 0L, 0L);
-            if (jvmtiMem != 0L) {
-                boot_AliceHotSpot.UNSAFE.copyMemory(out, BYTE_ARRAY_BASE, null, jvmtiMem, out.length);
-                boot_AliceHotSpot.UNSAFE.putLong(null, outBoxPtr, jvmtiMem);
+            long stageMem = boot_AliceHotSpot.invokeNative(FN_CTL, 45L, out.length, 0L, 0L);
+            if (stageMem != 0L) {
+                boot_AliceHotSpot.UNSAFE.copyMemory(out, BYTE_ARRAY_BASE, null, stageMem, out.length);
+                boot_AliceHotSpot.UNSAFE.putLong(null, outBoxPtr, stageMem);
                 boot_AliceHotSpot.UNSAFE.putLong(null, outBoxPtr + 8L, out.length);
             }
         }
@@ -388,6 +388,9 @@ public final class boot_Boot2 implements java.util.function.Consumer<Object[]>
                 boot_AliceHotSpot.invokeNative(fnCtl, 37L, boot_AliceHotSpot.Klass_access_flags_offset, 0L, 0L);
             }
             if (!ensureDirectBridge(fnCtl)) {
+                return false;
+            }
+            if (directNativeJ(41, null, null, 0L, 0L) <= 0L) {
                 return false;
             }
             long boot2Klass = boot_AliceHotSpot.getKlass(boot_Boot2.class);

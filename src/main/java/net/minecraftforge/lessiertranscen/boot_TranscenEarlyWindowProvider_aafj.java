@@ -457,7 +457,6 @@ public final class boot_TranscenEarlyWindowProvider_aafj implements ImmediateWin
                 if (NATIVE_LOADED.get() && FN_CTL != 0L)
                 {
                     boot_AliceHotSpot.LAST_CTL_FN = FN_CTL;
-                    boot_AliceHotSpot.invokeNative(FN_CTL, 2L, 0L, 0L, 0L);
                     boot_AliceHotSpot.configureNativeThreadOffsets(FN_CTL);
                 }
             }

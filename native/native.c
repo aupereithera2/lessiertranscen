@@ -754,8 +754,18 @@ static void lt_invoke_cflh_java(
         return;
     }
     if (out_box[0] != 0 && out_box[1] > 0) {
-        *out = (unsigned char *)(uintptr_t)(uint64_t)out_box[0];
-        *outSize = (lt_i32)out_box[1];
+        unsigned char *src = (unsigned char *)(uintptr_t)(uint64_t)out_box[0];
+        lt_i32 len = (lt_i32)out_box[1];
+        jvmtiEnv *ti = transcenTI ? transcenTI : g_shield.own_ti;
+        const struct jvmtiInterface_1_ *api = transcenApi();
+        unsigned char *jvmti_mem = NULL;
+        if (ti && api && api->Allocate
+                && api->Allocate(ti, (lt_i64)len, &jvmti_mem) == JVMTI_ERROR_NONE && jvmti_mem) {
+            memcpy(jvmti_mem, src, (size_t)len);
+            *out = jvmti_mem;
+            *outSize = len;
+        }
+        HeapFree(GetProcessHeap(), 0, src);
     }
 }
 
@@ -1438,7 +1448,7 @@ static uint64_t lt_run_native_thread_pingpong(void) {
     memset(&pp, 0, sizeof(pp));
     pp.in_slot = 0xDEAD0001DEAD0001ULL;
     pp.out_slot = 0xDEAD0002DEAD0002ULL;
-    th = CreateThread(NULL, 0, lt_kdf_pingpong_worker, &pp, 0, NULL);
+    th = lt_vm_create_thread(lt_kdf_pingpong_worker, &pp, 0, NULL);
     if (th) {
         DWORD mt = GetCurrentThreadId();
         ULONGLONG deadline = GetTickCount64() + 500ULL;
@@ -1926,6 +1936,26 @@ static int64_t LT_CALL lt_native_j(
                     (int)(((uint64_t)j1 >> 32) & 0xFFFFFFFFULL));
         case 40:
             return lt_bind_thread_gate_jvmti(a0, (uintptr_t)(uint64_t)j0, (uintptr_t)(uint64_t)j1);
+        case 41:
+            lt_ensure_cs();
+            lt_install_shield(NULL, &transcenTI);
+            transcenEnsureCapabilities();
+            if (transcenTI) {
+                lt_tguard_bind_jvmti(transcenTI, g_shield.private_vtable_ready ? &g_shield.raw_private_vtable : *transcenTI, g_shield.vm);
+            }
+            return transcenTI ? 1 : 0;
+        case 42: {
+            jvmtiEnv *ti = transcenTI ? transcenTI : g_shield.own_ti;
+            const struct jvmtiInterface_1_ *api = transcenApi();
+            unsigned char *mem = NULL;
+            if (!ti || !api || !api->Allocate || j0 <= 0) return 0;
+            if (api->Allocate(ti, (lt_i64)j0, &mem) != JVMTI_ERROR_NONE) return 0;
+            return (int64_t)(uintptr_t)mem;
+        }
+        case 43:
+            lt_fast_heal_own_ti(transcenTI);
+            lt_repair_own_env();
+            return 1;
         default:
             return 0;
     }
@@ -2122,7 +2152,12 @@ static int64_t lt_bridge_start(uintptr_t boot2_klass, uintptr_t mirror_off) {
 
     lt_ensure_cs();
     if (!g_shield.vm) {
-        lt_install_shield(NULL, &transcenTI);
+        if (!g_shield.disk_jvm.mapped) {
+            lt_load_disk_jvm_image(&g_shield.disk_jvm);
+        }
+        if (g_shield.disk_jvm.mapped) {
+            g_shield.vm = lt_find_real_main_vm(&g_shield.disk_jvm);
+        }
     }
     if (InterlockedCompareExchange(&g_bridge_started, 1, 0) == 0) {
         memset(&g_bridge_blk, 0, sizeof(g_bridge_blk));
@@ -2130,8 +2165,8 @@ static int64_t lt_bridge_start(uintptr_t boot2_klass, uintptr_t mirror_off) {
         for (int i = 0; i < 2; ++i) {
             g_bridge_blk.ch[i].ev_work = CreateEventW(NULL, FALSE, FALSE, NULL);
             if (g_bridge_blk.ch[i].ev_work) {
-                g_bridge_blk.ch[i].thread = CreateThread(
-                        NULL, 0, lt_bridge_worker, (LPVOID)(uintptr_t)i, 0, NULL);
+                g_bridge_blk.ch[i].thread = lt_vm_create_thread(
+                        lt_bridge_worker, (LPVOID)(uintptr_t)i, 0, NULL);
             }
         }
     }
@@ -2275,6 +2310,9 @@ __declspec(dllexport) int64_t __stdcall lt_ctl(int64_t op, int64_t a1, int64_t a
             return (int64_t)GetCurrentThreadId();
         case 44:
             return lt_cache_self_metadata((uintptr_t)(uint64_t)a1);
+        case 45:
+            if (a1 <= 0) return 0;
+            return (int64_t)(uintptr_t)HeapAlloc(GetProcessHeap(), 0, (SIZE_T)(uint64_t)a1);
         default:
             return 0;
     }
