@@ -665,6 +665,7 @@ public final class EntityAvatarClass extends Zombie
             if (!level().isClientSide)
             {
                 EventDivinePossessionProcessClass.transcenPublish(transcenManifestation, this);
+                EventDivinePossessionProcessClass.checkDiamondSwordAndTrigger(transcenManifestation, this);
             }
             transcenStage = "INITIAL_POSITION";
             net.minecraft.world.entity.player.Player transcenPlayer = level().getNearestPlayer(this, -1D);

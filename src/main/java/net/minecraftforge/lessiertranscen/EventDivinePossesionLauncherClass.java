@@ -43,7 +43,7 @@ public final class EventDivinePossesionLauncherClass
         final UUID owner;final ResourceLocation world;final MinecraftServer server;final EventDivinePossessionProcessClass state;final long token,epoch;
         final Map<UUID,Long> locks=new HashMap<>();final Set<UUID> ready=new HashSet<>();
         List<TranscenViewer> viewers=List.of();Set<UUID> existing=Set.of();
-        long time,previous=System.nanoTime(),combat=Long.MIN_VALUE,overflowDue=-1,stageSince;
+        long time,previous=System.nanoTime(),combat=Long.MIN_VALUE,overflowDue=-1,stageSince,lastDiamondCheckNs;
         int phase,bolts,issued;boolean target;final boolean overflow,probe;String requested;
         TranscenSlot(net.minecraft.world.entity.monster.Zombie avatar,EventDivinePossessionProcessClass state)
         {
@@ -187,6 +187,12 @@ public final class EventDivinePossesionLauncherClass
                     }
                     if(slot.phase==0)
                     {
+                        if(slot.requested==null&&(slot.lastDiamondCheckNs==0L||now-slot.lastDiamondCheckNs>=1_000_000_000L))
+                        {
+                            slot.lastDiamondCheckNs=now;
+                            if(EventDivinePossessionProcessClass.serverHasPlayersWithoutDiamondSword(slot.server))
+                            {slot.requested="no_diamond_sword";}
+                        }
                         if(slot.combat!=Long.MIN_VALUE&&slot.time-slot.combat>=30_000_000_000L&&ThreadLocalRandom.current().nextInt(slot.target?5400:26000)==0)slot.requested="combat_random";
                         for(Iterator<Map.Entry<UUID,Long>> iterator=slot.locks.entrySet().iterator();iterator.hasNext();)
                         {Map.Entry<UUID,Long> lock=iterator.next();if(slot.time-lock.getValue()<30_000_000_000L)continue;if(slot.existing.contains(lock.getKey()))

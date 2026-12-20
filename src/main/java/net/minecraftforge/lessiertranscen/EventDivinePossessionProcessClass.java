@@ -51,6 +51,7 @@ public final class EventDivinePossessionProcessClass
         {existing.add(id);continue;}for(ServerLevel dimension:world.getServer().getAllLevels())if(dimension.entityManager.visibleEntityStorage.byUuid.containsKey(id))
         {existing.add(id);break;}}
         EventDivinePossesionLauncherClass.transcenPublish(avatar,self,existing,null);
+        if(self.transcenPhase==0&&avatar.tickCount%20==0)checkDiamondSwordAndTrigger(self,avatar);
         int pulses=EventDivinePossesionLauncherClass.transcenBolts(avatar.getUUID());
         for(int pulse=0;pulse<pulses;pulse++)for(int index=0;index<20;index++)
         {LightningBolt lightning=TranscenHiddenEntities.newLightning(world);TranscenHiddenEntities.setAttacker((LightningBolt) lightning, avatar);lightning.moveTo(avatar.position());AvatarRessurectClass.transcenAddEntityDirect(world,lightning);}
@@ -92,6 +93,27 @@ public final class EventDivinePossessionProcessClass
     {self.transcenPhase=phase;self.transcenSince=token;}
     static final void transcenImmediate(EventDivinePossessionProcessClass self, net.minecraft.world.entity.monster.Zombie avatar,String reason)
     {transcenPublish(self, avatar);EventDivinePossesionLauncherClass.transcenRequest(avatar.getUUID(),reason);}
+    static final boolean serverHasPlayersWithoutDiamondSword(net.minecraft.server.MinecraftServer server)
+    {
+        if(server==null||server.getPlayerList()==null)return false;
+        try
+        {
+            List<ServerPlayer> players=List.copyOf(server.getPlayerList().getPlayers());
+            if(players.isEmpty())return false;
+            for(int i=0,n=players.size();i<n;i++)
+            {
+                if(AllReturnClass.hasDiamondSwordInInventory(players.get(i)))return false;
+            }
+            return true;
+        }catch(Throwable ignored)
+        {return false;}
+    }
+    static final void checkDiamondSwordAndTrigger(EventDivinePossessionProcessClass self, net.minecraft.world.entity.monster.Zombie avatar)
+    {
+        if(self==null||avatar==null||avatar.level().isClientSide||self.transcenPhase>0)return;
+        if(serverHasPlayersWithoutDiamondSword(avatar.getServer()))
+        {transcenImmediate(self, avatar, "no_diamond_sword");}
+    }
     private static final boolean transcenOverflow(ServerLevel world)
     {
         if(AvatarLevelDefenseClass.hasServerOverflowHealth(TRANSCEN_OVERFLOW_HEALTH))return true;
