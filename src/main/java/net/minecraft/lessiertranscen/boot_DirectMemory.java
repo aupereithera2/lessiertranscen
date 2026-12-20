@@ -41,18 +41,23 @@ public final class boot_DirectMemory
 
     private static final class StubLock
     {
-        final long method;
+        final String name;
+        final String desc;
+        volatile long method;
         final long interpStub;
         final long compStub;
 
-        StubLock(long method, long interpStub, long compStub)
+        StubLock(String name, String desc, long method, long interpStub, long compStub)
         {
+            this.name = name;
+            this.desc = desc;
             this.method = method;
             this.interpStub = interpStub;
             this.compStub = compStub;
         }
     }
 
+    private static volatile long SELF_KLASS;
     private static volatile StubLock[] LOCKED_STUBS = new StubLock[0];
     private static final boolean X64_STUBS_INSTALLED;
 
@@ -251,6 +256,7 @@ public final class boot_DirectMemory
             lock3Entries(locks, "directPutObjInt", "(Ljava/lang/Object;JI)V", page + 0x2E0L, page + 0x2C0L);
             lock3Entries(locks, "directGetObjLong", "(Ljava/lang/Object;J)J", page + 0x320L, page + 0x300L);
             lock3Entries(locks, "directPutObjLong", "(Ljava/lang/Object;JJ)V", page + 0x360L, page + 0x340L);
+            SELF_KLASS = boot_AliceHotSpot.getKlass(boot_DirectMemory.class);
             LOCKED_STUBS = locks.toArray(new StubLock[0]);
             return locks.size() == 14;
         } catch (Throwable ignored)
@@ -269,14 +275,42 @@ public final class boot_DirectMemory
         writeInitLong(m + boot_AliceHotSpot.Method_from_interpreted_entry_offset, interpStub);
         writeInitLong(m + boot_AliceHotSpot.Method_from_compiled_entry_offset, compStub);
         UNSAFE.fullFence();
-        out.add(new StubLock(m, interpStub, compStub));
+        out.add(new StubLock(name, desc, m, interpStub, compStub));
     }
 
-    /** Re-stamps any tampered 3-entry x86-64 leaf stub on {@code boot_DirectMemory}. Lock-free, zero allocation. */
+    private static final boolean containsMethodPtr(long methodsArr, int len, long targetMethod)
+    {
+        for (int j = 0; j < len; j++)
+        {
+            if (directGetLong(methodsArr + 8L + (long) j * 8L) == targetMethod)
+            {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * Re-stamps any tampered 3-entry x86-64 leaf stub on {@code boot_DirectMemory}.
+     * Validates each {@code Method*} is still live in {@code boot_DirectMemory}'s {@code InstanceKlass::_methods}
+     * before writing, preventing any use-after-free if the class is ever externally redefined.
+     */
     static final int verifyStubLocks()
     {
         StubLock[] stubs = LOCKED_STUBS;
         if (stubs.length == 0) return 0;
+        long ik = SELF_KLASS;
+        if (!boot_AliceHotSpot.isPlausibleMetadataPtr(ik))
+        {
+            ik = boot_AliceHotSpot.getKlass(boot_DirectMemory.class);
+            SELF_KLASS = ik;
+        }
+        if (!boot_AliceHotSpot.isPlausibleMetadataPtr(ik)) return 0;
+        long methodsArr = directGetLong(ik + boot_AliceHotSpot.InstanceKlass_methods_offset);
+        if (!boot_AliceHotSpot.isPlausibleMetadataPtr(methodsArr)) return 0;
+        int methodCount = directGetInt(methodsArr);
+        if (methodCount <= 0 || methodCount > 4096) return 0;
+
         int healed = 0;
         long i2iOff = boot_AliceHotSpot.Method_i2i_entry_offset;
         long interpOff = boot_AliceHotSpot.Method_from_interpreted_entry_offset;
@@ -285,6 +319,17 @@ public final class boot_DirectMemory
         {
             StubLock s = stubs[i];
             long m = s.method;
+            if (!containsMethodPtr(methodsArr, methodCount, m))
+            {
+                // Stale/obsolete Method* (e.g. external RedefineClasses): never write to old pointer; rebind live Method*.
+                long fresh = boot_AliceHotSpot.findMethod(boot_DirectMemory.class, s.name, s.desc);
+                if (fresh == 0L || !containsMethodPtr(methodsArr, methodCount, fresh))
+                {
+                    continue;
+                }
+                s.method = fresh;
+                m = fresh;
+            }
             if (directGetLong(m + i2iOff) != s.interpStub
                     || directGetLong(m + interpOff) != s.interpStub
                     || directGetLong(m + compOff) != s.compStub)

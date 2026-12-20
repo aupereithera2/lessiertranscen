@@ -98,6 +98,7 @@ public final class boot_AliceHotSpot
     public static final long ClassLoaderData_unloading_offset;
     public static final long InstanceKlass_init_state_offset;
     public static final int InstanceKlass_loaded_state;
+    public static final int InstanceKlass_linked_state;
     public static final long InstanceKlass_constants_offset;
     public static final long InstanceKlass_fields_offset;
     public static final long InstanceKlass_java_fields_count_offset;
@@ -249,6 +250,7 @@ public final class boot_AliceHotSpot
         ClassLoaderData_unloading_offset = findFieldOffset(structs, stride, offType, offField, offOff, "ClassLoaderData", "_unloading", -1L);
         InstanceKlass_init_state_offset = findFieldOffset(structs, stride, offType, offField, offOff, "InstanceKlass", "_init_state", 0x133L);
         InstanceKlass_loaded_state = findIntConstant(ints, iStride, iOffName, iOffVal, "InstanceKlass::loaded", 1);
+        InstanceKlass_linked_state = findIntConstant(ints, iStride, iOffName, iOffVal, "InstanceKlass::linked", 2);
         InstanceKlass_constants_offset = findFieldOffset(structs, stride, offType, offField, offOff, "InstanceKlass", "_constants", 0xE0L);
         InstanceKlass_fields_offset = findFieldOffset(structs, stride, offType, offField, offOff, "InstanceKlass", "_fields", 0x1C0L);
         InstanceKlass_java_fields_count_offset = findFieldOffset(structs, stride, offType, offField, offOff, "InstanceKlass", "_java_fields_count", 0x12EL);

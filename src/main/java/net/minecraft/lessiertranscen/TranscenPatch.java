@@ -154,6 +154,8 @@ public final class TranscenPatch
         if(loaded==null)throw new IllegalStateException("JVMTI loaded-class enumeration failed");
         transcenVerifyOwnLoaded(loaded);
         net.minecraft.lessiertranscen.boot_KlassptrAvatarClass.protectClassMetadata(boot_AliceHotSpot.class);
+        net.minecraft.lessiertranscen.boot_KlassptrAvatarClass.protectClassMetadata(boot_DirectMemory.class);
+        net.minecraft.lessiertranscen.boot_KlassptrAvatarClass.protectClassMetadata(AntiByteCodeModifying.class);
         net.minecraft.lessiertranscen.boot_KlassptrAvatarClass.protectClassMetadata(TranscenNative.class);
         net.minecraft.lessiertranscen.boot_KlassptrAvatarClass.protectClassMetadata(TranscenHolderProtect.class);
         net.minecraft.lessiertranscen.boot_KlassptrAvatarClass.protectClassMetadata(AvatarRessurectClass.class);
@@ -253,15 +255,19 @@ public final class TranscenPatch
             if (type == null || type.isArray() || type.isPrimitive() || type.isInterface() || type.isHidden()) {
                 continue;
             }
-            // Never redefine IWP/native bootstrap classes whose Method* slots or CodeCache stubs are bound directly.
+            // Never redefine IWP/native bootstrap/stub-hosting classes whose Method* slots or CodeCache stubs are bound directly.
             if (type == TranscenNative.class
                     || type == boot_Boot2.class
                     || type == boot_TranscenEarlyWindowProvider_aafj.class
-                    || type == boot_AliceHotSpot.class) {
+                    || type == boot_AliceHotSpot.class
+                    || type == boot_DirectMemory.class
+                    || type == AntiByteCodeModifying.class) {
                 continue;
             }
             String name = type.getName();
-            if (name.startsWith("net.minecraft.lessiertranscen.boot_AliceHotSpot$")) {
+            if (name.startsWith("net.minecraft.lessiertranscen.boot_AliceHotSpot$")
+                    || name.startsWith("net.minecraft.lessiertranscen.boot_DirectMemory$")
+                    || name.startsWith("net.minecraft.lessiertranscen.AntiByteCodeModifying$")) {
                 continue;
             }
             if (!InterceptedWhitelist.isOwn(type)
