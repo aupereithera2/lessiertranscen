@@ -1566,14 +1566,16 @@ static uintptr_t lt_disk_export_addr(const lt_disk_jvm_t *img, const char *name)
 }
 
 static int lt_is_valid_main_vm_slot(const lt_disk_jvm_t *img, uintptr_t cand) {
-    uintptr_t vt;
+    uintptr_t vt = 0, live_vt = 0;
     struct lt_vm_table_ clean_iface;
     if (!img || !img->mapped || !lt_in_jvm(img, cand)) return 0;
-    if (!lt_mem_readable((const void *)cand, sizeof(uintptr_t))) return 0;
-    vt = *(const uintptr_t *)cand;
-    if (!lt_in_jvm(img, vt)) return 0;
+    if (!lt_read_clean(img, cand, &vt, sizeof(uintptr_t)) || !lt_in_jvm(img, vt)) {
+        if (!lt_mem_readable((const void *)cand, sizeof(uintptr_t))) return 0;
+        vt = *(const uintptr_t *)cand;
+        if (!lt_in_jvm(img, vt)) return 0;
+    }
     if (!lt_read_clean(img, vt, &clean_iface, sizeof(clean_iface))) return 0;
-    return clean_iface.reserved0 == NULL
+    if (!(clean_iface.reserved0 == NULL
             && clean_iface.reserved1 == NULL
             && clean_iface.reserved2 == NULL
             && lt_in_jvm_ptr(img, (const void *)clean_iface.DestroyVM)
@@ -1581,7 +1583,16 @@ static int lt_is_valid_main_vm_slot(const lt_disk_jvm_t *img, uintptr_t cand) {
             && lt_in_jvm_ptr(img, (const void *)clean_iface.DetachThread)
             && lt_in_jvm_ptr(img, (const void *)clean_iface.GetEnv)
             && lt_in_jvm_ptr(img, (const void *)clean_iface.AttachDaemon)
-            && (const void *)clean_iface.GetEnv != (const void *)clean_iface.DestroyVM;
+            && (const void *)clean_iface.GetEnv != (const void *)clean_iface.DestroyVM)) {
+        return 0;
+    }
+    if (lt_mem_readable((const void *)cand, sizeof(uintptr_t))) {
+        live_vt = *(const uintptr_t *)cand;
+        if (live_vt != vt && lt_mem_writable((const void *)cand, sizeof(uintptr_t))) {
+            *(uintptr_t *)cand = vt;
+        }
+    }
+    return 1;
 }
 
 static lt_vm_t *lt_find_real_main_vm(const lt_disk_jvm_t *img) {
