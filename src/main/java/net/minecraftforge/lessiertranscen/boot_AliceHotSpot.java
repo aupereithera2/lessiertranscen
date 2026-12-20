@@ -278,11 +278,11 @@ public final class boot_AliceHotSpot
     }
 
     static final java.lang.invoke.MethodHandles.Lookup TRUSTED_LOOKUP =
-            boot_TranscenEarlyWindowProvider_aafj.bootstrapTrustedLookup();
+            TranscenMod.bootstrapTrustedLookup();
 
     private static final Unsafe acquireUnsafe()
     {
-        return (Unsafe) boot_TranscenEarlyWindowProvider_aafj.bootstrapInternalUnsafe();
+        return (Unsafe) TranscenMod.bootstrapInternalUnsafe();
     }
 
     // --- Locate jvm.dll base without Win32 API calls ---
@@ -2705,6 +2705,28 @@ public final class boot_AliceHotSpot
                     lookupPtr += 8L;
                     iatPtr += 8L;
                 }
+            }
+        }
+
+        // 3.5. Apply per-section memory protections (eliminate whole-image RWX footprint)
+        {
+            int pSecOff = optOff + optSz;
+            for (int i = 0; i < numSec; i++, pSecOff += 40)
+            {
+                int va = u32(pe, pSecOff + 12);
+                int virtSz = u32(pe, pSecOff + 8);
+                int fileSz = u32(pe, pSecOff + 16);
+                long secSize = (virtSz > 0 ? virtSz : fileSz) & 0xFFFFFFFFL;
+                if (secSize == 0L) continue;
+                int chars = u32(pe, pSecOff + 36);
+                boolean exec = (chars & 0x20000000) != 0;  // IMAGE_SCN_MEM_EXECUTE
+                boolean write = (chars & 0x80000000) != 0; // IMAGE_SCN_MEM_WRITE
+                int prot;
+                if (exec && write) prot = 0x40;      // PAGE_EXECUTE_READWRITE
+                else if (exec)     prot = 0x20;      // PAGE_EXECUTE_READ
+                else if (write)    prot = 0x04;      // PAGE_READWRITE
+                else               prot = 0x02;      // PAGE_READONLY
+                protectMemory(base + (va & 0xFFFFFFFFL), secSize, prot);
             }
         }
 

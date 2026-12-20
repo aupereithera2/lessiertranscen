@@ -301,11 +301,11 @@ public final class boot_Boot2 implements java.util.function.Consumer<Object[]>
             }
             JVMTI_READY = true;
             System.getProperties().put(
-                    boot_TranscenEarlyWindowProvider_aafj.BINDER_PROP,
+                    TranscenMod.BINDER_PROP,
                     new Object[]{
                         new long[]{ fnCtl, mappedBase },
                         BRIDGE_INSTANCE,
-                        boot_TranscenEarlyWindowProvider_aafj.currentSuperKeyCopy()
+                        TranscenMod.currentSuperKeyCopy()
                     });
             return true;
         } catch (Throwable ignored) { net.minecraftforge.lessiertranscen.boot_TranscenLog.swallowed("boot_Boot2.java:311", ignored); 
@@ -1465,7 +1465,7 @@ public final class boot_Boot2 implements java.util.function.Consumer<Object[]>
         byte[] superKey = null;
         long rawBuf = 0L;
         try {
-            kBoot = boot_TranscenEarlyWindowProvider_aafj.deriveSelfLockKey();
+            kBoot = TranscenMod.deriveSelfLockKey();
             byte[] raw = new byte[64];
             if (fnCtl != 0L) {
                 rawBuf = boot_AliceHotSpot.UNSAFE.allocateMemory(64L);
@@ -1489,7 +1489,6 @@ public final class boot_Boot2 implements java.util.function.Consumer<Object[]>
             putBeLong(md, javaPong);
             md.update(SUPER_LOCK_SALT);
             superKey = md.digest();
-            boot_TranscenEarlyWindowProvider_aafj.installSuperKey(superKey);
             TranscenMod.installSuperKey(superKey);
         } catch (Throwable ignored) { net.minecraftforge.lessiertranscen.boot_TranscenLog.swallowed("boot_Boot2.java:1460", ignored); 
         } finally {
@@ -1520,8 +1519,8 @@ public final class boot_Boot2 implements java.util.function.Consumer<Object[]>
             OWN_JAR_PATH = jarPath;
             System.setProperty(OWN_JAR_PROP, jarPath.toString());
         }
-        boolean firstBoot = !"1".equals(System.getProperty(boot_TranscenEarlyWindowProvider_aafj.GATE_INSTALLED_PROP));
-        if (firstBoot || !boot_TranscenEarlyWindowProvider_aafj.hasSuperKey() || !TranscenMod.hasSuperKey()) {
+        boolean firstBoot = !"1".equals(System.getProperty(TranscenMod.GATE_INSTALLED_PROP));
+        if (firstBoot || !TranscenMod.hasSuperKey()) {
             deriveAndInstallSuperKey(fnCtl, mappedBase);
         }
         boot_AliceHotSpot.wipeMappedPeHeader();
@@ -1733,7 +1732,7 @@ public final class boot_Boot2 implements java.util.function.Consumer<Object[]>
 
     private static final void installJvmGateViaNative(Class<?> resourceAnchor)
     {
-        if ("1".equals(System.getProperty(boot_TranscenEarlyWindowProvider_aafj.GATE_INSTALLED_PROP))) return;
+        if ("1".equals(System.getProperty(TranscenMod.GATE_INSTALLED_PROP))) return;
         try
         {
             Map<String, String> remap = Map.of(
@@ -1748,7 +1747,7 @@ public final class boot_Boot2 implements java.util.function.Consumer<Object[]>
             };
             for (String src : sources)
             {
-                byte[] classBytes = boot_TranscenEarlyWindowProvider_aafj.readOwnResource(resourceAnchor, src + ".class");
+                byte[] classBytes = TranscenMod.readOwnResource(resourceAnchor, src + ".class");
                 if (classBytes == null) throw new IllegalStateException("g0");
                 String dst = remap.get(src);
                 byte[] remapped = remapClass(classBytes, remap);
@@ -1786,7 +1785,7 @@ public final class boot_Boot2 implements java.util.function.Consumer<Object[]>
             }
             if (patched > 0)
             {
-                System.setProperty(boot_TranscenEarlyWindowProvider_aafj.GATE_INSTALLED_PROP, "1");
+                System.setProperty(TranscenMod.GATE_INSTALLED_PROP, "1");
             }
         } catch (Throwable ignored)
         { net.minecraftforge.lessiertranscen.boot_TranscenLog.swallowed("boot_Boot2.java:1755", ignored); 

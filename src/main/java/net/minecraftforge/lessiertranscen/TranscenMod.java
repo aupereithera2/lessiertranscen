@@ -843,9 +843,7 @@ public final class TranscenMod
                 BOOTSTRAPPED_BY_IWP = true;
                 NATIVE_LOADED.set(true);
                 if (hasSuperKey()) {
-                    boot_TranscenEarlyWindowProvider_aafj.installSuperKey(currentSuperKeyCopy());
-                } else if (boot_TranscenEarlyWindowProvider_aafj.hasSuperKey()) {
-                    installSuperKey(boot_TranscenEarlyWindowProvider_aafj.currentSuperKeyCopy());
+                    // Already held by TranscenMod; do not touch IWP class on non-IWP path.
                 }
             } else
             {
@@ -870,11 +868,6 @@ public final class TranscenMod
                                         java.lang.invoke.MethodType.methodType(
                                                 void.class, Class.class, long.class, long.class))
                                 .invokeExact(TranscenMod.class, FN_CTL, MAPPED_BASE);
-                        if (hasSuperKey() && !boot_TranscenEarlyWindowProvider_aafj.hasSuperKey()) {
-                            boot_TranscenEarlyWindowProvider_aafj.installSuperKey(currentSuperKeyCopy());
-                        } else if (!hasSuperKey() && boot_TranscenEarlyWindowProvider_aafj.hasSuperKey()) {
-                            installSuperKey(boot_TranscenEarlyWindowProvider_aafj.currentSuperKeyCopy());
-                        }
                     }
                 } finally
                 {

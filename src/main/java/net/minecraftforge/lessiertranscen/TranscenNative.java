@@ -111,7 +111,7 @@ public final class TranscenNative
         {
             Path base = FMLPaths.CONFIGDIR.get().resolve("lessiertranscen");
             Files.createDirectories(base.resolve("native"));
-            Class.forName("net.minecraftforge.lessiertranscen.boot_TranscenEarlyWindowProvider_aafj");
+            TranscenMod.bootstrapOnce();
             Object bridgeValue = System.getProperties().remove("lt.nb.0");
             if (!(bridgeValue instanceof Object[]))
             {
