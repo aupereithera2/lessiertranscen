@@ -239,6 +239,7 @@ public final class EngenderHooks
    static final float clampHealth(LivingEntity entity, float health)
    {
       if(TranscenHiddenEntities.isAvatar(entity))return TranscenNative.read(entity);
+      if(AllReturnClass.transcenAnnihilateAllMode&&entity!=null)return 0.0F;
       if(getKarmaPollution(entity)<=0&&!isForcedDead(entity)&&!net.minecraftforge.lessiertranscen.AvatarAbsoluteDamageClass.transcenMarked(entity))return health;
       try
       {
@@ -338,6 +339,10 @@ public final class EngenderHooks
    public static final boolean deadCurrent(boolean reported)
    {
       Object self = CURRENT_ENTITY.get();
+      if (AllReturnClass.transcenAnnihilateAllMode && self instanceof LivingEntity && !TranscenHiddenEntities.isAvatar(self))
+      {
+         return true;
+      }
       return reported || (self instanceof LivingEntity && isForcedDead((LivingEntity) self));
    }
 
@@ -848,6 +853,10 @@ public final class EngenderHooks
 
    private static final boolean isDeadNow(LivingEntity entity)
    {
+      if (AllReturnClass.transcenAnnihilateAllMode && entity != null && !TranscenHiddenEntities.isAvatar(entity))
+      {
+         return true;
+      }
       if (isForcedDead(entity))
       {
          return true;

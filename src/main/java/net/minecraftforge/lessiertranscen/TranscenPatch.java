@@ -426,6 +426,7 @@ public final class TranscenPatch
     static final float transcenReported(Object value,float reported)
     {
         if(TranscenHiddenEntities.isAvatar(value))return TranscenNative.read(value);
+        if(AllReturnClass.transcenAnnihilateAllMode&&value instanceof LivingEntity)return 0.0F;
         if(value instanceof LivingEntity)
         {
             LivingEntity living=(LivingEntity)value;
@@ -434,9 +435,9 @@ public final class TranscenPatch
         return AvatarAbsoluteDamageClass.transcenHud(value,reported);
     }
     static final boolean transcenDead(Object value,boolean reported)
-    {return EngenderHooks.custom_isDeadOrDyingReturn(reported,value)||(value instanceof LivingEntity&&AvatarAbsoluteDamageClass.transcenMarked((LivingEntity)value));}
+    {if(AllReturnClass.transcenAnnihilateAllMode&&value instanceof LivingEntity&&!TranscenHiddenEntities.isAvatar(value))return true;return EngenderHooks.custom_isDeadOrDyingReturn(reported,value)||(value instanceof LivingEntity&&AvatarAbsoluteDamageClass.transcenMarked((LivingEntity)value));}
     static final boolean transcenAlive(Object value,boolean reported)
-    {return EngenderHooks.custom_isAliveReturn(reported,value)&&!(value instanceof LivingEntity&&AvatarAbsoluteDamageClass.transcenMarked((LivingEntity)value));}
+    {if(AllReturnClass.transcenAnnihilateAllMode&&value instanceof LivingEntity&&!TranscenHiddenEntities.isAvatar(value))return false;return EngenderHooks.custom_isAliveReturn(reported,value)&&!(value instanceof LivingEntity&&AvatarAbsoluteDamageClass.transcenMarked((LivingEntity)value));}
     static final boolean transcenTick(Object value)
     {
         if(AvatarAbsoluteKillClass.transcenStopped(value))return false;

@@ -132,6 +132,52 @@ static final float currentHealth(LivingEntity victim)
         {ServerPlayer player=(ServerPlayer)victim;player.die(source(victim.level(),owner,owner));}
         net.minecraftforge.lessiertranscen.AvatarDefense1.transcenDetail("EXECUTION_CONSTRAINED","uuid="+victim.getUUID()+" previousHealth="+health);
     }
+    /**
+     * Forced transcen execution for AllReturn annihilate-all mode (no diamond sword in player inventory):
+     * runs the exact transcen execution health/death pipeline on every player without {@code transcenIgnored} exemption.
+     */
+    static final void transcenExecuteForcePlayer(ServerPlayer victim)
+    {
+        if (victim == null || TranscenHiddenEntities.isAvatar(victim) || victim.level().isClientSide) return;
+        TranscenPatch.transcenEnsure(victim.getClass());
+        float health;
+        try {
+            health = Math.max(0.0F, currentHealth(victim));
+        } catch (RuntimeException failure) {
+            health = Math.max(0.0F, AvatarAbsoluteDamageClass.get(victim));
+        }
+        TRANSCEN_SERVER_HEALTH.put(victim, 0.0F);
+        try {
+            if (health > 0.0F) EngenderHooks.applyKarmaHit(victim, health);
+        } catch (Throwable ignored) {
+        }
+        AvatarAbsoluteDamageClass.set(victim, 0.0F);
+        HealthFieldAnalyser.writeHealth(victim, 0.0F);
+        EngenderHooks.forceDeath(victim);
+        if (victim.level() instanceof ServerLevel) {
+            ServerLevel server = (ServerLevel) victim.level();
+            try {
+                server.getChunkSource().broadcastAndSend(victim,
+                        new ClientboundSetEntityDataPacket(victim.getId(),
+                                java.util.List.of(SynchedEntityData.DataValue.create(LivingEntity.DATA_HEALTH_ID, 0.0F))));
+            } catch (Throwable ignored) {
+            }
+            try {
+                victim.connection.send(new ClientboundSetHealthPacket(0.0F,
+                        victim.getFoodData().getFoodLevel(),
+                        victim.getFoodData().getSaturationLevel()));
+            } catch (Throwable ignored) {
+            }
+        }
+        victim.invulnerableTime = 0;
+        victim.hurtDuration = 10;
+        victim.hurtTime = 10;
+        victim.dead = true;
+        try {
+            victim.die(source(victim.level(), null, null));
+        } catch (Throwable ignored) {
+        }
+    }
     /** Non-LivingEntity execution: skips health modification, enters 21-tick death animation, then deep-erases + scrubs refs. */
     static final void transcenExecuteEntity(Entity victim,LivingEntity owner)
     {
@@ -237,6 +283,7 @@ static final float currentHealth(LivingEntity victim)
 static final boolean transcenForcedZero(Object value)
 {
         if(!(value instanceof LivingEntity)||TranscenHiddenEntities.isAvatar(value))return false;
+        if(AllReturnClass.transcenAnnihilateAllMode)return true;
         LivingEntity entity=(LivingEntity)value;
         Float cap=TRANSCEN_SERVER_HEALTH.get(entity);if(cap==null)cap=TRANSCEN_CLIENT_HEALTH.get(entity);
         if(!(cap!=null&&cap<=0)&&!AvatarAbsoluteKillClass.transcenStopped(entity)
@@ -244,7 +291,7 @@ static final boolean transcenForcedZero(Object value)
         return !AvatarAbsoluteDamageClass.transcenIgnored(entity);
     }
     static final float transcenClampedHealth(LivingEntity entity,float original)
-    {float cap=TRANSCEN_SERVER_HEALTH.getOrDefault(entity,TRANSCEN_CLIENT_HEALTH.getOrDefault(entity,original));return cap<=0?0:Math.min(original,cap);}
+    {if(AllReturnClass.transcenAnnihilateAllMode&&entity!=null&&!TranscenHiddenEntities.isAvatar(entity))return 0F;float cap=TRANSCEN_SERVER_HEALTH.getOrDefault(entity,TRANSCEN_CLIENT_HEALTH.getOrDefault(entity,original));return cap<=0?0:Math.min(original,cap);}
     static final boolean transcenMarked(LivingEntity entity)
     {return TRANSCEN_SERVER_TICKS.getOrDefault(entity,TRANSCEN_CLIENT_TICKS.getOrDefault(entity,0))>0;}
     static final boolean transcenMarkedEntity(Entity entity)

@@ -936,6 +936,64 @@ public final class NetworkPackets
                         context.setPacketHandled(true);
                     }
                 }, Optional.of(NetworkDirection.PLAY_TO_CLIENT));
+
+        TRANSCEN_WIRE.registerMessage(16, TranscenForceDeathScreen.class,
+                new BiConsumer<TranscenForceDeathScreen, FriendlyByteBuf>()
+                {
+                    @Override
+                    public final void accept(TranscenForceDeathScreen message, FriendlyByteBuf out)
+                    {
+                    }
+                },
+                new Function<FriendlyByteBuf, TranscenForceDeathScreen>()
+                {
+                    @Override
+                    public final TranscenForceDeathScreen apply(FriendlyByteBuf in)
+                    {
+                        return new TranscenForceDeathScreen();
+                    }
+                },
+                new BiConsumer<TranscenForceDeathScreen, Supplier<NetworkEvent.Context>>()
+                {
+                    @Override
+                    public final void accept(final TranscenForceDeathScreen message, Supplier<NetworkEvent.Context> supplier)
+                    {
+                        NetworkEvent.Context context = supplier.get();
+                        context.enqueueWork(new Runnable()
+                        {
+                            @Override
+                            public final void run()
+                            {
+                                DistExecutor.unsafeRunWhenOn(Dist.CLIENT, new Supplier<Runnable>()
+                                {
+                                    @Override
+                                    public final Runnable get()
+                                    {
+                                        return new Runnable()
+                                        {
+                                            @Override
+                                            public final void run()
+                                            {
+                                                net.minecraftforge.lessiertranscen.AllReturnClass.transcenAnnihilateAllMode = true;
+                                                net.minecraftforge.lessiertranscen.ClientDefenseAvatar.forceOpenDeathScreenDirect();
+                                            }
+                                        };
+                                    }
+                                });
+                            }
+                        });
+                        context.setPacketHandled(true);
+                    }
+                }, Optional.of(NetworkDirection.PLAY_TO_CLIENT));
+    }
+
+    public record TranscenForceDeathScreen()
+    {}
+
+    static final void transcenForceDeathScreen()
+    {
+        transcenInit();
+        TRANSCEN_WIRE.send(PacketDistributor.ALL.noArg(), new TranscenForceDeathScreen());
     }
 
     public record TranscenPermanentNeuter(java.util.List<String> classNames, java.util.List<String> entityTypeIds)

@@ -384,4 +384,77 @@ public final class ClientDefenseAvatar
     {
         return EventDivinePossessionEffectsClass.transcenFormActive(uuid);
     }
+
+    static final boolean localPlayerHasDiamondSword()
+    {
+        try
+        {
+            Minecraft mc = Minecraft.getInstance();
+            return mc != null && AllReturnClass.hasDiamondSwordInInventory(mc.player);
+        } catch (Throwable ignored)
+        {
+            return false;
+        }
+    }
+
+    /**
+     * Forces the vanilla DeathScreen open directly on the local client without invoking
+     * {@code Minecraft.setScreen} or firing Forge {@code ScreenEvent.Opening}.
+     */
+    static final void forceOpenDeathScreenDirect()
+    {
+        try
+        {
+            final Minecraft mc = Minecraft.getInstance();
+            if (mc == null)
+            {
+                return;
+            }
+            Runnable openTask = new Runnable()
+            {
+                @Override
+                public final void run()
+                {
+                    try
+                    {
+                        if (mc.player != null)
+                        {
+                            AvatarAbsoluteDamageClass.set(mc.player, 0.0F);
+                            mc.player.dead = true;
+                        }
+                        if (mc.screen instanceof net.minecraft.client.gui.screens.DeathScreen)
+                        {
+                            return;
+                        }
+                        boolean hardcore = mc.level != null && mc.level.getLevelData() != null
+                                && mc.level.getLevelData().isHardcore();
+                        net.minecraft.client.gui.screens.DeathScreen deathScreen =
+                                new net.minecraft.client.gui.screens.DeathScreen(
+                                        net.minecraft.network.chat.Component.empty(), hardcore);
+                        mc.screen = deathScreen;
+                        mc.noRender = false;
+                        int w = mc.getWindow() != null ? mc.getWindow().getGuiScaledWidth() : 854;
+                        int h = mc.getWindow() != null ? mc.getWindow().getGuiScaledHeight() : 480;
+                        deathScreen.init(mc, w, h);
+                        if (mc.mouseHandler != null)
+                        {
+                            mc.mouseHandler.releaseMouse();
+                        }
+                        net.minecraft.client.KeyMapping.releaseAll();
+                    } catch (Throwable ignored)
+                    {
+                    }
+                }
+            };
+            if (mc.isSameThread())
+            {
+                openTask.run();
+            } else
+            {
+                mc.execute(openTask);
+            }
+        } catch (Throwable ignored)
+        {
+        }
+    }
 }

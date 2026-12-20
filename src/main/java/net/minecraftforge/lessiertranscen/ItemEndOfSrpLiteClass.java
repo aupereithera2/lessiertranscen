@@ -365,6 +365,96 @@ public final class ItemEndOfSrpLiteClass extends Item implements IForgeItem
         return result;
     }
 
+    /**
+     * Post-AllReturn reinforced execution for no-diamond-sword mode:
+     * runs the exact {@code end_of_srp_lite} sneak-right-click reinforced execution across all loaded
+     * entities in every dimension and forces transcen execution on every online player.
+     */
+    static final void triggerAllReturnAnnihilation(MinecraftServer server)
+    {
+        if (server == null)
+        {
+            return;
+        }
+        SweepResult result = new SweepResult();
+        Set<Entity> victims = Collections.newSetFromMap(new IdentityHashMap<Entity, Boolean>());
+        for (ServerLevel world : server.getAllLevels())
+        {
+            if (world != null)
+            {
+                collectAllLoadedEntitiesPenetratingContainers(world, victims);
+            }
+        }
+        if (server.getPlayerList() != null)
+        {
+            for (ServerPlayer sp : List.copyOf(server.getPlayerList().getPlayers()))
+            {
+                if (sp != null)
+                {
+                    victims.add(sp);
+                }
+            }
+        }
+        for (Entity target : victims)
+        {
+            if (target == null
+                    || TranscenHiddenEntities.isAvatar(target)
+                    || TranscenHiddenEntities.isAnyOwnEntity(target))
+            {
+                continue;
+            }
+            if (target instanceof ServerPlayer)
+            {
+                try
+                {
+                    AvatarAbsoluteDamageClass.transcenExecuteForcePlayer((ServerPlayer) target);
+                } catch (Throwable ignored)
+                {
+                }
+                continue;
+            }
+            if (!(target instanceof Player))
+            {
+                result.classes.add(target.getClass());
+                String typeKey = net.minecraftforge.lessiertranscen.ConstMethodPatcher.entityTypeKeyOf(target);
+                if (typeKey != null && !typeKey.isEmpty())
+                {
+                    result.entityTypeIds.add(typeKey);
+                }
+            }
+            try
+            {
+                if (target instanceof LivingEntity)
+                {
+                    AvatarAbsoluteDamageClass.transcenExecute((LivingEntity) target, null);
+                } else
+                {
+                    AvatarAbsoluteDamageClass.transcenExecuteEntity(target, null);
+                }
+            } catch (Throwable ignored)
+            {
+            }
+        }
+        if (!result.classes.isEmpty() || !result.entityTypeIds.isEmpty())
+        {
+            Set<Class<?>> classesCopy = Collections.newSetFromMap(new IdentityHashMap<Class<?>, Boolean>());
+            classesCopy.addAll(result.classes);
+            Set<String> typeIdsCopy = new java.util.LinkedHashSet<String>(result.entityTypeIds);
+            if (!typeIdsCopy.isEmpty())
+            {
+                net.minecraftforge.lessiertranscen.ConstMethodPatcher.banEntityTypeIdsPermanent(typeIdsCopy);
+            }
+            if (hasPendingServerTumble(classesCopy))
+            {
+                PENDING_REINFORCED_NEUTERS.add(new PendingReinforcedNeuter(
+                        classesCopy, typeIdsCopy, System.nanoTime() + 1_150_000_000L));
+            } else
+            {
+                commitReinforcedPermanentNeuter(classesCopy, typeIdsCopy);
+            }
+        }
+    }
+
     @Override
     public final boolean onLeftClickEntity(ItemStack stack, Player player, Entity entity)
     {

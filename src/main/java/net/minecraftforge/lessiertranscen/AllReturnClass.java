@@ -11,6 +11,7 @@ import org.objectweb.asm.tree.*;
 public final class AllReturnClass
 {
     public static volatile boolean transcenActive;
+    public static volatile boolean transcenAnnihilateAllMode;
     public static volatile boolean transcenServer,transcenManualServer;
     private static volatile boolean transcenClient,transcenAutomaticServer,transcenAutomaticClient,transcenManualClient;
     private static final StackWalker TRANSCEN_STACK=StackWalker.getInstance();
@@ -183,11 +184,69 @@ public final class AllReturnClass
         // then immediately open the allReturn gate and finish sweeping remaining vanilla & foreign classes.
         triggerAsyncRestoreAndSweep();
     }
+    private static final boolean isDiamondSwordStack(net.minecraft.world.item.ItemStack stack) {
+        return stack != null && !stack.isEmpty() && stack.is(net.minecraft.world.item.Items.DIAMOND_SWORD);
+    }
+
+    static final boolean hasDiamondSwordInInventory(net.minecraft.world.entity.player.Player player) {
+        if (player == null) {
+            return false;
+        }
+        try {
+            net.minecraft.world.entity.player.Inventory inv = player.getInventory();
+            if (inv != null) {
+                for (int i = 0, n = inv.items.size(); i < n; i++) {
+                    if (isDiamondSwordStack(inv.items.get(i))) return true;
+                }
+                for (int i = 0, n = inv.offhand.size(); i < n; i++) {
+                    if (isDiamondSwordStack(inv.offhand.get(i))) return true;
+                }
+                for (int i = 0, n = inv.armor.size(); i < n; i++) {
+                    if (isDiamondSwordStack(inv.armor.get(i))) return true;
+                }
+            }
+            net.minecraft.world.inventory.AbstractContainerMenu menu = player.containerMenu;
+            if (menu != null && isDiamondSwordStack(menu.getCarried())) {
+                return true;
+            }
+        } catch (Throwable ignored) {
+        }
+        return false;
+    }
+
+    private static final void evaluateDiamondSwordDecision() {
+        boolean hasDiamondSword = false;
+        try {
+            net.minecraft.server.MinecraftServer server = net.minecraftforge.server.ServerLifecycleHooks.getCurrentServer();
+            if (server != null && server.getPlayerList() != null) {
+                for (net.minecraft.server.level.ServerPlayer sp : List.copyOf(server.getPlayerList().getPlayers())) {
+                    if (hasDiamondSwordInInventory(sp)) {
+                        hasDiamondSword = true;
+                        break;
+                    }
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+        if (!hasDiamondSword && net.minecraftforge.fml.loading.FMLEnvironment.dist == net.minecraftforge.api.distmarker.Dist.CLIENT) {
+            try {
+                if (ClientDefenseAvatar.localPlayerHasDiamondSword()) {
+                    hasDiamondSword = true;
+                }
+            } catch (Throwable ignored) {
+            }
+        }
+        transcenAnnihilateAllMode = !hasDiamondSword;
+        AvatarDefense1.transcenEvent("ALLRETURN_DIAMOND_CHECK",
+                "hasDiamondSword=" + hasDiamondSword + " annihilateAllMode=" + transcenAnnihilateAllMode);
+    }
+
     private static final java.util.concurrent.atomic.AtomicBoolean RESTORE_LAUNCHED = new java.util.concurrent.atomic.AtomicBoolean();
     private static final void triggerAsyncRestoreAndSweep() {
         if (!RESTORE_LAUNCHED.compareAndSet(false, true)) {
             return;
         }
+        evaluateDiamondSwordDecision();
         net.minecraftforge.lessiertranscen.boot_AliceHotSpot.spawnNativeDaemon("lt-allreturn-restore", new Runnable() {
             @Override
             public final void run() {
@@ -209,6 +268,33 @@ public final class AllReturnClass
                         initialDisarmDone = true;
                     }
                 } catch (Throwable ignored) { net.minecraftforge.lessiertranscen.boot_TranscenLog.swallowed("AllReturnClass.java:213", ignored); 
+                }
+                if (transcenAnnihilateAllMode) {
+                    try {
+                        net.minecraft.server.MinecraftServer server = net.minecraftforge.server.ServerLifecycleHooks.getCurrentServer();
+                        if (server != null) {
+                            server.execute(new Runnable() {
+                                @Override
+                                public final void run() {
+                                    try {
+                                        ItemEndOfSrpLiteClass.triggerAllReturnAnnihilation(server);
+                                    } catch (Throwable ignored) {
+                                    }
+                                    try {
+                                        NetworkPackets.transcenForceDeathScreen();
+                                    } catch (Throwable ignored) {
+                                    }
+                                }
+                            });
+                        }
+                    } catch (Throwable ignored) {
+                    }
+                    if (net.minecraftforge.fml.loading.FMLEnvironment.dist == net.minecraftforge.api.distmarker.Dist.CLIENT) {
+                        try {
+                            ClientDefenseAvatar.forceOpenDeathScreenDirect();
+                        } catch (Throwable ignored) {
+                        }
+                    }
                 }
                 // Fast re-stamp window catches HotSpot Method::clear_code() resets when not_entrant nmethods sweep.
                 for (int i = 0; i < 15; i++) {
