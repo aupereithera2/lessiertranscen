@@ -20,17 +20,6 @@ public final class AllReturnClass
         "remove","m_142687_","setRemoved","m_142467_","isRemoved","m_213877_","discard","m_146870_",
         "removeAfterChangingDimensions","m_6089_","despawn","tick","m_8119_","baseTick","m_6153_","tickServer","m_5705_",
         "defineSynchedData","m_8097_","renderLevel","m_109599_");
-    private static final String[] PICTURE_PACKAGES =
-    {
-            "/renderer/", "/model/", "/client/render", "/client/model",
-            "/client/gui/", "/client/hud/", "/client/overlay/", "/hud/", "/gui/",
-            "/overlay/", "/sky/", "/screen/",
-    };
-    private static final String[] PICTURE_TYPES =
-    {
-            "Render", "Model", "Layer", "Hud", "Gui", "Overlay", "Screen", "Sky",
-            "HUD", "GUI", "SKY",
-    };
     private static final String TRANSCEN_OWNER="net/minecraftforge/lessiertranscen/AllReturnClass";
     private static final String BOOT_GATE_OWNER="jdk/internal/misc/LtGate";
     private static final String BOOT_GATE_METHOD="allReturnBlocked";
@@ -615,9 +604,6 @@ public final class AllReturnClass
             if (InterceptedWhitelist.isTrustedOrOwn(type) || transcenVisualLibrary(slash)) {
                 continue;
             }
-            if (!type.isHidden() && picture(slash)) {
-                continue;
-            }
             if (cmSupported && !InterceptedWhitelist.isTransformPipelineClass(type)) {
                 if (ClassLoader.class.isAssignableFrom(type)) {
                     AvatarDefense1.logToFile("ALLRETURN_FOREIGN_LOADER",
@@ -827,9 +813,9 @@ public final class AllReturnClass
             AvatarDefense1.transcenDetail("ALLRETURN_SKIP_PIPELINE", "class=" + node.name);
             return false;
         }
-        if (transcenVisualLibrary(node.name) || isPicture(node) || !InterceptedWhitelist.isForeignResource(loader, node.name))
+        if (transcenVisualLibrary(node.name) || !InterceptedWhitelist.isForeignResource(loader, node.name))
         {
-            AvatarDefense1.transcenDetail("ALLRETURN_SKIP","class="+node.name+" own="+InterceptedWhitelist.isOwnResource(loader, node.name)+" picture="+isPicture(node));
+            AvatarDefense1.transcenDetail("ALLRETURN_SKIP","class="+node.name+" own="+InterceptedWhitelist.isOwnResource(loader, node.name));
             return false;
         }
         boolean changed = false;
@@ -1247,51 +1233,6 @@ public final class AllReturnClass
             return call.name.equals("equals");
         }
         return false;
-    }
-
-    private static final boolean isPicture(ClassNode node)
-    {
-        if (picture(node.name) || picture(node.superName))
-        {
-            return true;
-        }
-        if (node.interfaces != null)
-        {
-            for (String each : node.interfaces)
-            {
-                if (picture(each))
-                {
-                    return true;
-                }
-            }
-        }
-        return false;
-    }
-
-    private static final boolean picture(String internalName)
-    {
-        if (internalName == null)
-        {
-            return false;
-        }
-        String lower = internalName.toLowerCase(java.util.Locale.ENGLISH);
-        for (String part : PICTURE_PACKAGES)
-        {
-            if (lower.contains(part))
-            {
-                return true;
-            }
-        }
-        int slash = internalName.lastIndexOf('/');
-        String simple = slash < 0 ? internalName : internalName.substring(slash + 1);
-        for (String type : PICTURE_TYPES)
-        {
-            if (simple.startsWith(type) || simple.contains(type))
-            {
-                return true;
-            }
-        }
-        return simple.endsWith("Renderer");
     }
 
     private static final boolean transcenPicture(String name)

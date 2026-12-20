@@ -1540,6 +1540,7 @@ public final class ConstMethodPatcher
                 }
             }
         }
+        boolean hasRetainedCompiled = false;
         synchronized (rec) {
             try {
                 if (upgradedToPermanent && !usePermanentEntryHook) {
@@ -1577,6 +1578,15 @@ public final class ConstMethodPatcher
                     }
                     char ret = desc.charAt(close + 1);
                     if (entitySafeMode && (ret == 'L' || ret == '[')) {
+                        // Under AllReturn, prevent C1/C2 from compiling retained Object-returning foreign
+                        // methods whose lazy inner/helper classes cannot load once foreign loaders are
+                        // neutered (avoids JDK 17 C2 SubTypeCheckNode::sub null deref on unloaded ciKlass).
+                        if (markAllReturn) {
+                            boot_AliceHotSpot.antiOptimization(method);
+                            if (!hasRetainedCompiled && MethodDecompiler.hasCompiledCode(method)) {
+                                hasRetainedCompiled = true;
+                            }
+                        }
                         continue;
                     }
 
@@ -1625,7 +1635,8 @@ public final class ConstMethodPatcher
             }
         }
         boolean hasPendingEntries = pendingEntryHooks != null && !pendingEntryHooks.isEmpty();
-        boolean hasCompiled = hasAnyCompiledMethod(pendingBytecodes)
+        boolean hasCompiled = hasRetainedCompiled
+                || hasAnyCompiledMethod(pendingBytecodes)
                 || (hasPendingEntries && hasAnyCompiledMethod(pendingEntryHooks))
                 || hasOsrNMethod(cls);
         boolean needsHierarchyMark = (!retransformed && (!pendingBytecodes.isEmpty() || hasPendingEntries)) || vtablePatched > 0;
