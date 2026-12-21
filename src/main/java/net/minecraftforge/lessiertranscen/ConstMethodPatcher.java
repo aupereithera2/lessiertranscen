@@ -1554,6 +1554,37 @@ public final class ConstMethodPatcher
                     MethodDecompiler.resetClass(cls);
                 }
                 long[] methods = boot_AliceHotSpot.listMethods(cls);
+                if (pendingEntryHooks != null) {
+                    // Pre-register all primitive/void non-native targets into the global interpreter
+                    // dispatch table before writing any per-class Method* or ConstMethod metadata.
+                    for (long method : methods) {
+                        if (method == 0L) {
+                            continue;
+                        }
+                        int acc = boot_AliceHotSpot.getMethodAccessFlags(method);
+                        if ((acc & (Modifier.ABSTRACT | Modifier.NATIVE)) != 0) {
+                            continue;
+                        }
+                        String name = boot_AliceHotSpot.getMethodName(method);
+                        if (name.isEmpty() || "<init>".equals(name) || "<clinit>".equals(name)) {
+                            continue;
+                        }
+                        if (entitySafeMode && SAFE_ENTITY_GETTERS.contains(name)) {
+                            continue;
+                        }
+                        String desc = boot_AliceHotSpot.getMethodDesc(method);
+                        int close = desc.indexOf(')');
+                        if (close < 0 || close + 1 >= desc.length()) {
+                            continue;
+                        }
+                        char ret = desc.charAt(close + 1);
+                        if (entitySafeMode && (ret == 'L' || ret == '[')) {
+                            continue;
+                        }
+                        boolean returnTrue = entitySafeMode && TRUE_DEATH_METHODS.contains(name) && ret == 'Z';
+                        InterpreterDispatchHook.registerMethod(method, ret, returnTrue);
+                    }
+                }
                 for (long method : methods) {
                     if (method == 0) {
                         continue;
@@ -1606,7 +1637,6 @@ public final class ConstMethodPatcher
                     }
 
                     if (pendingEntryHooks != null && !HOOKED_ENTRY_METHODS.contains(method)) {
-                        InterpreterDispatchHook.registerMethod(method, ret, returnTrue);
                         boot_AliceHotSpot.antiOptimization(method);
                         pendingEntryHooks.add(new long[]{method, (long) ret, returnTrue ? 1L : 0L});
                     }

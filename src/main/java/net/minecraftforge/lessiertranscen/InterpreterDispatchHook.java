@@ -5,6 +5,7 @@ import jdk.internal.misc.Unsafe;
 import java.io.ByteArrayOutputStream;
 import java.util.HashMap;
 import java.util.Map;
+import java.util.concurrent.locks.LockSupport;
 
 /**
  * On-demand HotSpot 17 x64 TemplateInterpreter dispatch-table hook (Option A: non-resident).
@@ -135,64 +136,50 @@ final class InterpreterDispatchHook
         {
             return false;
         }
-        long table = hashTableBase;
-        if (table == 0L)
+        synchronized (LOCK)
         {
-            synchronized (LOCK)
+            if (initFailed)
             {
-                if (initFailed)
+                return false;
+            }
+            long table = hashTableBase;
+            if (table == 0L)
+            {
+                long allocated = UNSAFE.allocateMemory(HASH_TABLE_BYTES);
+                if (allocated == 0L)
                 {
+                    initFailed = true;
                     return false;
                 }
-                table = hashTableBase;
-                if (table == 0L)
-                {
-                    long allocated = UNSAFE.allocateMemory(HASH_TABLE_BYTES);
-                    if (allocated == 0L)
-                    {
-                        initFailed = true;
-                        return false;
-                    }
-                    UNSAFE.setMemory(allocated, HASH_TABLE_BYTES, (byte) 0);
-                    hashTableBase = allocated;
-                    table = allocated;
-                }
+                UNSAFE.setMemory(allocated, HASH_TABLE_BYTES, (byte) 0);
+                UNSAFE.fullFence();
+                hashTableBase = allocated;
+                table = allocated;
             }
-        }
-        int idx = hashSlot(methodPtr);
-        for (int probe = 0; probe < MAX_PROBE; probe++)
-        {
-            long slotAddr = table + (long) idx * HASH_SLOT_BYTES;
-            long cur = UNSAFE.getLongVolatile(null, slotAddr);
-            if (cur == methodPtr)
+            int idx = hashSlot(methodPtr);
+            for (int probe = 0; probe < MAX_PROBE; probe++)
             {
-                if ((int) UNSAFE.getLong(slotAddr + 8L) != retKind)
+                long slotAddr = table + (long) idx * HASH_SLOT_BYTES;
+                long cur = UNSAFE.getLong(slotAddr);
+                if (cur == methodPtr)
                 {
-                    UNSAFE.putLongVolatile(null, slotAddr + 8L, retKind);
-                }
-                return true;
-            }
-            if (cur == 0L)
-            {
-                UNSAFE.putLong(slotAddr + 8L, retKind);
-                if (UNSAFE.compareAndSetLong(null, slotAddr, 0L, methodPtr))
-                {
-                    synchronized (LOCK)
+                    if ((int) UNSAFE.getLong(slotAddr + 8L) != retKind)
                     {
-                        registeredCount++;
+                        UNSAFE.putLongVolatile(null, slotAddr + 8L, retKind);
                     }
                     return true;
                 }
-                long winner = UNSAFE.getLongVolatile(null, slotAddr);
-                if (winner == methodPtr)
+                if (cur == 0L)
                 {
-                    UNSAFE.putLongVolatile(null, slotAddr + 8L, retKind);
+                    UNSAFE.putLong(slotAddr + 8L, retKind);
+                    UNSAFE.putLongVolatile(null, slotAddr, methodPtr);
+                    registeredCount++;
                     return true;
                 }
+                idx = (idx + 1) & HASH_MASK;
             }
-            idx = (idx + 1) & HASH_MASK;
+            return false;
         }
-        return false;
     }
 
     private static final int hashSlot(long methodPtr)
@@ -316,12 +303,12 @@ final class InterpreterDispatchHook
             return false;
         }
         long normBase = 0L;
-        for (int attempt = 0; attempt < 5 && normBase == 0L; attempt++)
+        for (int attempt = 0; attempt < 15 && normBase == 0L; attempt++)
         {
             normBase = findMatchingNormalTable(jvmBase, actBase);
             if (normBase == 0L)
             {
-                Thread.yield();
+                LockSupport.parkNanos(1_000_000L);
             }
         }
         if (normBase == 0L)
@@ -346,7 +333,6 @@ final class InterpreterDispatchHook
         {
             return false;
         }
-        boot_AliceHotSpot.recordOwnStubRange(page, slabBytes);
         for (int i = 0; i < slabBytes; i++)
         {
             UNSAFE.putByte(null, page + i, (byte) 0xCC);
@@ -408,6 +394,7 @@ final class InterpreterDispatchHook
         long[] finalOrig = java.util.Arrays.copyOf(tmpOrig, count);
         long[] finalStub = java.util.Arrays.copyOf(tmpStub, count);
 
+        boot_AliceHotSpot.recordOwnStubRange(page, slabBytes);
         methodFrameOffset = frameOff;
         stubPage = page;
         retHandlerVoid = rVoid;
@@ -463,7 +450,8 @@ final class InterpreterDispatchHook
 
     private static final long scanEntryForActiveVtos(long entry, long jvmBase, long jvmSize, int[] frameOffOut)
     {
-        final int scanLen = 512;
+        // HotSpot 17.0.8 x64 zerolocals places dispatch_next past +0x2d0 (720+ bytes).
+        final int scanLen = 1024;
         byte[] buf = new byte[scanLen];
         for (int i = 0; i < scanLen; i++)
         {
@@ -526,17 +514,10 @@ final class InterpreterDispatchHook
                     pushesAfterRbp += imm / 8;
                 }
                 i += 3;
-            } else if (b0 == 0x48 && b1 == 0x8B && (b2 == 0x4B || b2 == 0x53 || b2 == 0x6B || b2 == 0x73 || b2 == 0x7B))
+            } else if ((b0 == 0x48 || b0 == 0x4C || b0 == 0x4D) && (b1 == 0x8B || b1 == 0x8D)
+                    && (b2 >= 0x40 && b2 <= 0x7F))
             {
-                // mov reg, [rbx + disp8] (e.g. loading _constMethod / _constants)
-                i += 3;
-            } else if (b0 == 0x4C && b1 == 0x8B && (b2 == 0x53 || b2 == 0x5B || b2 == 0x63 || b2 == 0x6B || b2 == 0x73 || b2 == 0x7B))
-            {
-                // mov r8..r15, [rbx + disp8]
-                i += 3;
-            } else if (b0 == 0x48 && b1 == 0x8B && (b2 == 0x50 || b2 == 0x51 || b2 == 0x52 || b2 == 0x48 || b2 == 0x49 || b2 == 0x4A))
-            {
-                // mov reg, [reg + disp8]
+                // mov / lea reg, [reg + disp8] (e.g. loading _constMethod, lea r13, [r13+0x30])
                 i += 3;
             }
         }
