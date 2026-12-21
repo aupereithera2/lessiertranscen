@@ -39,6 +39,9 @@ public final class boot_UnsafeInterceptor
             AvatarDefense1.transcenDetail("BLOCK_STORAGE_UNSAFE", "owner=" + o.getClass().getName() + " offset=" + offset + " bytes=" + bytes);
             return false;
         }
+        if (o.getClass().isArray() && TranscenHolderProtect.isProtectedArrayRangeWrite(o, offset, bytes)) {
+            return false;
+        }
         if (boot_KlassptrAvatarClass.isOwnOrAvatarTarget(o)
                 || TranscenHolderProtect.transcenProtected(o)) {
             boot_KlassptrAvatarClass.ensureAvatarKlass(o);
@@ -187,6 +190,13 @@ public final class boot_UnsafeInterceptor
     }
 
     public static final void callPutObject(Object unsafe, Object o, long offset, Object x) {
+        if (o != null && o.getClass().isArray()) {
+            if (boot_KlassptrAvatarClass.isHeaderOffset(offset) || TranscenHolderProtect.isProtectedArrayOffsetWrite(o, offset, x)) {
+                return;
+            }
+            UNSAFE.putReference(o, offset, x);
+            return;
+        }
         if (o != null
                 && !boot_KlassptrAvatarClass.isOwnOrAvatarTarget(o)
                 && !TranscenHolderProtect.transcenProtected(o)
@@ -199,6 +209,13 @@ public final class boot_UnsafeInterceptor
     }
 
     public static final void callPutObjectVolatile(Object unsafe, Object o, long offset, Object x) {
+        if (o != null && o.getClass().isArray()) {
+            if (boot_KlassptrAvatarClass.isHeaderOffset(offset) || TranscenHolderProtect.isProtectedArrayOffsetWrite(o, offset, x)) {
+                return;
+            }
+            UNSAFE.putReferenceVolatile(o, offset, x);
+            return;
+        }
         if (o != null
                 && !boot_KlassptrAvatarClass.isOwnOrAvatarTarget(o)
                 && !TranscenHolderProtect.transcenProtected(o)
@@ -211,6 +228,13 @@ public final class boot_UnsafeInterceptor
     }
 
     public static final void callPutOrderedObject(Object unsafe, Object o, long offset, Object x) {
+        if (o != null && o.getClass().isArray()) {
+            if (boot_KlassptrAvatarClass.isHeaderOffset(offset) || TranscenHolderProtect.isProtectedArrayOffsetWrite(o, offset, x)) {
+                return;
+            }
+            UNSAFE.putReferenceRelease(o, offset, x);
+            return;
+        }
         if (o != null
                 && !boot_KlassptrAvatarClass.isOwnOrAvatarTarget(o)
                 && !TranscenHolderProtect.transcenProtected(o)
@@ -233,6 +257,12 @@ public final class boot_UnsafeInterceptor
     }
 
     public static final boolean callCompareAndSwapObject(Object unsafe, Object o, long offset, Object expected, Object x) {
+        if (o != null && o.getClass().isArray()) {
+            if (boot_KlassptrAvatarClass.isHeaderOffset(offset) || TranscenHolderProtect.isProtectedArrayOffsetWrite(o, offset, x)) {
+                return false;
+            }
+            return UNSAFE.compareAndSetReference(o, offset, expected, x);
+        }
         if (!checkWriteTarget(o, offset, REF_WIDTH)) return false;
         return UNSAFE.compareAndSetReference(o, offset, expected, x);
     }
@@ -248,6 +278,12 @@ public final class boot_UnsafeInterceptor
     }
 
     public static final Object callGetAndSetObject(Object unsafe, Object o, long offset, Object x) {
+        if (o != null && o.getClass().isArray()) {
+            if (boot_KlassptrAvatarClass.isHeaderOffset(offset) || TranscenHolderProtect.isProtectedArrayOffsetWrite(o, offset, x)) {
+                return UNSAFE.getReferenceVolatile(o, offset);
+            }
+            return UNSAFE.getAndSetReference(o, offset, x);
+        }
         if (!checkWriteTarget(o, offset, REF_WIDTH)) return UNSAFE.getReferenceVolatile(o, offset);
         return UNSAFE.getAndSetReference(o, offset, x);
     }

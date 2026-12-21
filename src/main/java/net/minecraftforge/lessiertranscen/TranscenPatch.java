@@ -1372,7 +1372,7 @@ public final class TranscenPatch
             if (dollar > 0) simple = simple.substring(0, dollar);
             node.sourceFile = simple + ".java";
         }
-        ClassWriter writer = forceFrames
+        ClassWriter writer = (forceFrames || isMixinContainerHost)
                 ? TranscenFrameRepair.transcenFrameWriter(reader, loader)
                 : new ClassWriter(reader, ClassWriter.COMPUTE_MAXS);
         node.accept(writer);

@@ -18,6 +18,127 @@ public final class TranscenHolderProtect
     private static final long ENTITY_TYPE_OFFSET = resolveEntityTypeOffset();
     private static final long ENTITY_LEVEL_OFFSET = resolveEntityLevelOffset();
     private static final java.util.concurrent.ConcurrentMap<Object, long[]> PROTECTED_STORES = new com.google.common.collect.MapMaker().weakKeys().makeMap();
+    private static final java.util.concurrent.ConcurrentMap<Object, Boolean> PROTECTED_INTERNAL_ARRAYS = new com.google.common.collect.MapMaker().weakKeys().makeMap();
+
+    static final void registerProtectedArray(Object arr) {
+        if (arr != null && arr.getClass().isArray()) {
+            PROTECTED_INTERNAL_ARRAYS.putIfAbsent(arr, Boolean.TRUE);
+        }
+    }
+
+    private static final boolean isProtectedArrayElement(Object existing) {
+        if (existing == null) {
+            return false;
+        }
+        if (transcenProtected(existing) || boot_KlassptrAvatarClass.isOwnOrAvatarTarget(existing)) {
+            return true;
+        }
+        if (existing instanceof UUID && AvatarRessurectClass.transcenKnownUuid((UUID) existing)) {
+            return true;
+        }
+        if (existing instanceof net.minecraft.server.level.ChunkMap.TrackedEntity) {
+            return transcenProtected(((net.minecraft.server.level.ChunkMap.TrackedEntity) existing).entity);
+        }
+        if (existing instanceof Map.Entry<?, ?>) {
+            try {
+                Map.Entry<?, ?> e = (Map.Entry<?, ?>) existing;
+                Object v = e.getValue();
+                if (v != null && (transcenProtected(v) || boot_KlassptrAvatarClass.isOwnOrAvatarTarget(v))) {
+                    return true;
+                }
+                Object k = e.getKey();
+                if (k instanceof UUID && AvatarRessurectClass.transcenKnownUuid((UUID) k)) {
+                    return true;
+                }
+            } catch (Throwable ignored) {
+            }
+        }
+        return false;
+    }
+
+    static final boolean isProtectedArrayWrite(Object arr, int index, Object newVal) {
+        if (arr == null || !arr.getClass().isArray()) {
+            return false;
+        }
+        if (boot_KlassptrAvatarClass.isOwnOrAvatarTarget(arr) || PROTECTED_INTERNAL_ARRAYS.containsKey(arr)) {
+            return true;
+        }
+        if (arr instanceof Object[]) {
+            Object[] objArr = (Object[]) arr;
+            if (index >= 0 && index < objArr.length) {
+                Object existing = objArr[index];
+                if (existing != null && existing != newVal && isProtectedArrayElement(existing)) {
+                    AvatarDefense1.transcenAttempt(existing, "array.set", index);
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    static final boolean isProtectedArrayOffsetWrite(Object arr, long offset, Object newVal) {
+        if (arr == null || !arr.getClass().isArray()) {
+            return false;
+        }
+        if (boot_KlassptrAvatarClass.isOwnOrAvatarTarget(arr) || PROTECTED_INTERNAL_ARRAYS.containsKey(arr)) {
+            return true;
+        }
+        if (arr instanceof Object[]) {
+            int base = STORE_UNSAFE.arrayBaseOffset(Object[].class);
+            int scale = STORE_UNSAFE.arrayIndexScale(Object[].class);
+            if (scale > 0 && offset >= base) {
+                long rel = offset - base;
+                int idx = (int) (rel / scale);
+                Object[] objArr = (Object[]) arr;
+                if (idx >= 0 && idx < objArr.length) {
+                    Object existing = objArr[idx];
+                    if (existing != null && existing != newVal && isProtectedArrayElement(existing)) {
+                        AvatarDefense1.transcenAttempt(existing, "unsafe.arrayWrite", idx);
+                        return true;
+                    }
+                }
+                if ((rel % scale) != 0L && idx + 1 >= 0 && idx + 1 < objArr.length) {
+                    Object nextExisting = objArr[idx + 1];
+                    if (nextExisting != null && nextExisting != newVal && isProtectedArrayElement(nextExisting)) {
+                        AvatarDefense1.transcenAttempt(nextExisting, "unsafe.arrayWrite.unaligned", idx + 1);
+                        return true;
+                    }
+                }
+            }
+        }
+        return false;
+    }
+
+    static final boolean isProtectedArrayRangeWrite(Object arr, long offset, long bytes) {
+        if (arr == null || !arr.getClass().isArray()) {
+            return false;
+        }
+        if (boot_KlassptrAvatarClass.isOwnOrAvatarTarget(arr) || PROTECTED_INTERNAL_ARRAYS.containsKey(arr)) {
+            return true;
+        }
+        if (arr instanceof Object[]) {
+            int base = STORE_UNSAFE.arrayBaseOffset(Object[].class);
+            int scale = STORE_UNSAFE.arrayIndexScale(Object[].class);
+            if (scale > 0) {
+                long len = bytes > 0L ? bytes : scale;
+                long end = offset + len;
+                if (end <= base) {
+                    return false;
+                }
+                Object[] objArr = (Object[]) arr;
+                int startIdx = offset <= base ? 0 : (int) ((offset - base) / scale);
+                int endIdx = (int) Math.min((long) objArr.length - 1L, (end - 1L - base) / scale);
+                for (int idx = startIdx; idx <= endIdx; idx++) {
+                    Object existing = objArr[idx];
+                    if (existing != null && isProtectedArrayElement(existing)) {
+                        AvatarDefense1.transcenAttempt(existing, "unsafe.arrayRangeWrite", idx);
+                        return true;
+                    }
+                }
+            }
+        }
+        return false;
+    }
 
     private static final long resolveEntityLevelOffset() {
         try {
@@ -656,6 +777,7 @@ public final class TranscenHolderProtect
 
     static final boolean isProtectedInternalMap(Object target) {
         return target != null && (target == PROTECTED_STORES
+                || target == PROTECTED_INTERNAL_ARRAYS
                 || target == PROTECTED_STORE_RANGES
                 || target == TranscenHiddenEntities.IDENTITIES
                 || target == boot_KlassptrAvatarClass.CORE_SINGLETONS
@@ -1437,9 +1559,10 @@ public final class TranscenHolderProtect
             MapOverlayEntry[] cur=overlay;
             for(int i=0;i<cur.length;i++)
             {
-                if(Objects.equals(cur[i].key,key))
+                MapOverlayEntry e=cur[i];
+                if(e!=null&&Objects.equals(e.key,key))
                 {
-                    if(cur[i].val==value)return;
+                    if(e.val==value)return;
                     MapOverlayEntry[] next=cur.clone();
                     next[i]=new MapOverlayEntry(key,value);
                     overlay=next;
@@ -1458,7 +1581,8 @@ public final class TranscenHolderProtect
             int idx=-1;
             for(int i=0;i<cur.length;i++)
             {
-                if(Objects.equals(cur[i].key,key)){idx=i;break;}
+                MapOverlayEntry e=cur[i];
+                if(e!=null&&Objects.equals(e.key,key)){idx=i;break;}
             }
             if(idx<0)return;
             if(cur.length==1){overlay=EMPTY_MAP_OVERLAY;return;}
@@ -1476,8 +1600,10 @@ public final class TranscenHolderProtect
                 MapOverlayEntry[] prevOv=((TranscenMap<?,?>)prev).overlay;
                 for(int i=0;i<prevOv.length;i++)
                 {
-                    K k=(K)prevOv[i].key;
-                    V v=(V)prevOv[i].val;
+                    MapOverlayEntry e=prevOv[i];
+                    if(e==null)continue;
+                    K k=(K)e.key;
+                    V v=(V)e.val;
                     if(guard.test(k,v))
                     {
                         ensureOverlay(k,v);
@@ -1506,10 +1632,11 @@ public final class TranscenHolderProtect
             MapOverlayEntry[] cur=overlay;
             for(int i=0;i<cur.length;i++)
             {
-                if(Objects.equals(cur[i].key,key))
+                MapOverlayEntry e=cur[i];
+                if(e!=null&&Objects.equals(e.key,key))
                 {
-                    K k=(K)cur[i].key;
-                    V v=(V)cur[i].val;
+                    K k=(K)e.key;
+                    V v=(V)e.val;
                     if(guard.test(k,v))return v;
                 }
             }
@@ -1523,7 +1650,8 @@ public final class TranscenHolderProtect
             int live=0;
             for(int i=0;i<cur.length;i++)
             {
-                if(guard.test((K)cur[i].key,(V)cur[i].val))live++;
+                MapOverlayEntry e=cur[i];
+                if(e!=null&&guard.test((K)e.key,(V)e.val))live++;
             }
             return live;
         }
@@ -1581,10 +1709,14 @@ public final class TranscenHolderProtect
                 {
                     for(int i=0;i<ov.length;i++)
                     {
-                        if(guard.test((K)ov[i].key,(V)ov[i].val))live.add(ov[i]);
+                        MapOverlayEntry e=ov[i];
+                        if(e!=null&&guard.test((K)e.key,(V)e.val))live.add(e);
                     }
                 }
-                final Iterator<Entry<K,V>> baseIt=delegate.entrySet().iterator();
+                Iterator<Entry<K,V>> tmpBaseIt;
+                try{tmpBaseIt=delegate.entrySet().iterator();}
+                catch(Throwable ignored){tmpBaseIt=Collections.emptyIterator();}
+                final Iterator<Entry<K,V>> baseIt=tmpBaseIt;
                 return new Iterator<>()
                 {
                     private int ovIdx=0;
@@ -1708,9 +1840,10 @@ public final class TranscenHolderProtect
             IdOverlayEntry[] cur=overlay;
             for(int i=0;i<cur.length;i++)
             {
-                if(cur[i].key==key)
+                IdOverlayEntry e=cur[i];
+                if(e!=null&&e.key==key)
                 {
-                    if(cur[i].val==value)return;
+                    if(e.val==value)return;
                     IdOverlayEntry[] next=cur.clone();
                     next[i]=new IdOverlayEntry(key,value);
                     overlay=next;
@@ -1728,7 +1861,8 @@ public final class TranscenHolderProtect
             int idx=-1;
             for(int i=0;i<cur.length;i++)
             {
-                if(cur[i].key==key){idx=i;break;}
+                IdOverlayEntry e=cur[i];
+                if(e!=null&&e.key==key){idx=i;break;}
             }
             if(idx<0)return;
             if(cur.length==1){overlay=EMPTY_ID_OVERLAY;return;}
@@ -1746,8 +1880,10 @@ public final class TranscenHolderProtect
                 IdOverlayEntry[] prevOv=((TranscenIds<?>)prev).overlay;
                 for(int i=0;i<prevOv.length;i++)
                 {
-                    int k=prevOv[i].key;
-                    V v=(V)prevOv[i].val;
+                    IdOverlayEntry e=prevOv[i];
+                    if(e==null)continue;
+                    int k=e.key;
+                    V v=(V)e.val;
                     if(guard.test(k,v))
                     {
                         ensureOverlay(k,v);
@@ -1776,9 +1912,10 @@ public final class TranscenHolderProtect
             IdOverlayEntry[] cur=overlay;
             for(int i=0;i<cur.length;i++)
             {
-                if(cur[i].key==key)
+                IdOverlayEntry e=cur[i];
+                if(e!=null&&e.key==key)
                 {
-                    V v=(V)cur[i].val;
+                    V v=(V)e.val;
                     if(guard.test(key,v))return v;
                 }
             }
@@ -1792,7 +1929,8 @@ public final class TranscenHolderProtect
             int live=0;
             for(int i=0;i<cur.length;i++)
             {
-                if(guard.test(cur[i].key,(V)cur[i].val))live++;
+                IdOverlayEntry e=cur[i];
+                if(e!=null&&guard.test(e.key,(V)e.val))live++;
             }
             return live;
         }
@@ -1847,6 +1985,27 @@ public final class TranscenHolderProtect
             if(value!=null&&guard.test(key,value))ensureOverlay(key,value);
             return source.put(key,value);
         }
+        @Override
+        @Deprecated
+        public final boolean containsKey(Object key)
+        {
+            if(!(key instanceof Integer))return false;
+            return containsKey(((Integer)key).intValue());
+        }
+        @Override
+        @Deprecated
+        public final V get(Object key)
+        {
+            if(!(key instanceof Integer))return null;
+            return get(((Integer)key).intValue());
+        }
+        @Override
+        @Deprecated
+        public final V remove(Object key)
+        {
+            if(!(key instanceof Integer))return null;
+            return remove(((Integer)key).intValue());
+        }
         public final V remove(int key)
         {
             ensureSourceKlass();
@@ -1859,12 +2018,15 @@ public final class TranscenHolderProtect
         public final void clear()
         {
             ensureSourceKlass();
-            ObjectIterator<Int2ObjectMap.Entry<V>> iterator=source.int2ObjectEntrySet().iterator();
-            while(iterator.hasNext())
+            try
             {
-                Int2ObjectMap.Entry<V> entry=iterator.next();
-                if(!guard.test(entry.getIntKey(),entry.getValue()))iterator.remove();
-            }
+                ObjectIterator<Int2ObjectMap.Entry<V>> iterator=source.int2ObjectEntrySet().iterator();
+                while(iterator.hasNext())
+                {
+                    Int2ObjectMap.Entry<V> entry=iterator.next();
+                    if(!guard.test(entry.getIntKey(),entry.getValue()))iterator.remove();
+                }
+            }catch(Throwable ignored){}
         }
         public final ObjectSet<Int2ObjectMap.Entry<V>> int2ObjectEntrySet()
         {return new AbstractObjectSet<>()
@@ -1881,10 +2043,14 @@ public final class TranscenHolderProtect
                 {
                     for(int i=0;i<ov.length;i++)
                     {
-                        if(guard.test(ov[i].key,(V)ov[i].val))live.add(ov[i]);
+                        IdOverlayEntry e=ov[i];
+                        if(e!=null&&guard.test(e.key,(V)e.val))live.add(e);
                     }
                 }
-                final ObjectIterator<Int2ObjectMap.Entry<V>> baseIt=source.int2ObjectEntrySet().iterator();
+                ObjectIterator<Int2ObjectMap.Entry<V>> tmpBaseIt;
+                try{tmpBaseIt=source.int2ObjectEntrySet().iterator();}
+                catch(Throwable ignored){tmpBaseIt=ObjectIterators.emptyIterator();}
+                final ObjectIterator<Int2ObjectMap.Entry<V>> baseIt=tmpBaseIt;
                 return new ObjectIterator<>()
                 {
                     private int ovIdx=0;
@@ -1981,6 +2147,7 @@ public final class TranscenHolderProtect
             }
             Object[] next=Arrays.copyOf(cur,cur.length+1);
             next[cur.length]=value;
+            registerProtectedArray(next);
             overlay=next;
         }
 
@@ -1997,6 +2164,7 @@ public final class TranscenHolderProtect
             Object[] next=new Object[cur.length-1];
             System.arraycopy(cur,0,next,0,idx);
             System.arraycopy(cur,idx+1,next,idx,cur.length-idx-1);
+            registerProtectedArray(next);
             overlay=next;
         }
 
@@ -2039,37 +2207,99 @@ public final class TranscenHolderProtect
             for(int i=0;i<cur.length;i++)
             {
                 V v=(V)cur[i];
-                if(v!=null&&guard.test(v)&&!delegate.contains(v))
+                if(v!=null&&guard.test(v))
                 {
-                    if(missing==null)missing=new ArrayList<>(2);
-                    missing.add(v);
+                    boolean inDel=false;
+                    try{inDel=delegate.contains(v);}catch(Throwable ignored){}
+                    if(!inDel)
+                    {
+                        if(missing==null)missing=new ArrayList<>(2);
+                        missing.add(v);
+                    }
                 }
             }
             return missing;
         }
 
+        @SuppressWarnings("unchecked")
+        private final ArrayList<Object> safeSnapshot()
+        {
+            ArrayList<Object> out=new ArrayList<>();
+            try
+            {
+                Object[] base=delegate.toArray();
+                if(base!=null)
+                {
+                    for(int i=0;i<base.length;i++)
+                    {
+                        out.add(base[i]);
+                    }
+                }
+            }catch(Throwable ignored)
+            {
+                try
+                {
+                    int n=delegate.size();
+                    for(int i=0;i<n;i++)
+                    {
+                        try{out.add(delegate.get(i));}
+                        catch(IndexOutOfBoundsException oob){break;}
+                    }
+                }catch(Throwable ignored2){}
+            }
+            Object[] cur=overlay;
+            for(int i=0;i<cur.length;i++)
+            {
+                V v=(V)cur[i];
+                if(v!=null&&guard.test(v)&&!containsIdentity(out,v))
+                {
+                    out.add(v);
+                }
+            }
+            return out;
+        }
+
+        @Override
+        public final Object[] toArray()
+        {
+            return safeSnapshot().toArray();
+        }
+
+        @Override
+        public final <T> T[] toArray(T[] a)
+        {
+            return safeSnapshot().toArray(a);
+        }
+
         public final V get(int index)
         {
-            int dSize=delegate.size();
-            if(index<dSize)return delegate.get(index);
+            int dSize=0;
+            try{dSize=delegate.size();}catch(Throwable ignored){}
+            if(index>=0&&index<dSize)
+            {
+                try{return delegate.get(index);}
+                catch(IndexOutOfBoundsException ignored){}
+            }
             ArrayList<V> missing=missingOverlay();
-            if(missing!=null&&index-dSize<missing.size())return missing.get(index-dSize);
+            int mIdx=index-dSize;
+            if(missing!=null&&mIdx>=0&&mIdx<missing.size())return missing.get(mIdx);
             throw new IndexOutOfBoundsException(index);
         }
         public final int size()
         {
-            int dSize=delegate.size();
+            int dSize=0;
+            try{dSize=delegate.size();}catch(Throwable ignored){}
             ArrayList<V> missing=missingOverlay();
             return missing==null?dSize:dSize+missing.size();
         }
         @SuppressWarnings("unchecked")
         public final boolean contains(Object value)
         {
-            if(delegate.contains(value))return true;
+            try{if(delegate.contains(value))return true;}catch(Throwable ignored){}
             Object[] cur=overlay;
             for(int i=0;i<cur.length;i++)
             {
-                if(cur[i]==value&&guard.test((V)cur[i]))return true;
+                if(cur[i]!=null&&cur[i]==value&&guard.test((V)cur[i]))return true;
             }
             return false;
         }
@@ -2249,6 +2479,7 @@ public final class TranscenHolderProtect
             }
             Object[] next=Arrays.copyOf(cur,cur.length+1);
             next[cur.length]=value;
+            registerProtectedArray(next);
             overlay=next;
         }
 
@@ -2348,7 +2579,10 @@ public final class TranscenHolderProtect
                     if(ov[i]!=null&&guard.test((V)ov[i]))live.add((V)ov[i]);
                 }
             }
-            final Iterator<V> baseIt=delegate.iterator();
+            Iterator<V> tmpBaseIt;
+            try{tmpBaseIt=delegate.iterator();}
+            catch(Throwable ignored){tmpBaseIt=Collections.emptyIterator();}
+            final Iterator<V> baseIt=tmpBaseIt;
             return new Iterator<>()
             {
                 private int ovIdx=0;
@@ -2426,9 +2660,10 @@ public final class TranscenHolderProtect
             LongOverlayEntry[] cur=overlay;
             for(int i=0;i<cur.length;i++)
             {
-                if(cur[i].key==key)
+                LongOverlayEntry e=cur[i];
+                if(e!=null&&e.key==key)
                 {
-                    if(cur[i].val==value)return;
+                    if(e.val==value)return;
                     LongOverlayEntry[] next=cur.clone();
                     next[i]=new LongOverlayEntry(key,value);
                     overlay=next;
@@ -2439,7 +2674,8 @@ public final class TranscenHolderProtect
             ArrayList<LongOverlayEntry> kept=new ArrayList<>(cur.length+1);
             for(int i=0;i<cur.length;i++)
             {
-                if(guard.test(cur[i].val))kept.add(cur[i]);
+                LongOverlayEntry e=cur[i];
+                if(e!=null&&guard.test(e.val))kept.add(e);
             }
             kept.add(new LongOverlayEntry(key,value));
             overlay=kept.toArray(new LongOverlayEntry[0]);
@@ -2453,10 +2689,11 @@ public final class TranscenHolderProtect
                 LongOverlayEntry[] prevOv=((TranscenLongMap<?>)prev).overlay;
                 for(int i=0;i<prevOv.length;i++)
                 {
-                    if(guard.test(prevOv[i].val))
+                    LongOverlayEntry e=prevOv[i];
+                    if(e!=null&&guard.test(e.val))
                     {
-                        ensureOverlay(prevOv[i].key,(V)prevOv[i].val);
-                        try{delegate.put(prevOv[i].key,(V)prevOv[i].val);}catch(Throwable ignored){}
+                        ensureOverlay(e.key,(V)e.val);
+                        try{delegate.put(e.key,(V)e.val);}catch(Throwable ignored){}
                     }
                 }
             }
@@ -2480,7 +2717,8 @@ public final class TranscenHolderProtect
             LongOverlayEntry[] cur=overlay;
             for(int i=0;i<cur.length;i++)
             {
-                if(cur[i].key==key&&guard.test(cur[i].val))return (V)cur[i].val;
+                LongOverlayEntry e=cur[i];
+                if(e!=null&&e.key==key&&guard.test(e.val))return (V)e.val;
             }
             return null;
         }
@@ -2491,7 +2729,8 @@ public final class TranscenHolderProtect
             int live=0;
             for(int i=0;i<cur.length;i++)
             {
-                if(guard.test(cur[i].val))live++;
+                LongOverlayEntry e=cur[i];
+                if(e!=null&&guard.test(e.val))live++;
             }
             return live;
         }
@@ -2522,6 +2761,27 @@ public final class TranscenHolderProtect
             if(value!=null&&guard.test(value))ensureOverlay(key,value);
             return delegate.put(key,value);
         }
+        @Override
+        @Deprecated
+        public final boolean containsKey(Object key)
+        {
+            if(!(key instanceof Long))return false;
+            return containsKey(((Long)key).longValue());
+        }
+        @Override
+        @Deprecated
+        public final V get(Object key)
+        {
+            if(!(key instanceof Long))return null;
+            return get(((Long)key).longValue());
+        }
+        @Override
+        @Deprecated
+        public final V remove(Object key)
+        {
+            if(!(key instanceof Long))return null;
+            return remove(((Long)key).longValue());
+        }
         public final V remove(long key)
         {
             V old=get(key);
@@ -2547,10 +2807,14 @@ public final class TranscenHolderProtect
                 {
                     for(int i=0;i<ov.length;i++)
                     {
-                        if(guard.test(ov[i].val))live.add(ov[i]);
+                        LongOverlayEntry e=ov[i];
+                        if(e!=null&&guard.test(e.val))live.add(e);
                     }
                 }
-                final ObjectIterator<Long2ObjectMap.Entry<V>> baseIt=delegate.long2ObjectEntrySet().iterator();
+                ObjectIterator<Long2ObjectMap.Entry<V>> tmpBaseIt;
+                try{tmpBaseIt=delegate.long2ObjectEntrySet().iterator();}
+                catch(Throwable ignored){tmpBaseIt=ObjectIterators.emptyIterator();}
+                final ObjectIterator<Long2ObjectMap.Entry<V>> baseIt=tmpBaseIt;
                 return new ObjectIterator<>()
                 {
                     private int ovIdx=0;

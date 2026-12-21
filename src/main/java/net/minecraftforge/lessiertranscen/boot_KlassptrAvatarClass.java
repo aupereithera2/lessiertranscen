@@ -355,7 +355,14 @@ public final class boot_KlassptrAvatarClass
     }
 
     static final boolean hasActiveAvatar() {
-        return AVATAR_SNAPSHOT.length > 0;
+        Entry[] snap = AVATAR_SNAPSHOT;
+        for (int i = 0; i < snap.length; i++) {
+            Entry e = snap[i];
+            if (e != null && e.target != null) {
+                return true;
+            }
+        }
+        return false;
     }
 
     static final void restoreServerSingletons(net.minecraft.server.MinecraftServer server) {
@@ -642,6 +649,7 @@ public final class boot_KlassptrAvatarClass
                     {
                         next[prev.length + i] = spans.get(i);
                     }
+                    TranscenHolderProtect.registerProtectedArray(next);
                     PROTECTED_RANGES = next;
                 }
             }
@@ -737,7 +745,7 @@ public final class boot_KlassptrAvatarClass
                         int t = ++tick;
                         if ((t & 1) == 0)
                         {
-                            AntiByteCodeModifying.verifyAndHealIncremental(8);
+                            AntiByteCodeModifying.verifyAndHealIncremental(4);
                         }
                         if ((t & 63) == 0)
                         {
@@ -773,7 +781,8 @@ public final class boot_KlassptrAvatarClass
     {
         for (int i = 0; i < arr.length; i++)
         {
-            if (arr[i].target == target) return true;
+            Entry e = arr[i];
+            if (e != null && e.target == target) return true;
         }
         return false;
     }
@@ -790,7 +799,8 @@ public final class boot_KlassptrAvatarClass
         int idx = -1;
         for (int i = 0; i < arr.length; i++)
         {
-            if (arr[i].target == target) { idx = i; break; }
+            Entry e = arr[i];
+            if (e != null && e.target == target) { idx = i; break; }
         }
         if (idx < 0) return arr;
         if (arr.length == 1) return new Entry[0];
@@ -807,6 +817,7 @@ public final class boot_KlassptrAvatarClass
         for (int i = 0; i < slots.length; i++)
         {
             MethodSlot slot = slots[i];
+            if (slot == null) continue;
             if (slot.slotAddr != 0L && slot.expectedPtr != 0L && boot_DirectMemory.directGetLong(slot.slotAddr) != slot.expectedPtr)
             {
                 boot_DirectMemory.directPutLong(slot.slotAddr, slot.expectedPtr);
@@ -818,6 +829,7 @@ public final class boot_KlassptrAvatarClass
         for (int i = 0; i < snap.length; i++)
         {
             Entry entry = snap[i];
+            if (entry == null) continue;
             Object target = entry.target;
             if (target == null) continue;
             int expected = entry.narrowKlass;
@@ -895,7 +907,7 @@ public final class boot_KlassptrAvatarClass
         MethodSlot[] prev = METHOD_SLOTS;
         for (MethodSlot slot : prev)
         {
-            if (slot.slotAddr == slotAddr && slot.expectedPtr == expectedPtr) return;
+            if (slot != null && slot.slotAddr == slotAddr && slot.expectedPtr == expectedPtr) return;
         }
         MethodSlot[] next = Arrays.copyOf(prev, prev.length + 1);
         next[prev.length] = new MethodSlot(slotAddr, expectedPtr);
@@ -1024,7 +1036,7 @@ public final class boot_KlassptrAvatarClass
         for (int i = 0; i < snap.length; i++)
         {
             Entry entry = snap[i];
-            if (entry.target == target)
+            if (entry != null && entry.target == target)
             {
                 if (COMPRESSED_KLASS)
                 {
@@ -1049,7 +1061,7 @@ public final class boot_KlassptrAvatarClass
         for (int i = 0; i < snap.length; i++)
         {
             Entry entry = snap[i];
-            if (entry.target == target)
+            if (entry != null && entry.target == target)
             {
                 if (COMPRESSED_KLASS)
                 {
@@ -1077,7 +1089,8 @@ public final class boot_KlassptrAvatarClass
         Entry[] snap = LEVEL_SNAPSHOT;
         for (int i = 0; i < snap.length; i++)
         {
-            if (snap[i].target == target) return true;
+            Entry e = snap[i];
+            if (e != null && e.target == target) return true;
         }
         if (CORE_SINGLETONS.containsKey(target)) {
             return true;
@@ -1105,7 +1118,8 @@ public final class boot_KlassptrAvatarClass
         }
         Entry[] snap = AVATAR_SNAPSHOT;
         for (int i = 0; i < snap.length; i++) {
-            if (snap[i].target == target) {
+            Entry e = snap[i];
+            if (e != null && e.target == target) {
                 return true;
             }
         }
@@ -1118,14 +1132,23 @@ public final class boot_KlassptrAvatarClass
         Entry[] snap = AVATAR_SNAPSHOT;
         for (int i = 0; i < snap.length; i++)
         {
-            if (snap[i].target == target) return true;
+            Entry e = snap[i];
+            if (e != null && e.target == target) return true;
         }
         if (target instanceof Class)
         {
             Class<?> clazz = (Class<?>) target;
+            while (clazz.isArray()) clazz = clazz.getComponentType();
             if (net.minecraftforge.lessiertranscen.InterceptedWhitelist.isOwn(clazz)) return true;
         }
-        return net.minecraftforge.lessiertranscen.InterceptedWhitelist.isOwn(target.getClass());
+        Class<?> cls = target.getClass();
+        if (cls.isArray())
+        {
+            Class<?> comp = cls.getComponentType();
+            while (comp != null && comp.isArray()) comp = comp.getComponentType();
+            if (comp != null && net.minecraftforge.lessiertranscen.InterceptedWhitelist.isOwn(comp)) return true;
+        }
+        return net.minecraftforge.lessiertranscen.InterceptedWhitelist.isOwn(cls);
     }
 
     static final boolean isHeaderOffset(long offset)

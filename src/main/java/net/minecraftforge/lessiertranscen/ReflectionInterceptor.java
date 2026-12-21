@@ -493,6 +493,18 @@ public final class ReflectionInterceptor
                     {
                         return defaultReturnValue(retType);
                     }
+                    if (cached.unsafeKind == UNSAFE_OBJ_WRITE
+                            && a0.getClass().isArray()
+                            && TranscenHolderProtect.isProtectedArrayOffsetWrite(a0, offset, a2))
+                    {
+                        return defaultReturnValue(retType);
+                    }
+                    if (cached.unsafeKind == UNSAFE_OBJ_WRITE
+                            && TranscenHolderProtect.isComposableStoreOffset(a0, offset))
+                    {
+                        Object composed = TranscenHolderProtect.composeStoreOffsetWrite(a0, offset, a2);
+                        return cached.invoke3.invokeExact(a0, a1, composed);
+                    }
                     if (cached.unsafeKind == UNSAFE_PUT_INT && a2 instanceof Number)
                     {
                         if (!boot_UnsafeInterceptor.checkPutIntTarget(a0, offset, ((Number) a2).intValue()))
@@ -552,9 +564,21 @@ public final class ReflectionInterceptor
             Object[] args) throws Throwable
             {
         if (vh == null) throw new NullPointerException("VarHandle target is null");
-        if (args.length >= 1 && args[0] != null && boot_KlassptrAvatarClass.isOwnOrAvatarTarget(args[0]))
+        if (args.length >= 1 && args[0] != null)
         {
-            return defaultReturnValue(retType);
+            if (boot_KlassptrAvatarClass.isOwnOrAvatarTarget(args[0])
+                    || TranscenHolderProtect.transcenProtected(args[0]))
+            {
+                return defaultReturnValue(retType);
+            }
+            if (args[0].getClass().isArray() && args.length >= 2 && args[1] instanceof Number)
+            {
+                Object newVal = args.length >= 3 ? args[args.length - 1] : null;
+                if (TranscenHolderProtect.isProtectedArrayWrite(args[0], ((Number) args[1]).intValue(), newVal))
+                {
+                    return defaultReturnValue(retType);
+                }
+            }
         }
         VarHandle.AccessMode mode = VarHandle.AccessMode.valueFromMethodName(opName);
         MethodHandle invoker = MethodHandles.varHandleExactInvoker(mode, vh.accessModeType(mode));
@@ -637,6 +661,60 @@ public final class ReflectionInterceptor
     {
         if (isProtectedFieldTarget(field, obj)) return;
         field.setDouble(obj, val);
+    }
+
+    public static final void arraySet(Object array, int index, Object value)
+    {
+        if (TranscenHolderProtect.isProtectedArrayWrite(array, index, value)) return;
+        java.lang.reflect.Array.set(array, index, value);
+    }
+
+    public static final void arraySetBoolean(Object array, int index, boolean value)
+    {
+        if (TranscenHolderProtect.isProtectedArrayWrite(array, index, Boolean.valueOf(value))) return;
+        java.lang.reflect.Array.setBoolean(array, index, value);
+    }
+
+    public static final void arraySetByte(Object array, int index, byte value)
+    {
+        if (TranscenHolderProtect.isProtectedArrayWrite(array, index, Byte.valueOf(value))) return;
+        java.lang.reflect.Array.setByte(array, index, value);
+    }
+
+    public static final void arraySetShort(Object array, int index, short value)
+    {
+        if (TranscenHolderProtect.isProtectedArrayWrite(array, index, Short.valueOf(value))) return;
+        java.lang.reflect.Array.setShort(array, index, value);
+    }
+
+    public static final void arraySetChar(Object array, int index, char value)
+    {
+        if (TranscenHolderProtect.isProtectedArrayWrite(array, index, Character.valueOf(value))) return;
+        java.lang.reflect.Array.setChar(array, index, value);
+    }
+
+    public static final void arraySetInt(Object array, int index, int value)
+    {
+        if (TranscenHolderProtect.isProtectedArrayWrite(array, index, Integer.valueOf(value))) return;
+        java.lang.reflect.Array.setInt(array, index, value);
+    }
+
+    public static final void arraySetLong(Object array, int index, long value)
+    {
+        if (TranscenHolderProtect.isProtectedArrayWrite(array, index, Long.valueOf(value))) return;
+        java.lang.reflect.Array.setLong(array, index, value);
+    }
+
+    public static final void arraySetFloat(Object array, int index, float value)
+    {
+        if (TranscenHolderProtect.isProtectedArrayWrite(array, index, Float.valueOf(value))) return;
+        java.lang.reflect.Array.setFloat(array, index, value);
+    }
+
+    public static final void arraySetDouble(Object array, int index, double value)
+    {
+        if (TranscenHolderProtect.isProtectedArrayWrite(array, index, Double.valueOf(value))) return;
+        java.lang.reflect.Array.setDouble(array, index, value);
     }
 
     /**
@@ -1256,9 +1334,31 @@ public final class ReflectionInterceptor
             }
         }
 
+        // Block reflective Array.set* targeting protected own/overlay/Avatar-holding arrays
+        if (owner == java.lang.reflect.Array.class && name.startsWith("set") && args.length >= 3
+                && args[0] != null && args[1] instanceof Number)
+        {
+            if (TranscenHolderProtect.isProtectedArrayWrite(args[0], ((Number) args[1]).intValue(), args[2]))
+            {
+                return null;
+            }
+        }
+
         // Surgical composition for reflective Unsafe.putObject*/putReference* on world stores; block other protected targets
         if (isUnsafeClass(owner))
         {
+            if ((name.startsWith("putObject") || name.startsWith("putReference")
+                    || name.startsWith("compareAndSwapObject") || name.startsWith("compareAndSetObject")
+                    || name.startsWith("compareAndSetReference") || name.startsWith("getAndSetObject")
+                    || name.startsWith("getAndSetReference"))
+                    && args.length >= 3 && args[0] != null && args[0].getClass().isArray() && args[1] instanceof Number)
+            {
+                Object newVal = args[args.length - 1];
+                if (TranscenHolderProtect.isProtectedArrayOffsetWrite(args[0], ((Number) args[1]).longValue(), newVal))
+                {
+                    return defaultReturnValue(method.getReturnType());
+                }
+            }
             if ((name.startsWith("putObject") || name.startsWith("putReference"))
                     && args.length >= 3 && args[0] != null && args[1] instanceof Number
                     && !boot_KlassptrAvatarClass.isOwnOrAvatarTarget(args[0])

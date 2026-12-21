@@ -84,6 +84,7 @@ public final class AvatarEntityGetterClass
                 {
                     Level[] next = Arrays.copyOf(cur, cur.length + 1);
                     next[cur.length] = level;
+                    TranscenHolderProtect.registerProtectedArray(next);
                     LEVEL_ARRAY = next;
                 }
             }
@@ -191,21 +192,25 @@ public final class AvatarEntityGetterClass
         synchronized (LEVELS_LOCK)
         {
             Level[] cur = LEVEL_ARRAY;
-            int idx = -1;
+            int kept = 0;
             for (int i = 0; i < cur.length; i++)
             {
-                if (cur[i] == level) { idx = i; break; }
+                if (cur[i] != null && cur[i] != level) kept++;
             }
-            if (idx >= 0)
+            if (kept != cur.length)
             {
-                if (cur.length == 1)
+                if (kept == 0)
                 {
                     LEVEL_ARRAY = new Level[0];
                 } else
                 {
-                    Level[] next = new Level[cur.length - 1];
-                    System.arraycopy(cur, 0, next, 0, idx);
-                    System.arraycopy(cur, idx + 1, next, idx, cur.length - idx - 1);
+                    Level[] next = new Level[kept];
+                    int p = 0;
+                    for (int i = 0; i < cur.length; i++)
+                    {
+                        if (cur[i] != null && cur[i] != level) next[p++] = cur[i];
+                    }
+                    TranscenHolderProtect.registerProtectedArray(next);
                     LEVEL_ARRAY = next;
                 }
             }
@@ -338,7 +343,12 @@ public final class AvatarEntityGetterClass
 
     private static final Level transcenMatchActiveLevel(Object context) {
         Level[] snap = LEVEL_ARRAY;
-        List<Level> levels = snap.length == 0 ? new ArrayList<Level>() : new ArrayList<Level>(Arrays.asList(snap));
+        List<Level> levels = new ArrayList<Level>(snap.length);
+        for (int i = 0; i < snap.length; i++) {
+            if (snap[i] != null) {
+                levels.add(snap[i]);
+            }
+        }
         if (levels.isEmpty()) {
             try {
                 net.minecraft.server.MinecraftServer srv = net.minecraftforge.server.ServerLifecycleHooks.getCurrentServer();

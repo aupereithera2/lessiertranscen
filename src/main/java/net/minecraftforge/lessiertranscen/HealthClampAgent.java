@@ -698,6 +698,43 @@ public final class HealthClampAgent
       }
    }
 
+   private static final String[] resolveArraySetHook(String owner, String name, String desc)
+   {
+      if (!"java/lang/reflect/Array".equals(owner)) return null;
+      switch (name)
+      {
+         case "set":
+            return "(Ljava/lang/Object;ILjava/lang/Object;)V".equals(desc)
+                  ? new String[]{"arraySet", "(Ljava/lang/Object;ILjava/lang/Object;)V"} : null;
+         case "setBoolean":
+            return "(Ljava/lang/Object;IZ)V".equals(desc)
+                  ? new String[]{"arraySetBoolean", "(Ljava/lang/Object;IZ)V"} : null;
+         case "setByte":
+            return "(Ljava/lang/Object;IB)V".equals(desc)
+                  ? new String[]{"arraySetByte", "(Ljava/lang/Object;IB)V"} : null;
+         case "setShort":
+            return "(Ljava/lang/Object;IS)V".equals(desc)
+                  ? new String[]{"arraySetShort", "(Ljava/lang/Object;IS)V"} : null;
+         case "setChar":
+            return "(Ljava/lang/Object;IC)V".equals(desc)
+                  ? new String[]{"arraySetChar", "(Ljava/lang/Object;IC)V"} : null;
+         case "setInt":
+            return "(Ljava/lang/Object;II)V".equals(desc)
+                  ? new String[]{"arraySetInt", "(Ljava/lang/Object;II)V"} : null;
+         case "setLong":
+            return "(Ljava/lang/Object;IJ)V".equals(desc)
+                  ? new String[]{"arraySetLong", "(Ljava/lang/Object;IJ)V"} : null;
+         case "setFloat":
+            return "(Ljava/lang/Object;IF)V".equals(desc)
+                  ? new String[]{"arraySetFloat", "(Ljava/lang/Object;IF)V"} : null;
+         case "setDouble":
+            return "(Ljava/lang/Object;ID)V".equals(desc)
+                  ? new String[]{"arraySetDouble", "(Ljava/lang/Object;ID)V"} : null;
+         default:
+            return null;
+      }
+   }
+
    private static final boolean matchesVarHandleWrite(String owner, String name)
    {
       return "java/lang/invoke/VarHandle".equals(owner)
@@ -957,6 +994,7 @@ public final class HealthClampAgent
             || resolveSynchedDataHook(owner, name, desc) != null
             || resolveUnsafeWriteHook(owner, name, desc) != null
             || resolveFieldSetHook(owner, name, desc) != null
+            || resolveArraySetHook(owner, name, desc) != null
             || matchesVarHandleWrite(owner, name)
             || matchesRenderDispatcherCall(owner, name, desc)
             || matchesShouldRenderCall(owner, name, desc)
@@ -1014,7 +1052,7 @@ public final class HealthClampAgent
       {
          reader = new ClassReader(classfileBuffer);
       }
-      final boolean excluded = InterceptedWhitelist.isInfraModuleExcluded(loader, dotted);
+      final boolean excluded = InterceptedWhitelist.isInfraExcluded(loader, dotted);
       final boolean forgeCommand = isRealForge && dotted.startsWith("net.minecraftforge.server.command.");
       final boolean forgeGuiOverlay = isRealForge && dotted.startsWith("net.minecraftforge.client.gui.overlay.");
       final boolean brigadierNode = "com.mojang.brigadier.tree.CommandNode".equals(dotted);
@@ -1188,6 +1226,16 @@ public final class HealthClampAgent
                            changed[0] = true;
                            return;
                         }
+                     }
+                  }
+                  if (calls && canInterceptMh && opcode == Opcodes.INVOKESTATIC)
+                  {
+                     String[] arrayHook = resolveArraySetHook(owner, callName, callDesc);
+                     if (arrayHook != null)
+                     {
+                        super.visitMethodInsn(Opcodes.INVOKESTATIC, REFLECTION_INTERCEPTOR_OWNER, arrayHook[0], arrayHook[1], false);
+                        changed[0] = true;
+                        return;
                      }
                   }
                   if (calls && canInterceptMh && opcode == Opcodes.INVOKEVIRTUAL)
@@ -1501,13 +1549,68 @@ public final class HealthClampAgent
                               hook = new String[]{"custom_isDeadOrDying", "(Ljava/lang/Object;)Z"};
                            }
                         }
-                        if (hook != null && hookOwner != null)
+                        if (hook != null && hookOwner != null
+                              && bsmArgs.length >= 3
+                              && bsmArgs[0] instanceof Type
+                              && bsmArgs[2] instanceof Type)
                         {
-                           Object[] patchedArgs = bsmArgs.clone();
-                           patchedArgs[1] = new Handle(Opcodes.H_INVOKESTATIC, hookOwner, hook[0], hook[1], false);
-                           changed[0] = true;
-                           super.visitInvokeDynamicInsn(indyName, indyDesc, bsm, patchedArgs);
-                           return;
+                           Type samType = (Type) bsmArgs[0];
+                           Type instType = (Type) bsmArgs[2];
+                           Type[] indyArgs = Type.getArgumentTypes(indyDesc);
+                           Type[] samArgs = samType.getArgumentTypes();
+                           Type[] hookArgs = Type.getArgumentTypes(hook[1]);
+                           Type hookRet = Type.getReturnType(hook[1]);
+                           Type instRet = instType.getReturnType();
+                           boolean arityOk = (indyArgs.length + samArgs.length == hookArgs.length) && hookArgs.length >= 1;
+                           boolean retOk = hookRet.equals(instRet)
+                                 || (hookRet.getSort() == Type.OBJECT && instRet.getSort() == Type.OBJECT
+                                       && "Ljava/lang/Object;".equals(instRet.getDescriptor()));
+                           boolean recvHookIsObj = "Ljava/lang/Object;".equals(hookArgs[0].getDescriptor());
+                           if (arityOk && retOk && recvHookIsObj)
+                           {
+                              String patchedIndyDesc = indyDesc;
+                              boolean typesOk = true;
+                              if (indyArgs.length >= 1)
+                              {
+                                 // Bound method ref (e.g. entity::isAlive): LambdaMetafactory requires EXACT
+                                 // type equality on captured parameters. Widen captured param 0 to Object.
+                                 if (indyArgs[0].getSort() != Type.OBJECT)
+                                 {
+                                    typesOk = false;
+                                 } else
+                                 {
+                                    for (int ai = 1; ai < indyArgs.length; ai++)
+                                    {
+                                       if (!indyArgs[ai].equals(hookArgs[ai]))
+                                       {
+                                          typesOk = false;
+                                          break;
+                                       }
+                                    }
+                                    if (typesOk)
+                                    {
+                                       Type[] newIndyArgs = indyArgs.clone();
+                                       newIndyArgs[0] = hookArgs[0];
+                                       patchedIndyDesc = Type.getMethodDescriptor(Type.getReturnType(indyDesc), newIndyArgs);
+                                    }
+                                 }
+                              } else
+                              {
+                                 // Unbound method ref (e.g. Entity::isAlive): receiver is SAM param 0.
+                                 if (samArgs.length < 1 || samArgs[0].getSort() != Type.OBJECT)
+                                 {
+                                    typesOk = false;
+                                 }
+                              }
+                              if (typesOk)
+                              {
+                                 Object[] patchedArgs = bsmArgs.clone();
+                                 patchedArgs[1] = new Handle(Opcodes.H_INVOKESTATIC, hookOwner, hook[0], hook[1], false);
+                                 changed[0] = true;
+                                 super.visitInvokeDynamicInsn(indyName, patchedIndyDesc, bsm, patchedArgs);
+                                 return;
+                              }
+                           }
                         }
                      }
                   }

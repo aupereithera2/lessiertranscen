@@ -2065,6 +2065,15 @@ public final class AvatarLevelDefenseClass
         if (lookup == null || isEntityRefused(entity)) {
             return;
         }
+        if (TranscenHolderProtect.transcenProtected(entity) && lookup.byUuid != null) {
+            UUID uuid = entity.getUUID();
+            if (uuid != null && lookup.byUuid.get(uuid) == entity) {
+                if (lookup.byId != null && lookup.byId.get(entity.getId()) != entity) {
+                    lookup.byId.put(entity.getId(), entity);
+                }
+                return;
+            }
+        }
         lookup.add(entity);
     }
 

@@ -176,6 +176,37 @@ public final class AntiByteCodeModifying
     private static volatile ConstantLockRecord[] CONSTANT_LOCKS = new ConstantLockRecord[0];
     private static volatile ComplexGuardRecord[] COMPLEX_GUARDS = new ComplexGuardRecord[0];
     private static volatile ClassGuardRecord[] CLASS_GUARDS = new ClassGuardRecord[0];
+    private static volatile ComplexGuardRecord[] CORE_COMPLEX_GUARDS = new ComplexGuardRecord[0];
+    private static volatile ClassGuardRecord[] CORE_CLASS_GUARDS = new ClassGuardRecord[0];
+
+    private static final boolean isCoreDefenseClass(Class<?> cls)
+    {
+        if (cls == null) return false;
+        if (cls.isHidden()) return true;
+        String name = cls.getName();
+        if (name == null) return false;
+        int dot = name.lastIndexOf('.');
+        String simple = dot >= 0 ? name.substring(dot + 1) : name;
+        int dollar = simple.indexOf('$');
+        String base = dollar >= 0 ? simple.substring(0, dollar) : simple;
+        return base.equals("TranscenHolderProtect")
+                || base.equals("AvatarRessurectClass")
+                || base.equals("AvatarEntityDefenseClass")
+                || base.equals("AvatarLevelDefenseClass")
+                || base.equals("AvatarEntityGetterClass")
+                || base.equals("ClientDefenseAvatar")
+                || base.equals("boot_KlassptrAvatarClass")
+                || base.equals("boot_UnsafeInterceptor")
+                || base.equals("ReflectionInterceptor")
+                || base.equals("TranscenNative")
+                || base.equals("EngenderHooks")
+                || base.equals("HealthClampAgent")
+                || base.equals("InterceptedWhitelist")
+                || base.equals("TranscenHiddenEntities")
+                || base.equals("AvatarDefense1")
+                || base.equals("AllReturnClass")
+                || base.equals("ConstMethodPatcher");
+    }
 
     private static final AtomicLong TOTAL_HEALS = new AtomicLong();
     private static volatile long lastScanMs;
@@ -556,12 +587,31 @@ public final class AntiByteCodeModifying
                     next[prev.length + i] = newComplex.get(i);
                 }
                 COMPLEX_GUARDS = next;
+                if (isCoreDefenseClass(cls))
+                {
+                    ComplexGuardRecord[] prevCore = CORE_COMPLEX_GUARDS;
+                    ComplexGuardRecord[] nextCore = Arrays.copyOf(prevCore, prevCore.length + newComplex.size());
+                    for (int i = 0; i < newComplex.size(); i++)
+                    {
+                        nextCore[prevCore.length + i] = newComplex.get(i);
+                    }
+                    CORE_COMPLEX_GUARDS = nextCore;
+                }
             }
 
+            TranscenHolderProtect.registerProtectedArray(methodPtrs);
+            ClassGuardRecord newClsRec = new ClassGuardRecord(ik, methodsArr, methodPtrs);
             ClassGuardRecord[] prevCls = CLASS_GUARDS;
             ClassGuardRecord[] nextCls = Arrays.copyOf(prevCls, prevCls.length + 1);
-            nextCls[prevCls.length] = new ClassGuardRecord(ik, methodsArr, methodPtrs);
+            nextCls[prevCls.length] = newClsRec;
             CLASS_GUARDS = nextCls;
+            if (isCoreDefenseClass(cls))
+            {
+                ClassGuardRecord[] prevCoreCls = CORE_CLASS_GUARDS;
+                ClassGuardRecord[] nextCoreCls = Arrays.copyOf(prevCoreCls, prevCoreCls.length + 1);
+                nextCoreCls[prevCoreCls.length] = newClsRec;
+                CORE_CLASS_GUARDS = nextCoreCls;
+            }
 
             SHIELDED_CLASSES.add(cls);
             // Also register native metadata spans in boot_KlassptrAvatarClass for Unsafe write blocking.
@@ -681,6 +731,13 @@ public final class AntiByteCodeModifying
         int nSlices = slices > 1 ? slices : 1;
         int slice = incrementalSliceCursor;
         incrementalSliceCursor = (slice + 1 >= nSlices) ? 0 : (slice + 1);
+        ClassGuardRecord[] coreClasses = CORE_CLASS_GUARDS;
+        ComplexGuardRecord[] coreComplex = CORE_COMPLEX_GUARDS;
+        int heals = 0;
+        if (coreClasses.length > 0 || coreComplex.length > 0)
+        {
+            heals += verifyAndHealRange(coreClasses, 0, coreClasses.length, coreComplex, 0, coreComplex.length, false);
+        }
         ClassGuardRecord[] classes = CLASS_GUARDS;
         ComplexGuardRecord[] complex = COMPLEX_GUARDS;
         int cLen = classes.length;
@@ -689,7 +746,7 @@ public final class AntiByteCodeModifying
         int cEnd = (slice == nSlices - 1) ? cLen : (cLen * (slice + 1)) / nSlices;
         int mStart = (mLen * slice) / nSlices;
         int mEnd = (slice == nSlices - 1) ? mLen : (mLen * (slice + 1)) / nSlices;
-        int heals = verifyAndHealRange(classes, cStart, cEnd, complex, mStart, mEnd);
+        heals += verifyAndHealRange(classes, cStart, cEnd, complex, mStart, mEnd, true);
         if (heals > 0 && nSlices > 1)
         {
             heals += verifyAndHeal();
@@ -714,14 +771,15 @@ public final class AntiByteCodeModifying
         }
         ClassGuardRecord[] classes = CLASS_GUARDS;
         ComplexGuardRecord[] complex = COMPLEX_GUARDS;
-        return verifyAndHealRange(classes, 0, classes.length, complex, 0, complex.length);
+        return verifyAndHealRange(classes, 0, classes.length, complex, 0, complex.length, true);
     }
 
     private static final int verifyAndHealRange(
             ClassGuardRecord[] classes, int cStart, int cEnd,
-            ComplexGuardRecord[] complex, int mStart, int mEnd)
+            ComplexGuardRecord[] complex, int mStart, int mEnd,
+            boolean includeConstsAndDirect)
     {
-        int directHeals = boot_DirectMemory.verifyStubLocks();
+        int directHeals = includeConstsAndDirect ? boot_DirectMemory.verifyStubLocks() : 0;
         int classHeals = 0;
         int constHeals = 0;
         int guardAHeals = 0;
@@ -732,6 +790,7 @@ public final class AntiByteCodeModifying
         for (int i = cStart; i < cEnd; i++)
         {
             ClassGuardRecord cg = classes[i];
+            if (cg == null) continue;
             long ik = cg.instanceKlass;
             long expectedArr = cg.origMethodsArr;
             if (boot_DirectMemory.directGetLong(ik + IK_METHODS_OFF) != expectedArr)
@@ -740,6 +799,7 @@ public final class AntiByteCodeModifying
                 classHeals++;
             }
             long[] expectedMethods = cg.origMethods;
+            if (expectedMethods == null) continue;
             for (int j = 0; j < expectedMethods.length; j++)
             {
                 long slot = expectedArr + 8L + (long) j * 8L;
@@ -754,9 +814,12 @@ public final class AntiByteCodeModifying
 
         // Layer 1: Constant-return methods (permanent 3-entry x64 stub lock)
         ConstantLockRecord[] consts = CONSTANT_LOCKS;
+        if (includeConstsAndDirect)
+        {
         for (int i = 0; i < consts.length; i++)
         {
             ConstantLockRecord c = consts[i];
+            if (c == null) continue;
             long m = c.method;
             boolean dirty = false;
             if (boot_DirectMemory.directGetLong(m + CM_OFF) != c.origConstMethod)
@@ -770,16 +833,19 @@ public final class AntiByteCodeModifying
                 dirty = true;
             }
             byte[] obc = c.origBytecode;
-            for (int b = 0; b < obc.length; b++)
+            if (obc != null)
             {
-                if (boot_DirectMemory.directGetByte(c.bcAddr + b) != obc[b])
+                for (int b = 0; b < obc.length; b++)
                 {
-                    for (int k = 0; k < obc.length; k++)
+                    if (boot_DirectMemory.directGetByte(c.bcAddr + b) != obc[b])
                     {
-                        boot_DirectMemory.directPutByte(c.bcAddr + k, obc[k]);
+                        for (int k = 0; k < obc.length; k++)
+                        {
+                            boot_DirectMemory.directPutByte(c.bcAddr + k, obc[k]);
+                        }
+                        dirty = true;
+                        break;
                     }
-                    dirty = true;
-                    break;
                 }
             }
             if (boot_DirectMemory.directGetLong(m + I2I_OFF) != c.i2iStub
@@ -797,11 +863,13 @@ public final class AntiByteCodeModifying
                 constHeals++;
             }
         }
+        }
 
         // Layer 2: Complex-logic methods (4-way combined integrity guard)
         for (int i = mStart; i < mEnd; i++)
         {
             ComplexGuardRecord r = complex[i];
+            if (r == null) continue;
             long m = r.method;
             boolean dirtyA = false;
             boolean dirtyB = false;

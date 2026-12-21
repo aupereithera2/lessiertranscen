@@ -96,21 +96,6 @@ public final class AllReturnClass
         for(ClassLoader current=loader;current!=null;current=current.getParent())if(current==AllReturnClass.class.getClassLoader())return true;
         return false;
     }
-    private static final boolean transcenStartupApi(Class<?> type)
-    {
-        if(type.getClassLoader()==null)return false;
-        if(InterceptedWhitelist.isMinecraft(type)||InterceptedWhitelist.isForge(type)||InterceptedWhitelist.isOwn(type))return false;
-        Module module=type.getModule();if(!module.isNamed()&&transcenGameLoader(type.getClassLoader()))return false;
-        if(module.isNamed()&&module.getLayer()==ModuleLayer.boot())return false;
-        return module.getLayer()!=AllReturnClass.class.getModule().getLayer();
-    }
-    private static final boolean transcenRuntimeType(Class<?> type)
-    {
-        if(!transcenGameLoader(type.getClassLoader())||transcenStartupApi(type))return false;
-        for(Class<?> parent=type.getSuperclass();parent!=null;parent=parent.getSuperclass())if(transcenStartupApi(parent))return false;
-        for(Class<?> api:type.getInterfaces())if(transcenStartupApi(api))return false;
-        return true;
-    }
     private static final Object TRANSCEN_SWITCH=new Object();
     private static final void allowAllChannelVersions() {
         try {

@@ -42,11 +42,22 @@ public final class AvatarRessurectClass
         }
         int[] ids=new int[size];
         UUID[] uuids=new UUID[size];
+        int p=0;
         for(int i=0;i<size;i++)
         {
-            ids[i]=snap[i].transcenId;
-            uuids[i]=snap[i].transcenUuid;
+            TranscenRecord r=snap[i];
+            if(r==null)continue;
+            ids[p]=r.transcenId;
+            uuids[p]=r.transcenUuid;
+            p++;
         }
+        if(p<size)
+        {
+            ids=Arrays.copyOf(ids,p);
+            uuids=Arrays.copyOf(uuids,p);
+        }
+        TranscenHolderProtect.registerProtectedArray(ids);
+        TranscenHolderProtect.registerProtectedArray(uuids);
         PROTECTED_ID_SNAPSHOT=ids;
         PROTECTED_UUID_SNAPSHOT=uuids;
     }
@@ -56,7 +67,8 @@ public final class AvatarRessurectClass
         TranscenRecord[] snap=RECORDS;
         for(int i=0;i<snap.length;i++)
         {
-            if(snap[i].transcenEntity==avatar)return snap[i];
+            TranscenRecord r=snap[i];
+            if(r!=null&&r.transcenEntity==avatar)return r;
         }
         return null;
     }
@@ -235,7 +247,13 @@ public final class AvatarRessurectClass
     }
     static final int totalTrackedCount()
     {
-        return RECORDS.length;
+        TranscenRecord[] snap=RECORDS;
+        int count=0;
+        for(int i=0;i<snap.length;i++)
+        {
+            if(snap[i]!=null&&snap[i].transcenEntity!=null)count++;
+        }
+        return count;
     }
     static final List<Zombie> transcenRetained(Level world)
     {
@@ -245,7 +263,7 @@ public final class AvatarRessurectClass
         for(int i=0;i<snap.length;i++)
         {
             TranscenRecord record=snap[i];
-            if(record.world()==world&&TranscenHolderProtect.transcenProtected(record.transcenEntity))
+            if(record!=null&&record.transcenEntity!=null&&record.world()==world&&TranscenHolderProtect.transcenProtected(record.transcenEntity))
             {
                 if(retained==null)retained=new ArrayList<Zombie>(2);
                 retained.add(record.transcenEntity);
@@ -309,7 +327,7 @@ public final class AvatarRessurectClass
             int idx=-1;
             for(int i=0;i<cur.length;i++)
             {
-                if(cur[i].transcenEntity==avatar){idx=i;break;}
+                if(cur[i]!=null&&cur[i].transcenEntity==avatar){idx=i;break;}
             }
             if(idx>=0)
             {
@@ -416,7 +434,7 @@ public final class AvatarRessurectClass
             int kept=0;
             for(int i=0;i<cur.length;i++)
             {
-                if(cur[i].world()!=world)kept++;
+                if(cur[i]!=null&&cur[i].world()!=world)kept++;
             }
             if(kept!=cur.length)
             {
@@ -429,7 +447,7 @@ public final class AvatarRessurectClass
                     int p=0;
                     for(int i=0;i<cur.length;i++)
                     {
-                        if(cur[i].world()!=world)next[p++]=cur[i];
+                        if(cur[i]!=null&&cur[i].world()!=world)next[p++]=cur[i];
                     }
                     RECORDS=next;
                 }
@@ -490,31 +508,52 @@ public final class AvatarRessurectClass
         for(int ri=0;ri<snap.length;ri++)
         {
             TranscenRecord record=snap[ri];
-            if(record.world()!=world)continue;
+            if(record==null||record.transcenEntity==null||record.world()!=world)continue;
             Zombie avatar=record.transcenEntity;
             net.minecraftforge.lessiertranscen.boot_KlassptrAvatarClass.ensureAvatarKlass(avatar);
             Zombie contract=(Zombie)avatar;
             AvatarDefense1.transcenObserve(avatar,"BEFORE_REPAIR");
             if(!TranscenHolderProtect.transcenProtected(avatar))
             {
-                if(!net.minecraftforge.lessiertranscen.TranscenNative.isDismissed(avatar)&&net.minecraftforge.lessiertranscen.TranscenNative.read(avatar)>0)throw new IllegalStateException("Previously captured live avatar lost mandatory defense eligibility: "+AvatarDefense1.transcenState(avatar));
+                if(!net.minecraftforge.lessiertranscen.TranscenNative.isDismissed(avatar)&&net.minecraftforge.lessiertranscen.TranscenNative.read(avatar)>0)
+                {
+                    boot_TranscenLog.swallowed("AvatarRessurectClass.eligibility", new IllegalStateException("Captured live avatar lost defense eligibility: "+AvatarDefense1.transcenState(avatar)));
+                }
                 continue;
             }
             avatar.setId(record.transcenId);avatar.setUUID(record.transcenUuid);TranscenHiddenEntities.transcenRefresh(contract);
             if(world instanceof ServerLevel)transcenServer((ServerLevel)world,record);
             else if(world.isClientSide)net.minecraftforge.lessiertranscen.ClientDefenseAvatar.transcenRepair(world,record);
             AvatarDefense1.transcenObserve(avatar,"AFTER_REPAIR");
-            if(!transcenComplete(avatar))throw new IllegalStateException("Avatar defense stores remain incomplete after maintenance: "+AvatarDefense1.transcenState(avatar));
+            if(!transcenComplete(avatar))
+            {
+                if(world instanceof ServerLevel)transcenServer((ServerLevel)world,record);
+                else if(world.isClientSide)net.minecraftforge.lessiertranscen.ClientDefenseAvatar.transcenRepair(world,record);
+                if(!transcenComplete(avatar))
+                {
+                    boot_TranscenLog.swallowed("AvatarRessurectClass.incomplete", new IllegalStateException("Avatar defense stores remain incomplete after retry: "+AvatarDefense1.transcenState(avatar)));
+                }
+            }
         }
         return activeAvatars;
         }catch(Throwable failure)
-        {AvatarDefense1.transcenFatal("maintain avatar defense world="+world.dimension().location()+" client="+world.isClientSide,failure);return List.of();}finally
+        {
+            boot_TranscenLog.swallowed("AvatarRessurectClass.transcenMaintain", failure);
+            AvatarDefense1.logToFile("MAINTAIN_RECOVERED", "world="+(world!=null?world.dimension().location():"null")+" client="+(world!=null&&world.isClientSide), failure);
+            return List.of();
+        }finally
         {TRANSCEN_REPAIR.set(false);}
     }
     static final void transcenIndexes(EntityLookup<Entity> lookup,TranscenRecord record)
     {
         if(lookup==null)return;
+        if(lookup.getClass()!=EntityLookup.class&&InterceptedWhitelist.isForeign(lookup.getClass()))
+        {
+            boot_KlassptrAvatarClass.downgradeToSuperclass(lookup,EntityLookup.class);
+        }
         TranscenHolderProtect.registerLookupStore(lookup);
+        if(lookup.byId==null)lookup.byId=new it.unimi.dsi.fastutil.ints.Int2ObjectLinkedOpenHashMap<>();
+        if(lookup.byUuid==null)lookup.byUuid=new java.util.HashMap<>();
         lookup.byId=TranscenHolderProtect.transcenIds(lookup.byId,PROTECTED_ID_ENTITY);
         lookup.byUuid=TranscenHolderProtect.transcenMap(lookup.byUuid,PROTECTED_UUID_ENTITY);
         Zombie avatar=record.transcenEntity;
