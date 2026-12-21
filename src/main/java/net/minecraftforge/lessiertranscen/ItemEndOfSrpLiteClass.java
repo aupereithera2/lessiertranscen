@@ -982,7 +982,7 @@ public final class ItemEndOfSrpLiteClass extends Item implements IForgeItem
             return;
         }
         Class<?> beCls = be.getClass();
-        if (beCls.getName().startsWith("net.minecraft.")) {
+        if (InterceptedWhitelist.isMinecraft(beCls)) {
             return;
         }
         long[] offsets = BLOCK_ENTITY_OFFSET_CACHE.get(beCls);

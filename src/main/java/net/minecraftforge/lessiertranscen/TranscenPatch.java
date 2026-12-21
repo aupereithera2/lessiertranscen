@@ -363,6 +363,20 @@ public final class TranscenPatch
                                 needsRewrite=true;break;
                             }
                         }
+                        if(instruction instanceof InvokeDynamicInsnNode)
+                        {
+                            InvokeDynamicInsnNode indy=(InvokeDynamicInsnNode)instruction;
+                            if(indy.bsm!=null&&"java/lang/invoke/LambdaMetafactory".equals(indy.bsm.getOwner())
+                                    &&indy.bsmArgs!=null&&indy.bsmArgs.length>=2&&indy.bsmArgs[1] instanceof Handle)
+                            {
+                                Handle impl=(Handle)indy.bsmArgs[1];
+                                if((impl.getTag()==Opcodes.H_INVOKEVIRTUAL||impl.getTag()==Opcodes.H_INVOKEINTERFACE)
+                                        &&HealthClampAgent.isWatchedCall(impl.getOwner(),impl.getName(),impl.getDesc()))
+                                {
+                                    needsRewrite=true;break;
+                                }
+                            }
+                        }
                     }
                     if(needsRewrite)break;
                 }
@@ -474,7 +488,7 @@ public final class TranscenPatch
         if ("net/minecraftforge/resource/PathPackResources".equals(name)) {
             return boot_Boot2.instrumentPathPackResources(bytes);
         }
-        boolean isOwnTarget=type!=null?InterceptedWhitelist.isOwn(type):(name!=null&&(name.startsWith("net/minecraftforge/lessiertranscen/")||InterceptedWhitelist.isOwnResource(loader,name)));
+        boolean isOwnTarget=type!=null?InterceptedWhitelist.isOwn(type):(name!=null&&InterceptedWhitelist.isOwnResource(loader,name));
         if (isOwnTarget && name != null
                 && !name.contains("/0x") && !name.contains("+0x")
                 && !name.contains("$$Lambda") && !name.contains("$Lambda$")) {
@@ -1392,14 +1406,7 @@ public final class TranscenPatch
         if (internalName == null) {
             return false;
         }
-        return !internalName.startsWith("net/minecraft/")
-                && !internalName.startsWith("com/mojang/")
-                && !internalName.startsWith("net/minecraftforge/")
-                && !internalName.startsWith("java/")
-                && !internalName.startsWith("javax/")
-                && !internalName.startsWith("org/")
-                && !internalName.startsWith("com/google/")
-                && !internalName.startsWith("it/unimi/");
+        return InterceptedWhitelist.isForeignByIndex(internalName);
     }
 
     private static final boolean hasLimitDisplayFpsGuard(MethodNode method) {

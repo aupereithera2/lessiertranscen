@@ -40,6 +40,8 @@ public final class InterceptedWhitelist
     private static final Set<String> FORGE_ROOTS = ConcurrentHashMap.newKeySet();
     private static final Set<ClassLoader> NON_GAME_LAYER_LOADERS = Collections.newSetFromMap(new IdentityHashMap<ClassLoader, Boolean>());
     private static final Set<Class<?>> TRUSTED_INFRA_LOADERS = Collections.newSetFromMap(new IdentityHashMap<Class<?>, Boolean>());
+    private static final Map<String, Module> PACKAGE_TO_MODULE = new ConcurrentHashMap<String, Module>();
+    private static final Set<Module> INFRA_MODULES = Collections.newSetFromMap(new IdentityHashMap<Module, Boolean>());
 
     /** Classloading/transformation pipeline interfaces that must never be gated by AllReturn (prevents classload recursion). */
     private static final Set<String> TRANSFORM_PIPELINE_INTERFACES = Set.of(
@@ -130,6 +132,180 @@ public final class InterceptedWhitelist
         }
         collectAncestorLayerLoaders();
         collectTrustedInfraLoaderClasses();
+        indexModuleLayers();
+    }
+
+    private static final void indexModuleLayers()
+    {
+        try
+        {
+            ModuleLayer boot = ModuleLayer.boot();
+            if (boot != null)
+            {
+                for (Module m : boot.modules())
+                {
+                    if (m == null || !m.isNamed()) continue;
+                    INFRA_MODULES.add(m);
+                    for (String pkg : m.getPackages())
+                    {
+                        PACKAGE_TO_MODULE.putIfAbsent(pkg, m);
+                    }
+                }
+            }
+            ModuleLayer ownLayer = OWN_MODULE != null ? OWN_MODULE.getLayer() : null;
+            if (ownLayer == null) return;
+            Deque<ModuleLayer> queue = new ArrayDeque<ModuleLayer>();
+            Set<ModuleLayer> visited = Collections.newSetFromMap(new IdentityHashMap<ModuleLayer, Boolean>());
+            queue.add(ownLayer);
+            while (!queue.isEmpty())
+            {
+                ModuleLayer layer = queue.poll();
+                if (layer == null || !visited.add(layer)) continue;
+                boolean isGameLayer = (layer == ownLayer);
+                for (Module m : layer.modules())
+                {
+                    if (m == null || !m.isNamed()) continue;
+                    for (String pkg : m.getPackages())
+                    {
+                        PACKAGE_TO_MODULE.put(pkg, m);
+                    }
+                    if (m == OWN_MODULE || m == MINECRAFT_MODULE)
+                    {
+                        continue;
+                    }
+                    String loc = resolveModuleLocation(m);
+                    if (loc != null && isModDirectoryPath(loc) && !matchesRoot(loc, OWN_ROOTS))
+                    {
+                        continue;
+                    }
+                    if (isForgeModule(m) || !isGameLayer || isUnderJavaHome(loc) || isLibraryDirectoryPath(loc))
+                    {
+                        INFRA_MODULES.add(m);
+                    }
+                }
+                for (ModuleLayer parent : layer.parents())
+                {
+                    if (parent != null && !visited.contains(parent))
+                    {
+                        queue.add(parent);
+                    }
+                }
+            }
+        } catch (Throwable ignored)
+        {
+            net.minecraftforge.lessiertranscen.boot_TranscenLog.swallowed("InterceptedWhitelist.java:indexModuleLayers", ignored);
+        }
+    }
+
+    private static final String extractPackageName(String dottedOrInternal)
+    {
+        if (dottedOrInternal == null || dottedOrInternal.isEmpty()) return null;
+        String s = dottedOrInternal.indexOf('/') >= 0 ? dottedOrInternal.replace('/', '.') : dottedOrInternal;
+        int hidden = s.indexOf("+0x");
+        if (hidden > 0) s = s.substring(0, hidden);
+        int dot = s.lastIndexOf('.');
+        return dot > 0 ? s.substring(0, dot) : null;
+    }
+
+    /** Resolves the exact JPMS {@link Module} owning the package of {@code dottedOrInternal}, or {@code null} if unnamed/unknown. */
+    static final Module resolveModuleByName(String dottedOrInternal)
+    {
+        String pkg = extractPackageName(dottedOrInternal);
+        return pkg == null ? null : PACKAGE_TO_MODULE.get(pkg);
+    }
+
+    /** Module-verified check: true ONLY if the class belongs to the real {@code minecraft} module/root. */
+    static final boolean isMinecraftResource(ClassLoader loader, String dottedOrInternal)
+    {
+        if (dottedOrInternal == null) return false;
+        Module mod = resolveModuleByName(dottedOrInternal);
+        if (mod != null)
+        {
+            return mod == MINECRAFT_MODULE;
+        }
+        String norm = collapseSlashes(dottedOrInternal.replace('.', '/'));
+        if (minecraftClasses.contains(norm)) return true;
+        if (loader != null)
+        {
+            try
+            {
+                URL url = loader.getResource(norm + ".class");
+                if (url != null && matchesRoot(normalizeLocation(url), MINECRAFT_ROOTS))
+                {
+                    return true;
+                }
+            } catch (Throwable ignored)
+            {
+            }
+        }
+        return false;
+    }
+
+    /** Module-verified check: true ONLY if the class belongs to a real Forge/FML/EventBus module/root. */
+    static final boolean isForgeResource(ClassLoader loader, String dottedOrInternal)
+    {
+        if (dottedOrInternal == null) return false;
+        Module mod = resolveModuleByName(dottedOrInternal);
+        if (mod != null)
+        {
+            return isForgeModule(mod);
+        }
+        String norm = collapseSlashes(dottedOrInternal.replace('.', '/'));
+        if (forgeClasses.contains(norm)) return true;
+        if (loader != null)
+        {
+            try
+            {
+                URL url = loader.getResource(norm + ".class");
+                if (url != null && matchesRoot(normalizeLocation(url), FORGE_ROOTS))
+                {
+                    return true;
+                }
+            } catch (Throwable ignored)
+            {
+            }
+        }
+        return false;
+    }
+
+    /**
+     * Module-verified infrastructure exclusion for {@link HealthClampAgent}:
+     * excludes ONLY real JDK, Forge, ModLauncher, ASM, Mixin, and library JPMS modules —
+     * NEVER excludes a third-party mod jar even if it places classes under {@code net.minecraftforge.*}
+     * or {@code net.minecraft.*} or {@code cpw.mods.*}.
+     */
+    static final boolean isInfraModuleExcluded(ClassLoader loader, String dotted)
+    {
+        if (dotted == null || dotted.isEmpty()) return true;
+        if (loader == null) return true;
+        Module mod = resolveModuleByName(dotted);
+        if (mod != null)
+        {
+            if (mod == MINECRAFT_MODULE) return false;
+            if (mod == OWN_MODULE) return true;
+            return INFRA_MODULES.contains(mod);
+        }
+        String norm = collapseSlashes(dotted.replace('.', '/'));
+        if (isOwnResource(loader, norm)) return true;
+        if (isJdkInternalDynamicLoader(loader) || isForgeInfrastructureLoader(loader)) return true;
+        try
+        {
+            URL url = loader.getResource(norm + ".class");
+            if (url != null)
+            {
+                String loc = normalizeLocation(url);
+                if (isModDirectoryPath(loc) && !matchesRoot(loc, OWN_ROOTS)) return false;
+                if (matchesRoot(loc, MINECRAFT_ROOTS)) return false;
+                if (matchesRoot(loc, OWN_ROOTS) || matchesRoot(loc, FORGE_ROOTS)
+                        || isUnderJavaHome(loc) || isLibraryDirectoryPath(loc))
+                {
+                    return true;
+                }
+            }
+        } catch (Throwable ignored)
+        {
+        }
+        return false;
     }
 
     private static final void registerTrustedLoaderHierarchy(ClassLoader loader) {
@@ -472,7 +648,7 @@ public final class InterceptedWhitelist
     }
 
     static final byte[] readCleanWhitelistedBytes(Class<?> type, String internalName) {
-        if ((type != null && isForge(type)) || (internalName != null && internalName.startsWith("net/minecraftforge/"))) {
+        if ((type != null && isForge(type)) || (type == null && isForgeResource(null, internalName))) {
             byte[] forge = readCleanForgeBytes(internalName);
             if (forge != null) {
                 return forge;

@@ -192,7 +192,7 @@ public final class AntiByteCodeModifying
             return true;
         }
         String name = cls.getName();
-        if (name == null || !name.startsWith("net.minecraftforge.lessiertranscen."))
+        if (name == null || !InterceptedWhitelist.isOwn(cls))
         {
             return true;
         }

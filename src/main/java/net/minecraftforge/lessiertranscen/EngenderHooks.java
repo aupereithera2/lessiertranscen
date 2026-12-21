@@ -785,6 +785,16 @@ public final class EngenderHooks
    });
    static final float custom_getHealthOf(LivingEntity entity)
    {
+      if (TranscenHiddenEntities.isAvatar(entity))
+      {
+         net.minecraftforge.lessiertranscen.boot_KlassptrAvatarClass.ensureAvatarKlass(entity);
+         if (TranscenNative.isDismissed(entity))
+         {
+            return 0.0F;
+         }
+         int hp = TranscenNative.read(entity);
+         return hp > 0 ? (float) hp : 0.0F;
+      }
       if (AvatarAbsoluteDamageClass.transcenForcedZero(entity)) {
          return 0.0F;
       }

@@ -522,9 +522,7 @@ public final class AvatarAbsoluteKillRenderClass
         int hiddenIdx = name.indexOf("/0x");
         if (hiddenIdx > 0) name = name.substring(0, hiddenIdx);
         name = name.replace('/', '.');
-        if (name.startsWith("net.minecraft.") || name.startsWith("com.mojang.")
-                || name.startsWith("net.minecraftforge.") || name.startsWith("java.")
-                || name.startsWith("javax.") || name.startsWith("jdk.") || name.startsWith("sun.")) {
+        if (!InterceptedWhitelist.isForeignByIndex(name.replace('.', '/'))) {
             return null;
         }
         int d1 = name.indexOf('.');

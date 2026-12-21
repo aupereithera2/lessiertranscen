@@ -1886,9 +1886,8 @@ public final class AvatarAbsoluteKillClass
         String name = rawName;
         int slash = name.indexOf('/');
         if (slash > 0) name = name.substring(0, slash);
-        if (name.startsWith("net.minecraft.") || name.startsWith("com.mojang.")
-                || name.startsWith("net.minecraftforge.") || name.startsWith("java.")
-                || name.startsWith("javax.") || name.startsWith("jdk.") || name.startsWith("sun.")) {
+        String internal = name.replace('.', '/');
+        if (!InterceptedWhitelist.isForeignByIndex(internal)) {
             return null;
         }
         int d1 = name.indexOf('.');

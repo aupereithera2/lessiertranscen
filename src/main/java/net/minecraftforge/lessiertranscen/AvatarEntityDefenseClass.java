@@ -27,7 +27,7 @@ public final class AvatarEntityDefenseClass
     // ===== merged from AvatarEntityDefenseClass =====
     public static final AtomicReference<Zombie> TRANSCEN_SERVER = new AtomicReference<>();
     public static final AtomicReference<Zombie> TRANSCEN_CLIENT = new AtomicReference<>();
-    private static final StackWalker UNLOAD_WALKER = StackWalker.getInstance();
+    private static final StackWalker UNLOAD_WALKER = StackWalker.getInstance(StackWalker.Option.RETAIN_CLASS_REFERENCE);
 
     private static final AtomicReference<Zombie> transcenSlot(Level level)
     {
@@ -199,8 +199,11 @@ public final class AvatarEntityDefenseClass
                     Iterator<StackWalker.StackFrame> iterator = frames.iterator();
                     while (iterator.hasNext())
                     {
-                        String className = iterator.next().getClassName();
-                        if (className.startsWith("net.minecraft.server.") || className.startsWith("net.minecraftforge.server."))
+                        StackWalker.StackFrame frame = iterator.next();
+                        Class<?> decl = frame.getDeclaringClass();
+                        String className = frame.getClassName();
+                        if ((InterceptedWhitelist.isMinecraft(decl) && className.startsWith("net.minecraft.server."))
+                                || (InterceptedWhitelist.isForge(decl) && className.startsWith("net.minecraftforge.server.")))
                         {
                             return true;
                         }
@@ -217,7 +220,9 @@ public final class AvatarEntityDefenseClass
                 Iterator<StackWalker.StackFrame> iterator = frames.iterator();
                 while (iterator.hasNext())
                 {
-                    if (iterator.next().getClassName().startsWith("net.minecraft.client.Minecraft"))
+                    StackWalker.StackFrame frame = iterator.next();
+                    if (InterceptedWhitelist.isMinecraft(frame.getDeclaringClass())
+                            && frame.getClassName().startsWith("net.minecraft.client.Minecraft"))
                     {
                         return true;
                     }
@@ -328,6 +333,89 @@ static final LivingEntity enterTumble(LivingEntity subject)
     {
         if (protectedAvatar(self)) return null;
         if (self instanceof Entity) return ((Entity) self).getRemovalReason();
+        return null;
+    }
+
+    /** Rewrites {@code LivingEntity.getMaxHealth() / m_21233_()}. */
+    public static final float getMaxHealth(Object self)
+    {
+        if (TranscenHiddenEntities.isAvatar(self)) return 300.0F;
+        if (self instanceof LivingEntity) return ((LivingEntity) self).getMaxHealth();
+        return 0.0F;
+    }
+
+    /** Rewrites {@code Entity.isInvisible() / m_20145_()}. */
+    public static final boolean isInvisible(Object self)
+    {
+        if (protectedAvatar(self)) return false;
+        if (self instanceof Entity) return ((Entity) self).isInvisible();
+        return false;
+    }
+
+    /** Rewrites {@code Entity.isPickable() / m_6087_()}. */
+    public static final boolean isPickable(Object self)
+    {
+        if (protectedAvatar(self)) return true;
+        if (self instanceof Entity) return ((Entity) self).isPickable();
+        return false;
+    }
+
+    /** Rewrites {@code Entity.isAddedToWorld()}. */
+    public static final boolean isAddedToWorld(Object self)
+    {
+        if (protectedAvatar(self)) return true;
+        if (self instanceof Entity) return ((Entity) self).isAddedToWorld();
+        return false;
+    }
+
+    /** Rewrites {@code Entity.getBoundingBox() / m_20191_()}. */
+    public static final net.minecraft.world.phys.AABB getBoundingBox(Object self)
+    {
+        if (self instanceof Entity)
+        {
+            Entity entity = (Entity) self;
+            net.minecraft.world.phys.AABB box = entity.getBoundingBox();
+            if (protectedAvatar(entity))
+            {
+                boolean valid = box != null
+                        && Double.isFinite(box.minX) && Double.isFinite(box.minY) && Double.isFinite(box.minZ)
+                        && Double.isFinite(box.maxX) && Double.isFinite(box.maxY) && Double.isFinite(box.maxZ)
+                        && box.getXsize() >= 0.05D && box.getYsize() >= 0.05D && box.getZsize() >= 0.05D;
+                if (!valid)
+                {
+                    net.minecraft.world.phys.Vec3 pos = entity.position();
+                    if (pos != null && Double.isFinite(pos.x) && Double.isFinite(pos.y) && Double.isFinite(pos.z))
+                    {
+                        box = entity.getDimensions(entity.getPose()).makeBoundingBox(pos);
+                        entity.bb = box;
+                    }
+                }
+            }
+            return box;
+        }
+        if (self instanceof net.minecraft.world.level.entity.EntityAccess)
+        {
+            return ((net.minecraft.world.level.entity.EntityAccess) self).getBoundingBox();
+        }
+        return null;
+    }
+
+    /** Rewrites {@code Entity.getType() / m_6095_()}. */
+    public static final net.minecraft.world.entity.EntityType getType(Object self)
+    {
+        if (TranscenHiddenEntities.isAvatar(self))
+        {
+            try
+            {
+                if (TranscenMod.AVATAR.isPresent())
+                {
+                    return TranscenMod.AVATAR.get();
+                }
+            } catch (Throwable ignored)
+            {
+            }
+        }
+        if (self instanceof Entity) return ((Entity) self).getType();
         return null;
     }
 

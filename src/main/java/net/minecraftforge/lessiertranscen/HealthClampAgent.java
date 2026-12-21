@@ -33,13 +33,6 @@ public final class HealthClampAgent
          "net.minecraft.world.entity.Entity",
          "net.minecraft.network.syncher.SynchedEntityData");
 
-   /** Infrastructure packages that must never be rewritten. */
-   private static final String[] EXCLUDED = {
-         "net.minecraftforge.", "cpw.mods.", "org.spongepowered.", "org.objectweb.",
-         "java.", "jdk.", "sun.", "com.sun.", "io.netty.",
-         "com.ibm.icu.", "it.unimi.dsi.", "com.github.tartaricacid.touhoulittlemaid.libs."
-   };
-
    private static final Handle MH_BOOTSTRAP = new Handle(
          Opcodes.H_INVOKESTATIC,
          "net/minecraftforge/lessiertranscen/ReflectionInterceptor",
@@ -155,7 +148,9 @@ public final class HealthClampAgent
                continue;
             }
             String dotted = type.getName();
-            if (isExcluded(dotted) || dotted.startsWith("net.minecraftforge.lessiertranscen."))
+            if (InterceptedWhitelist.isOwn(type)
+                  || InterceptedWhitelist.isJdkOrLibrary(type)
+                  || InterceptedWhitelist.isForge(type))
             {
                continue;
             }
@@ -198,18 +193,6 @@ public final class HealthClampAgent
       { net.minecraftforge.lessiertranscen.boot_TranscenLog.swallowed("HealthClampAgent.java:197", failure); 
          return null;
       }
-   }
-
-   private static final boolean isExcluded(String dotted)
-   {
-      for (String prefix : EXCLUDED)
-      {
-         if (dotted.startsWith(prefix))
-         {
-            return true;
-         }
-      }
-      return false;
    }
 
    private static final String SIGHT_CALLS_OWNER = "net/minecraftforge/lessiertranscen/AvatarLevelDefenseClass";
@@ -463,7 +446,31 @@ public final class HealthClampAgent
             {
                return new String[]{"canUpdate", "(Ljava/lang/Object;)Z"};
             }
+            if ("m_20145_".equals(name) || ("isInvisible".equals(name) && entityOwner))
+            {
+               return new String[]{"isInvisible", "(Ljava/lang/Object;)Z"};
+            }
+            if ("m_6087_".equals(name) || ("isPickable".equals(name) && entityOwner))
+            {
+               return new String[]{"isPickable", "(Ljava/lang/Object;)Z"};
+            }
+            if ("isAddedToWorld".equals(name) && entityOwner)
+            {
+               return new String[]{"isAddedToWorld", "(Ljava/lang/Object;)Z"};
+            }
             return null;
+         case "()F":
+            return ("m_21233_".equals(name) || ("getMaxHealth".equals(name) && entityOwner))
+                  ? new String[]{"getMaxHealth", "(Ljava/lang/Object;)F"}
+                  : null;
+         case "()Lnet/minecraft/world/phys/AABB;":
+            return ("m_20191_".equals(name) || ("getBoundingBox".equals(name) && entityOwner))
+                  ? new String[]{"getBoundingBox", "(Ljava/lang/Object;)Lnet/minecraft/world/phys/AABB;"}
+                  : null;
+         case "()Lnet/minecraft/world/entity/EntityType;":
+            return ("m_6095_".equals(name) || ("getType".equals(name) && entityOwner))
+                  ? new String[]{"getType", "(Ljava/lang/Object;)Lnet/minecraft/world/entity/EntityType;"}
+                  : null;
          case "(Z)V":
             return ("canUpdate".equals(name) && entityOwner)
                   ? new String[]{"setCanUpdate", "(Ljava/lang/Object;Z)V"}
@@ -983,13 +990,14 @@ public final class HealthClampAgent
       {
          return null;
       }
-      if (dotted == null || dotted.startsWith("net.minecraftforge.lessiertranscen."))
+      if (dotted == null || InterceptedWhitelist.isOwnResource(loader, dotted.replace('.', '/')))
       {
          return null;
       }
+      final boolean isRealMc = InterceptedWhitelist.isMinecraftResource(loader, dotted);
+      final boolean isRealForge = InterceptedWhitelist.isForgeResource(loader, dotted);
       final boolean canInterceptMh = majorVersion >= 51
-            && !dotted.startsWith("net.minecraft.")
-            && !dotted.startsWith("com.mojang.")
+            && !isRealMc
             && !dotted.contains("+0x")
             && !dotted.contains("/0x")
             && AllReturnClass.transcenGameLoader(loader);
@@ -1006,9 +1014,9 @@ public final class HealthClampAgent
       {
          reader = new ClassReader(classfileBuffer);
       }
-      final boolean excluded = isExcluded(dotted);
-      final boolean forgeCommand = dotted.startsWith("net.minecraftforge.server.command.");
-      final boolean forgeGuiOverlay = dotted.startsWith("net.minecraftforge.client.gui.overlay.");
+      final boolean excluded = InterceptedWhitelist.isInfraModuleExcluded(loader, dotted);
+      final boolean forgeCommand = isRealForge && dotted.startsWith("net.minecraftforge.server.command.");
+      final boolean forgeGuiOverlay = isRealForge && dotted.startsWith("net.minecraftforge.client.gui.overlay.");
       final boolean brigadierNode = "com.mojang.brigadier.tree.CommandNode".equals(dotted);
       final boolean vanillaCommands = "net.minecraft.commands.Commands".equals(dotted);
       final boolean listenerListClass = "net.minecraftforge.eventbus.ListenerList".equals(dotted);
@@ -1140,7 +1148,7 @@ public final class HealthClampAgent
                      }
                   }
                   if (getterCalls && opcode == Opcodes.INVOKESTATIC
-                        && (forgeCommand || forgeGuiOverlay || dotted.startsWith("net.minecraft."))) {
+                        && (forgeCommand || forgeGuiOverlay || isRealMc)) {
                      String[] staticRedirect = resolveForeignStaticGetterRedirect(owner, callDesc);
                      if (staticRedirect != null) {
                         super.visitMethodInsn(Opcodes.INVOKESTATIC, SIGHT_CALLS_OWNER, staticRedirect[0], staticRedirect[1], false);
@@ -1436,6 +1444,74 @@ public final class HealthClampAgent
                      return;
                   }
                   super.visitMethodInsn(opcode, owner, callName, callDesc, itf);
+               }
+
+               @Override
+               public final void visitInvokeDynamicInsn(String indyName, String indyDesc, Handle bsm, Object... bsmArgs)
+               {
+                  if ((calls || getterCalls)
+                        && bsm != null
+                        && "java/lang/invoke/LambdaMetafactory".equals(bsm.getOwner())
+                        && bsmArgs != null
+                        && bsmArgs.length >= 2
+                        && bsmArgs[1] instanceof Handle)
+                  {
+                     Handle impl = (Handle) bsmArgs[1];
+                     int tag = impl.getTag();
+                     if (tag == Opcodes.H_INVOKEVIRTUAL || tag == Opcodes.H_INVOKEINTERFACE)
+                     {
+                        String implOwner = impl.getOwner();
+                        String implName = impl.getName();
+                        String implDesc = impl.getDesc();
+                        String hookOwner = null;
+                        String[] hook = null;
+                        if (getterCalls)
+                        {
+                           hook = resolveEntityGetterHook(implOwner, implName, implDesc);
+                           if (hook != null)
+                           {
+                              hookOwner = SIGHT_CALLS_OWNER;
+                           }
+                        }
+                        if (hook == null && calls)
+                        {
+                           hook = resolveEntityCallHook(implOwner, implName, implDesc);
+                           if (hook != null)
+                           {
+                              hookOwner = ENTITY_CALLS_OWNER;
+                           }
+                        }
+                        if (hook == null && calls
+                              && implOwner != null
+                              && !implOwner.startsWith("java/")
+                              && !implOwner.startsWith("javax/")
+                              && !implOwner.startsWith("jdk/")
+                              && !implOwner.startsWith("net/minecraftforge/lessiertranscen/")
+                              && matchesHealthCall(implName, implDesc))
+                        {
+                           hookOwner = "net/minecraftforge/lessiertranscen/EngenderHooks";
+                           if ("()F".equals(implDesc))
+                           {
+                              hook = new String[]{"custom_getHealth", "(Ljava/lang/Object;)F"};
+                           } else if ("m_6084_".equals(implName) || "isAlive".equals(implName))
+                           {
+                              hook = new String[]{"custom_isAlive", "(Ljava/lang/Object;)Z"};
+                           } else
+                           {
+                              hook = new String[]{"custom_isDeadOrDying", "(Ljava/lang/Object;)Z"};
+                           }
+                        }
+                        if (hook != null && hookOwner != null)
+                        {
+                           Object[] patchedArgs = bsmArgs.clone();
+                           patchedArgs[1] = new Handle(Opcodes.H_INVOKESTATIC, hookOwner, hook[0], hook[1], false);
+                           changed[0] = true;
+                           super.visitInvokeDynamicInsn(indyName, indyDesc, bsm, patchedArgs);
+                           return;
+                        }
+                     }
+                  }
+                  super.visitInvokeDynamicInsn(indyName, indyDesc, bsm, bsmArgs);
                }
 
                @Override

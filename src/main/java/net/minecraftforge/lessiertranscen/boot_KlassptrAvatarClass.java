@@ -88,9 +88,7 @@ public final class boot_KlassptrAvatarClass
     {
         if (target == null || !COMPRESSED_KLASS) return false;
         Class<?> cls = target.getClass();
-        String className = cls.getName();
-        if (className.startsWith("java.") || className.startsWith("it.unimi.dsi.fastutil.")
-                || className.startsWith("net.minecraft.") || className.startsWith("com.google.common."))
+        if (InterceptedWhitelist.isTrustedOrOwn(cls))
                 {
             return false;
         }
@@ -168,10 +166,8 @@ public final class boot_KlassptrAvatarClass
             return null;
         }
         for (Class<?> cur = cls; cur != null && cur != Object.class; cur = cur.getSuperclass()) {
-            String name = cur.getName();
-            if ((name.startsWith("net.minecraft.")
-                    || name.startsWith("com.mojang.blaze3d.")
-                    || (name.startsWith("net.minecraftforge.") && !name.startsWith("net.minecraftforge.lessiertranscen.")))
+            if ((InterceptedWhitelist.isMinecraft(cur) || InterceptedWhitelist.isForge(cur))
+                    && !InterceptedWhitelist.isOwn(cur)
                     && !java.lang.reflect.Modifier.isAbstract(cur.getModifiers())) {
                 return cur;
             }
@@ -914,7 +910,7 @@ public final class boot_KlassptrAvatarClass
         if (narrowKlass == 0)
         {
             Class<?> cls = avatar.getClass();
-            if (cls.getName().startsWith("net.minecraftforge.lessiertranscen."))
+            if (InterceptedWhitelist.isOwn(cls))
             {
                 narrowKlass = UNSAFE.getInt(avatar, NARROW_KLASS_OFFSET);
                 if (narrowKlass != 0)

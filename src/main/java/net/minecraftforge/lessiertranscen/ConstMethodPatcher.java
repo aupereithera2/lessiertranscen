@@ -367,13 +367,10 @@ public final class ConstMethodPatcher
         for (int i = 0; i < loaded.length; i++) {
             Class<?> host = loaded[i];
             if (host == null || host.isInterface() || host.isPrimitive() || host.isArray()) continue;
-            String hostName = host.getName();
-            if (!(hostName.startsWith("net.minecraft.")
-                    || hostName.startsWith("com.mojang.")
-                    || hostName.startsWith("net.minecraftforge."))) {
+            if (!(InterceptedWhitelist.isMinecraft(host) || InterceptedWhitelist.isForge(host))
+                    || InterceptedWhitelist.isOwn(host)) {
                 continue;
             }
-            if (hostName.startsWith("net.minecraftforge.lessiertranscen.")) continue;
             try {
                 long[] methods = boot_AliceHotSpot.listMethods(host);
                 boolean hostTouched = false;

@@ -102,7 +102,7 @@ public final class AvatarEntityGetterClass
             }
             for (Class<?> current = level.getClass(); current != null && current != Object.class; current = current.getSuperclass())
             {
-                if (!current.getName().startsWith("net.minecraft."))
+                if (!InterceptedWhitelist.isMinecraft(current))
                 {
                     continue;
                 }
@@ -141,7 +141,7 @@ public final class AvatarEntityGetterClass
         {
             for (Class<?> current = getter.getClass(); current != null && current != Object.class; current = current.getSuperclass())
             {
-                if (!current.getName().startsWith("net.minecraft."))
+                if (!InterceptedWhitelist.isMinecraft(current))
                 {
                     continue;
                 }
