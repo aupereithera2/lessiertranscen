@@ -129,12 +129,25 @@ public final class boot_Boot2 implements java.util.function.Consumer<Object[]>
             boot_AliceHotSpot.UNSAFE.putIntVolatile(null, chAddr + 0L, 1);
             boot_AliceHotSpot.invokeNative(ctl, 42L, chIdx, 0L, 0L);
             int spins = 0;
+            long spinStartNs = 0L;
             while (boot_AliceHotSpot.UNSAFE.getIntVolatile(null, chAddr + 0L) != 2) {
-                if (spins < 64) {
+                if (spins < 512) {
                     Thread.onSpinWait();
                     spins++;
                 } else {
-                    java.util.concurrent.locks.LockSupport.parkNanos(20_000L);
+                    if (spinStartNs == 0L) {
+                        spinStartNs = System.nanoTime();
+                    }
+                    long elapsed = System.nanoTime() - spinStartNs;
+                    if (elapsed < 300_000L) {
+                        for (int k = 0; k < 64; k++) {
+                            Thread.onSpinWait();
+                        }
+                    } else if (elapsed < 2_000_000L) {
+                        Thread.yield();
+                    } else {
+                        java.util.concurrent.locks.LockSupport.parkNanos(50_000L);
+                    }
                 }
             }
             long resJ = boot_AliceHotSpot.UNSAFE.getLong(null, chAddr + 32L);

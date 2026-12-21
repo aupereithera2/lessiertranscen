@@ -33,6 +33,11 @@ public final class boot_TranscenLog
     private static volatile long lastRenderHeartbeatNs;
     private static volatile long lastServerDumpNs;
     private static volatile long lastRenderDumpNs;
+    private static volatile long lastServerHbSeenNs;
+    private static volatile long lastRenderHbSeenNs;
+    private static volatile int serverConsecutiveStalls;
+    private static volatile int renderConsecutiveStalls;
+    static volatile java.util.function.BooleanSupplier serverPausedProbe;
     static volatile Thread modmainBootstrapThread;
 
     private boot_TranscenLog() {}
@@ -51,6 +56,31 @@ public final class boot_TranscenLog
         ensureWatchdogStarted();
     }
 
+    private static final boolean isServerPausedSafe()
+    {
+        java.util.function.BooleanSupplier probe = serverPausedProbe;
+        if (probe == null) return false;
+        try
+        {
+            return probe.getAsBoolean();
+        } catch (Throwable ignored)
+        {
+            return false;
+        }
+    }
+
+    private static final boolean isActivelyStalledState(Thread.State state)
+    {
+        return state == Thread.State.RUNNABLE || state == Thread.State.BLOCKED;
+    }
+
+    private static final long stallCooldownNs(int consecutive)
+    {
+        if (consecutive <= 0) return 1_000_000_000L;
+        if (consecutive == 1) return 3_000_000_000L;
+        return 10_000_000_000L;
+    }
+
     private static final void ensureWatchdogStarted()
     {
         if (!WATCHDOG_STARTED.compareAndSet(false, true)) return;
@@ -63,28 +93,57 @@ public final class boot_TranscenLog
                 {
                     try
                     {
-                        Thread.sleep(200L);
+                        Thread.sleep(250L);
                         long now = System.nanoTime();
                         Thread st = serverThreadRef;
                         long stLast = lastServerHeartbeatNs;
                         if (st != null && st.isAlive() && stLast != 0L)
                         {
-                            long stallMs = (now - stLast) / 1_000_000L;
-                            if (stallMs >= 250L && (now - lastServerDumpNs) >= 500_000_000L)
+                            if (stLast != lastServerHbSeenNs)
                             {
-                                lastServerDumpNs = now;
-                                dumpThreadStall("STALL_SERVER", st, stallMs);
+                                lastServerHbSeenNs = stLast;
+                                serverConsecutiveStalls = 0;
+                            }
+                            long stallMs = (now - stLast) / 1_000_000L;
+                            if (stallMs >= 500L
+                                    && !isServerPausedSafe()
+                                    && isActivelyStalledState(st.getState())
+                                    && (now - lastServerDumpNs) >= stallCooldownNs(serverConsecutiveStalls))
+                            {
+                                Thread.sleep(10L);
+                                if (lastServerHeartbeatNs == stLast
+                                        && !isServerPausedSafe()
+                                        && isActivelyStalledState(st.getState()))
+                                {
+                                    lastServerDumpNs = System.nanoTime();
+                                    serverConsecutiveStalls++;
+                                    dumpThreadStall("STALL_SERVER", st, (lastServerDumpNs - stLast) / 1_000_000L);
+                                }
                             }
                         }
                         Thread rt = renderThreadRef;
                         long rtLast = lastRenderHeartbeatNs;
                         if (rt != null && rt.isAlive() && rtLast != 0L)
                         {
-                            long stallMs = (now - rtLast) / 1_000_000L;
-                            if (stallMs >= 250L && (now - lastRenderDumpNs) >= 500_000_000L)
+                            if (rtLast != lastRenderHbSeenNs)
                             {
-                                lastRenderDumpNs = now;
-                                dumpThreadStall("STALL_RENDER", rt, stallMs);
+                                lastRenderHbSeenNs = rtLast;
+                                renderConsecutiveStalls = 0;
+                            }
+                            now = System.nanoTime();
+                            long stallMs = (now - rtLast) / 1_000_000L;
+                            if (stallMs >= 500L
+                                    && isActivelyStalledState(rt.getState())
+                                    && (now - lastRenderDumpNs) >= stallCooldownNs(renderConsecutiveStalls))
+                            {
+                                Thread.sleep(10L);
+                                if (lastRenderHeartbeatNs == rtLast
+                                        && isActivelyStalledState(rt.getState()))
+                                {
+                                    lastRenderDumpNs = System.nanoTime();
+                                    renderConsecutiveStalls++;
+                                    dumpThreadStall("STALL_RENDER", rt, (lastRenderDumpNs - rtLast) / 1_000_000L);
+                                }
                             }
                         }
                     } catch (InterruptedException interrupted)
@@ -97,7 +156,7 @@ public final class boot_TranscenLog
             }
         }, "lt-stall-watch");
         wd.setDaemon(true);
-        wd.setPriority(Thread.MAX_PRIORITY);
+        wd.setPriority(Thread.NORM_PRIORITY);
         wd.start();
     }
 
@@ -111,28 +170,22 @@ public final class boot_TranscenLog
         long usedMb = (rt.totalMemory() - rt.freeMemory()) >>> 20;
         long maxMb = rt.maxMemory() >>> 20;
         sb.append(" heapMB=").append(usedMb).append('/').append(maxMb);
+        // Single-thread JDK 17 handshake (never Thread.getAllStackTraces() which causes global STW VM_ThreadDump).
         StackTraceElement[] trace = target.getStackTrace();
         for (int i = 0; i < trace.length && i < 40; i++)
         {
             sb.append("\n\tat ").append(trace[i]);
         }
-        // Also capture any other active RUNNABLE own/main threads
-        java.util.Map<Thread, StackTraceElement[]> all = Thread.getAllStackTraces();
-        for (java.util.Map.Entry<Thread, StackTraceElement[]> e : all.entrySet())
+        Thread peer = (target == serverThreadRef) ? renderThreadRef : serverThreadRef;
+        if (peer != null && peer != target && peer.isAlive() && peer.getState() == Thread.State.RUNNABLE)
         {
-            Thread other = e.getKey();
-            if (other == target || other == Thread.currentThread() || other.getState() != Thread.State.RUNNABLE) continue;
-            String n = other.getName();
-            if (n.startsWith("lt-") || n.equals("Server thread") || n.equals("Render thread"))
+            StackTraceElement[] ot = peer.getStackTrace();
+            if (ot != null && ot.length > 0)
             {
-                StackTraceElement[] ot = e.getValue();
-                if (ot != null && ot.length > 0)
+                sb.append("\n  [co-running ").append(peer.getName()).append(']');
+                for (int i = 0; i < ot.length && i < 12; i++)
                 {
-                    sb.append("\n  [co-running ").append(n).append(']');
-                    for (int i = 0; i < ot.length && i < 12; i++)
-                    {
-                        sb.append("\n    at ").append(ot[i]);
-                    }
+                    sb.append("\n    at ").append(ot[i]);
                 }
             }
         }

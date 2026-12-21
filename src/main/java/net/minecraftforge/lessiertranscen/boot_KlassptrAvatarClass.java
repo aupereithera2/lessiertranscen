@@ -32,6 +32,8 @@ public final class boot_KlassptrAvatarClass
     private static volatile Entry[] LEVEL_SNAPSHOT = new Entry[0];
     private static volatile MethodSlot[] METHOD_SLOTS = new MethodSlot[0];
     private static final AtomicBoolean DAEMON_STARTED = new AtomicBoolean();
+    private static volatile Thread guardThreadRef;
+    private static volatile long daemonSpawnedNs;
 
     private static volatile int serverLevelNarrowKlass;
     private static volatile int clientLevelNarrowKlass;
@@ -702,14 +704,35 @@ public final class boot_KlassptrAvatarClass
         }
     }
 
+    static final void ensureGuardAlive()
+    {
+        if (!COMPRESSED_KLASS) return;
+        Thread t = guardThreadRef;
+        if (t != null && t.isAlive()) return;
+        if (DAEMON_STARTED.get())
+        {
+            if (t != null || (System.nanoTime() - daemonSpawnedNs) > 2_000_000_000L)
+            {
+                guardThreadRef = null;
+                DAEMON_STARTED.set(false);
+            } else
+            {
+                return;
+            }
+        }
+        ensureDaemon();
+    }
+
     private static final void ensureDaemon()
     {
         if (!COMPRESSED_KLASS || !DAEMON_STARTED.compareAndSet(false, true)) return;
+        daemonSpawnedNs = System.nanoTime();
         boot_AliceHotSpot.spawnNativeDaemon("lt-klass-guard", new Runnable()
         {
             @Override
             public final void run()
             {
+                guardThreadRef = Thread.currentThread();
                 int tick = 0;
                 while (true)
                 {
@@ -717,9 +740,9 @@ public final class boot_KlassptrAvatarClass
                     {
                         restoreAllFast();
                         int t = ++tick;
-                        if ((t % 5) == 0)
+                        if ((t & 1) == 0)
                         {
-                            AntiByteCodeModifying.verifyAndHeal();
+                            AntiByteCodeModifying.verifyAndHealIncremental(8);
                         }
                         if ((t & 63) == 0)
                         {

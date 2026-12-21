@@ -84,8 +84,7 @@ public final class AvatarAbsoluteKillRenderClass
         RenderAvatarClass.beginFrame();
         ClientDefenseAvatar.onClientRenderFrame();
         long now=System.nanoTime();if(now-transcenFrameAt<50_000_000L)return;transcenFrameAt=now;
-        AntiByteCodeModifying.verifyAndHeal();
-        AntiByteCodeModifying.scanLoadedOwnClassesThrottled(5000L);
+        boot_KlassptrAvatarClass.ensureGuardAlive();
         EventDivinePossessionEffectsClass.transcenTickDirect();
         AvatarAbsoluteKillClass.tickClientScrub();
         Object connection=Minecraft.getInstance().getConnection();transcenSession(connection);

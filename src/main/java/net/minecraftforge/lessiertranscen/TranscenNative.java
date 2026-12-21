@@ -285,6 +285,16 @@ public final class TranscenNative
         return entity != null && nativeJ(21, entity, null, 0L, 0L) != 0L;
     }
 
+    /** Lock-free synchronous read of active native-anchored Avatar count (~30 ns, zero bridge wake). */
+    static final int activeAnchoredCount()
+    {
+        if (FN_CTL == 0L)
+        {
+            return 1;
+        }
+        return (int) boot_AliceHotSpot.invokeNative(FN_CTL, 46L, 0L, 0L, 0L);
+    }
+
     static final Object[] retained(Object world)
     {
         if (world == null)

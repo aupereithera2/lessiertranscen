@@ -203,10 +203,14 @@ public final class ClientDefenseAvatar
     }
 
     /** Per-frame fast client repair to defeat inter-tick CustomEntityRemover / ClientRemovePacket calls. */
-    private static final void transcenFrameRepair(ClientLevel world)
+    private static final java.util.List<Zombie> transcenFrameRepair(ClientLevel world)
     {
+        if (boot_TranscenLog.serverPausedProbe == null)
+        {
+            boot_TranscenLog.serverPausedProbe = ClientDefenseAvatar::isIntegratedServerPaused;
+        }
         boot_TranscenLog.heartbeatRender();
-        AvatarRessurectClass.transcenMaintain(world);
+        return AvatarRessurectClass.transcenMaintain(world);
     }
 
     static final net.minecraft.world.level.entity.EntityLookup<net.minecraft.world.entity.Entity> transcenClientLookup(Level level)
@@ -350,10 +354,14 @@ public final class ClientDefenseAvatar
         {
             return;
         }
-        ClientDefenseAvatar.transcenFrameRepair(world);
-        for (Zombie avatar : AvatarEntityDefenseClass.transcenAll(world))
+        java.util.List<Zombie> avatars = ClientDefenseAvatar.transcenFrameRepair(world);
+        if (avatars == null)
         {
-            sanitizeBeforeDraw(avatar);
+            avatars = AvatarEntityDefenseClass.transcenAll(world);
+        }
+        for (int i = 0, n = avatars.size(); i < n; i++)
+        {
+            sanitizeBeforeDraw(avatars.get(i));
         }
     }
 

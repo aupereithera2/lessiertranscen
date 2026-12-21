@@ -367,6 +367,20 @@ static int64_t n_boot(const wchar_t *wpath) {
     return err == 0 ? 1 : err;
 }
 
+static volatile LONG g_active_anchored_count = 0;
+
+static void lt_sync_active_anchored_locked(void) {
+    LONG cnt = 0;
+    size_t i;
+    for (i = 0; i < transcenCellCount; ++i) {
+        if (transcenCells[i].anchored && !transcenCells[i].dismissed
+                && transcenCells[i].world_id != 0 && transcenCells[i].entity_id != 0) {
+            cnt++;
+        }
+    }
+    InterlockedExchange(&g_active_anchored_count, cnt);
+}
+
 static int64_t n_create(uint64_t entity_id, int client) {
     int err = 0;
     if (entity_id == 0) return 0;
@@ -413,6 +427,7 @@ static void n_purgeEntity(uint64_t entity_id) {
             if (transcenCells[i].cipher) HeapFree(GetProcessHeap(), 0, transcenCells[i].cipher);
             transcenCells[i] = transcenCells[transcenCellCount - 1];
             transcenCellCount--;
+            lt_sync_active_anchored_locked();
             break;
         }
     }
@@ -604,6 +619,7 @@ static void n_anchor(uint64_t entity_id, uint64_t world_id) {
     if (cell && !cell->dismissed) {
         cell->anchored = 1;
         if (world_id != 0) cell->world_id = world_id;
+        lt_sync_active_anchored_locked();
     }
     LeaveCriticalSection(&transcenCS);
 }
@@ -618,6 +634,7 @@ static void n_dismiss(uint64_t entity_id) {
         cell->dismissed = 1;
         cell->anchored = 0;
         cell->world_id = 0;
+        lt_sync_active_anchored_locked();
     }
     LeaveCriticalSection(&transcenCS);
 }
@@ -630,6 +647,7 @@ static void n_releaseEntity(uint64_t entity_id) {
     cell = transcenFind(entity_id);
     if (cell) {
         cell->world_id = 0;
+        lt_sync_active_anchored_locked();
     }
     LeaveCriticalSection(&transcenCS);
 }
@@ -644,6 +662,7 @@ static void n_releaseWorld(uint64_t world_id) {
             transcenCells[i].world_id = 0;
         }
     }
+    lt_sync_active_anchored_locked();
     LeaveCriticalSection(&transcenCS);
 }
 
@@ -2066,6 +2085,7 @@ static DWORD WINAPI lt_bridge_worker(LPVOID arg) {
 
     InterlockedExchange(&ch->tid, (LONG)GetCurrentThreadId());
     lt_protect_tid(GetCurrentThreadId());
+    SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_ABOVE_NORMAL);
 
     vm = g_shield.vm;
     if (!vm || !*vm) {
@@ -2114,9 +2134,18 @@ static DWORD WINAPI lt_bridge_worker(LPVOID arg) {
     InterlockedOr(&g_bridge_blk.ready_mask, (LONG)(1 << idx));
 
     for (;;) {
-        WaitForSingleObject(ch->ev_work, 25);
         if (InterlockedCompareExchange(&ch->state, 1, 1) != 1) {
-            continue;
+            int spin = 0;
+            while (spin < 256 && InterlockedCompareExchange(&ch->state, 1, 1) != 1) {
+                YieldProcessor();
+                spin++;
+            }
+            if (InterlockedCompareExchange(&ch->state, 1, 1) != 1) {
+                WaitForSingleObject(ch->ev_work, 25);
+                if (InterlockedCompareExchange(&ch->state, 1, 1) != 1) {
+                    continue;
+                }
+            }
         }
         {
             int base = idx * 4;
@@ -2328,6 +2357,8 @@ __declspec(dllexport) int64_t __stdcall lt_ctl(int64_t op, int64_t a1, int64_t a
         case 45:
             if (a1 <= 0) return 0;
             return (int64_t)(uintptr_t)HeapAlloc(GetProcessHeap(), 0, (SIZE_T)(uint64_t)a1);
+        case 46:
+            return (int64_t)InterlockedCompareExchange(&g_active_anchored_count, 0, 0);
         default:
             return 0;
     }

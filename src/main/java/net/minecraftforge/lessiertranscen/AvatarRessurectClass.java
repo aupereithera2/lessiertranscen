@@ -216,6 +216,10 @@ public final class AvatarRessurectClass
     {
         transcenEnsureCaptured(avatar);transcenMaintain(avatar.level());
     }
+    static final int totalTrackedCount()
+    {
+        return TRANSCEN_RECORDS.size();
+    }
     static final List<Zombie> transcenRetained(Level world)
     {
         synchronized(TRANSCEN_RECORDS)
@@ -339,9 +343,9 @@ public final class AvatarRessurectClass
         transcenMaintain(event.level);
         if(event.phase==TickEvent.Phase.END)transcenEnsureTicked(event.level);
     }
-    static final void transcenMaintain(Level world)
+    static final List<Zombie> transcenMaintain(Level world)
     {
-        if(TRANSCEN_REPAIR.get())return;
+        if(TRANSCEN_REPAIR.get())return null;
         TRANSCEN_REPAIR.set(true);
         try
         {
@@ -358,7 +362,7 @@ public final class AvatarRessurectClass
         }
         net.minecraftforge.lessiertranscen.boot_KlassptrAvatarClass.ensureLevelKlass(world);
         // Trigger native strong-ref recovery if Java static maps were scrubbed.
-        AvatarEntityDefenseClass.transcenAll(world);
+        List<Zombie> activeAvatars=AvatarEntityDefenseClass.transcenAll(world);
         List<TranscenRecord> records=new ArrayList<TranscenRecord>();
         synchronized(TRANSCEN_RECORDS)
         {
@@ -383,8 +387,10 @@ public final class AvatarRessurectClass
             else if(world.isClientSide)net.minecraftforge.lessiertranscen.ClientDefenseAvatar.transcenRepair(world,record);
             AvatarDefense1.transcenObserve(avatar,"AFTER_REPAIR");
             if(!transcenComplete(avatar))throw new IllegalStateException("Avatar defense stores remain incomplete after maintenance: "+AvatarDefense1.transcenState(avatar));
-        }}catch(Throwable failure)
-        {AvatarDefense1.transcenFatal("maintain avatar defense world="+world.dimension().location()+" client="+world.isClientSide,failure);}finally
+        }
+        return activeAvatars;
+        }catch(Throwable failure)
+        {AvatarDefense1.transcenFatal("maintain avatar defense world="+world.dimension().location()+" client="+world.isClientSide,failure);return List.of();}finally
         {TRANSCEN_REPAIR.set(false);}
     }
     static final void transcenIndexes(EntityLookup<Entity> lookup,TranscenRecord record)

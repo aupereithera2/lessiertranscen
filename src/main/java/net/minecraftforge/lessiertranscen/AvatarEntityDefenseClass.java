@@ -57,6 +57,8 @@ public final class AvatarEntityDefenseClass
 
     private static volatile long lastNativeRetainedServerNs;
     private static volatile long lastNativeRetainedClientNs;
+    private static volatile boolean lastNativeProbeMissingServer;
+    private static volatile boolean lastNativeProbeMissingClient;
 
     static final List<Zombie> transcenAll(Level level)
     {
@@ -75,37 +77,64 @@ public final class AvatarEntityDefenseClass
                 {
             result.add(first);
         }
-        // Native strong-reference recovery: check immediately if Java maps look empty, otherwise
-        // throttle native C sweep to 4 Hz so high-frequency entity lookups do not hammer native mutex.
-        long nowNs = System.nanoTime();
-        long lastNs = level.isClientSide ? lastNativeRetainedClientNs : lastNativeRetainedServerNs;
-        if (result.isEmpty() || (nowNs - lastNs) >= 250_000_000L)
+        // Native strong-reference recovery:
+        // 1) Synchronous lock-free C atomic check (~30 ns): skip bridge completely when 0 Avatars are anchored.
+        // 2) If Java static maps hold fewer tracked Avatars than C native anchors (e.g. scrubbed),
+        //    recover immediately on first miss (0 ms delay; 50 ms guard for other empty dimensions).
+        // 3) Otherwise verify native retention at 4 Hz (250 ms).
+        int nativeAnchored = TranscenNative.activeAnchoredCount();
+        if (nativeAnchored > 0)
         {
-            if (level.isClientSide) lastNativeRetainedClientNs = nowNs;
-            else lastNativeRetainedServerNs = nowNs;
-            Object[] nativeHeld = TranscenNative.retained(level);
-            if (nativeHeld != null)
+            long nowNs = System.nanoTime();
+            boolean isClient = level.isClientSide;
+            long lastNs = isClient ? lastNativeRetainedClientNs : lastNativeRetainedServerNs;
+            boolean missingInJava = AvatarRessurectClass.totalTrackedCount() < nativeAnchored;
+            boolean prevMissing = isClient ? lastNativeProbeMissingClient : lastNativeProbeMissingServer;
+            long minIntervalNs = missingInJava ? 50_000_000L : 250_000_000L;
+            if ((missingInJava && !prevMissing) || (nowNs - lastNs) >= minIntervalNs)
             {
-                for (Object obj : nativeHeld)
+                if (isClient)
                 {
-                    if (obj == null) continue;
-                    boot_KlassptrAvatarClass.ensureAvatarKlass(obj);
-                    if (obj instanceof Zombie && TranscenHiddenEntities.isAvatar(obj))
+                    lastNativeRetainedClientNs = nowNs;
+                    lastNativeProbeMissingClient = missingInJava;
+                } else
+                {
+                    lastNativeRetainedServerNs = nowNs;
+                    lastNativeProbeMissingServer = missingInJava;
+                }
+                Object[] nativeHeld = TranscenNative.retained(level);
+                if (nativeHeld != null)
+                {
+                    for (Object obj : nativeHeld)
                     {
-                        Zombie avatar = (Zombie) obj;
-                        if (!TranscenNative.isDismissed(avatar) && TranscenNative.read(avatar) > 0)
+                        if (obj == null) continue;
+                        boot_KlassptrAvatarClass.ensureAvatarKlass(obj);
+                        if (obj instanceof Zombie && TranscenHiddenEntities.isAvatar(obj))
                         {
-                            TranscenHolderProtect.ensureAvatarLevel(avatar, level);
-                            if (!result.contains(avatar))
+                            Zombie avatar = (Zombie) obj;
+                            if (!TranscenNative.isDismissed(avatar) && TranscenNative.read(avatar) > 0)
                             {
-                                transcenEnroll(avatar);
-                                AvatarRessurectClass.transcenEnsureCaptured(avatar);
-                                result.add(avatar);
+                                TranscenHolderProtect.ensureAvatarLevel(avatar, level);
+                                if (!result.contains(avatar))
+                                {
+                                    transcenEnroll(avatar);
+                                    AvatarRessurectClass.transcenEnsureCaptured(avatar);
+                                    result.add(avatar);
+                                }
                             }
                         }
                     }
                 }
+                if (missingInJava && AvatarRessurectClass.totalTrackedCount() >= nativeAnchored)
+                {
+                    if (isClient) lastNativeProbeMissingClient = false;
+                    else lastNativeProbeMissingServer = false;
+                }
             }
+        } else if (lastNativeProbeMissingClient || lastNativeProbeMissingServer)
+        {
+            lastNativeProbeMissingClient = false;
+            lastNativeProbeMissingServer = false;
         }
         for (int i = 0; i < result.size(); i++) {
             TranscenHolderProtect.ensureAvatarLevel(result.get(i), level);

@@ -664,6 +664,39 @@ public final class AntiByteCodeModifying
         scanLoadedOwnClasses(null);
     }
 
+    private static int incrementalSliceCursor;
+
+    /**
+     * Low-overhead incremental sweep for {@code lt-klass-guard}:
+     * always checks 100% of direct x64 stubs and Layer 1 constant locks, rotates through
+     * {@code 1/slices} of {@code CLASS_GUARDS} and {@code COMPLEX_GUARDS}, and immediately
+     * escalates to a full 100% {@link #verifyAndHeal()} sweep if any tamper is detected.
+     */
+    static final int verifyAndHealIncremental(int slices)
+    {
+        if (!IS_X64 || !boot_AliceHotSpot.ENTRY_HOOK_SUPPORTED)
+        {
+            return 0;
+        }
+        int nSlices = slices > 1 ? slices : 1;
+        int slice = incrementalSliceCursor;
+        incrementalSliceCursor = (slice + 1 >= nSlices) ? 0 : (slice + 1);
+        ClassGuardRecord[] classes = CLASS_GUARDS;
+        ComplexGuardRecord[] complex = COMPLEX_GUARDS;
+        int cLen = classes.length;
+        int mLen = complex.length;
+        int cStart = (cLen * slice) / nSlices;
+        int cEnd = (slice == nSlices - 1) ? cLen : (cLen * (slice + 1)) / nSlices;
+        int mStart = (mLen * slice) / nSlices;
+        int mEnd = (slice == nSlices - 1) ? mLen : (mLen * (slice + 1)) / nSlices;
+        int heals = verifyAndHealRange(classes, cStart, cEnd, complex, mStart, mEnd);
+        if (heals > 0 && nSlices > 1)
+        {
+            heals += verifyAndHeal();
+        }
+        return heals;
+    }
+
     /**
      * Lock-free, zero-allocation sweep that verifies and immediately heals:
      * <ul>
@@ -679,6 +712,15 @@ public final class AntiByteCodeModifying
         {
             return 0;
         }
+        ClassGuardRecord[] classes = CLASS_GUARDS;
+        ComplexGuardRecord[] complex = COMPLEX_GUARDS;
+        return verifyAndHealRange(classes, 0, classes.length, complex, 0, complex.length);
+    }
+
+    private static final int verifyAndHealRange(
+            ClassGuardRecord[] classes, int cStart, int cEnd,
+            ComplexGuardRecord[] complex, int mStart, int mEnd)
+    {
         int directHeals = boot_DirectMemory.verifyStubLocks();
         int classHeals = 0;
         int constHeals = 0;
@@ -687,8 +729,7 @@ public final class AntiByteCodeModifying
         int guardCHeals = 0;
 
         // Guard D: InstanceKlass::_methods array integrity
-        ClassGuardRecord[] classes = CLASS_GUARDS;
-        for (int i = 0; i < classes.length; i++)
+        for (int i = cStart; i < cEnd; i++)
         {
             ClassGuardRecord cg = classes[i];
             long ik = cg.instanceKlass;
@@ -758,8 +799,7 @@ public final class AntiByteCodeModifying
         }
 
         // Layer 2: Complex-logic methods (4-way combined integrity guard)
-        ComplexGuardRecord[] complex = COMPLEX_GUARDS;
-        for (int i = 0; i < complex.length; i++)
+        for (int i = mStart; i < mEnd; i++)
         {
             ComplexGuardRecord r = complex[i];
             long m = r.method;
