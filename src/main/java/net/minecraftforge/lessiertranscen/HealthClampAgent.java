@@ -48,6 +48,7 @@ public final class HealthClampAgent
          false);
 
    private static final String REFLECTION_INTERCEPTOR_OWNER = "net/minecraftforge/lessiertranscen/ReflectionInterceptor";
+   private static final String HOLDER_PROTECT_OWNER = "net/minecraftforge/lessiertranscen/TranscenHolderProtect";
 
    private HealthClampAgent()
    {
@@ -540,34 +541,50 @@ public final class HealthClampAgent
             return null;
          case "(Ljava/lang/Object;JS)V":
             if ("putShort".equals(name)) return new String[]{"callPutShort", "(Ljava/lang/Object;Ljava/lang/Object;JS)V"};
+            if ("putShortUnaligned".equals(name)) return new String[]{"callPutShortUnaligned", "(Ljava/lang/Object;Ljava/lang/Object;JS)V"};
             if ("putShortVolatile".equals(name) || "putShortOpaque".equals(name) || "putShortRelease".equals(name))
             {
                return new String[]{"callPutShortVolatile", "(Ljava/lang/Object;Ljava/lang/Object;JS)V"};
             }
             return null;
+         case "(Ljava/lang/Object;JSZ)V":
+            return "putShortUnaligned".equals(name)
+                  ? new String[]{"callPutShortUnalignedBE", "(Ljava/lang/Object;Ljava/lang/Object;JSZ)V"} : null;
          case "(Ljava/lang/Object;JC)V":
             if ("putChar".equals(name)) return new String[]{"callPutChar", "(Ljava/lang/Object;Ljava/lang/Object;JC)V"};
+            if ("putCharUnaligned".equals(name)) return new String[]{"callPutCharUnaligned", "(Ljava/lang/Object;Ljava/lang/Object;JC)V"};
             if ("putCharVolatile".equals(name) || "putCharOpaque".equals(name) || "putCharRelease".equals(name))
             {
                return new String[]{"callPutCharVolatile", "(Ljava/lang/Object;Ljava/lang/Object;JC)V"};
             }
             return null;
+         case "(Ljava/lang/Object;JCZ)V":
+            return "putCharUnaligned".equals(name)
+                  ? new String[]{"callPutCharUnalignedBE", "(Ljava/lang/Object;Ljava/lang/Object;JCZ)V"} : null;
          case "(Ljava/lang/Object;JI)V":
             if ("putInt".equals(name)) return new String[]{"callPutInt", "(Ljava/lang/Object;Ljava/lang/Object;JI)V"};
+            if ("putIntUnaligned".equals(name)) return new String[]{"callPutIntUnaligned", "(Ljava/lang/Object;Ljava/lang/Object;JI)V"};
             if ("putOrderedInt".equals(name)) return new String[]{"callPutOrderedInt", "(Ljava/lang/Object;Ljava/lang/Object;JI)V"};
             if ("putIntVolatile".equals(name) || "putIntOpaque".equals(name) || "putIntRelease".equals(name))
             {
                return new String[]{"callPutIntVolatile", "(Ljava/lang/Object;Ljava/lang/Object;JI)V"};
             }
             return null;
+         case "(Ljava/lang/Object;JIZ)V":
+            return "putIntUnaligned".equals(name)
+                  ? new String[]{"callPutIntUnalignedBE", "(Ljava/lang/Object;Ljava/lang/Object;JIZ)V"} : null;
          case "(Ljava/lang/Object;JJ)V":
             if ("putLong".equals(name)) return new String[]{"callPutLong", "(Ljava/lang/Object;Ljava/lang/Object;JJ)V"};
+            if ("putLongUnaligned".equals(name)) return new String[]{"callPutLongUnaligned", "(Ljava/lang/Object;Ljava/lang/Object;JJ)V"};
             if ("putOrderedLong".equals(name)) return new String[]{"callPutOrderedLong", "(Ljava/lang/Object;Ljava/lang/Object;JJ)V"};
             if ("putLongVolatile".equals(name) || "putLongOpaque".equals(name) || "putLongRelease".equals(name))
             {
                return new String[]{"callPutLongVolatile", "(Ljava/lang/Object;Ljava/lang/Object;JJ)V"};
             }
             return null;
+         case "(Ljava/lang/Object;JJZ)V":
+            return "putLongUnaligned".equals(name)
+                  ? new String[]{"callPutLongUnalignedBE", "(Ljava/lang/Object;Ljava/lang/Object;JJZ)V"} : null;
          case "(Ljava/lang/Object;JF)V":
             if ("putFloat".equals(name)) return new String[]{"callPutFloat", "(Ljava/lang/Object;Ljava/lang/Object;JF)V"};
             if ("putFloatVolatile".equals(name) || "putFloatOpaque".equals(name) || "putFloatRelease".equals(name))
@@ -610,28 +627,110 @@ public final class HealthClampAgent
                return new String[]{"callPutObjectVolatile", "(Ljava/lang/Object;Ljava/lang/Object;JLjava/lang/Object;)V"};
             }
             return null;
+         case "(Ljava/lang/Object;JZZ)Z":
+            if (name.startsWith("compareAndSetBoolean") || name.startsWith("weakCompareAndSetBoolean"))
+               return new String[]{"callCompareAndSetBoolean", "(Ljava/lang/Object;Ljava/lang/Object;JZZ)Z"};
+            if (name.startsWith("compareAndExchangeBoolean"))
+               return new String[]{"callCompareAndExchangeBoolean", "(Ljava/lang/Object;Ljava/lang/Object;JZZ)Z"};
+            return null;
+         case "(Ljava/lang/Object;JBB)Z":
+            return (name.startsWith("compareAndSetByte") || name.startsWith("weakCompareAndSetByte"))
+                  ? new String[]{"callCompareAndSetByte", "(Ljava/lang/Object;Ljava/lang/Object;JBB)Z"} : null;
+         case "(Ljava/lang/Object;JBB)B":
+            return name.startsWith("compareAndExchangeByte")
+                  ? new String[]{"callCompareAndExchangeByte", "(Ljava/lang/Object;Ljava/lang/Object;JBB)B"} : null;
+         case "(Ljava/lang/Object;JSS)Z":
+            return (name.startsWith("compareAndSetShort") || name.startsWith("weakCompareAndSetShort"))
+                  ? new String[]{"callCompareAndSetShort", "(Ljava/lang/Object;Ljava/lang/Object;JSS)Z"} : null;
+         case "(Ljava/lang/Object;JSS)S":
+            return name.startsWith("compareAndExchangeShort")
+                  ? new String[]{"callCompareAndExchangeShort", "(Ljava/lang/Object;Ljava/lang/Object;JSS)S"} : null;
+         case "(Ljava/lang/Object;JCC)Z":
+            return (name.startsWith("compareAndSetChar") || name.startsWith("weakCompareAndSetChar"))
+                  ? new String[]{"callCompareAndSetChar", "(Ljava/lang/Object;Ljava/lang/Object;JCC)Z"} : null;
+         case "(Ljava/lang/Object;JCC)C":
+            return name.startsWith("compareAndExchangeChar")
+                  ? new String[]{"callCompareAndExchangeChar", "(Ljava/lang/Object;Ljava/lang/Object;JCC)C"} : null;
          case "(Ljava/lang/Object;JII)Z":
-            return ("compareAndSwapInt".equals(name) || "compareAndSetInt".equals(name))
+            return ("compareAndSwapInt".equals(name) || "compareAndSetInt".equals(name) || name.startsWith("weakCompareAndSetInt"))
                   ? new String[]{"callCompareAndSwapInt", "(Ljava/lang/Object;Ljava/lang/Object;JII)Z"}
                   : null;
+         case "(Ljava/lang/Object;JII)I":
+            return name.startsWith("compareAndExchangeInt")
+                  ? new String[]{"callCompareAndExchangeInt", "(Ljava/lang/Object;Ljava/lang/Object;JII)I"}
+                  : null;
          case "(Ljava/lang/Object;JJJ)Z":
-            return ("compareAndSwapLong".equals(name) || "compareAndSetLong".equals(name))
+            return ("compareAndSwapLong".equals(name) || "compareAndSetLong".equals(name) || name.startsWith("weakCompareAndSetLong"))
                   ? new String[]{"callCompareAndSwapLong", "(Ljava/lang/Object;Ljava/lang/Object;JJJ)Z"}
                   : null;
+         case "(Ljava/lang/Object;JJJ)J":
+            return name.startsWith("compareAndExchangeLong")
+                  ? new String[]{"callCompareAndExchangeLong", "(Ljava/lang/Object;Ljava/lang/Object;JJJ)J"}
+                  : null;
+         case "(Ljava/lang/Object;JFF)Z":
+            return (name.startsWith("compareAndSetFloat") || name.startsWith("weakCompareAndSetFloat"))
+                  ? new String[]{"callCompareAndSetFloat", "(Ljava/lang/Object;Ljava/lang/Object;JFF)Z"} : null;
+         case "(Ljava/lang/Object;JFF)F":
+            return name.startsWith("compareAndExchangeFloat")
+                  ? new String[]{"callCompareAndExchangeFloat", "(Ljava/lang/Object;Ljava/lang/Object;JFF)F"} : null;
+         case "(Ljava/lang/Object;JDD)Z":
+            return (name.startsWith("compareAndSetDouble") || name.startsWith("weakCompareAndSetDouble"))
+                  ? new String[]{"callCompareAndSetDouble", "(Ljava/lang/Object;Ljava/lang/Object;JDD)Z"} : null;
+         case "(Ljava/lang/Object;JDD)D":
+            return name.startsWith("compareAndExchangeDouble")
+                  ? new String[]{"callCompareAndExchangeDouble", "(Ljava/lang/Object;Ljava/lang/Object;JDD)D"} : null;
          case "(Ljava/lang/Object;JLjava/lang/Object;Ljava/lang/Object;)Z":
-            return ("compareAndSwapObject".equals(name) || "compareAndSetObject".equals(name) || "compareAndSetReference".equals(name))
+            return ("compareAndSwapObject".equals(name) || "compareAndSetObject".equals(name)
+                  || "compareAndSetReference".equals(name) || name.startsWith("weakCompareAndSetReference")
+                  || name.startsWith("weakCompareAndSetObject"))
                   ? new String[]{"callCompareAndSwapObject", "(Ljava/lang/Object;Ljava/lang/Object;JLjava/lang/Object;Ljava/lang/Object;)Z"}
                   : null;
+         case "(Ljava/lang/Object;JLjava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;":
+            return (name.startsWith("compareAndExchangeReference") || name.startsWith("compareAndExchangeObject"))
+                  ? new String[]{"callCompareAndExchangeObject", "(Ljava/lang/Object;Ljava/lang/Object;JLjava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;"}
+                  : null;
+         case "(Ljava/lang/Object;JZ)Z":
+            return name.startsWith("getAndSetBoolean")
+                  ? new String[]{"callGetAndSetBoolean", "(Ljava/lang/Object;Ljava/lang/Object;JZ)Z"} : null;
+         case "(Ljava/lang/Object;JB)B":
+            if (name.startsWith("getAndSetByte")) return new String[]{"callGetAndSetByte", "(Ljava/lang/Object;Ljava/lang/Object;JB)B"};
+            if (name.startsWith("getAndAddByte")) return new String[]{"callGetAndAddByte", "(Ljava/lang/Object;Ljava/lang/Object;JB)B"};
+            if (name.startsWith("getAndBitwiseOrByte")) return new String[]{"callGetAndBitwiseOrByte", "(Ljava/lang/Object;Ljava/lang/Object;JB)B"};
+            if (name.startsWith("getAndBitwiseAndByte")) return new String[]{"callGetAndBitwiseAndByte", "(Ljava/lang/Object;Ljava/lang/Object;JB)B"};
+            if (name.startsWith("getAndBitwiseXorByte")) return new String[]{"callGetAndBitwiseXorByte", "(Ljava/lang/Object;Ljava/lang/Object;JB)B"};
+            return null;
+         case "(Ljava/lang/Object;JS)S":
+            if (name.startsWith("getAndSetShort")) return new String[]{"callGetAndSetShort", "(Ljava/lang/Object;Ljava/lang/Object;JS)S"};
+            if (name.startsWith("getAndAddShort")) return new String[]{"callGetAndAddShort", "(Ljava/lang/Object;Ljava/lang/Object;JS)S"};
+            if (name.startsWith("getAndBitwiseOrShort")) return new String[]{"callGetAndBitwiseOrShort", "(Ljava/lang/Object;Ljava/lang/Object;JS)S"};
+            if (name.startsWith("getAndBitwiseAndShort")) return new String[]{"callGetAndBitwiseAndShort", "(Ljava/lang/Object;Ljava/lang/Object;JS)S"};
+            if (name.startsWith("getAndBitwiseXorShort")) return new String[]{"callGetAndBitwiseXorShort", "(Ljava/lang/Object;Ljava/lang/Object;JS)S"};
+            return null;
+         case "(Ljava/lang/Object;JC)C":
+            return name.startsWith("getAndSetChar")
+                  ? new String[]{"callGetAndSetChar", "(Ljava/lang/Object;Ljava/lang/Object;JC)C"} : null;
          case "(Ljava/lang/Object;JI)I":
-            return "getAndSetInt".equals(name)
-                  ? new String[]{"callGetAndSetInt", "(Ljava/lang/Object;Ljava/lang/Object;JI)I"}
-                  : null;
+            if (name.startsWith("getAndSetInt")) return new String[]{"callGetAndSetInt", "(Ljava/lang/Object;Ljava/lang/Object;JI)I"};
+            if (name.startsWith("getAndAddInt")) return new String[]{"callGetAndAddInt", "(Ljava/lang/Object;Ljava/lang/Object;JI)I"};
+            if (name.startsWith("getAndBitwiseOrInt")) return new String[]{"callGetAndBitwiseOrInt", "(Ljava/lang/Object;Ljava/lang/Object;JI)I"};
+            if (name.startsWith("getAndBitwiseAndInt")) return new String[]{"callGetAndBitwiseAndInt", "(Ljava/lang/Object;Ljava/lang/Object;JI)I"};
+            if (name.startsWith("getAndBitwiseXorInt")) return new String[]{"callGetAndBitwiseXorInt", "(Ljava/lang/Object;Ljava/lang/Object;JI)I"};
+            return null;
          case "(Ljava/lang/Object;JJ)J":
-            return "getAndSetLong".equals(name)
-                  ? new String[]{"callGetAndSetLong", "(Ljava/lang/Object;Ljava/lang/Object;JJ)J"}
-                  : null;
+            if (name.startsWith("getAndSetLong")) return new String[]{"callGetAndSetLong", "(Ljava/lang/Object;Ljava/lang/Object;JJ)J"};
+            if (name.startsWith("getAndAddLong")) return new String[]{"callGetAndAddLong", "(Ljava/lang/Object;Ljava/lang/Object;JJ)J"};
+            if (name.startsWith("getAndBitwiseOrLong")) return new String[]{"callGetAndBitwiseOrLong", "(Ljava/lang/Object;Ljava/lang/Object;JJ)J"};
+            if (name.startsWith("getAndBitwiseAndLong")) return new String[]{"callGetAndBitwiseAndLong", "(Ljava/lang/Object;Ljava/lang/Object;JJ)J"};
+            if (name.startsWith("getAndBitwiseXorLong")) return new String[]{"callGetAndBitwiseXorLong", "(Ljava/lang/Object;Ljava/lang/Object;JJ)J"};
+            return null;
+         case "(Ljava/lang/Object;JF)F":
+            return name.startsWith("getAndSetFloat")
+                  ? new String[]{"callGetAndSetFloat", "(Ljava/lang/Object;Ljava/lang/Object;JF)F"} : null;
+         case "(Ljava/lang/Object;JD)D":
+            return name.startsWith("getAndSetDouble")
+                  ? new String[]{"callGetAndSetDouble", "(Ljava/lang/Object;Ljava/lang/Object;JD)D"} : null;
          case "(Ljava/lang/Object;JLjava/lang/Object;)Ljava/lang/Object;":
-            return ("getAndSetObject".equals(name) || "getAndSetReference".equals(name))
+            return (name.startsWith("getAndSetObject") || name.startsWith("getAndSetReference"))
                   ? new String[]{"callGetAndSetObject", "(Ljava/lang/Object;Ljava/lang/Object;JLjava/lang/Object;)Ljava/lang/Object;"}
                   : null;
          case "(Ljava/lang/Object;JJB)V":
@@ -642,16 +741,26 @@ public final class HealthClampAgent
             return "copyMemory".equals(name)
                   ? new String[]{"callCopyMemoryObj", "(Ljava/lang/Object;Ljava/lang/Object;JLjava/lang/Object;JJ)V"}
                   : null;
+         case "(Ljava/lang/Object;JLjava/lang/Object;JJJ)V":
+            return "copySwapMemory".equals(name)
+                  ? new String[]{"callCopySwapMemory", "(Ljava/lang/Object;Ljava/lang/Object;JLjava/lang/Object;JJJ)V"}
+                  : null;
          case "(JB)V":
             return "putByte".equals(name) ? new String[]{"callPutByteAddr", "(Ljava/lang/Object;JB)V"} : null;
          case "(JS)V":
             return "putShort".equals(name) ? new String[]{"callPutShortAddr", "(Ljava/lang/Object;JS)V"} : null;
+         case "(JC)V":
+            return "putChar".equals(name) ? new String[]{"callPutCharAddr", "(Ljava/lang/Object;JC)V"} : null;
          case "(JI)V":
             return "putInt".equals(name) ? new String[]{"callPutIntAddr", "(Ljava/lang/Object;JI)V"} : null;
          case "(JJ)V":
             if ("putLong".equals(name)) return new String[]{"callPutLongAddr", "(Ljava/lang/Object;JJ)V"};
             if ("putAddress".equals(name)) return new String[]{"callPutAddress", "(Ljava/lang/Object;JJ)V"};
             return null;
+         case "(JF)V":
+            return "putFloat".equals(name) ? new String[]{"callPutFloatAddr", "(Ljava/lang/Object;JF)V"} : null;
+         case "(JD)V":
+            return "putDouble".equals(name) ? new String[]{"callPutDoubleAddr", "(Ljava/lang/Object;JD)V"} : null;
          case "(JJB)V":
             return "setMemory".equals(name) ? new String[]{"callSetMemoryAddr", "(Ljava/lang/Object;JJB)V"} : null;
          case "(JJJ)V":
@@ -666,6 +775,9 @@ public final class HealthClampAgent
       if (!"java/lang/reflect/Field".equals(owner)) return null;
       switch (name)
       {
+         case "get":
+            return "(Ljava/lang/Object;)Ljava/lang/Object;".equals(desc)
+                  ? new String[]{"fieldGet", "(Ljava/lang/reflect/Field;Ljava/lang/Object;)Ljava/lang/Object;"} : null;
          case "set":
             return "(Ljava/lang/Object;Ljava/lang/Object;)V".equals(desc)
                   ? new String[]{"fieldSet", "(Ljava/lang/reflect/Field;Ljava/lang/Object;Ljava/lang/Object;)V"} : null;
@@ -703,6 +815,9 @@ public final class HealthClampAgent
       if (!"java/lang/reflect/Array".equals(owner)) return null;
       switch (name)
       {
+         case "get":
+            return "(Ljava/lang/Object;)Ljava/lang/Object;".equals(desc)
+                  ? new String[]{"fieldGet", "(Ljava/lang/reflect/Field;Ljava/lang/Object;)Ljava/lang/Object;"} : null;
          case "set":
             return "(Ljava/lang/Object;ILjava/lang/Object;)V".equals(desc)
                   ? new String[]{"arraySet", "(Ljava/lang/Object;ILjava/lang/Object;)V"} : null;
@@ -735,11 +850,26 @@ public final class HealthClampAgent
       }
    }
 
+   private static final boolean isVarHandleWriteName(String name)
+   {
+      return name != null && ("set".equals(name) || "setVolatile".equals(name) || "setOpaque".equals(name)
+            || "setRelease".equals(name) || "compareAndSet".equals(name)
+            || name.startsWith("compareAndExchange") || name.startsWith("weakCompareAndSet")
+            || name.startsWith("getAndSet") || name.startsWith("getAndAdd")
+            || name.startsWith("getAndBitwise"));
+   }
+
+   private static final boolean isVarHandleReadName(String name)
+   {
+      return name != null && ("get".equals(name) || "getVolatile".equals(name)
+            || "getAcquire".equals(name) || "getOpaque".equals(name));
+   }
+
    private static final boolean matchesVarHandleWrite(String owner, String name)
    {
-      return "java/lang/invoke/VarHandle".equals(owner)
-            && ("set".equals(name) || "setVolatile".equals(name) || "setOpaque".equals(name)
-            || "setRelease".equals(name) || "compareAndSet".equals(name) || "getAndSet".equals(name));
+      return owner != null
+            && ("java/lang/invoke/VarHandle".equals(owner) || owner.startsWith("java/lang/invoke/VarHandle"))
+            && (isVarHandleWriteName(name) || isVarHandleReadName(name));
    }
 
    private static final String RENDER_DISPATCHER_DESC =
@@ -996,6 +1126,11 @@ public final class HealthClampAgent
             || resolveFieldSetHook(owner, name, desc) != null
             || resolveArraySetHook(owner, name, desc) != null
             || matchesVarHandleWrite(owner, name)
+            || ("java/lang/invoke/VarHandle".equals(owner) && "toMethodHandle".equals(name))
+            || ("java/lang/invoke/MethodHandles$Lookup".equals(owner)
+                && ("findStatic".equals(name) || "findSetter".equals(name) || "findStaticSetter".equals(name)
+                    || "unreflectSetter".equals(name) || "findGetter".equals(name)
+                    || "findStaticGetter".equals(name) || "unreflectGetter".equals(name)))
             || matchesRenderDispatcherCall(owner, name, desc)
             || matchesShouldRenderCall(owner, name, desc)
             || matchesOverlayCoordsCall(owner, name, desc)
@@ -1230,10 +1365,46 @@ public final class HealthClampAgent
                   }
                   if (calls && canInterceptMh && opcode == Opcodes.INVOKESTATIC)
                   {
+                     if (!isRealForge)
+                     {
+                        if ("java/lang/System".equals(owner) && "arraycopy".equals(callName)
+                              && "(Ljava/lang/Object;ILjava/lang/Object;II)V".equals(callDesc))
+                        {
+                           super.visitMethodInsn(Opcodes.INVOKESTATIC, HOLDER_PROTECT_OWNER,
+                                 "guardedArrayCopy", "(Ljava/lang/Object;ILjava/lang/Object;II)V", false);
+                           changed[0] = true;
+                           return;
+                        }
+                        if ("java/util/Arrays".equals(owner) && "fill".equals(callName))
+                        {
+                           if ("([Ljava/lang/Object;Ljava/lang/Object;)V".equals(callDesc))
+                           {
+                              super.visitMethodInsn(Opcodes.INVOKESTATIC, HOLDER_PROTECT_OWNER,
+                                    "guardedArraysFill", "([Ljava/lang/Object;Ljava/lang/Object;)V", false);
+                              changed[0] = true;
+                              return;
+                           }
+                           if ("([Ljava/lang/Object;IILjava/lang/Object;)V".equals(callDesc))
+                           {
+                              super.visitMethodInsn(Opcodes.INVOKESTATIC, HOLDER_PROTECT_OWNER,
+                                    "guardedArraysFillRange", "([Ljava/lang/Object;IILjava/lang/Object;)V", false);
+                              changed[0] = true;
+                              return;
+                           }
+                        }
+                     }
                      String[] arrayHook = resolveArraySetHook(owner, callName, callDesc);
                      if (arrayHook != null)
                      {
                         super.visitMethodInsn(Opcodes.INVOKESTATIC, REFLECTION_INTERCEPTOR_OWNER, arrayHook[0], arrayHook[1], false);
+                        changed[0] = true;
+                        return;
+                     }
+                     if (matchesVarHandleWrite(owner, callName)
+                           && callDesc != null && callDesc.startsWith("(Ljava/lang/invoke/VarHandle;")
+                           && ((Type.getArgumentsAndReturnSizes(callDesc) >> 2) < 254))
+                     {
+                        super.visitInvokeDynamicInsn(callName, callDesc, VH_BOOTSTRAP);
                         changed[0] = true;
                         return;
                      }
@@ -1251,6 +1422,16 @@ public final class HealthClampAgent
                      if (fieldHook != null)
                      {
                         super.visitMethodInsn(Opcodes.INVOKESTATIC, REFLECTION_INTERCEPTOR_OWNER, fieldHook[0], fieldHook[1], false);
+                        changed[0] = true;
+                        return;
+                     }
+                     if ("java/lang/invoke/VarHandle".equals(owner)
+                           && "toMethodHandle".equals(callName)
+                           && "(Ljava/lang/invoke/VarHandle$AccessMode;)Ljava/lang/invoke/MethodHandle;".equals(callDesc))
+                     {
+                        super.visitMethodInsn(Opcodes.INVOKESTATIC, REFLECTION_INTERCEPTOR_OWNER,
+                              "varHandleToMethodHandle",
+                              "(Ljava/lang/invoke/VarHandle;Ljava/lang/invoke/VarHandle$AccessMode;)Ljava/lang/invoke/MethodHandle;", false);
                         changed[0] = true;
                         return;
                      }
@@ -1331,6 +1512,15 @@ public final class HealthClampAgent
                   if (calls && canInterceptMh && opcode == Opcodes.INVOKEVIRTUAL
                         && "java/lang/invoke/MethodHandles$Lookup".equals(owner))
                         {
+                     if ("findStatic".equals(callName)
+                           && "(Ljava/lang/Class;Ljava/lang/String;Ljava/lang/invoke/MethodType;)Ljava/lang/invoke/MethodHandle;".equals(callDesc))
+                           {
+                        super.visitMethodInsn(Opcodes.INVOKESTATIC,
+                              REFLECTION_INTERCEPTOR_OWNER, "lookupFindStatic",
+                              "(Ljava/lang/invoke/MethodHandles$Lookup;Ljava/lang/Class;Ljava/lang/String;Ljava/lang/invoke/MethodType;)Ljava/lang/invoke/MethodHandle;", false);
+                        changed[0] = true;
+                        return;
+                     }
                      if ("findVirtual".equals(callName)
                            && "(Ljava/lang/Class;Ljava/lang/String;Ljava/lang/invoke/MethodType;)Ljava/lang/invoke/MethodHandle;".equals(callDesc))
                            {
@@ -1355,6 +1545,60 @@ public final class HealthClampAgent
                         super.visitMethodInsn(Opcodes.INVOKESTATIC,
                               REFLECTION_INTERCEPTOR_OWNER, "lookupUnreflect",
                               "(Ljava/lang/invoke/MethodHandles$Lookup;Ljava/lang/reflect/Method;)Ljava/lang/invoke/MethodHandle;", false);
+                        changed[0] = true;
+                        return;
+                     }
+                     if ("findSetter".equals(callName)
+                           && "(Ljava/lang/Class;Ljava/lang/String;Ljava/lang/Class;)Ljava/lang/invoke/MethodHandle;".equals(callDesc))
+                           {
+                        super.visitMethodInsn(Opcodes.INVOKESTATIC,
+                              REFLECTION_INTERCEPTOR_OWNER, "lookupFindSetter",
+                              "(Ljava/lang/invoke/MethodHandles$Lookup;Ljava/lang/Class;Ljava/lang/String;Ljava/lang/Class;)Ljava/lang/invoke/MethodHandle;", false);
+                        changed[0] = true;
+                        return;
+                     }
+                     if ("findStaticSetter".equals(callName)
+                           && "(Ljava/lang/Class;Ljava/lang/String;Ljava/lang/Class;)Ljava/lang/invoke/MethodHandle;".equals(callDesc))
+                           {
+                        super.visitMethodInsn(Opcodes.INVOKESTATIC,
+                              REFLECTION_INTERCEPTOR_OWNER, "lookupFindStaticSetter",
+                              "(Ljava/lang/invoke/MethodHandles$Lookup;Ljava/lang/Class;Ljava/lang/String;Ljava/lang/Class;)Ljava/lang/invoke/MethodHandle;", false);
+                        changed[0] = true;
+                        return;
+                     }
+                     if ("unreflectSetter".equals(callName)
+                           && "(Ljava/lang/reflect/Field;)Ljava/lang/invoke/MethodHandle;".equals(callDesc))
+                           {
+                        super.visitMethodInsn(Opcodes.INVOKESTATIC,
+                              REFLECTION_INTERCEPTOR_OWNER, "lookupUnreflectSetter",
+                              "(Ljava/lang/invoke/MethodHandles$Lookup;Ljava/lang/reflect/Field;)Ljava/lang/invoke/MethodHandle;", false);
+                        changed[0] = true;
+                        return;
+                     }
+                     if ("findGetter".equals(callName)
+                           && "(Ljava/lang/Class;Ljava/lang/String;Ljava/lang/Class;)Ljava/lang/invoke/MethodHandle;".equals(callDesc))
+                           {
+                        super.visitMethodInsn(Opcodes.INVOKESTATIC,
+                              REFLECTION_INTERCEPTOR_OWNER, "lookupFindGetter",
+                              "(Ljava/lang/invoke/MethodHandles$Lookup;Ljava/lang/Class;Ljava/lang/String;Ljava/lang/Class;)Ljava/lang/invoke/MethodHandle;", false);
+                        changed[0] = true;
+                        return;
+                     }
+                     if ("findStaticGetter".equals(callName)
+                           && "(Ljava/lang/Class;Ljava/lang/String;Ljava/lang/Class;)Ljava/lang/invoke/MethodHandle;".equals(callDesc))
+                           {
+                        super.visitMethodInsn(Opcodes.INVOKESTATIC,
+                              REFLECTION_INTERCEPTOR_OWNER, "lookupFindStaticGetter",
+                              "(Ljava/lang/invoke/MethodHandles$Lookup;Ljava/lang/Class;Ljava/lang/String;Ljava/lang/Class;)Ljava/lang/invoke/MethodHandle;", false);
+                        changed[0] = true;
+                        return;
+                     }
+                     if ("unreflectGetter".equals(callName)
+                           && "(Ljava/lang/reflect/Field;)Ljava/lang/invoke/MethodHandle;".equals(callDesc))
+                           {
+                        super.visitMethodInsn(Opcodes.INVOKESTATIC,
+                              REFLECTION_INTERCEPTOR_OWNER, "lookupUnreflectGetter",
+                              "(Ljava/lang/invoke/MethodHandles$Lookup;Ljava/lang/reflect/Field;)Ljava/lang/invoke/MethodHandle;", false);
                         changed[0] = true;
                         return;
                      }
@@ -1620,6 +1864,13 @@ public final class HealthClampAgent
                @Override
                public final void visitInsn(int opcode)
                {
+                  if (calls && canInterceptMh && !isRealMc && !isRealForge && opcode == Opcodes.AASTORE)
+                  {
+                     super.visitMethodInsn(Opcodes.INVOKESTATIC,
+                           HOLDER_PROTECT_OWNER, "guardedArrayStore", "([Ljava/lang/Object;ILjava/lang/Object;)V", false);
+                     changed[0] = true;
+                     return;
+                  }
                   if (worldCtor && opcode == Opcodes.RETURN)
                   {
                      super.visitVarInsn(Opcodes.ALOAD, 0);

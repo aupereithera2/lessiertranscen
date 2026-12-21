@@ -15,14 +15,18 @@ public final class boot_CallStackResearcherClass implements Consumer<StackWalker
     @Override
     public final void accept(StackWalker.StackFrame frame)
     {
-        if (out[0] != null)
+        Class<?> cls = frame.getDeclaringClass();
+        if (cls == null)
         {
             return;
         }
-        Class<?> cls = frame.getDeclaringClass();
-        if (cls != null && !boot_TerminateProcessInterceptorClass.isJdkFrame(cls.getName()))
+        if (out[0] == null && !boot_TerminateProcessInterceptorClass.isJdkFrame(cls))
         {
             out[0] = cls;
+        }
+        if (out.length > 1 && out[1] == null && boot_TerminateProcessInterceptorClass.isForeignFrame(cls))
+        {
+            out[1] = cls;
         }
     }
 }

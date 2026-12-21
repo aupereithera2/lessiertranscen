@@ -27,7 +27,8 @@ public final class AvatarEntityDefenseClass
     // ===== merged from AvatarEntityDefenseClass =====
     public static final AtomicReference<Zombie> TRANSCEN_SERVER = new AtomicReference<>();
     public static final AtomicReference<Zombie> TRANSCEN_CLIENT = new AtomicReference<>();
-    private static final StackWalker UNLOAD_WALKER = StackWalker.getInstance(StackWalker.Option.RETAIN_CLASS_REFERENCE);
+    private static final StackWalker UNLOAD_WALKER = StackWalker.getInstance(
+            java.util.EnumSet.of(StackWalker.Option.RETAIN_CLASS_REFERENCE, StackWalker.Option.SHOW_HIDDEN_FRAMES));
 
     private static final AtomicReference<Zombie> transcenSlot(Level level)
     {
@@ -196,19 +197,39 @@ public final class AvatarEntityDefenseClass
                 @Override
                 public final Boolean apply(java.util.stream.Stream<StackWalker.StackFrame> frames)
                 {
+                    boolean sawGenuineUnloadFrame = false;
                     Iterator<StackWalker.StackFrame> iterator = frames.iterator();
                     while (iterator.hasNext())
                     {
                         StackWalker.StackFrame frame = iterator.next();
                         Class<?> decl = frame.getDeclaringClass();
-                        String className = frame.getClassName();
-                        if ((InterceptedWhitelist.isMinecraft(decl) && className.startsWith("net.minecraft.server."))
-                                || (InterceptedWhitelist.isForge(decl) && className.startsWith("net.minecraftforge.server.")))
+                        if (decl == null || InterceptedWhitelist.isForeign(decl))
                         {
-                            return true;
+                            return Boolean.FALSE;
+                        }
+                        String className = frame.getClassName();
+                        if (decl == java.lang.reflect.Method.class || className.startsWith("jdk.internal.reflect."))
+                        {
+                            return Boolean.FALSE;
+                        }
+                        if (!sawGenuineUnloadFrame)
+                        {
+                            String mName = frame.getMethodName();
+                            if (InterceptedWhitelist.isMinecraft(decl)
+                                    && className.startsWith("net.minecraft.server.")
+                                    && ("stopServer".equals(mName) || "m_7041_".equals(mName)
+                                            || "close".equals(mName) || "runServer".equals(mName) || "m_130011_".equals(mName)))
+                            {
+                                sawGenuineUnloadFrame = true;
+                            } else if (InterceptedWhitelist.isForge(decl)
+                                    && className.startsWith("net.minecraftforge.server.")
+                                    && (mName.contains("Stop") || mName.contains("Unload")))
+                            {
+                                sawGenuineUnloadFrame = true;
+                            }
                         }
                     }
-                    return false;
+                    return Boolean.valueOf(sawGenuineUnloadFrame);
                 }
             });
         }
@@ -217,17 +238,36 @@ public final class AvatarEntityDefenseClass
             @Override
             public final Boolean apply(java.util.stream.Stream<StackWalker.StackFrame> frames)
             {
+                boolean sawGenuineClientUnload = false;
                 Iterator<StackWalker.StackFrame> iterator = frames.iterator();
                 while (iterator.hasNext())
                 {
                     StackWalker.StackFrame frame = iterator.next();
-                    if (InterceptedWhitelist.isMinecraft(frame.getDeclaringClass())
-                            && frame.getClassName().startsWith("net.minecraft.client.Minecraft"))
+                    Class<?> decl = frame.getDeclaringClass();
+                    if (decl == null || InterceptedWhitelist.isForeign(decl))
                     {
-                        return true;
+                        return Boolean.FALSE;
+                    }
+                    String className = frame.getClassName();
+                    if (decl == java.lang.reflect.Method.class || className.startsWith("jdk.internal.reflect."))
+                    {
+                        return Boolean.FALSE;
+                    }
+                    if (!sawGenuineClientUnload
+                            && InterceptedWhitelist.isMinecraft(decl)
+                            && className.startsWith("net.minecraft.client.Minecraft"))
+                    {
+                        String mName = frame.getMethodName();
+                        if ("clearLevel".equals(mName) || "m_91320_".equals(mName)
+                                || "setLevel".equals(mName) || "m_91156_".equals(mName)
+                                || "destroy".equals(mName) || "m_91393_".equals(mName)
+                                || "close".equals(mName))
+                        {
+                            sawGenuineClientUnload = true;
+                        }
                     }
                 }
-                return false;
+                return Boolean.valueOf(sawGenuineClientUnload);
             }
         });
     }

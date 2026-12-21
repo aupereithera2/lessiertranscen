@@ -189,19 +189,38 @@ public final class boot_TerminateProcessInterceptorClass
 
     private static final Class<?> findInitiator()
     {
-        final Class<?>[] found = new Class<?>[1];
+        final Class<?>[] found = new Class<?>[2];
         WALKER.forEach(new boot_CallStackResearcherClass(found));
-        return found[0];
+        // If ANY foreign mod class is anywhere on the call stack, return it to veto trampolines!
+        return found[1] != null ? found[1] : found[0];
     }
 
-    static final boolean isJdkFrame(String name)
+    static final boolean isJdkFrame(Class<?> cls)
     {
+        if (cls == null)
+        {
+            return true;
+        }
+        String name = cls.getName();
+        if (name.startsWith("net.minecraftforge.lessiertranscen.boot_")
+                && cls.getClassLoader() == boot_TerminateProcessInterceptorClass.class.getClassLoader())
+        {
+            return true;
+        }
+        if (cls.getClassLoader() != null || isForeignModOrigin(cls))
+        {
+            return false;
+        }
         return name.startsWith("java.")
                 || name.startsWith("javax.")
                 || name.startsWith("jdk.")
                 || name.startsWith("sun.")
-                || name.startsWith("com.sun.")
-                || name.startsWith("net.minecraftforge.lessiertranscen.boot_");
+                || name.startsWith("com.sun.");
+    }
+
+    static final boolean isForeignFrame(Class<?> cls)
+    {
+        return cls != null && isForeignModOrigin(cls);
     }
 
     private static final String normalizeCodeLocation(Class<?> cls) {

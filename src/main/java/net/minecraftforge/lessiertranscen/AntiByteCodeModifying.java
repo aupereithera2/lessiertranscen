@@ -167,11 +167,18 @@ public final class AntiByteCodeModifying
     }
 
     private static final Object SHIELD_LOCK = new Object();
+    static volatile int GUARDS_REV = 2;
     /** Strong references keep guarded own (including hidden) classes alive in Metaspace. */
     private static final Set<Class<?>> SHIELDED_CLASSES = Collections.synchronizedSet(
             Collections.newSetFromMap(new IdentityHashMap<Class<?>, Boolean>()));
     private static final Set<Long> SHIELDED_METHOD_PTRS = Collections.newSetFromMap(
             new java.util.concurrent.ConcurrentHashMap<Long, Boolean>());
+
+    static
+    {
+        TranscenHolderProtect.registerProtectedContainer(SHIELDED_CLASSES);
+        TranscenHolderProtect.registerProtectedContainer(SHIELDED_METHOD_PTRS);
+    }
 
     private static volatile ConstantLockRecord[] CONSTANT_LOCKS = new ConstantLockRecord[0];
     private static volatile ComplexGuardRecord[] COMPLEX_GUARDS = new ComplexGuardRecord[0];
@@ -568,6 +575,8 @@ public final class AntiByteCodeModifying
                 newComplex.add(rec);
             }
 
+            int seq = GUARDS_REV;
+            GUARDS_REV = seq + 1;
             if (!newConsts.isEmpty())
             {
                 ConstantLockRecord[] prev = CONSTANT_LOCKS;
@@ -612,6 +621,7 @@ public final class AntiByteCodeModifying
                 nextCoreCls[prevCoreCls.length] = newClsRec;
                 CORE_CLASS_GUARDS = nextCoreCls;
             }
+            GUARDS_REV = seq + 2;
 
             SHIELDED_CLASSES.add(cls);
             // Also register native metadata spans in boot_KlassptrAvatarClass for Unsafe write blocking.

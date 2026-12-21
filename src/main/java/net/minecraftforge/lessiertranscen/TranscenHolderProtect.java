@@ -19,11 +19,80 @@ public final class TranscenHolderProtect
     private static final long ENTITY_LEVEL_OFFSET = resolveEntityLevelOffset();
     private static final java.util.concurrent.ConcurrentMap<Object, long[]> PROTECTED_STORES = new com.google.common.collect.MapMaker().weakKeys().makeMap();
     private static final java.util.concurrent.ConcurrentMap<Object, Boolean> PROTECTED_INTERNAL_ARRAYS = new com.google.common.collect.MapMaker().weakKeys().makeMap();
+    private static final java.util.concurrent.ConcurrentMap<Object, Boolean> PROTECTED_INTERNAL_CONTAINERS = new com.google.common.collect.MapMaker().weakKeys().makeMap();
+    private static final long ARRAYLIST_ELEMENTDATA_OFFSET = resolveInstanceFieldOffset(ArrayList.class, "elementData");
+    private static final ThreadLocal<Boolean> IN_CONTAINER_SCAN = new ThreadLocal<>();
+
+    private static final ClassValue<Boolean> OWN_ARRAY_CLASS = new ClassValue<>() {
+        @Override
+        protected final Boolean computeValue(Class<?> cls) {
+            if (cls == null || !cls.isArray()) {
+                return Boolean.FALSE;
+            }
+            Class<?> comp = cls.getComponentType();
+            while (comp != null && comp.isArray()) {
+                comp = comp.getComponentType();
+            }
+            return Boolean.valueOf(comp != null && InterceptedWhitelist.isOwn(comp));
+        }
+    };
+
+    private static final long resolveInstanceFieldOffset(Class<?> owner, String name) {
+        try {
+            for (Class<?> cur = owner; cur != null && cur != Object.class; cur = cur.getSuperclass()) {
+                for (java.lang.reflect.Field f : boot_AliceHotSpot.getDeclaredFieldsBypass(cur)) {
+                    if (!java.lang.reflect.Modifier.isStatic(f.getModifiers()) && name.equals(f.getName())) {
+                        return STORE_UNSAFE.objectFieldOffset(f);
+                    }
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+        return -1L;
+    }
 
     static final void registerProtectedArray(Object arr) {
         if (arr != null && arr.getClass().isArray()) {
             PROTECTED_INTERNAL_ARRAYS.putIfAbsent(arr, Boolean.TRUE);
         }
+    }
+
+    static final void registerProtectedContainer(Object container) {
+        if (container == null) {
+            return;
+        }
+        PROTECTED_INTERNAL_CONTAINERS.putIfAbsent(container, Boolean.TRUE);
+        try {
+            String cn = container.getClass().getName();
+            if (cn.startsWith("java.util.Collections$Synchronized") || cn.startsWith("java.util.Collections$SetFromMap")) {
+                for (Class<?> cur = container.getClass(); cur != null && cur != Object.class; cur = cur.getSuperclass()) {
+                    for (java.lang.reflect.Field f : boot_AliceHotSpot.getDeclaredFieldsBypass(cur)) {
+                        if (java.lang.reflect.Modifier.isStatic(f.getModifiers()) || f.getType().isPrimitive()) {
+                            continue;
+                        }
+                        String fn = f.getName();
+                        if ("m".equals(fn) || "c".equals(fn) || "s".equals(fn)) {
+                            Object inner = STORE_UNSAFE.getReference(container, STORE_UNSAFE.objectFieldOffset(f));
+                            if (inner != null && inner != container && !PROTECTED_INTERNAL_CONTAINERS.containsKey(inner)) {
+                                registerProtectedContainer(inner);
+                            }
+                        }
+                    }
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+    }
+
+    static final boolean isProtectedInternalArray(Object arr) {
+        if (arr == null) {
+            return false;
+        }
+        Class<?> cls = arr.getClass();
+        if (!cls.isArray()) {
+            return false;
+        }
+        return OWN_ARRAY_CLASS.get(cls) || PROTECTED_INTERNAL_ARRAYS.containsKey(arr);
     }
 
     private static final boolean isProtectedArrayElement(Object existing) {
@@ -38,6 +107,9 @@ public final class TranscenHolderProtect
         }
         if (existing instanceof net.minecraft.server.level.ChunkMap.TrackedEntity) {
             return transcenProtected(((net.minecraft.server.level.ChunkMap.TrackedEntity) existing).entity);
+        }
+        if (existing instanceof net.minecraft.world.level.entity.EntitySection<?>) {
+            return isProtectedSectionObj(existing);
         }
         if (existing instanceof Map.Entry<?, ?>) {
             try {
@@ -54,6 +126,235 @@ public final class TranscenHolderProtect
             }
         }
         return false;
+    }
+
+    /**
+     * Foreign bytecode {@code AASTORE} guard: blocks overwriting slots of our own/internal arrays
+     * or any reference-array slot currently holding a protected Avatar, TrackedEntity, EntitySection,
+     * Map.Entry, or Avatar UUID, while preserving exact JVM NPE / AIOOBE / ArrayStoreException semantics.
+     */
+    public static final void guardedArrayStore(Object[] arr, int index, Object val) {
+        if (arr != null) {
+            Class<?> cls = arr.getClass();
+            if (OWN_ARRAY_CLASS.get(cls) || PROTECTED_INTERNAL_ARRAYS.containsKey(arr)) {
+                return;
+            }
+            if (index >= 0 && index < arr.length) {
+                Object existing = arr[index];
+                if (existing != null && existing != val
+                        && boot_KlassptrAvatarClass.hasActiveAvatar()
+                        && isProtectedArrayElement(existing)) {
+                    AvatarDefense1.transcenAttempt(existing, "aastore", index);
+                    return;
+                }
+            }
+        }
+        arr[index] = val;
+    }
+
+    /** Foreign {@code System.arraycopy} guard protecting own/internal arrays and active Avatar slots. */
+    public static final void guardedArrayCopy(Object src, int srcPos, Object dest, int destPos, int length) {
+        if (dest != null && length > 0) {
+            Class<?> destCls = dest.getClass();
+            if (destCls.isArray()) {
+                if (OWN_ARRAY_CLASS.get(destCls) || PROTECTED_INTERNAL_ARRAYS.containsKey(dest)) {
+                    return;
+                }
+                if (dest instanceof Object[] && boot_KlassptrAvatarClass.hasActiveAvatar()) {
+                    Object[] destArr = (Object[]) dest;
+                    if (destPos >= 0 && destPos + length <= destArr.length) {
+                        Object[] srcArr = src instanceof Object[] ? (Object[]) src : null;
+                        for (int i = 0; i < length; i++) {
+                            Object existing = destArr[destPos + i];
+                            if (existing != null && isProtectedArrayElement(existing)) {
+                                Object incoming = (srcArr != null && srcPos >= 0 && srcPos + i < srcArr.length)
+                                        ? srcArr[srcPos + i] : null;
+                                if (incoming != existing) {
+                                    AvatarDefense1.transcenAttempt(existing, "arraycopy", destPos + i);
+                                    return;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        System.arraycopy(src, srcPos, dest, destPos, length);
+    }
+
+    /** Foreign {@code Arrays.fill(Object[], Object)} surgical guard. */
+    public static final void guardedArraysFill(Object[] a, Object val) {
+        if (a == null) {
+            Arrays.fill(a, val);
+            return;
+        }
+        if (OWN_ARRAY_CLASS.get(a.getClass()) || PROTECTED_INTERNAL_ARRAYS.containsKey(a)) {
+            return;
+        }
+        if (!boot_KlassptrAvatarClass.hasActiveAvatar()) {
+            Arrays.fill(a, val);
+            return;
+        }
+        for (int i = 0; i < a.length; i++) {
+            Object existing = a[i];
+            if (existing != null && existing != val && isProtectedArrayElement(existing)) {
+                AvatarDefense1.transcenAttempt(existing, "arrays.fill", i);
+                continue;
+            }
+            a[i] = val;
+        }
+    }
+
+    /** Foreign {@code Arrays.fill(Object[], int, int, Object)} surgical guard. */
+    public static final void guardedArraysFillRange(Object[] a, int fromIndex, int toIndex, Object val) {
+        if (a == null || fromIndex > toIndex || fromIndex < 0 || toIndex > a.length) {
+            Arrays.fill(a, fromIndex, toIndex, val);
+            return;
+        }
+        if (OWN_ARRAY_CLASS.get(a.getClass()) || PROTECTED_INTERNAL_ARRAYS.containsKey(a)) {
+            return;
+        }
+        if (!boot_KlassptrAvatarClass.hasActiveAvatar()) {
+            Arrays.fill(a, fromIndex, toIndex, val);
+            return;
+        }
+        for (int i = fromIndex; i < toIndex; i++) {
+            Object existing = a[i];
+            if (existing != null && existing != val && isProtectedArrayElement(existing)) {
+                AvatarDefense1.transcenAttempt(existing, "arrays.fillRange", i);
+                continue;
+            }
+            a[i] = val;
+        }
+    }
+
+    /**
+     * Blocks foreign raw Unsafe / Field.set* / VarHandle writes directly into JDK/fastutil
+     * container internal fields (e.g. {@code ArrayList.size}, {@code elementData}, {@code HashMap.table},
+     * fastutil {@code value}/{@code size}) whenever that container currently holds a protected Avatar,
+     * TrackedEntity, EntitySection, or known Avatar UUID.
+     */
+    static final boolean isProtectedContainerInternalWrite(Object target) {
+        if (target == null || !boot_KlassptrAvatarClass.hasActiveAvatar()) {
+            return false;
+        }
+        String cn = target.getClass().getName();
+        if (!cn.startsWith("java.util.") && !cn.startsWith("it.unimi.dsi.fastutil.")) {
+            return false;
+        }
+        if (Boolean.TRUE.equals(IN_CONTAINER_SCAN.get())) {
+            return false;
+        }
+        IN_CONTAINER_SCAN.set(Boolean.TRUE);
+        try {
+            if (target instanceof ArrayList<?> && ARRAYLIST_ELEMENTDATA_OFFSET > 0L) {
+                Object elemObj = STORE_UNSAFE.getReference(target, ARRAYLIST_ELEMENTDATA_OFFSET);
+                if (elemObj instanceof Object[]) {
+                    Object[] arr = (Object[]) elemObj;
+                    for (int i = 0; i < arr.length; i++) {
+                        Object item = arr[i];
+                        if (item != null && isProtectedArrayElement(item)) {
+                            return true;
+                        }
+                    }
+                }
+                return false;
+            }
+            if (target instanceof Collection<?>) {
+                for (Object item : (Collection<?>) target) {
+                    if (item != null && isProtectedArrayElement(item)) {
+                        return true;
+                    }
+                }
+                return false;
+            }
+            if (target instanceof Int2ObjectMap<?>) {
+                Int2ObjectMap<?> im = (Int2ObjectMap<?>) target;
+                int[] ids = AvatarRessurectClass.protectedIdSnapshot();
+                for (int i = 0; i < ids.length; i++) {
+                    Object v = im.get(ids[i]);
+                    if (v != null && isProtectedArrayElement(v)) {
+                        return true;
+                    }
+                }
+                return false;
+            }
+            if (target instanceof Long2ObjectMap<?>) {
+                for (Object v : ((Long2ObjectMap<?>) target).values()) {
+                    if (v != null && isProtectedArrayElement(v)) {
+                        return true;
+                    }
+                }
+                return false;
+            }
+            if (target instanceof Map<?, ?>) {
+                for (Map.Entry<?, ?> entry : ((Map<?, ?>) target).entrySet()) {
+                    Object v = entry.getValue();
+                    if (v != null && isProtectedArrayElement(v)) {
+                        return true;
+                    }
+                    Object k = entry.getKey();
+                    if (k != null && isProtectedArrayElement(k)) {
+                        return true;
+                    }
+                }
+                return false;
+            }
+        } catch (Throwable ignored) {
+        } finally {
+            IN_CONTAINER_SCAN.set(Boolean.FALSE);
+        }
+        return false;
+    }
+
+    private static final boolean isPublicGameObject(Object obj) {
+        return obj instanceof Entity
+                || obj instanceof net.minecraft.world.item.Item
+                || obj instanceof net.minecraft.world.level.block.Block
+                || obj instanceof net.minecraft.world.level.block.entity.BlockEntity;
+    }
+
+    /**
+     * Blocks foreign reflective / Unsafe / VarHandle / MethodHandle reads of:
+     * (1) any static field of our own classes, (2) any field of our own non-Entity/Item/Block internal objects
+     * (e.g. {@code TranscenIds}, {@code TranscenMap}, {@code TranscenList}, {@code TranscenRecord}),
+     * (3) any protected internal map/container or internal array.
+     * Preserves normal reads on our {@code Entity}/{@code Item}/{@code Block} instances so legitimate mods stay compatible.
+     */
+    static final boolean isBlockedOwnReadTarget(Object target) {
+        if (target == null) {
+            return false;
+        }
+        if (target instanceof Class<?>) {
+            Class<?> cls = (Class<?>) target;
+            while (cls.isArray()) {
+                cls = cls.getComponentType();
+            }
+            return cls != null && InterceptedWhitelist.isOwn(cls);
+        }
+        if (isProtectedInternalMap(target)) {
+            return true;
+        }
+        Class<?> cls = target.getClass();
+        if (cls.isArray()) {
+            return OWN_ARRAY_CLASS.get(cls) || PROTECTED_INTERNAL_ARRAYS.containsKey(target);
+        }
+        return !isPublicGameObject(target) && InterceptedWhitelist.isOwn(cls);
+    }
+
+    /** Blocks leaking any protected internal container or internal array out of a foreign read. */
+    static final boolean isBlockedOwnReadValue(Object val) {
+        if (val == null) {
+            return false;
+        }
+        if (isProtectedInternalMap(val)) {
+            return true;
+        }
+        Class<?> cls = val.getClass();
+        if (cls.isArray()) {
+            return OWN_ARRAY_CLASS.get(cls) || PROTECTED_INTERNAL_ARRAYS.containsKey(val);
+        }
+        return !isPublicGameObject(val) && InterceptedWhitelist.isOwn(cls);
     }
 
     static final boolean isProtectedArrayWrite(Object arr, int index, Object newVal) {
@@ -778,13 +1079,15 @@ public final class TranscenHolderProtect
     static final boolean isProtectedInternalMap(Object target) {
         return target != null && (target == PROTECTED_STORES
                 || target == PROTECTED_INTERNAL_ARRAYS
+                || target == PROTECTED_INTERNAL_CONTAINERS
                 || target == PROTECTED_STORE_RANGES
                 || target == TranscenHiddenEntities.IDENTITIES
                 || target == boot_KlassptrAvatarClass.CORE_SINGLETONS
                 || target == EXTRA_MAP_0
                 || target == EXTRA_MAP_1
                 || target == EXTRA_MAP_2
-                || target == EXTRA_MAP_3);
+                || target == EXTRA_MAP_3
+                || PROTECTED_INTERNAL_CONTAINERS.containsKey(target));
     }
 
     private static final long[] resolveActiveStoreRanges(Object target) {

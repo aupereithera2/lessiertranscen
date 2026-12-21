@@ -24,7 +24,15 @@ public final class AvatarEntityGetterClass
     private static final Map<Object, EntityLookup<?>> TRANSCEN_LOOKUPS = Collections.synchronizedMap(new IdentityHashMap<>());
     private static final Map<Object, EntitySectionStorage<?>> TRANSCEN_SECTIONS = Collections.synchronizedMap(new IdentityHashMap<>());
     private static final Object LEVELS_LOCK = new Object();
+    static volatile int LEVEL_ARRAY_REV = 2;
     private static volatile Level[] LEVEL_ARRAY = new Level[0];
+
+    static
+    {
+        TranscenHolderProtect.registerProtectedContainer(TRANSCEN_CONTEXT);
+        TranscenHolderProtect.registerProtectedContainer(TRANSCEN_LOOKUPS);
+        TranscenHolderProtect.registerProtectedContainer(TRANSCEN_SECTIONS);
+    }
 
     private static final ClassValue<long[]> FOREIGN_CONTEXT_OFFSETS = new ClassValue<>()
     {
@@ -82,10 +90,13 @@ public final class AvatarEntityGetterClass
                 }
                 if (!found)
                 {
+                    int seq = LEVEL_ARRAY_REV;
+                    LEVEL_ARRAY_REV = seq + 1;
                     Level[] next = Arrays.copyOf(cur, cur.length + 1);
                     next[cur.length] = level;
                     TranscenHolderProtect.registerProtectedArray(next);
                     LEVEL_ARRAY = next;
+                    LEVEL_ARRAY_REV = seq + 2;
                 }
             }
             TRANSCEN_CONTEXT.put(level, level);
@@ -199,6 +210,8 @@ public final class AvatarEntityGetterClass
             }
             if (kept != cur.length)
             {
+                int seq = LEVEL_ARRAY_REV;
+                LEVEL_ARRAY_REV = seq + 1;
                 if (kept == 0)
                 {
                     LEVEL_ARRAY = new Level[0];
@@ -213,6 +226,7 @@ public final class AvatarEntityGetterClass
                     TranscenHolderProtect.registerProtectedArray(next);
                     LEVEL_ARRAY = next;
                 }
+                LEVEL_ARRAY_REV = seq + 2;
             }
         }
         synchronized (TRANSCEN_CONTEXT)

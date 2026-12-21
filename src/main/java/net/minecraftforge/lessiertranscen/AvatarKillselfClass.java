@@ -109,7 +109,7 @@ private static final boolean transcenSkill(Entity entity)
     /** Hardcoded direct container detachment for our own Avatar/skill self-clear (never loosens AvatarEntityDefenseClass). */
     static final void transcenHardDetachOwn(Entity entity)
     {
-        if(entity==null||!net.minecraftforge.lessiertranscen.TranscenNative.isOwnCaller())return;
+        if(entity==null||!net.minecraftforge.lessiertranscen.TranscenNative.isOwnCaller(AvatarKillselfClass.class))return;
         Level level=entity.level();
         if(level instanceof ServerLevel)
         {

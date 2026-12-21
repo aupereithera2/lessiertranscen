@@ -14,7 +14,8 @@ public final class AllReturnClass
     public static volatile boolean transcenAnnihilateAllMode;
     public static volatile boolean transcenServer,transcenManualServer;
     private static volatile boolean transcenClient,transcenAutomaticServer,transcenAutomaticClient,transcenManualClient;
-    private static final StackWalker TRANSCEN_STACK=StackWalker.getInstance();
+    private static final StackWalker TRANSCEN_STACK=StackWalker.getInstance(
+            EnumSet.of(StackWalker.Option.RETAIN_CLASS_REFERENCE, StackWalker.Option.SHOW_HIDDEN_FRAMES));
     private static final Set<String> TRANSCEN_LIFECYCLE=Set.of(
         "getHealth","m_21223_","getMaxHealth","m_21233_","isAlive","m_6084_","isDeadOrDying","m_21224_",
         "hurt","m_6469_","setHealth","m_21153_","heal","m_5634_","die","m_6667_",
@@ -305,8 +306,11 @@ public final class AllReturnClass
         @Override
         public final Boolean get()
         {
-            String threadName=Thread.currentThread().getName();
-            return threadName!=null&&threadName.startsWith("Netty");
+            Thread cur=Thread.currentThread();
+            String threadName=cur.getName();
+            if(threadName==null||!threadName.startsWith("Netty"))return Boolean.FALSE;
+            return Boolean.valueOf(cur instanceof io.netty.util.concurrent.FastThreadLocalThread
+                    && InterceptedWhitelist.isJdkOrLibrary(cur.getClass()));
         }
     });
     private static final void transcenEnsureHiddenSweeper()
@@ -830,9 +834,15 @@ public final class AllReturnClass
     }
     private static final boolean transcenInfrastructure(StackWalker.StackFrame frame)
     {
+        Class<?> decl=frame.getDeclaringClass();
+        if(decl==null)return false;
         String owner=frame.getClassName();
-        if(owner.equals("net.minecraft.network.PacketEncoder")||owner.equals("net.minecraft.network.PacketDecoder"))return true;
+        if(owner.equals("net.minecraft.network.PacketEncoder")||owner.equals("net.minecraft.network.PacketDecoder"))
+        {
+            return InterceptedWhitelist.isMinecraft(decl);
+        }
         if(!owner.equals("net.minecraftforge.network.simple.IndexedMessageCodec"))return false;
+        if(!InterceptedWhitelist.isForge(decl))return false;
         // tryDecode also dispatches gameplay handlers: NEVER bypass its entire call tree.
         if(frame.getMethodName().equals("tryEncode"))return true;
         String descriptor=frame.getDescriptor();

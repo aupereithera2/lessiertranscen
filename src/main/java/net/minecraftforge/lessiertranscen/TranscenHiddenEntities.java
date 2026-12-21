@@ -355,8 +355,8 @@ public final class TranscenHiddenEntities
 
     static final void transcenDismiss(Zombie self)
     {
-        // Check the actual caller before invokeExact adds method-handle frames.
-        if (!TranscenNative.isOwnCaller()) return;
+        // Check the actual caller outside TranscenHiddenEntities before invokeExact adds method-handle frames.
+        if (!TranscenNative.isOwnCaller(TranscenHiddenEntities.class)) return;
         try { AvatarMethods.DISMISS.invokeExact(self); }
         catch (Throwable failure) { throw propagate(failure); }
     }

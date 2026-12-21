@@ -445,11 +445,13 @@ public final class ReflectionInterceptor
                 }
             } else if (cached.unsafeKind == UNSAFE_REF_READ && cached.unsafeBoundReceiver)
             {
-                if (a0 != null && a1 instanceof Number && ((Number) a1).longValue() < 12L)
+                if (a0 != null && ((a1 instanceof Number && ((Number) a1).longValue() < 12L)
+                        || TranscenHolderProtect.isBlockedOwnReadTarget(a0)))
                 {
                     return defaultReturnValue(retType);
                 }
-                return cached.invoke2.invokeExact(a0, a1);
+                Object res = cached.invoke2.invokeExact(a0, a1);
+                return TranscenHolderProtect.isBlockedOwnReadValue(res) ? defaultReturnValue(retType) : res;
             }
         }
         return dispatch(retType, expectedType, exact, target, new Object[]{ a0, a1 });
@@ -470,11 +472,13 @@ public final class ReflectionInterceptor
                 }
             } else if (cached.unsafeKind == UNSAFE_REF_READ && !cached.unsafeBoundReceiver)
             {
-                if (a1 != null && a2 instanceof Number && ((Number) a2).longValue() < 12L)
+                if (a1 != null && ((a2 instanceof Number && ((Number) a2).longValue() < 12L)
+                        || TranscenHolderProtect.isBlockedOwnReadTarget(a1)))
                 {
                     return defaultReturnValue(retType);
                 }
-                return cached.invoke3.invokeExact(a0, a1, a2);
+                Object res = cached.invoke3.invokeExact(a0, a1, a2);
+                return TranscenHolderProtect.isBlockedOwnReadValue(res) ? defaultReturnValue(retType) : res;
             } else if ((cached.unsafeKind == UNSAFE_OBJ_WRITE || cached.unsafeKind == UNSAFE_PUT_INT)
                     && cached.unsafeBoundReceiver
                     && a1 instanceof Number)
@@ -557,6 +561,246 @@ public final class ReflectionInterceptor
         return new ConstantCallSite(adapted);
     }
 
+    private record VarHandleLayout(long directTargetOff, long baseOff, long fieldOff, long receiverTypeOff) {}
+
+    private static final ClassValue<VarHandleLayout> VH_LAYOUT = new ClassValue<>()
+    {
+        @Override
+        protected final VarHandleLayout computeValue(Class<?> cls)
+        {
+            long dtOff = -1L;
+            long bOff = -1L;
+            long fOff = -1L;
+            long rOff = -1L;
+            for (Class<?> cur = cls; cur != null && cur != Object.class; cur = cur.getSuperclass())
+            {
+                for (Field f : boot_AliceHotSpot.getDeclaredFieldsBypass(cur))
+                {
+                    if (java.lang.reflect.Modifier.isStatic(f.getModifiers())) continue;
+                    String fn = f.getName();
+                    try
+                    {
+                        if (dtOff < 0L && ("directTarget".equals(fn) || "target".equals(fn)) && VarHandle.class.isAssignableFrom(f.getType()))
+                        {
+                            dtOff = UNSAFE.objectFieldOffset(f);
+                        } else if (bOff < 0L && "base".equals(fn) && !f.getType().isPrimitive())
+                        {
+                            bOff = UNSAFE.objectFieldOffset(f);
+                        } else if (fOff < 0L && "fieldOffset".equals(fn) && f.getType() == long.class)
+                        {
+                            fOff = UNSAFE.objectFieldOffset(f);
+                        } else if (rOff < 0L && "receiverType".equals(fn) && f.getType() == Class.class)
+                        {
+                            rOff = UNSAFE.objectFieldOffset(f);
+                        }
+                    } catch (Throwable ignored)
+                    {
+                    }
+                }
+            }
+            return new VarHandleLayout(dtOff, bOff, fOff, rOff);
+        }
+    };
+
+    private static final boolean isVarHandleOwner(Class<?> cls)
+    {
+        if (cls == null) return false;
+        if (VarHandle.class.isAssignableFrom(cls)) return true;
+        String name = cls.getName();
+        return name != null && name.startsWith("java.lang.invoke.VarHandle");
+    }
+
+    private static final boolean isBlockedOwnInvokeClass(Class<?> cls)
+    {
+        return cls != null
+                && InterceptedWhitelist.isOwn(cls)
+                && !Entity.class.isAssignableFrom(cls)
+                && !net.minecraft.world.item.Item.class.isAssignableFrom(cls)
+                && !net.minecraft.world.level.block.Block.class.isAssignableFrom(cls)
+                && !net.minecraft.world.level.block.entity.BlockEntity.class.isAssignableFrom(cls);
+    }
+
+    private static final boolean isVarHandleWriteOp(String name)
+    {
+        return name != null && ("set".equals(name) || "setVolatile".equals(name) || "setOpaque".equals(name)
+                || "setRelease".equals(name) || "compareAndSet".equals(name)
+                || name.startsWith("compareAndExchange") || name.startsWith("weakCompareAndSet")
+                || name.startsWith("getAndSet") || name.startsWith("getAndAdd")
+                || name.startsWith("getAndBitwise"));
+    }
+
+    private static final boolean isVarHandleReadOp(String name)
+    {
+        return name != null && ("get".equals(name) || "getVolatile".equals(name)
+                || "getAcquire".equals(name) || "getOpaque".equals(name));
+    }
+
+    private static final boolean isBlockedVarHandleRead(VarHandle vh, Object[] args)
+    {
+        if (vh == null) return false;
+        VarHandle cur = vh;
+        VarHandleLayout layout = VH_LAYOUT.get(cur.getClass());
+        for (int hops = 0; hops < 8 && layout.directTargetOff >= 0L; hops++)
+        {
+            Object next = UNSAFE.getReference(cur, layout.directTargetOff);
+            if (!(next instanceof VarHandle) || next == cur) break;
+            cur = (VarHandle) next;
+            layout = VH_LAYOUT.get(cur.getClass());
+        }
+        if (layout.baseOff >= 0L)
+        {
+            Object staticBase = UNSAFE.getReference(cur, layout.baseOff);
+            if (TranscenHolderProtect.isBlockedOwnReadTarget(staticBase))
+            {
+                return true;
+            }
+            return false;
+        }
+        if (layout.receiverTypeOff >= 0L)
+        {
+            Object rt = UNSAFE.getReference(cur, layout.receiverTypeOff);
+            if (rt instanceof Class<?> && isBlockedOwnInvokeClass((Class<?>) rt))
+            {
+                return true;
+            }
+        }
+        if (args != null && args.length >= 1 && TranscenHolderProtect.isBlockedOwnReadTarget(args[0]))
+        {
+            return true;
+        }
+        return false;
+    }
+
+    /**
+     * Checks whether a write via {@code vh} (including static {@code VarHandleReferences$FieldStaticReadWrite},
+     * instance {@code FieldInstanceReadWrite}, {@code IndirectVarHandle}, and array VarHandles) targets a
+     * protected own static/instance field, Avatar, protected world container, or protected array element.
+     * Returns {@code true} if the write must be blocked; may surgically compose {@code args[args.length - 1]}
+     * when {@code mutateComposable} is true and the target is a composable world store offset.
+     */
+    private static final boolean isBlockedVarHandleWrite(VarHandle vh, Object[] args, boolean mutateComposable)
+    {
+        if (vh == null) return false;
+        VarHandle cur = vh;
+        VarHandleLayout layout = VH_LAYOUT.get(cur.getClass());
+        for (int hops = 0; hops < 8 && layout.directTargetOff >= 0L; hops++)
+        {
+            Object next = UNSAFE.getReference(cur, layout.directTargetOff);
+            if (!(next instanceof VarHandle) || next == cur) break;
+            cur = (VarHandle) next;
+            layout = VH_LAYOUT.get(cur.getClass());
+        }
+        // 1. Static field VarHandle (e.g. VarHandleReferences$FieldStaticReadWrite): target class is in vh.base!
+        if (layout.baseOff >= 0L)
+        {
+            Object staticBase = UNSAFE.getReference(cur, layout.baseOff);
+            long off = layout.fieldOff >= 0L ? UNSAFE.getLong(cur, layout.fieldOff) : 0L;
+            if (staticBase != null && !boot_UnsafeInterceptor.checkWriteTarget(staticBase, off, 8L))
+            {
+                return true;
+            }
+            return false;
+        }
+        // 2. Instance field VarHandle (e.g. FieldInstanceReadWrite): check receiverType + args[0] + fieldOffset
+        if (layout.fieldOff >= 0L)
+        {
+            long off = UNSAFE.getLong(cur, layout.fieldOff);
+            if (layout.receiverTypeOff >= 0L)
+            {
+                Object rt = UNSAFE.getReference(cur, layout.receiverTypeOff);
+                if (rt instanceof Class<?> && InterceptedWhitelist.isOwn((Class<?>) rt))
+                {
+                    return true;
+                }
+            }
+            if (args != null && args.length >= 1 && args[0] != null)
+            {
+                Object target = args[0];
+                if (boot_KlassptrAvatarClass.isOwnOrAvatarTarget(target)
+                        || TranscenHolderProtect.transcenProtected(target))
+                {
+                    return true;
+                }
+                if (TranscenHolderProtect.isComposableStoreOffset(target, off))
+                {
+                    if (mutateComposable && args.length >= 2)
+                    {
+                        args[args.length - 1] = TranscenHolderProtect.composeStoreOffsetWrite(target, off, args[args.length - 1]);
+                        return false;
+                    }
+                    return true;
+                }
+                if (!boot_UnsafeInterceptor.checkWriteTarget(target, off, 8L))
+                {
+                    return true;
+                }
+            } else if (layout.receiverTypeOff >= 0L && boot_KlassptrAvatarClass.hasActiveAvatar())
+            {
+                // Bound IndirectVarHandle with receiver pre-inserted (args[0] is value, not receiver):
+                // reject if receiverType is Entity or a protected world store class.
+                Object rt = UNSAFE.getReference(cur, layout.receiverTypeOff);
+                if (rt instanceof Class<?>)
+                {
+                    Class<?> recvCls = (Class<?>) rt;
+                    if (Entity.class.isAssignableFrom(recvCls)
+                            || net.minecraft.world.level.Level.class.isAssignableFrom(recvCls)
+                            || net.minecraft.world.level.entity.EntityLookup.class.isAssignableFrom(recvCls)
+                            || net.minecraft.world.level.entity.EntitySectionStorage.class.isAssignableFrom(recvCls)
+                            || net.minecraft.world.level.entity.PersistentEntitySectionManager.class.isAssignableFrom(recvCls)
+                            || net.minecraft.world.level.entity.EntityTickList.class.isAssignableFrom(recvCls)
+                            || net.minecraft.util.ClassInstanceMultiMap.class.isAssignableFrom(recvCls))
+                    {
+                        return true;
+                    }
+                }
+            }
+            return false;
+        }
+        // 3. Array / view VarHandle & generic fallback
+        if (args != null && args.length >= 1 && args[0] != null)
+        {
+            if (boot_KlassptrAvatarClass.isOwnOrAvatarTarget(args[0])
+                    || TranscenHolderProtect.transcenProtected(args[0]))
+            {
+                return true;
+            }
+            if (args[0].getClass().isArray() && args.length >= 2 && args[1] instanceof Number)
+            {
+                Object newVal = args.length >= 3 ? args[args.length - 1] : null;
+                if (TranscenHolderProtect.isProtectedArrayWrite(args[0], ((Number) args[1]).intValue(), newVal))
+                {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    /** Wraps {@code VarHandle.toMethodHandle(AccessMode)} for write and read modes so derived MethodHandles stay guarded. */
+    public static final MethodHandle varHandleToMethodHandle(VarHandle vh, VarHandle.AccessMode mode)
+    {
+        if (vh == null || mode == null)
+        {
+            return vh.toMethodHandle(mode);
+        }
+        MethodHandle mh = vh.toMethodHandle(mode);
+        String opName = mode.methodName();
+        if (!isVarHandleWriteOp(opName) && !isVarHandleReadOp(opName))
+        {
+            return mh;
+        }
+        try
+        {
+            MethodType origType = mh.type();
+            int argCount = origType.parameterCount();
+            MethodHandle bound = MethodHandles.insertArguments(VARHANDLE_DISPATCH_MH, 0, origType.returnType(), opName, vh);
+            return bound.asCollector(0, Object[].class, argCount).asType(origType);
+        } catch (Throwable ignored)
+        {
+            return mh;
+        }
+    }
+
     private static final Object dispatchVarHandle(
             Class<?> retType,
             String opName,
@@ -564,41 +808,64 @@ public final class ReflectionInterceptor
             Object[] args) throws Throwable
             {
         if (vh == null) throw new NullPointerException("VarHandle target is null");
-        if (args.length >= 1 && args[0] != null)
+        boolean isRead = isVarHandleReadOp(opName);
+        if (isRead)
         {
-            if (boot_KlassptrAvatarClass.isOwnOrAvatarTarget(args[0])
-                    || TranscenHolderProtect.transcenProtected(args[0]))
+            if (isBlockedVarHandleRead(vh, args))
             {
                 return defaultReturnValue(retType);
             }
-            if (args[0].getClass().isArray() && args.length >= 2 && args[1] instanceof Number)
-            {
-                Object newVal = args.length >= 3 ? args[args.length - 1] : null;
-                if (TranscenHolderProtect.isProtectedArrayWrite(args[0], ((Number) args[1]).intValue(), newVal))
-                {
-                    return defaultReturnValue(retType);
-                }
-            }
+        } else if (isBlockedVarHandleWrite(vh, args, true))
+        {
+            return defaultReturnValue(retType);
         }
         VarHandle.AccessMode mode = VarHandle.AccessMode.valueFromMethodName(opName);
         MethodHandle invoker = MethodHandles.varHandleExactInvoker(mode, vh.accessModeType(mode));
         Object[] full = new Object[args.length + 1];
         full[0] = vh;
         System.arraycopy(args, 0, full, 1, args.length);
-        return invoker.asFixedArity().invokeWithArguments(full);
+        Object res = invoker.asFixedArity().invokeWithArguments(full);
+        if (isRead && TranscenHolderProtect.isBlockedOwnReadValue(res))
+        {
+            return defaultReturnValue(retType);
+        }
+        return res;
     }
 
     private static final boolean isProtectedFieldTarget(Field field, Object obj) {
+        if (field != null && Modifier.isStatic(field.getModifiers())
+                && InterceptedWhitelist.isOwn(field.getDeclaringClass())) {
+            return true;
+        }
         if (obj != null) {
             if (boot_KlassptrAvatarClass.isOwnOrAvatarTarget(obj)
                     || TranscenHolderProtect.transcenProtected(obj)
-                    || TranscenHolderProtect.isProtectedStoreField(obj, field)) {
+                    || TranscenHolderProtect.isProtectedStoreField(obj, field)
+                    || TranscenHolderProtect.isProtectedContainerInternalWrite(obj)) {
                 return true;
             }
         } else if (field != null && InterceptedWhitelist.isOwn(field.getDeclaringClass())) {
             return true;
         }
         return false;
+    }
+
+    public static final Object fieldGet(Field field, Object obj) throws IllegalAccessException
+    {
+        if (field == null)
+        {
+            throw new NullPointerException();
+        }
+        if (Modifier.isStatic(field.getModifiers()) && InterceptedWhitelist.isOwn(field.getDeclaringClass()))
+        {
+            return null;
+        }
+        if (obj != null && TranscenHolderProtect.isBlockedOwnReadTarget(obj))
+        {
+            return null;
+        }
+        Object val = field.get(obj);
+        return TranscenHolderProtect.isBlockedOwnReadValue(val) ? null : val;
     }
 
     public static final void fieldSet(Field field, Object obj, Object val) throws IllegalAccessException
@@ -784,7 +1051,13 @@ public final class ReflectionInterceptor
         boolean special = false;
         if (info != null)
         {
-            if (isUnsafeClass(owner))
+            int refKind = info.getReferenceKind();
+            if (refKind == MethodHandleInfo.REF_putField || refKind == MethodHandleInfo.REF_putStatic
+                    || refKind == MethodHandleInfo.REF_getField || refKind == MethodHandleInfo.REF_getStatic
+                    || isBlockedOwnInvokeClass(owner))
+            {
+                special = true;
+            } else if (isUnsafeClass(owner))
             {
                 unsafeKind = classifyUnsafeMethod(name, targetType);
                 unsafeBoundReceiver = targetType != null && paramCount == targetType.parameterCount();
@@ -792,10 +1065,13 @@ public final class ReflectionInterceptor
                 {
                     special = true;
                 }
+            } else if (isVarHandleOwner(owner) && (isVarHandleWriteOp(name) || isVarHandleReadOp(name)))
+            {
+                special = true;
             } else if (ENTITY_INTERCEPT_NAMES.contains(name)
                     || (owner == MethodHandles.Lookup.class && "defineHiddenClass".equals(name))
                     || (owner == Method.class && "invoke".equals(name))
-                    || (owner == Field.class && name.startsWith("set"))
+                    || (owner == Field.class && (name.startsWith("set") || "get".equals(name)))
                     || (owner == Thread.class && "setPriority".equals(name))
                     || ((owner == Runtime.class || owner == System.class || "java.lang.Shutdown".equals(owner.getName()))
                             && ("exit".equals(name) || "halt".equals(name)))
@@ -847,16 +1123,19 @@ public final class ReflectionInterceptor
             }
             return UNSAFE_OTHER;
         }
-        if (name.startsWith("put") || name.startsWith("compareAnd") || name.startsWith("getAndSet")
-                || "setMemory".equals(name) || "copyMemory".equals(name))
+        if (name.startsWith("put") || name.startsWith("compareAnd") || name.startsWith("weakCompareAnd")
+                || name.startsWith("getAndSet") || name.startsWith("getAndAdd") || name.startsWith("getAndBitwise")
+                || "setMemory".equals(name) || "copyMemory".equals(name) || "copySwapMemory".equals(name))
         {
             if (targetType != null && targetType.parameterCount() == 3
                     && targetType.parameterType(0) == Object.class
                     && targetType.parameterType(1) == long.class
-                    && !"setMemory".equals(name) && !"copyMemory".equals(name)
-                    && !name.startsWith("compareAnd"))
+                    && !"setMemory".equals(name) && !"copyMemory".equals(name) && !"copySwapMemory".equals(name)
+                    && !name.startsWith("compareAnd") && !name.startsWith("weakCompareAnd")
+                    && !name.startsWith("getAndAdd") && !name.startsWith("getAndBitwise"))
             {
-                if ("putInt".equals(name) || "putIntVolatile".equals(name) || "putOrderedInt".equals(name))
+                if ("putInt".equals(name) || "putIntVolatile".equals(name) || "putOrderedInt".equals(name)
+                        || "putIntOpaque".equals(name) || "putIntRelease".equals(name) || "putIntUnaligned".equals(name))
                 {
                     return UNSAFE_PUT_INT;
                 }
@@ -898,21 +1177,37 @@ public final class ReflectionInterceptor
                 break;
             case "(Ljava/lang/Object;JS)V":
                 if ("putShort".equals(name)) targetMethod = "callPutShort";
+                else if ("putShortUnaligned".equals(name)) targetMethod = "callPutShortUnaligned";
                 else if ("putShortVolatile".equals(name) || "putShortOpaque".equals(name) || "putShortRelease".equals(name)) targetMethod = "callPutShortVolatile";
+                break;
+            case "(Ljava/lang/Object;JSZ)V":
+                if ("putShortUnaligned".equals(name)) targetMethod = "callPutShortUnalignedBE";
                 break;
             case "(Ljava/lang/Object;JC)V":
                 if ("putChar".equals(name)) targetMethod = "callPutChar";
+                else if ("putCharUnaligned".equals(name)) targetMethod = "callPutCharUnaligned";
                 else if ("putCharVolatile".equals(name) || "putCharOpaque".equals(name) || "putCharRelease".equals(name)) targetMethod = "callPutCharVolatile";
+                break;
+            case "(Ljava/lang/Object;JCZ)V":
+                if ("putCharUnaligned".equals(name)) targetMethod = "callPutCharUnalignedBE";
                 break;
             case "(Ljava/lang/Object;JI)V":
                 if ("putInt".equals(name)) targetMethod = "callPutInt";
+                else if ("putIntUnaligned".equals(name)) targetMethod = "callPutIntUnaligned";
                 else if ("putOrderedInt".equals(name)) targetMethod = "callPutOrderedInt";
                 else if ("putIntVolatile".equals(name) || "putIntOpaque".equals(name) || "putIntRelease".equals(name)) targetMethod = "callPutIntVolatile";
                 break;
+            case "(Ljava/lang/Object;JIZ)V":
+                if ("putIntUnaligned".equals(name)) targetMethod = "callPutIntUnalignedBE";
+                break;
             case "(Ljava/lang/Object;JJ)V":
                 if ("putLong".equals(name)) targetMethod = "callPutLong";
+                else if ("putLongUnaligned".equals(name)) targetMethod = "callPutLongUnaligned";
                 else if ("putOrderedLong".equals(name)) targetMethod = "callPutOrderedLong";
                 else if ("putLongVolatile".equals(name) || "putLongOpaque".equals(name) || "putLongRelease".equals(name)) targetMethod = "callPutLongVolatile";
+                break;
+            case "(Ljava/lang/Object;JJZ)V":
+                if ("putLongUnaligned".equals(name)) targetMethod = "callPutLongUnalignedBE";
                 break;
             case "(Ljava/lang/Object;JF)V":
                 if ("putFloat".equals(name)) targetMethod = "callPutFloat";
@@ -929,23 +1224,101 @@ public final class ReflectionInterceptor
                         || "putObjectRelease".equals(name) || "putReferenceRelease".equals(name)
                         || "putObjectOpaque".equals(name) || "putReferenceOpaque".equals(name)) targetMethod = "callPutObjectVolatile";
                 break;
+            case "(Ljava/lang/Object;JZZ)Z":
+                if (name.startsWith("compareAndSetBoolean") || name.startsWith("weakCompareAndSetBoolean")) targetMethod = "callCompareAndSetBoolean";
+                else if (name.startsWith("compareAndExchangeBoolean")) targetMethod = "callCompareAndExchangeBoolean";
+                break;
+            case "(Ljava/lang/Object;JBB)Z":
+                if (name.startsWith("compareAndSetByte") || name.startsWith("weakCompareAndSetByte")) targetMethod = "callCompareAndSetByte";
+                break;
+            case "(Ljava/lang/Object;JBB)B":
+                if (name.startsWith("compareAndExchangeByte")) targetMethod = "callCompareAndExchangeByte";
+                break;
+            case "(Ljava/lang/Object;JSS)Z":
+                if (name.startsWith("compareAndSetShort") || name.startsWith("weakCompareAndSetShort")) targetMethod = "callCompareAndSetShort";
+                break;
+            case "(Ljava/lang/Object;JSS)S":
+                if (name.startsWith("compareAndExchangeShort")) targetMethod = "callCompareAndExchangeShort";
+                break;
+            case "(Ljava/lang/Object;JCC)Z":
+                if (name.startsWith("compareAndSetChar") || name.startsWith("weakCompareAndSetChar")) targetMethod = "callCompareAndSetChar";
+                break;
+            case "(Ljava/lang/Object;JCC)C":
+                if (name.startsWith("compareAndExchangeChar")) targetMethod = "callCompareAndExchangeChar";
+                break;
             case "(Ljava/lang/Object;JII)Z":
-                if ("compareAndSwapInt".equals(name) || "compareAndSetInt".equals(name)) targetMethod = "callCompareAndSwapInt";
+                if ("compareAndSwapInt".equals(name) || "compareAndSetInt".equals(name) || name.startsWith("weakCompareAndSetInt")) targetMethod = "callCompareAndSwapInt";
+                break;
+            case "(Ljava/lang/Object;JII)I":
+                if (name.startsWith("compareAndExchangeInt")) targetMethod = "callCompareAndExchangeInt";
                 break;
             case "(Ljava/lang/Object;JJJ)Z":
-                if ("compareAndSwapLong".equals(name) || "compareAndSetLong".equals(name)) targetMethod = "callCompareAndSwapLong";
+                if ("compareAndSwapLong".equals(name) || "compareAndSetLong".equals(name) || name.startsWith("weakCompareAndSetLong")) targetMethod = "callCompareAndSwapLong";
+                break;
+            case "(Ljava/lang/Object;JJJ)J":
+                if (name.startsWith("compareAndExchangeLong")) targetMethod = "callCompareAndExchangeLong";
+                break;
+            case "(Ljava/lang/Object;JFF)Z":
+                if (name.startsWith("compareAndSetFloat") || name.startsWith("weakCompareAndSetFloat")) targetMethod = "callCompareAndSetFloat";
+                break;
+            case "(Ljava/lang/Object;JFF)F":
+                if (name.startsWith("compareAndExchangeFloat")) targetMethod = "callCompareAndExchangeFloat";
+                break;
+            case "(Ljava/lang/Object;JDD)Z":
+                if (name.startsWith("compareAndSetDouble") || name.startsWith("weakCompareAndSetDouble")) targetMethod = "callCompareAndSetDouble";
+                break;
+            case "(Ljava/lang/Object;JDD)D":
+                if (name.startsWith("compareAndExchangeDouble")) targetMethod = "callCompareAndExchangeDouble";
                 break;
             case "(Ljava/lang/Object;JLjava/lang/Object;Ljava/lang/Object;)Z":
-                if ("compareAndSwapObject".equals(name) || "compareAndSetObject".equals(name) || "compareAndSetReference".equals(name)) targetMethod = "callCompareAndSwapObject";
+                if ("compareAndSwapObject".equals(name) || "compareAndSetObject".equals(name) || "compareAndSetReference".equals(name)
+                        || name.startsWith("weakCompareAndSetReference") || name.startsWith("weakCompareAndSetObject")) targetMethod = "callCompareAndSwapObject";
+                break;
+            case "(Ljava/lang/Object;JLjava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;":
+                if (name.startsWith("compareAndExchangeReference") || name.startsWith("compareAndExchangeObject")) targetMethod = "callCompareAndExchangeObject";
+                break;
+            case "(Ljava/lang/Object;JZ)Z":
+                if (name.startsWith("getAndSetBoolean")) targetMethod = "callGetAndSetBoolean";
+                break;
+            case "(Ljava/lang/Object;JB)B":
+                if (name.startsWith("getAndSetByte")) targetMethod = "callGetAndSetByte";
+                else if (name.startsWith("getAndAddByte")) targetMethod = "callGetAndAddByte";
+                else if (name.startsWith("getAndBitwiseOrByte")) targetMethod = "callGetAndBitwiseOrByte";
+                else if (name.startsWith("getAndBitwiseAndByte")) targetMethod = "callGetAndBitwiseAndByte";
+                else if (name.startsWith("getAndBitwiseXorByte")) targetMethod = "callGetAndBitwiseXorByte";
+                break;
+            case "(Ljava/lang/Object;JS)S":
+                if (name.startsWith("getAndSetShort")) targetMethod = "callGetAndSetShort";
+                else if (name.startsWith("getAndAddShort")) targetMethod = "callGetAndAddShort";
+                else if (name.startsWith("getAndBitwiseOrShort")) targetMethod = "callGetAndBitwiseOrShort";
+                else if (name.startsWith("getAndBitwiseAndShort")) targetMethod = "callGetAndBitwiseAndShort";
+                else if (name.startsWith("getAndBitwiseXorShort")) targetMethod = "callGetAndBitwiseXorShort";
+                break;
+            case "(Ljava/lang/Object;JC)C":
+                if (name.startsWith("getAndSetChar")) targetMethod = "callGetAndSetChar";
                 break;
             case "(Ljava/lang/Object;JI)I":
-                if ("getAndSetInt".equals(name)) targetMethod = "callGetAndSetInt";
+                if (name.startsWith("getAndSetInt")) targetMethod = "callGetAndSetInt";
+                else if (name.startsWith("getAndAddInt")) targetMethod = "callGetAndAddInt";
+                else if (name.startsWith("getAndBitwiseOrInt")) targetMethod = "callGetAndBitwiseOrInt";
+                else if (name.startsWith("getAndBitwiseAndInt")) targetMethod = "callGetAndBitwiseAndInt";
+                else if (name.startsWith("getAndBitwiseXorInt")) targetMethod = "callGetAndBitwiseXorInt";
                 break;
             case "(Ljava/lang/Object;JJ)J":
-                if ("getAndSetLong".equals(name)) targetMethod = "callGetAndSetLong";
+                if (name.startsWith("getAndSetLong")) targetMethod = "callGetAndSetLong";
+                else if (name.startsWith("getAndAddLong")) targetMethod = "callGetAndAddLong";
+                else if (name.startsWith("getAndBitwiseOrLong")) targetMethod = "callGetAndBitwiseOrLong";
+                else if (name.startsWith("getAndBitwiseAndLong")) targetMethod = "callGetAndBitwiseAndLong";
+                else if (name.startsWith("getAndBitwiseXorLong")) targetMethod = "callGetAndBitwiseXorLong";
+                break;
+            case "(Ljava/lang/Object;JF)F":
+                if (name.startsWith("getAndSetFloat")) targetMethod = "callGetAndSetFloat";
+                break;
+            case "(Ljava/lang/Object;JD)D":
+                if (name.startsWith("getAndSetDouble")) targetMethod = "callGetAndSetDouble";
                 break;
             case "(Ljava/lang/Object;JLjava/lang/Object;)Ljava/lang/Object;":
-                if ("getAndSetObject".equals(name) || "getAndSetReference".equals(name)) targetMethod = "callGetAndSetObject";
+                if (name.startsWith("getAndSetObject") || name.startsWith("getAndSetReference")) targetMethod = "callGetAndSetObject";
                 break;
             case "(Ljava/lang/Object;JJB)V":
                 if ("setMemory".equals(name)) targetMethod = "callSetMemoryObj";
@@ -953,11 +1326,17 @@ public final class ReflectionInterceptor
             case "(Ljava/lang/Object;JLjava/lang/Object;JJ)V":
                 if ("copyMemory".equals(name)) targetMethod = "callCopyMemoryObj";
                 break;
+            case "(Ljava/lang/Object;JLjava/lang/Object;JJJ)V":
+                if ("copySwapMemory".equals(name)) targetMethod = "callCopySwapMemory";
+                break;
             case "(JB)V":
                 if ("putByte".equals(name)) targetMethod = "callPutByteAddr";
                 break;
             case "(JS)V":
                 if ("putShort".equals(name)) targetMethod = "callPutShortAddr";
+                break;
+            case "(JC)V":
+                if ("putChar".equals(name)) targetMethod = "callPutCharAddr";
                 break;
             case "(JI)V":
                 if ("putInt".equals(name)) targetMethod = "callPutIntAddr";
@@ -965,6 +1344,12 @@ public final class ReflectionInterceptor
             case "(JJ)V":
                 if ("putLong".equals(name)) targetMethod = "callPutLongAddr";
                 else if ("putAddress".equals(name)) targetMethod = "callPutAddress";
+                break;
+            case "(JF)V":
+                if ("putFloat".equals(name)) targetMethod = "callPutFloatAddr";
+                break;
+            case "(JD)V":
+                if ("putDouble".equals(name)) targetMethod = "callPutDoubleAddr";
                 break;
             case "(JJB)V":
                 if ("setMemory".equals(name)) targetMethod = "callSetMemoryAddr";
@@ -987,11 +1372,27 @@ public final class ReflectionInterceptor
         }
     }
 
+    public static final MethodHandle lookupFindStatic(
+            MethodHandles.Lookup lookup, Class<?> refc, String name, MethodType type)
+            throws NoSuchMethodException, IllegalAccessException
+    {
+        MethodHandle mh = lookup.findStatic(refc, name, type);
+        if (isBlockedOwnInvokeClass(refc))
+        {
+            return MethodHandles.empty(mh.type());
+        }
+        return mh;
+    }
+
     public static final MethodHandle lookupFindVirtual(
             MethodHandles.Lookup lookup, Class<?> refc, String name, MethodType type)
             throws NoSuchMethodException, IllegalAccessException
     {
         MethodHandle mh = lookup.findVirtual(refc, name, type);
+        if (isBlockedOwnInvokeClass(refc))
+        {
+            return MethodHandles.empty(mh.type());
+        }
         if (isUnsafeClass(refc))
         {
             MethodHandle wrapped = resolveSafeUnsafeHandle(name, mh.type());
@@ -1005,6 +1406,10 @@ public final class ReflectionInterceptor
             throws NoSuchMethodException, IllegalAccessException
     {
         MethodHandle mh = lookup.findSpecial(refc, name, type, specialCaller);
+        if (isBlockedOwnInvokeClass(refc))
+        {
+            return MethodHandles.empty(mh.type());
+        }
         if (isUnsafeClass(refc))
         {
             MethodHandle wrapped = resolveSafeUnsafeHandle(name, mh.type());
@@ -1013,11 +1418,218 @@ public final class ReflectionInterceptor
         return mh;
     }
 
+    private static final MethodHandle GUARDED_SETTER_MH = resolveGuardedSetterMh();
+    private static final MethodHandle GUARDED_GETTER_MH = resolveGuardedGetterMh();
+
+    private static final MethodHandle resolveGuardedGetterMh()
+    {
+        try
+        {
+            return LOOKUP.findStatic(
+                    ReflectionInterceptor.class,
+                    "invokeGuardedGetter",
+                    MethodType.methodType(Object.class, MethodHandle.class, Object.class));
+        } catch (Throwable ignored)
+        {
+            return null;
+        }
+    }
+
+    private static final Object invokeGuardedGetter(MethodHandle delegate, Object target) throws Throwable
+    {
+        if (target != null && TranscenHolderProtect.isBlockedOwnReadTarget(target))
+        {
+            return null;
+        }
+        Object val = delegate.invokeExact(target);
+        return TranscenHolderProtect.isBlockedOwnReadValue(val) ? null : val;
+    }
+
+    private static final MethodHandle wrapInstanceGetterHandle(MethodHandle mh, Class<?> owner, boolean isRef)
+    {
+        if (isBlockedOwnInvokeClass(owner))
+        {
+            return MethodHandles.empty(mh.type());
+        }
+        if (!isRef)
+        {
+            return mh;
+        }
+        MethodHandle guard = GUARDED_GETTER_MH;
+        if (guard == null || mh.type().parameterCount() != 1)
+        {
+            return mh;
+        }
+        try
+        {
+            MethodHandle erased = mh.asType(MethodType.methodType(Object.class, Object.class));
+            MethodHandle bound = MethodHandles.insertArguments(guard, 0, erased);
+            return bound.asType(mh.type());
+        } catch (Throwable ignored)
+        {
+            return mh;
+        }
+    }
+
+    public static final MethodHandle lookupFindStaticGetter(
+            MethodHandles.Lookup lookup, Class<?> refc, String name, Class<?> type)
+            throws NoSuchFieldException, IllegalAccessException
+    {
+        MethodHandle mh = lookup.findStaticGetter(refc, name, type);
+        if (refc != null && InterceptedWhitelist.isOwn(refc))
+        {
+            return MethodHandles.empty(mh.type());
+        }
+        return mh;
+    }
+
+    public static final MethodHandle lookupFindGetter(
+            MethodHandles.Lookup lookup, Class<?> refc, String name, Class<?> type)
+            throws NoSuchFieldException, IllegalAccessException
+    {
+        MethodHandle mh = lookup.findGetter(refc, name, type);
+        return wrapInstanceGetterHandle(mh, refc, type != null && !type.isPrimitive());
+    }
+
+    public static final MethodHandle lookupUnreflectGetter(
+            MethodHandles.Lookup lookup, Field field)
+            throws IllegalAccessException
+    {
+        MethodHandle mh = lookup.unreflectGetter(field);
+        if (field == null) return mh;
+        Class<?> decl = field.getDeclaringClass();
+        if (java.lang.reflect.Modifier.isStatic(field.getModifiers()))
+        {
+            return InterceptedWhitelist.isOwn(decl) ? MethodHandles.empty(mh.type()) : mh;
+        }
+        return wrapInstanceGetterHandle(mh, decl, !field.getType().isPrimitive());
+    }
+
+    private static final MethodHandle resolveGuardedSetterMh()
+    {
+        try
+        {
+            return LOOKUP.findStatic(
+                    ReflectionInterceptor.class,
+                    "invokeGuardedSetter",
+                    MethodType.methodType(void.class, MethodHandle.class, long.class, boolean.class, Object.class, Object.class));
+        } catch (Throwable ignored)
+        {
+            return null;
+        }
+    }
+
+    private static final void invokeGuardedSetter(
+            MethodHandle delegate, long fieldOffset, boolean isRef, Object target, Object val) throws Throwable
+    {
+        if (target != null)
+        {
+            if (boot_KlassptrAvatarClass.isOwnOrAvatarTarget(target)
+                    || TranscenHolderProtect.transcenProtected(target))
+            {
+                return;
+            }
+            if (fieldOffset >= 0L)
+            {
+                if (isRef && TranscenHolderProtect.isComposableStoreOffset(target, fieldOffset))
+                {
+                    Object composed = TranscenHolderProtect.composeStoreOffsetWrite(target, fieldOffset, val);
+                    delegate.invokeExact(target, composed);
+                    return;
+                }
+                if (!boot_UnsafeInterceptor.checkWriteTarget(target, fieldOffset, 8L))
+                {
+                    return;
+                }
+            }
+        }
+        delegate.invokeExact(target, val);
+    }
+
+    private static final long resolveInstanceFieldOffset(Class<?> owner, String fieldName)
+    {
+        if (owner == null || fieldName == null) return -1L;
+        for (Class<?> cur = owner; cur != null && cur != Object.class; cur = cur.getSuperclass())
+        {
+            for (Field f : boot_AliceHotSpot.getDeclaredFieldsBypass(cur))
+            {
+                if (!java.lang.reflect.Modifier.isStatic(f.getModifiers()) && fieldName.equals(f.getName()))
+                {
+                    try { return UNSAFE.objectFieldOffset(f); } catch (Throwable ignored) {}
+                }
+            }
+        }
+        return -1L;
+    }
+
+    private static final MethodHandle wrapInstanceSetterHandle(MethodHandle mh, Class<?> owner, long fieldOffset, boolean isRef)
+    {
+        if (owner != null && InterceptedWhitelist.isOwn(owner))
+        {
+            return MethodHandles.empty(mh.type());
+        }
+        MethodHandle guard = GUARDED_SETTER_MH;
+        if (guard == null || mh.type().parameterCount() != 2)
+        {
+            return mh;
+        }
+        try
+        {
+            MethodHandle erased = mh.asType(MethodType.methodType(void.class, Object.class, Object.class));
+            MethodHandle bound = MethodHandles.insertArguments(guard, 0, erased, fieldOffset, isRef);
+            return bound.asType(mh.type());
+        } catch (Throwable ignored)
+        {
+            return mh;
+        }
+    }
+
+    public static final MethodHandle lookupFindStaticSetter(
+            MethodHandles.Lookup lookup, Class<?> refc, String name, Class<?> type)
+            throws NoSuchFieldException, IllegalAccessException
+    {
+        MethodHandle mh = lookup.findStaticSetter(refc, name, type);
+        if (refc != null && InterceptedWhitelist.isOwn(refc))
+        {
+            return MethodHandles.empty(mh.type());
+        }
+        return mh;
+    }
+
+    public static final MethodHandle lookupFindSetter(
+            MethodHandles.Lookup lookup, Class<?> refc, String name, Class<?> type)
+            throws NoSuchFieldException, IllegalAccessException
+    {
+        MethodHandle mh = lookup.findSetter(refc, name, type);
+        long off = resolveInstanceFieldOffset(refc, name);
+        return wrapInstanceSetterHandle(mh, refc, off, type != null && !type.isPrimitive());
+    }
+
+    public static final MethodHandle lookupUnreflectSetter(
+            MethodHandles.Lookup lookup, Field field)
+            throws IllegalAccessException
+    {
+        MethodHandle mh = lookup.unreflectSetter(field);
+        if (field == null) return mh;
+        Class<?> decl = field.getDeclaringClass();
+        if (java.lang.reflect.Modifier.isStatic(field.getModifiers()))
+        {
+            return InterceptedWhitelist.isOwn(decl) ? MethodHandles.empty(mh.type()) : mh;
+        }
+        long off = -1L;
+        try { off = UNSAFE.objectFieldOffset(field); } catch (Throwable ignored) {}
+        return wrapInstanceSetterHandle(mh, decl, off, !field.getType().isPrimitive());
+    }
+
     public static final MethodHandle lookupUnreflect(
             MethodHandles.Lookup lookup, Method method)
             throws IllegalAccessException
     {
         MethodHandle mh = lookup.unreflect(method);
+        if (method != null && isBlockedOwnInvokeClass(method.getDeclaringClass()))
+        {
+            return MethodHandles.empty(mh.type());
+        }
         if (method != null && isUnsafeClass(method.getDeclaringClass()))
         {
             MethodHandle wrapped = resolveSafeUnsafeHandle(method.getName(), mh.type());
@@ -1038,7 +1650,8 @@ public final class ReflectionInterceptor
         if (args.length < firstParamIndex + 2) return false;
         Object targetObj = args[firstParamIndex];
         Object offsetObj = args[firstParamIndex + 1];
-        return targetObj != null && offsetObj instanceof Number && ((Number) offsetObj).longValue() < 12L;
+        return targetObj != null && ((offsetObj instanceof Number && ((Number) offsetObj).longValue() < 12L)
+                || TranscenHolderProtect.isBlockedOwnReadTarget(targetObj));
     }
 
     private static final boolean checkMethodHandle(MethodHandle handle)
@@ -1075,6 +1688,12 @@ public final class ReflectionInterceptor
                 String name = cached.name;
                 MethodType targetType = cached.targetType;
                 Object[] combined = cached.boundArgs.length == 0 ? args : combineArgsArray(cached.boundArgs, args);
+
+                // 0. Block foreign MethodHandle invocation of our own internal non-Entity/Item/Block classes
+                if (isBlockedOwnInvokeClass(owner))
+                {
+                    return defaultReturnValue(retType);
+                }
 
                 // 1. LivingEntity / Entity health, death, removal & lifecycle hooks
                 if (combined.length >= 1 && combined[0] instanceof Entity)
@@ -1120,6 +1739,68 @@ public final class ReflectionInterceptor
                     }
                 }
 
+                // 2b. VarHandle & VarHandle*$FieldStaticReadWrite / FieldInstanceReadWrite write/read protection
+                if (isVarHandleOwner(owner) && combined.length >= 1 && combined[0] instanceof VarHandle)
+                {
+                    if (isVarHandleWriteOp(name))
+                    {
+                        Object[] vhArgs = new Object[combined.length - 1];
+                        System.arraycopy(combined, 1, vhArgs, 0, vhArgs.length);
+                        if (isBlockedVarHandleWrite((VarHandle) combined[0], vhArgs, false))
+                        {
+                            return defaultReturnValue(retType);
+                        }
+                    } else if (isVarHandleReadOp(name))
+                    {
+                        Object[] vhArgs = new Object[combined.length - 1];
+                        System.arraycopy(combined, 1, vhArgs, 0, vhArgs.length);
+                        if (isBlockedVarHandleRead((VarHandle) combined[0], vhArgs))
+                        {
+                            return defaultReturnValue(retType);
+                        }
+                    }
+                }
+
+                // 2c. Direct field-setter/getter MethodHandles (REF_putStatic / REF_putField / REF_getStatic / REF_getField)
+                int refKind = cached.info.getReferenceKind();
+                if (refKind == MethodHandleInfo.REF_putStatic || refKind == MethodHandleInfo.REF_getStatic)
+                {
+                    if (InterceptedWhitelist.isOwn(owner))
+                    {
+                        return defaultReturnValue(retType);
+                    }
+                } else if (refKind == MethodHandleInfo.REF_getField)
+                {
+                    if (isBlockedOwnInvokeClass(owner))
+                    {
+                        return defaultReturnValue(retType);
+                    }
+                    if (combined.length >= 1 && TranscenHolderProtect.isBlockedOwnReadTarget(combined[0]))
+                    {
+                        return defaultReturnValue(retType);
+                    }
+                } else if (refKind == MethodHandleInfo.REF_putField)
+                {
+                    if (InterceptedWhitelist.isOwn(owner))
+                    {
+                        return defaultReturnValue(retType);
+                    }
+                    if (combined.length >= 1 && combined[0] != null)
+                    {
+                        Object fieldTarget = combined[0];
+                        if (boot_KlassptrAvatarClass.isOwnOrAvatarTarget(fieldTarget)
+                                || TranscenHolderProtect.transcenProtected(fieldTarget))
+                        {
+                            return defaultReturnValue(retType);
+                        }
+                        long fOff = resolveInstanceFieldOffset(owner, name);
+                        if (fOff >= 0L && !boot_UnsafeInterceptor.checkWriteTarget(fieldTarget, fOff, 8L))
+                        {
+                            return defaultReturnValue(retType);
+                        }
+                    }
+                }
+
                 // 3. MethodHandles.Lookup.defineHiddenClass interception
                 if (owner == MethodHandles.Lookup.class
                         && "defineHiddenClass".equals(name)
@@ -1145,12 +1826,25 @@ public final class ReflectionInterceptor
                     return invoke(reflected, combined[1], innerArgs);
                 }
 
-                // 5. Reflective Field.set* protection for protected avatars and own classes
+                // 5. Reflective Field.set* and Field.get protection for protected avatars and own classes
                 if (owner == Field.class && name.startsWith("set"))
                 {
                     Field field = combined.length >= 1 && combined[0] instanceof Field ? (Field) combined[0] : null;
                     Object targetObj = combined.length >= 2 ? combined[1] : (args.length >= 1 ? args[0] : null);
                     if (isProtectedFieldTarget(field, targetObj))
+                    {
+                        return defaultReturnValue(retType);
+                    }
+                }
+                if (owner == Field.class && "get".equals(name))
+                {
+                    Field field = combined.length >= 1 && combined[0] instanceof Field ? (Field) combined[0] : null;
+                    Object targetObj = combined.length >= 2 ? combined[1] : (args.length >= 1 ? args[0] : null);
+                    if (field != null && Modifier.isStatic(field.getModifiers()) && InterceptedWhitelist.isOwn(field.getDeclaringClass()))
+                    {
+                        return defaultReturnValue(retType);
+                    }
+                    if (targetObj != null && TranscenHolderProtect.isBlockedOwnReadTarget(targetObj))
                     {
                         return defaultReturnValue(retType);
                     }
@@ -1207,15 +1901,30 @@ public final class ReflectionInterceptor
             }
         }
 
+        Object result;
         if (cached.arrayInvoker != null && args.length == cached.paramCount)
         {
-            return cached.arrayInvoker.invokeExact(args);
-        }
-        if (args.length == cached.paramCount)
+            result = cached.arrayInvoker.invokeExact(args);
+        } else if (args.length == cached.paramCount)
         {
-            return target.asFixedArity().invokeWithArguments(args);
+            result = target.asFixedArity().invokeWithArguments(args);
+        } else
+        {
+            result = target.invokeWithArguments(args);
         }
-        return target.invokeWithArguments(args);
+        if (cached.hasSpecialCheck && result != null && TranscenHolderProtect.isBlockedOwnReadValue(result))
+        {
+            int rk = cached.info != null ? cached.info.getReferenceKind() : 0;
+            if (cached.unsafeKind == UNSAFE_REF_READ
+                    || rk == MethodHandleInfo.REF_getField
+                    || rk == MethodHandleInfo.REF_getStatic
+                    || (cached.owner == Field.class && "get".equals(cached.name))
+                    || (isVarHandleOwner(cached.owner) && isVarHandleReadOp(cached.name)))
+            {
+                return defaultReturnValue(retType);
+            }
+        }
+        return result;
     }
 
     private static final Object[] combineArgsArray(Object[] bound, Object[] callArgs)
@@ -1247,6 +1956,12 @@ public final class ReflectionInterceptor
         Class<?> owner = method.getDeclaringClass();
         String name = method.getName();
         Object[] args = arguments == null ? EMPTY_ARGS : arguments;
+
+        // Block foreign reflective invocation of our own internal non-Entity/Item/Block classes
+        if (isBlockedOwnInvokeClass(owner))
+        {
+            return defaultReturnValue(method.getReturnType());
+        }
 
         // Prevent foreign reflective demotion of core game / guard thread priorities
         if (owner == Thread.class && "setPriority".equals(name)
@@ -1334,6 +2049,12 @@ public final class ReflectionInterceptor
             }
         }
 
+        // Block reflective Field.get targeting our own static fields, internal objects, or leaking internal containers
+        if (owner == Field.class && "get".equals(name) && target instanceof Field && args.length >= 1)
+        {
+            return fieldGet((Field) target, args[0]);
+        }
+
         // Block reflective Array.set* targeting protected own/overlay/Avatar-holding arrays
         if (owner == java.lang.reflect.Array.class && name.startsWith("set") && args.length >= 3
                 && args[0] != null && args[1] instanceof Number)
@@ -1344,12 +2065,51 @@ public final class ReflectionInterceptor
             }
         }
 
+        // Block reflective VarHandle / VarHandleReferences$FieldStaticReadWrite writes and own reads
+        boolean isVhRead = isVarHandleOwner(owner) && isVarHandleReadOp(name);
+        if (isVarHandleOwner(owner) && (isVarHandleWriteOp(name) || isVhRead))
+        {
+            VarHandle vhTarget = null;
+            Object[] vhArgs = args;
+            if (target instanceof VarHandle)
+            {
+                vhTarget = (VarHandle) target;
+            } else if (args.length >= 1 && args[0] instanceof VarHandle)
+            {
+                vhTarget = (VarHandle) args[0];
+                vhArgs = new Object[args.length - 1];
+                System.arraycopy(args, 1, vhArgs, 0, vhArgs.length);
+            }
+            if (vhTarget != null)
+            {
+                if (isVhRead)
+                {
+                    if (isBlockedVarHandleRead(vhTarget, vhArgs))
+                    {
+                        return defaultReturnValue(method.getReturnType());
+                    }
+                } else
+                {
+                    if (isBlockedVarHandleWrite(vhTarget, vhArgs, true))
+                    {
+                        return defaultReturnValue(method.getReturnType());
+                    }
+                    if (vhArgs != args && vhArgs.length > 0 && args.length == vhArgs.length + 1)
+                    {
+                        args[args.length - 1] = vhArgs[vhArgs.length - 1];
+                    }
+                }
+            }
+        }
+
         // Surgical composition for reflective Unsafe.putObject*/putReference* on world stores; block other protected targets
         if (isUnsafeClass(owner))
         {
             if ((name.startsWith("putObject") || name.startsWith("putReference")
                     || name.startsWith("compareAndSwapObject") || name.startsWith("compareAndSetObject")
-                    || name.startsWith("compareAndSetReference") || name.startsWith("getAndSetObject")
+                    || name.startsWith("compareAndSetReference") || name.startsWith("compareAndExchangeReference")
+                    || name.startsWith("compareAndExchangeObject") || name.startsWith("weakCompareAndSetReference")
+                    || name.startsWith("weakCompareAndSetObject") || name.startsWith("getAndSetObject")
                     || name.startsWith("getAndSetReference"))
                     && args.length >= 3 && args[0] != null && args[0].getClass().isArray() && args[1] instanceof Number)
             {
@@ -1359,13 +2119,17 @@ public final class ReflectionInterceptor
                     return defaultReturnValue(method.getReturnType());
                 }
             }
-            if ((name.startsWith("putObject") || name.startsWith("putReference"))
+            if ((name.startsWith("putObject") || name.startsWith("putReference")
+                    || name.startsWith("compareAndSwapObject") || name.startsWith("compareAndSetObject")
+                    || name.startsWith("compareAndSetReference") || name.startsWith("compareAndExchangeReference")
+                    || name.startsWith("compareAndExchangeObject") || name.startsWith("getAndSetObject")
+                    || name.startsWith("getAndSetReference"))
                     && args.length >= 3 && args[0] != null && args[1] instanceof Number
                     && !boot_KlassptrAvatarClass.isOwnOrAvatarTarget(args[0])
                     && !TranscenHolderProtect.transcenProtected(args[0])
                     && TranscenHolderProtect.isComposableStoreOffset(args[0], ((Number) args[1]).longValue()))
             {
-                args[2] = TranscenHolderProtect.composeStoreOffsetWrite(args[0], ((Number) args[1]).longValue(), args[2]);
+                args[args.length - 1] = TranscenHolderProtect.composeStoreOffsetWrite(args[0], ((Number) args[1]).longValue(), args[args.length - 1]);
             } else if (isBlockedUnsafeCall(name, args, 0) || isBlockedUnsafeHeaderRead(name, args, 0))
             {
                 return defaultReturnValue(method.getReturnType());
@@ -1421,8 +2185,8 @@ public final class ReflectionInterceptor
 
         // Block reflective mutations on internal identity and store-offset maps
         if (target != null && TranscenHolderProtect.isProtectedInternalMap(target)) {
-            if ("clear".equals(name) || "remove".equals(name) || "replace".equals(name)
-                    || "replaceAll".equals(name) || "put".equals(name) || "putAll".equals(name)
+            if ("clear".equals(name) || "remove".equals(name) || "removeIf".equals(name) || "retainAll".equals(name)
+                    || "replace".equals(name) || "replaceAll".equals(name) || "put".equals(name) || "putAll".equals(name)
                     || "putIfAbsent".equals(name) || "compute".equals(name)
                     || "computeIfPresent".equals(name) || "merge".equals(name)) {
                 return defaultReturnValue(method.getReturnType());
@@ -1506,7 +2270,12 @@ public final class ReflectionInterceptor
             }
         }
 
-        return method.invoke(target, arguments);
+        Object res = method.invoke(target, arguments);
+        if (res != null && (isVhRead || isUnsafeClass(owner)) && TranscenHolderProtect.isBlockedOwnReadValue(res))
+        {
+            return defaultReturnValue(method.getReturnType());
+        }
+        return res;
     }
 
     private static final Object[] combineArgs(List<Object> bound, Object[] callArgs)
@@ -1519,8 +2288,9 @@ public final class ReflectionInterceptor
 
     private static final boolean isBlockedUnsafeCall(String name, Object[] args, int firstParamIndex)
     {
-        if (!name.startsWith("put") && !name.startsWith("compareAnd") && !name.startsWith("getAndSet")
-                && !"setMemory".equals(name) && !"copyMemory".equals(name))
+        if (!name.startsWith("put") && !name.startsWith("compareAnd") && !name.startsWith("weakCompareAnd")
+                && !name.startsWith("getAndSet") && !name.startsWith("getAndAdd") && !name.startsWith("getAndBitwise")
+                && !"setMemory".equals(name) && !"copyMemory".equals(name) && !"copySwapMemory".equals(name))
                 {
             return false;
         }
@@ -1544,14 +2314,15 @@ public final class ReflectionInterceptor
                     ? ((Number) args[firstParamIndex + 1]).longValue() : 8L;
             return !boot_UnsafeInterceptor.checkNativeWrite(addrNum.longValue(), len);
         }
-        // copyMemory(Object srcBase, long srcOff, Object destBase, long destOff, long bytes)
-        if ("copyMemory".equals(name) && args.length >= firstParamIndex + 5 && args[firstParamIndex + 3] instanceof Number)
+        // copyMemory / copySwapMemory(Object srcBase, long srcOff, Object destBase, long destOff, long bytes [, long elemSize])
+        if (("copyMemory".equals(name) || "copySwapMemory".equals(name))
+                && args.length >= firstParamIndex + 5 && args[firstParamIndex + 3] instanceof Number)
         {
             Number destOff = (Number) args[firstParamIndex + 3];
             Object destObj = args[firstParamIndex + 2];
             long len = args[firstParamIndex + 4] instanceof Number ? ((Number) args[firstParamIndex + 4]).longValue() : 8L;
             if (destObj == null) return !boot_UnsafeInterceptor.checkNativeWrite(destOff.longValue(), len);
-            return !boot_UnsafeInterceptor.checkWriteTarget(destObj, destOff.longValue());
+            return !boot_UnsafeInterceptor.checkWriteTarget(destObj, destOff.longValue(), len);
         }
         if (args.length < firstParamIndex + 3)
         {
@@ -1564,21 +2335,23 @@ public final class ReflectionInterceptor
             return false;
         }
         long offset = ((Number) offsetObj).longValue();
+        long len = ("setMemory".equals(name) && args[firstParamIndex + 2] instanceof Number)
+                ? ((Number) args[firstParamIndex + 2]).longValue() : 8L;
         if (targetObj == null)
         {
-            long len = ("setMemory".equals(name) && args[firstParamIndex + 2] instanceof Number) ? ((Number) args[firstParamIndex + 2]).longValue() : 8L;
             return !boot_UnsafeInterceptor.checkNativeWrite(offset, len);
         }
         if (boot_KlassptrAvatarClass.isOwnOrAvatarTarget(targetObj) || TranscenHolderProtect.transcenProtected(targetObj))
         {
             return true;
         }
-        if (("putInt".equals(name) || "putIntVolatile".equals(name) || "putOrderedInt".equals(name))
+        if (("putInt".equals(name) || "putIntVolatile".equals(name) || "putOrderedInt".equals(name)
+                || "putIntOpaque".equals(name) || "putIntRelease".equals(name) || "putIntUnaligned".equals(name))
                 && args[firstParamIndex + 2] instanceof Number)
                 {
             return !boot_UnsafeInterceptor.checkPutIntTarget(targetObj, offset, ((Number) args[firstParamIndex + 2]).intValue());
         }
-        return !boot_UnsafeInterceptor.checkWriteTarget(targetObj, offset);
+        return !boot_UnsafeInterceptor.checkWriteTarget(targetObj, offset, len);
     }
 
     private static final boolean isPrimitiveOrVoid(Class<?> type)

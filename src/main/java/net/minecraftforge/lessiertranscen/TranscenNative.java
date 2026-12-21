@@ -177,27 +177,66 @@ public final class TranscenNative
 
     static final boolean isOwnCaller()
     {
-        return CALLER_WALKER.walk(new Function<Stream<StackWalker.StackFrame>, Boolean>()
+        return isOwnCaller(TranscenNative.class);
+    }
+
+    static final boolean isOwnCaller(final Class<?> gateClass)
+    {
+        StackWalker walker = CALLER_WALKER;
+        if (walker == null || walker.getClass() != StackWalker.class)
+        {
+            return false;
+        }
+        return walker.walk(new Function<Stream<StackWalker.StackFrame>, Boolean>()
         {
             @Override
             public final Boolean apply(Stream<StackWalker.StackFrame> frames)
             {
-                int skipped = 0;
+                boolean skippedGate = (gateClass == null || gateClass == TranscenNative.class);
+                boolean verifiedDirectOwn = false;
                 for (Iterator<StackWalker.StackFrame> iterator = frames.iterator(); iterator.hasNext(); )
                 {
                     StackWalker.StackFrame frame = iterator.next();
-                    if (skipped < 2)
+                    Class<?> cls = frame.getDeclaringClass();
+                    if (cls == null)
                     {
-                        skipped++;
+                        return Boolean.FALSE;
+                    }
+                    if (!verifiedDirectOwn)
+                    {
+                        if (cls == TranscenNative.class)
+                        {
+                            continue;
+                        }
+                        if (!skippedGate && cls == gateClass)
+                        {
+                            skippedGate = true;
+                            continue;
+                        }
+                        // Immediate caller outside the gate method MUST be one of our own verified classes
+                        // (rejects Proxy/MethodHandleProxies/Method.invoke/foreign/vanilla trampolines).
+                        if (!InterceptedWhitelist.isOwn(cls))
+                        {
+                            return Boolean.FALSE;
+                        }
+                        verifiedDirectOwn = true;
                         continue;
                     }
-                    Class<?> callerClass = frame.getDeclaringClass();
-                    if (callerClass != TranscenNative.class)
+                    // Walk the ENTIRE stack down to the root: reject ANY foreign class, Proxy, or reflective trampoline.
+                    if (InterceptedWhitelist.isForeign(cls))
                     {
-                        return Boolean.valueOf(InterceptedWhitelist.isOwn(callerClass));
+                        return Boolean.FALSE;
+                    }
+                    if (cls == java.lang.reflect.Method.class
+                            || cls == java.lang.reflect.Constructor.class
+                            || java.lang.reflect.Proxy.isProxyClass(cls)
+                            || cls.getName().startsWith("jdk.internal.reflect.")
+                            || cls.getName().startsWith("java.lang.invoke.MethodHandleProxies"))
+                    {
+                        return Boolean.FALSE;
                     }
                 }
-                return Boolean.FALSE;
+                return Boolean.valueOf(verifiedDirectOwn);
             }
         }).booleanValue();
     }

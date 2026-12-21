@@ -25,11 +25,14 @@ import net.minecraftforge.fml.common.Mod;
 public final class AvatarRessurectClass
 {
     private static final Object RECORDS_LOCK=new Object();
+    static volatile int RECORDS_REV=2;
     private static volatile TranscenRecord[] RECORDS=new TranscenRecord[0];
     private static final long[] EMPTY_LONGS=new long[0];
     private static volatile int[] PROTECTED_ID_SNAPSHOT=new int[0];
     private static volatile UUID[] PROTECTED_UUID_SNAPSHOT=new UUID[0];
     private static volatile long lastSingletonSweepNanos;
+    static final int[] protectedIdSnapshot()
+    {return PROTECTED_ID_SNAPSHOT;}
     private static final void rebuildProtectedSnapshots()
     {
         TranscenRecord[] snap=RECORDS;
@@ -76,6 +79,13 @@ public final class AvatarRessurectClass
     private static final Set<Integer> CLIENT_RESYNC_IDS=java.util.concurrent.ConcurrentHashMap.newKeySet();
     private static final Map<Zombie,Long> TRANSCEN_TICKED_STEP=Collections.synchronizedMap(new IdentityHashMap<>());
     private static final Map<Zombie,Long> TRANSCEN_TICKED_WALL=Collections.synchronizedMap(new IdentityHashMap<>());
+    static
+    {
+        TranscenHolderProtect.registerProtectedContainer(TRANSCEN_TICK_WORLDS);
+        TranscenHolderProtect.registerProtectedContainer(CLIENT_RESYNC_IDS);
+        TranscenHolderProtect.registerProtectedContainer(TRANSCEN_TICKED_STEP);
+        TranscenHolderProtect.registerProtectedContainer(TRANSCEN_TICKED_WALL);
+    }
     private static final ThreadLocal<Boolean> TRANSCEN_REPAIR=new ThreadLocal<Boolean>()
     {
         @Override protected final Boolean initialValue()
@@ -232,11 +242,14 @@ public final class AvatarRessurectClass
             {
                 if(findRecord(avatar)==null)
                 {
+                    int seq=RECORDS_REV;
+                    RECORDS_REV=seq+1;
                     TranscenRecord[] cur=RECORDS;
                     TranscenRecord[] next=Arrays.copyOf(cur,cur.length+1);
                     next[cur.length]=new TranscenRecord(avatar);
                     RECORDS=next;
                     rebuildProtectedSnapshots();
+                    RECORDS_REV=seq+2;
                 }
             }
         }
@@ -331,6 +344,8 @@ public final class AvatarRessurectClass
             }
             if(idx>=0)
             {
+                int seq=RECORDS_REV;
+                RECORDS_REV=seq+1;
                 if(cur.length==1)
                 {
                     RECORDS=new TranscenRecord[0];
@@ -342,6 +357,7 @@ public final class AvatarRessurectClass
                     RECORDS=next;
                 }
                 rebuildProtectedSnapshots();
+                RECORDS_REV=seq+2;
             }
         }
         TRANSCEN_TICKED_STEP.remove(avatar);TRANSCEN_TICKED_WALL.remove(avatar);net.minecraftforge.lessiertranscen.boot_KlassptrAvatarClass.unregisterAvatar(avatar);
@@ -438,6 +454,8 @@ public final class AvatarRessurectClass
             }
             if(kept!=cur.length)
             {
+                int seq=RECORDS_REV;
+                RECORDS_REV=seq+1;
                 if(kept==0)
                 {
                     RECORDS=new TranscenRecord[0];
@@ -452,6 +470,7 @@ public final class AvatarRessurectClass
                     RECORDS=next;
                 }
                 rebuildProtectedSnapshots();
+                RECORDS_REV=seq+2;
             }
         }
         synchronized(TRANSCEN_TICK_WORLDS)
