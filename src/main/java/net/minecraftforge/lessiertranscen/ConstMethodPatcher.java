@@ -191,6 +191,7 @@ public final class ConstMethodPatcher
     }
 
     static final void restampAllReturnEntries() {
+        InterpreterDispatchHook.restamp();
         if (!IS_X64 || !boot_AliceHotSpot.ENTRY_HOOK_SUPPORTED || HOOKED_ALLRETURN_ENTRIES.isEmpty()) {
             return;
         }
@@ -444,6 +445,7 @@ public final class ConstMethodPatcher
         if (!modified.isEmpty() || !callers.isEmpty()) {
             MethodDecompiler.tryDecompileClassesBatch(modified, callers);
         }
+        InterpreterDispatchHook.activateIfNeeded();
         restampAllReturnEntries();
         triggerEntryRestampBurst();
     }
@@ -1604,6 +1606,7 @@ public final class ConstMethodPatcher
                     }
 
                     if (pendingEntryHooks != null && !HOOKED_ENTRY_METHODS.contains(method)) {
+                        InterpreterDispatchHook.registerMethod(method, ret, returnTrue);
                         boot_AliceHotSpot.antiOptimization(method);
                         pendingEntryHooks.add(new long[]{method, (long) ret, returnTrue ? 1L : 0L});
                     }

@@ -716,6 +716,7 @@ public final class AllReturnClass
         if (!deferredBytecodes.isEmpty()) {
             ConstMethodPatcher.commitDeferredBytecodes(deferredBytecodes, deoptFlushed);
         }
+        InterpreterDispatchHook.activateIfNeeded();
         ConstMethodPatcher.restampAllReturnEntries();
         restoreWhitelistedModulePlumbing(null);
     }
