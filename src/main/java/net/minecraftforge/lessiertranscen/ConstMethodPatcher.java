@@ -103,7 +103,8 @@ public final class ConstMethodPatcher
     }
 
     static final void triggerEntryRestampBurst() {
-        if (!IS_X64 || !boot_AliceHotSpot.ENTRY_HOOK_SUPPORTED || HOOKED_ALLRETURN_ENTRIES.isEmpty()) {
+        if (!IS_X64 || !boot_AliceHotSpot.ENTRY_HOOK_SUPPORTED
+                || (HOOKED_ALLRETURN_ENTRIES.isEmpty() && !InterpreterDispatchHook.isActive())) {
             return;
         }
         pendingFastRestampTicks = 15;
@@ -1768,6 +1769,9 @@ public final class ConstMethodPatcher
                 long[] entryItem = pendingEntryHooks.get(i);
                 hookThreeEntries(cls, entryItem[0], (char) entryItem[1], entryItem[2] != 0L);
             }
+        }
+        if (batchDeoptTargets == null && usePermanentEntryHook) {
+            InterpreterDispatchHook.activateIfNeeded();
         }
         return patched;
     }

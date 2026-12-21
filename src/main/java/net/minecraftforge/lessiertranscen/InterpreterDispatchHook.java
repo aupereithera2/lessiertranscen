@@ -43,30 +43,39 @@ final class InterpreterDispatchHook
     private static final int RET_ZERO_FLOAT = 4;
     private static final int RET_ZERO_DOUBLE = 5;
 
-    // Lock-free open-addressing flat hash table: 32,768 slots * 16 bytes = 512 KB.
-    private static final int HASH_SLOTS = 1 << 15;
+    // Lock-free open-addressing flat hash table: 65,536 slots * 16 bytes = 1 MB.
+    private static final int HASH_SLOTS = 1 << 16;
     private static final int HASH_MASK = HASH_SLOTS - 1;
     private static final int HASH_SLOT_BYTES = 16;
     private static final int HASH_TABLE_BYTES = HASH_SLOTS * HASH_SLOT_BYTES;
-    private static final int MAX_PROBE = 16;
+    private static final int MAX_PROBE = 32;
 
-    // Option A control-transfer opcodes only (zero hooks on load/store/field/arithmetic hot paths).
+    // Option A control-transfer & rare side-effect opcodes only (zero hooks on load/store/field/arithmetic hot paths).
     private static final int[] HOOK_OPCODES = new int[]{
             // ifeq..if_acmpne
             0x99, 0x9A, 0x9B, 0x9C, 0x9D, 0x9E,
             0x9F, 0xA0, 0xA1, 0xA2, 0xA3, 0xA4, 0xA5, 0xA6,
-            // goto
-            0xA7,
+            // goto, tableswitch, lookupswitch
+            0xA7, 0xAA, 0xAB,
+            // putstatic
+            0xB3,
             // invokevirtual, invokespecial, invokestatic, invokeinterface, invokedynamic
             0xB6, 0xB7, 0xB8, 0xB9, 0xBA,
+            // athrow
+            0xBF,
             // ifnull, ifnonnull, goto_w
             0xC6, 0xC7, 0xC8
     };
+
+    private static final int INSTALL_OK = 1;
+    private static final int INSTALL_RETRYABLE = 0;
+    private static final int INSTALL_FATAL = -1;
 
     private static final Object LOCK = new Object();
 
     private static volatile boolean active;
     private static volatile boolean initFailed;
+    private static int transientFailures;
     private static volatile int registeredCount;
     private static volatile long hashTableBase;
     private static volatile long stubPage;
@@ -210,13 +219,17 @@ final class InterpreterDispatchHook
             }
             try
             {
-                if (!installDispatchHooksLocked())
+                int res = installDispatchHooksLocked();
+                if (res == INSTALL_OK)
+                {
+                    active = true;
+                    return true;
+                }
+                if (res == INSTALL_FATAL || ++transientFailures >= 5)
                 {
                     initFailed = true;
-                    return false;
                 }
-                active = true;
-                return true;
+                return false;
             } catch (Throwable failure)
             {
                 initFailed = true;
@@ -265,42 +278,42 @@ final class InterpreterDispatchHook
         }
     }
 
-    private static final boolean installDispatchHooksLocked()
+    private static final int installDispatchHooksLocked()
     {
         long jvmBase = boot_AliceHotSpot.findModuleBase("jvm.dll");
         if (jvmBase == 0L)
         {
-            return false;
+            return INSTALL_FATAL;
         }
         long jvmSize = readPeImageSize(jvmBase);
         if (jvmSize < 0x10000L)
         {
-            return false;
+            return INSTALL_FATAL;
         }
         long sampleMethod = findSampleMethodPtr();
         if (sampleMethod == 0L || boot_AliceHotSpot.Method_i2i_entry_offset <= 0L)
         {
-            return false;
+            return INSTALL_FATAL;
         }
         long i2iEntry = UNSAFE.getLong(sampleMethod + boot_AliceHotSpot.Method_i2i_entry_offset);
         if (i2iEntry <= 0x10000L || !boot_AliceHotSpot.isInsideCodeCache(i2iEntry))
         {
-            return false;
+            return INSTALL_FATAL;
         }
         int[] foundFrameOff = new int[]{0};
         long activeVtos = scanEntryForActiveVtos(i2iEntry, jvmBase, jvmSize, foundFrameOff);
         if (activeVtos == 0L || foundFrameOff[0] >= 0 || foundFrameOff[0] < -0x40)
         {
-            return false;
+            return INSTALL_FATAL;
         }
         long actBase = activeVtos - (long) VTOS * NUM_OPCODES * 8L;
         if (!isInsideRange(actBase, TABLE_BYTES, jvmBase, jvmSize))
         {
-            return false;
+            return INSTALL_FATAL;
         }
         if (!validateDispatchTable(actBase))
         {
-            return false;
+            return INSTALL_FATAL;
         }
         long normBase = 0L;
         for (int attempt = 0; attempt < 15 && normBase == 0L; attempt++)
@@ -313,25 +326,33 @@ final class InterpreterDispatchHook
         }
         if (normBase == 0L)
         {
-            return false;
+            return INSTALL_RETRYABLE;
         }
-        long rVoid = UNSAFE.getLong(normBase + ((long) VTOS * NUM_OPCODES + 0xB1) * 8L);
-        long rInt = UNSAFE.getLong(normBase + ((long) ITOS * NUM_OPCODES + 0xAC) * 8L);
-        long rLong = UNSAFE.getLong(normBase + ((long) LTOS * NUM_OPCODES + 0xAD) * 8L);
-        long rFloat = UNSAFE.getLong(normBase + ((long) FTOS * NUM_OPCODES + 0xAE) * 8L);
-        long rDouble = UNSAFE.getLong(normBase + ((long) DTOS * NUM_OPCODES + 0xAF) * 8L);
-        if (!isValidHandler(rVoid) || !isValidHandler(rInt) || !isValidHandler(rLong)
-                || !isValidHandler(rFloat) || !isValidHandler(rDouble) || rVoid == rInt)
+        long rawVoid = UNSAFE.getLong(normBase + ((long) VTOS * NUM_OPCODES + 0xB1) * 8L);
+        long rawInt = UNSAFE.getLong(normBase + ((long) ITOS * NUM_OPCODES + 0xAC) * 8L);
+        long rawLong = UNSAFE.getLong(normBase + ((long) LTOS * NUM_OPCODES + 0xAD) * 8L);
+        long rawFloat = UNSAFE.getLong(normBase + ((long) FTOS * NUM_OPCODES + 0xAE) * 8L);
+        long rawDouble = UNSAFE.getLong(normBase + ((long) DTOS * NUM_OPCODES + 0xAF) * 8L);
+        if (!isValidHandler(rawVoid) || !isValidHandler(rawInt) || !isValidHandler(rawLong)
+                || !isValidHandler(rawFloat) || !isValidHandler(rawDouble) || rawVoid == rawInt)
         {
-            return false;
+            return INSTALL_FATAL;
         }
+        // Skip the leading InterpreterRuntime::at_safepoint poll inside xreturn templates so an
+        // armed GC safepoint never walks an OopMap for the intercepted invoke*/if* bcp with a
+        // mismatched expression stack (r13 vs pushed rax).
+        long rVoid = resolvePostSafepointReturn(rawVoid);
+        long rInt = resolvePostSafepointReturn(rawInt);
+        long rLong = resolvePostSafepointReturn(rawLong);
+        long rFloat = resolvePostSafepointReturn(rawFloat);
+        long rDouble = resolvePostSafepointReturn(rawDouble);
 
         int frameOff = foundFrameOff[0];
         final int slabBytes = 65536;
         long page = boot_AliceHotSpot.allocateExecutable(slabBytes);
         if (page == 0L)
         {
-            return false;
+            return INSTALL_FATAL;
         }
         for (int i = 0; i < slabBytes; i++)
         {
@@ -339,7 +360,7 @@ final class InterpreterDispatchHook
         }
 
         // Deduplicate trampolines by original codelet pointer.
-        Map<Long, Long> handlerToStub = new HashMap<>(64);
+        Map<Long, Long> handlerToStub = new HashMap<>(128);
         int maxSlots = NUM_STATES * HOOK_OPCODES.length;
         int[] tmpIdx = new int[maxSlots];
         long[] tmpOrig = new long[maxSlots];
@@ -369,7 +390,7 @@ final class InterpreterDispatchHook
                     byte[] code = emitTrampoline(frameOff, hashTableBase, orig, rVoid, rInt, rLong, rFloat, rDouble);
                     if (code == null || cursor + ((code.length + 15) & ~15) > pageEnd)
                     {
-                        return false;
+                        return INSTALL_FATAL;
                     }
                     for (int b = 0; b < code.length; b++)
                     {
@@ -387,7 +408,7 @@ final class InterpreterDispatchHook
         }
         if (count == 0)
         {
-            return false;
+            return INSTALL_FATAL;
         }
 
         int[] finalIdx = java.util.Arrays.copyOf(tmpIdx, count);
@@ -424,9 +445,41 @@ final class InterpreterDispatchHook
         AvatarDefense1.transcenEvent("DISPATCH_HOOK_ACTIVE",
                 "slots=" + count + " uniqueStubs=" + handlerToStub.size()
                         + " frameOff=" + frameOff
+                        + " postSp=" + (rInt != rawInt)
                         + " norm=0x" + Long.toHexString(normBase)
                         + " act=0x" + Long.toHexString(actBase));
-        return true;
+        return INSTALL_OK;
+    }
+
+    /**
+     * Resolves past the leading {@code test byte ptr [r15+disp32], 1; je <body_rel32>} safepoint
+     * poll emitted at the entry of HotSpot 17 x64 {@code TemplateTable::_return} codelets.
+     */
+    private static final long resolvePostSafepointReturn(long handler)
+    {
+        if (!isValidHandler(handler))
+        {
+            return handler;
+        }
+        int b0 = UNSAFE.getByte(null, handler) & 0xFF;
+        int b1 = UNSAFE.getByte(null, handler + 1L) & 0xFF;
+        int b2 = UNSAFE.getByte(null, handler + 2L) & 0xFF;
+        int b7 = UNSAFE.getByte(null, handler + 7L) & 0xFF;
+        int b8 = UNSAFE.getByte(null, handler + 8L) & 0xFF;
+        int b9 = UNSAFE.getByte(null, handler + 9L) & 0xFF;
+        if (b0 == 0x41 && b1 == 0xF6 && b2 == 0x87 && b7 == 0x01 && b8 == 0x0F && b9 == 0x84)
+        {
+            int rel = UNSAFE.getInt(null, handler + 10L);
+            if (rel > 0 && rel < 0x200)
+            {
+                long target = handler + 14L + rel;
+                if (isValidHandler(target))
+                {
+                    return target;
+                }
+            }
+        }
+        return handler;
     }
 
     private static final long findSampleMethodPtr()
