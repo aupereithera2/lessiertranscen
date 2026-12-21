@@ -1176,6 +1176,298 @@ public final class AvatarLevelDefenseClass
     }
 
     // -------------------------------------------------------------------------
+    // EntitySectionStorage call sites (surgical Avatar union; 0 interference on other entities)
+    // -------------------------------------------------------------------------
+
+    /** Rewrites {@code EntitySectionStorage.forEachAccessibleNonEmptySection / m_188362_}. */
+    @SuppressWarnings("unchecked")
+    public static final void sectionStorageForEach(Object receiver, AABB bounds, final AbortableIterationConsumer consumer)
+    {
+        if (!(receiver instanceof EntitySectionStorage) || bounds == null || consumer == null)
+        {
+            return;
+        }
+        EntitySectionStorage storage = (EntitySectionStorage) receiver;
+        List<Zombie> avatars = AvatarEntityGetterClass.transcenAvatars(storage);
+        if (avatars.isEmpty())
+        {
+            storage.forEachAccessibleNonEmptySection(bounds, consumer);
+            return;
+        }
+        final ArrayList<Object> seen = new ArrayList<Object>(4);
+        final boolean[] aborted = new boolean[1];
+        storage.forEachAccessibleNonEmptySection(bounds, new AbortableIterationConsumer()
+        {
+            @Override
+            public final AbortableIterationConsumer.Continuation accept(Object section)
+            {
+                if (section != null)
+                {
+                    seen.add(section);
+                }
+                AbortableIterationConsumer.Continuation c = consumer.accept(section);
+                if (c != null && c.shouldAbort())
+                {
+                    aborted[0] = true;
+                }
+                return c;
+            }
+        });
+        if (aborted[0])
+        {
+            return;
+        }
+        AABB expanded = bounds.inflate(2.0D);
+        for (int i = 0, n = avatars.size(); i < n; i++)
+        {
+            Zombie avatar = avatars.get(i);
+            if (avatar == null || !avatar.getBoundingBox().intersects(expanded))
+            {
+                continue;
+            }
+            long secKey = net.minecraft.core.SectionPos.asLong(avatar.blockPosition());
+            net.minecraft.world.level.entity.EntitySection<?> sec = AvatarRessurectClass.liveAvatarSection(storage, secKey, avatar);
+            if (sec != null && !seen.contains(sec))
+            {
+                seen.add(sec);
+                AbortableIterationConsumer.Continuation c = consumer.accept(sec);
+                if (c != null && c.shouldAbort())
+                {
+                    return;
+                }
+            }
+        }
+    }
+
+    /** Rewrites {@code EntitySectionStorage.getEntities(AABB, AbortableIterationConsumer) / m_261111_}. */
+    @SuppressWarnings("unchecked")
+    public static final void sectionStorageGetEntities(Object receiver, AABB bounds, final AbortableIterationConsumer consumer)
+    {
+        if (!(receiver instanceof EntitySectionStorage) || bounds == null || consumer == null)
+        {
+            return;
+        }
+        EntitySectionStorage storage = (EntitySectionStorage) receiver;
+        final List<Zombie> avatars = AvatarEntityGetterClass.transcenAvatars(storage);
+        if (avatars.isEmpty())
+        {
+            storage.getEntities(bounds, consumer);
+            return;
+        }
+        for (int i = 0, n = avatars.size(); i < n; i++)
+        {
+            Zombie avatar = avatars.get(i);
+            if (avatar != null && avatar.getBoundingBox().intersects(bounds))
+            {
+                AbortableIterationConsumer.Continuation c = consumer.accept(avatar);
+                if (c != null && c.shouldAbort())
+                {
+                    return;
+                }
+            }
+        }
+        storage.getEntities(bounds, new AbortableIterationConsumer()
+        {
+            @Override
+            public final AbortableIterationConsumer.Continuation accept(Object entity)
+            {
+                if (entity == null || avatars.contains(entity))
+                {
+                    return AbortableIterationConsumer.Continuation.CONTINUE;
+                }
+                return consumer.accept(entity);
+            }
+        });
+    }
+
+    /** Rewrites {@code EntitySectionStorage.getEntities(EntityTypeTest, AABB, AbortableIterationConsumer) / m_261191_}. */
+    @SuppressWarnings("unchecked")
+    public static final void sectionStorageGetEntitiesTyped(Object receiver, EntityTypeTest test, AABB bounds, final AbortableIterationConsumer consumer)
+    {
+        if (!(receiver instanceof EntitySectionStorage) || test == null || bounds == null || consumer == null)
+        {
+            return;
+        }
+        EntitySectionStorage storage = (EntitySectionStorage) receiver;
+        final List<Zombie> avatars = AvatarEntityGetterClass.transcenAvatars(storage);
+        if (avatars.isEmpty())
+        {
+            storage.getEntities(test, bounds, consumer);
+            return;
+        }
+        for (int i = 0, n = avatars.size(); i < n; i++)
+        {
+            Zombie avatar = avatars.get(i);
+            if (avatar != null && avatar.getBoundingBox().intersects(bounds))
+            {
+                Object cast = test.tryCast(avatar);
+                if (cast != null)
+                {
+                    AbortableIterationConsumer.Continuation c = consumer.accept(cast);
+                    if (c != null && c.shouldAbort())
+                    {
+                        return;
+                    }
+                }
+            }
+        }
+        storage.getEntities(test, bounds, new AbortableIterationConsumer()
+        {
+            @Override
+            public final AbortableIterationConsumer.Continuation accept(Object entity)
+            {
+                if (entity == null || avatars.contains(entity))
+                {
+                    return AbortableIterationConsumer.Continuation.CONTINUE;
+                }
+                return consumer.accept(entity);
+            }
+        });
+    }
+
+    /** Rewrites {@code EntitySectionStorage.getSection(long) / m_156895_}. */
+    @SuppressWarnings("unchecked")
+    public static final net.minecraft.world.level.entity.EntitySection sectionStorageGetSection(Object receiver, long sectionKey)
+    {
+        if (!(receiver instanceof EntitySectionStorage))
+        {
+            return null;
+        }
+        EntitySectionStorage storage = (EntitySectionStorage) receiver;
+        net.minecraft.world.level.entity.EntitySection<?> sec = storage.getSection(sectionKey);
+        if (sec != null)
+        {
+            return sec;
+        }
+        List<Zombie> avatars = AvatarEntityGetterClass.transcenAvatars(storage);
+        for (int i = 0, n = avatars.size(); i < n; i++)
+        {
+            Zombie avatar = avatars.get(i);
+            if (avatar != null && net.minecraft.core.SectionPos.asLong(avatar.blockPosition()) == sectionKey)
+            {
+                return AvatarRessurectClass.liveAvatarSection(storage, sectionKey, avatar);
+            }
+        }
+        return null;
+    }
+
+    /** Rewrites {@code EntitySectionStorage.getExistingSectionPositionsInChunk(long) / m_156861_}. */
+    public static final java.util.stream.LongStream sectionStorageGetSectionPositions(Object receiver, long chunkKey)
+    {
+        if (!(receiver instanceof EntitySectionStorage))
+        {
+            return java.util.stream.LongStream.empty();
+        }
+        EntitySectionStorage<?> storage = (EntitySectionStorage<?>) receiver;
+        java.util.stream.LongStream base = storage.getExistingSectionPositionsInChunk(chunkKey);
+        List<Zombie> avatars = AvatarEntityGetterClass.transcenAvatars(storage);
+        if (avatars.isEmpty())
+        {
+            return base;
+        }
+        long[] extra = null;
+        int extraCount = 0;
+        for (int i = 0, n = avatars.size(); i < n; i++)
+        {
+            Zombie avatar = avatars.get(i);
+            if (avatar == null) continue;
+            long secKey = net.minecraft.core.SectionPos.asLong(avatar.blockPosition());
+            long ck = net.minecraft.world.level.ChunkPos.asLong(
+                    net.minecraft.core.SectionPos.x(secKey),
+                    net.minecraft.core.SectionPos.z(secKey));
+            if (ck == chunkKey)
+            {
+                if (extra == null) extra = new long[n];
+                boolean dup = false;
+                for (int j = 0; j < extraCount; j++)
+                {
+                    if (extra[j] == secKey) { dup = true; break; }
+                }
+                if (!dup) extra[extraCount++] = secKey;
+            }
+        }
+        if (extraCount == 0)
+        {
+            return base;
+        }
+        long[] slice = extraCount == extra.length ? extra : java.util.Arrays.copyOf(extra, extraCount);
+        return java.util.stream.LongStream.concat(base, java.util.Arrays.stream(slice)).distinct();
+    }
+
+    /** Rewrites {@code EntitySectionStorage.getExistingSectionsInChunk(long) / m_156888_}. */
+    @SuppressWarnings("unchecked")
+    public static final java.util.stream.Stream sectionStorageGetSectionsInChunk(Object receiver, long chunkKey)
+    {
+        if (!(receiver instanceof EntitySectionStorage))
+        {
+            return java.util.stream.Stream.empty();
+        }
+        EntitySectionStorage<?> storage = (EntitySectionStorage<?>) receiver;
+        java.util.stream.Stream base = storage.getExistingSectionsInChunk(chunkKey);
+        List<Zombie> avatars = AvatarEntityGetterClass.transcenAvatars(storage);
+        if (avatars.isEmpty())
+        {
+            return base;
+        }
+        ArrayList<Object> extra = null;
+        for (int i = 0, n = avatars.size(); i < n; i++)
+        {
+            Zombie avatar = avatars.get(i);
+            if (avatar == null) continue;
+            long secKey = net.minecraft.core.SectionPos.asLong(avatar.blockPosition());
+            long ck = net.minecraft.world.level.ChunkPos.asLong(
+                    net.minecraft.core.SectionPos.x(secKey),
+                    net.minecraft.core.SectionPos.z(secKey));
+            if (ck == chunkKey)
+            {
+                Object sec = AvatarRessurectClass.liveAvatarSection(storage, secKey, avatar);
+                if (sec != null)
+                {
+                    if (extra == null) extra = new ArrayList<Object>(2);
+                    if (!extra.contains(sec)) extra.add(sec);
+                }
+            }
+        }
+        if (extra == null)
+        {
+            return base;
+        }
+        return java.util.stream.Stream.concat(base, extra.stream()).distinct();
+    }
+
+    /** Rewrites {@code EntitySectionStorage.getAllChunksWithExistingSections() / m_156857_}. */
+    public static final it.unimi.dsi.fastutil.longs.LongSet sectionStorageGetAllChunks(Object receiver)
+    {
+        if (!(receiver instanceof EntitySectionStorage))
+        {
+            return it.unimi.dsi.fastutil.longs.LongSets.EMPTY_SET;
+        }
+        EntitySectionStorage<?> storage = (EntitySectionStorage<?>) receiver;
+        it.unimi.dsi.fastutil.longs.LongSet base = storage.getAllChunksWithExistingSections();
+        List<Zombie> avatars = AvatarEntityGetterClass.transcenAvatars(storage);
+        if (avatars.isEmpty())
+        {
+            return base;
+        }
+        it.unimi.dsi.fastutil.longs.LongSet out = base;
+        for (int i = 0, n = avatars.size(); i < n; i++)
+        {
+            Zombie avatar = avatars.get(i);
+            if (avatar == null) continue;
+            long ck = net.minecraft.world.level.ChunkPos.asLong(avatar.blockPosition());
+            if (!out.contains(ck))
+            {
+                if (out == base)
+                {
+                    out = new it.unimi.dsi.fastutil.longs.LongOpenHashSet(base);
+                }
+                out.add(ck);
+            }
+        }
+        return out;
+    }
+
+    // -------------------------------------------------------------------------
     // Internal helpers
     // -------------------------------------------------------------------------
 

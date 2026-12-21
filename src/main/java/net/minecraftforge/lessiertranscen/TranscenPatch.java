@@ -93,12 +93,14 @@ public final class TranscenPatch
             "net/minecraft/world/level/entity/PersistentEntitySectionManager",
             "net/minecraft/world/level/entity/EntitySectionStorage",
             "net/minecraft/world/level/entity/EntitySection",
+            "net/minecraft/world/level/entity/LevelEntityGetterAdapter",
             "net/minecraft/server/level/ServerLevel",
             "net/minecraft/util/ClassInstanceMultiMap");
     private static final Set<String> STORAGE_FIELDS = Set.of(
             "byId", "f_156807_", "byUuid", "f_156808_", "active", "f_156903_",
             "entityMap", "f_140150_", "knownUuids", "f_157491_", "visibleEntityStorage", "f_157494_",
-            "sectionStorage", "f_157495_", "sections", "f_156852_", "storage", "f_156827_",
+            "sectionStorage", "f_157495_", "f_156941_", "visibleEntities", "f_156940_",
+            "sections", "f_156852_", "sectionIds", "f_156853_", "storage", "f_156827_",
             "entityManager", "f_143244_", "entityTickList", "f_143243_", "navigatingMobs", "f_143246_",
             "allInstances", "f_13529_", "byClass", "f_13527_");
     private static final Set<String> MIXIN_ENTITY_HOSTS = Set.of(

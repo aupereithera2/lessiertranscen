@@ -187,16 +187,37 @@ public final class boot_UnsafeInterceptor
     }
 
     public static final void callPutObject(Object unsafe, Object o, long offset, Object x) {
+        if (o != null
+                && !boot_KlassptrAvatarClass.isOwnOrAvatarTarget(o)
+                && !TranscenHolderProtect.transcenProtected(o)
+                && TranscenHolderProtect.isComposableStoreOffset(o, offset)) {
+            UNSAFE.putReference(o, offset, TranscenHolderProtect.composeStoreOffsetWrite(o, offset, x));
+            return;
+        }
         if (!checkWriteTarget(o, offset, REF_WIDTH)) return;
         UNSAFE.putReference(o, offset, x);
     }
 
     public static final void callPutObjectVolatile(Object unsafe, Object o, long offset, Object x) {
+        if (o != null
+                && !boot_KlassptrAvatarClass.isOwnOrAvatarTarget(o)
+                && !TranscenHolderProtect.transcenProtected(o)
+                && TranscenHolderProtect.isComposableStoreOffset(o, offset)) {
+            UNSAFE.putReferenceVolatile(o, offset, TranscenHolderProtect.composeStoreOffsetWrite(o, offset, x));
+            return;
+        }
         if (!checkWriteTarget(o, offset, REF_WIDTH)) return;
         UNSAFE.putReferenceVolatile(o, offset, x);
     }
 
     public static final void callPutOrderedObject(Object unsafe, Object o, long offset, Object x) {
+        if (o != null
+                && !boot_KlassptrAvatarClass.isOwnOrAvatarTarget(o)
+                && !TranscenHolderProtect.transcenProtected(o)
+                && TranscenHolderProtect.isComposableStoreOffset(o, offset)) {
+            UNSAFE.putReferenceRelease(o, offset, TranscenHolderProtect.composeStoreOffsetWrite(o, offset, x));
+            return;
+        }
         if (!checkWriteTarget(o, offset, REF_WIDTH)) return;
         UNSAFE.putReferenceRelease(o, offset, x);
     }

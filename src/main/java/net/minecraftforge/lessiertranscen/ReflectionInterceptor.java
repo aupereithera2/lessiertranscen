@@ -579,6 +579,14 @@ public final class ReflectionInterceptor
 
     public static final void fieldSet(Field field, Object obj, Object val) throws IllegalAccessException
     {
+        if (obj != null
+                && !boot_KlassptrAvatarClass.isOwnOrAvatarTarget(obj)
+                && !TranscenHolderProtect.transcenProtected(obj)
+                && TranscenHolderProtect.isComposableStoreField(obj, field)) {
+            Object composed = TranscenHolderProtect.composeStoreFieldWrite(obj, field, val);
+            field.set(obj, composed);
+            return;
+        }
         if (isProtectedFieldTarget(field, obj)) return;
         field.set(obj, val);
     }
@@ -1232,20 +1240,33 @@ public final class ReflectionInterceptor
             }
         }
 
-        // Block reflective Field.set* on protected avatars and own classes
+        // Surgical composition for reflective Field.set on world storage collections; block on avatars/own classes
         if (owner == Field.class && name.startsWith("set") && args.length >= 1)
         {
             Field field = target instanceof Field ? (Field) target : null;
-            if (isProtectedFieldTarget(field, args[0]))
+            if ("set".equals(name) && field != null && args.length >= 2 && args[0] != null
+                    && !boot_KlassptrAvatarClass.isOwnOrAvatarTarget(args[0])
+                    && !TranscenHolderProtect.transcenProtected(args[0])
+                    && TranscenHolderProtect.isComposableStoreField(args[0], field))
+            {
+                args[1] = TranscenHolderProtect.composeStoreFieldWrite(args[0], field, args[1]);
+            } else if (isProtectedFieldTarget(field, args[0]))
             {
                 return null;
             }
         }
 
-        // Block reflective Unsafe.put* targeting protected avatars, own classes, klass header, or native metadata
+        // Surgical composition for reflective Unsafe.putObject*/putReference* on world stores; block other protected targets
         if (isUnsafeClass(owner))
         {
-            if (isBlockedUnsafeCall(name, args, 0) || isBlockedUnsafeHeaderRead(name, args, 0))
+            if ((name.startsWith("putObject") || name.startsWith("putReference"))
+                    && args.length >= 3 && args[0] != null && args[1] instanceof Number
+                    && !boot_KlassptrAvatarClass.isOwnOrAvatarTarget(args[0])
+                    && !TranscenHolderProtect.transcenProtected(args[0])
+                    && TranscenHolderProtect.isComposableStoreOffset(args[0], ((Number) args[1]).longValue()))
+            {
+                args[2] = TranscenHolderProtect.composeStoreOffsetWrite(args[0], ((Number) args[1]).longValue(), args[2]);
+            } else if (isBlockedUnsafeCall(name, args, 0) || isBlockedUnsafeHeaderRead(name, args, 0))
             {
                 return defaultReturnValue(method.getReturnType());
             }

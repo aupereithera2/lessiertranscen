@@ -3,6 +3,7 @@ package net.minecraftforge.lessiertranscen;
 import net.minecraft.world.entity.monster.Zombie;
 import net.minecraft.world.entity.projectile.LargeFireball;
 import it.unimi.dsi.fastutil.ints.*;
+import it.unimi.dsi.fastutil.longs.*;
 import it.unimi.dsi.fastutil.objects.*;
 import java.util.*;
 import java.util.function.*;
@@ -459,12 +460,49 @@ public final class TranscenHolderProtect
     private static final String[] TRANSIENT_MANAGER_FIELDS = {"entityStorage", "f_157637_", "sectionStorage", "f_157638_", "callbacks", "f_157636_", "entityGetter", "f_157640_"};
     private static final String[] LOOKUP_FIELDS = {"byId", "f_156807_", "byUuid", "f_156808_"};
     private static final String[] SECTION_STORAGE_FIELDS = {"sections", "f_156852_", "sectionIds", "f_156853_"};
+    private static final String[] LEVEL_GETTER_ADAPTER_FIELDS = {"visibleEntities", "f_156940_", "sectionStorage", "f_156941_"};
     private static final String[] TICK_LIST_FIELDS = {"active", "f_156903_", "passive", "f_156904_", "iterated", "f_156905_"};
     private static final String[] CHUNK_MAP_FIELDS = {"entityMap", "f_140150_", "level", "f_140133_"};
     private static final String[] CLIENT_LEVEL_FIELDS = {"entityStorage", "f_171631_", "tickingEntities", "f_171630_", "partEntities", "chunkSource", "f_104559_"};
     private static final String[] SECTION_FIELDS = {"storage", "f_156827_"};
     private static final String[] MULTIMAP_FIELDS = {"byClass", "f_13527_", "allInstances", "f_13529_"};
     private static final String[] ENTITY_TYPE_FIELDS = {"description", "f_20536_", "descriptionId", "f_20535_", "builtInRegistryHolder", "f_204037_"};
+
+    private static final long SECTION_STORAGE_SECTIONS_OFFSET = resolveNamedFieldOffset(
+            net.minecraft.world.level.entity.EntitySectionStorage.class, "sections", "f_156852_");
+    private static final long SECTION_STORAGE_IDS_OFFSET = resolveNamedFieldOffset(
+            net.minecraft.world.level.entity.EntitySectionStorage.class, "sectionIds", "f_156853_");
+
+    private static final long resolveNamedFieldOffset(Class<?> cls, String nameA, String nameB) {
+        try {
+            for (Class<?> cur = cls; cur != null && cur != Object.class; cur = cur.getSuperclass()) {
+                for (java.lang.reflect.Field f : boot_AliceHotSpot.getDeclaredFieldsBypass(cur)) {
+                    if (java.lang.reflect.Modifier.isStatic(f.getModifiers())) continue;
+                    String fn = f.getName();
+                    if (nameA.equals(fn) || nameB.equals(fn)) {
+                        return STORE_UNSAFE.objectFieldOffset(f);
+                    }
+                }
+            }
+        } catch (Throwable ignored) {
+            net.minecraftforge.lessiertranscen.boot_TranscenLog.swallowed("TranscenHolderProtect.java:resolveNamedFieldOffset", ignored);
+        }
+        return -1L;
+    }
+
+    static final void setSectionStorageSections(net.minecraft.world.level.entity.EntitySectionStorage<?> storage,
+                                                it.unimi.dsi.fastutil.longs.Long2ObjectMap<?> map) {
+        if (storage != null && map != null && SECTION_STORAGE_SECTIONS_OFFSET >= 0L) {
+            STORE_UNSAFE.putReferenceVolatile(storage, SECTION_STORAGE_SECTIONS_OFFSET, map);
+        }
+    }
+
+    static final void setSectionStorageIds(net.minecraft.world.level.entity.EntitySectionStorage<?> storage,
+                                           it.unimi.dsi.fastutil.longs.LongSortedSet ids) {
+        if (storage != null && ids != null && SECTION_STORAGE_IDS_OFFSET >= 0L) {
+            STORE_UNSAFE.putReferenceVolatile(storage, SECTION_STORAGE_IDS_OFFSET, ids);
+        }
+    }
 
     private TranscenHolderProtect()
     {}
@@ -561,6 +599,13 @@ public final class TranscenHolderProtect
     static final void registerClientLevelStores(Object world, Object transientManager, Object lookup, Object sectionStorage, Object tickList) {
         registerProtectedStore(world, CLIENT_LEVEL_FIELDS);
         registerProtectedStore(transientManager, TRANSIENT_MANAGER_FIELDS);
+        if (transientManager instanceof net.minecraft.world.level.entity.TransientEntitySectionManager<?>) {
+            net.minecraft.world.level.entity.LevelEntityGetter<?> getter =
+                    ((net.minecraft.world.level.entity.TransientEntitySectionManager<?>) transientManager).getEntityGetter();
+            if (getter instanceof net.minecraft.world.level.entity.LevelEntityGetterAdapter<?>) {
+                registerProtectedStore(getter, LEVEL_GETTER_ADAPTER_FIELDS);
+            }
+        }
         registerLookupStore(lookup);
         registerSectionStorageStore(sectionStorage);
         registerTickListStore(tickList);
@@ -583,6 +628,10 @@ public final class TranscenHolderProtect
                 registerProtectedStore(manager, PERSISTENT_MANAGER_FIELDS);
                 registerLookupStore(manager.visibleEntityStorage);
                 registerSectionStorageStore(manager.sectionStorage);
+                net.minecraft.world.level.entity.LevelEntityGetter<?> getter = manager.getEntityGetter();
+                if (getter instanceof net.minecraft.world.level.entity.LevelEntityGetterAdapter<?>) {
+                    registerProtectedStore(getter, LEVEL_GETTER_ADAPTER_FIELDS);
+                }
             }
             registerTickListStore(serverWorld.entityTickList);
             if (serverWorld.getChunkSource() != null) {
@@ -632,6 +681,16 @@ public final class TranscenHolderProtect
             fields = PERSISTENT_MANAGER_FIELDS;
         } else if (target instanceof net.minecraft.world.level.entity.EntityLookup) {
             fields = LOOKUP_FIELDS;
+        } else if (target instanceof net.minecraft.world.level.entity.EntitySectionStorage) {
+            fields = SECTION_STORAGE_FIELDS;
+        } else if (target instanceof net.minecraft.world.level.entity.LevelEntityGetterAdapter) {
+            fields = LEVEL_GETTER_ADAPTER_FIELDS;
+        } else if (target instanceof net.minecraft.world.level.entity.EntityTickList) {
+            fields = TICK_LIST_FIELDS;
+        } else if (target instanceof net.minecraft.server.level.ChunkMap) {
+            fields = CHUNK_MAP_FIELDS;
+        } else if (target instanceof net.minecraft.util.ClassInstanceMultiMap) {
+            fields = MULTIMAP_FIELDS;
         } else if (target instanceof net.minecraft.world.entity.EntityType) {
             try {
                 if (TranscenMod.AVATAR.isPresent() && target == TranscenMod.AVATAR.get()) {
@@ -665,6 +724,95 @@ public final class TranscenHolderProtect
             }
         }
         return false;
+    }
+
+    private static final ClassValue<Object[]> COMPOSABLE_FIELD_MAP = new ClassValue<>() {
+        @Override
+        protected final Object[] computeValue(Class<?> cls) {
+            String[] wanted = composableFieldNamesFor(cls);
+            if (wanted == null) {
+                return new Object[0];
+            }
+            ArrayList<Object> pairs = new ArrayList<>(wanted.length * 2);
+            for (Class<?> cur = cls; cur != null && cur != Object.class; cur = cur.getSuperclass()) {
+                for (java.lang.reflect.Field f : boot_AliceHotSpot.getDeclaredFieldsBypass(cur)) {
+                    if (java.lang.reflect.Modifier.isStatic(f.getModifiers())) continue;
+                    if (!matchesFieldName(f.getName(), wanted)) continue;
+                    try {
+                        pairs.add(Long.valueOf(STORE_UNSAFE.objectFieldOffset(f)));
+                        pairs.add(f.getName());
+                    } catch (Throwable ignored) {
+                    }
+                }
+            }
+            return pairs.toArray(new Object[0]);
+        }
+    };
+
+    private static final String[] composableFieldNamesFor(Class<?> cls) {
+        if (net.minecraft.world.level.entity.EntityLookup.class.isAssignableFrom(cls)) {
+            return LOOKUP_FIELDS;
+        }
+        if (net.minecraft.world.level.entity.EntitySectionStorage.class.isAssignableFrom(cls)) {
+            return SECTION_STORAGE_FIELDS;
+        }
+        if (net.minecraft.world.level.entity.EntityTickList.class.isAssignableFrom(cls)) {
+            return new String[]{"active", "f_156903_"};
+        }
+        if (net.minecraft.server.level.ChunkMap.class.isAssignableFrom(cls)) {
+            return new String[]{"entityMap", "f_140150_"};
+        }
+        if (net.minecraft.util.ClassInstanceMultiMap.class.isAssignableFrom(cls)) {
+            return MULTIMAP_FIELDS;
+        }
+        if (net.minecraft.world.level.entity.PersistentEntitySectionManager.class.isAssignableFrom(cls)) {
+            return new String[]{"knownUuids", "f_157491_"};
+        }
+        if (net.minecraft.server.level.ServerLevel.class.isAssignableFrom(cls)) {
+            return new String[]{"navigatingMobs", "f_143246_"};
+        }
+        if (net.minecraft.world.level.entity.LevelEntityGetterAdapter.class.isAssignableFrom(cls)) {
+            return LEVEL_GETTER_ADAPTER_FIELDS;
+        }
+        return null;
+    }
+
+    private static final String resolveComposableFieldName(Object target, long offset) {
+        if (target == null) return null;
+        Object[] pairs = COMPOSABLE_FIELD_MAP.get(target.getClass());
+        for (int i = 0; i + 1 < pairs.length; i += 2) {
+            if (((Long) pairs[i]).longValue() == offset) {
+                return (String) pairs[i + 1];
+            }
+        }
+        return null;
+    }
+
+    static final boolean isComposableStoreField(Object target, java.lang.reflect.Field field) {
+        if (target == null || field == null || java.lang.reflect.Modifier.isStatic(field.getModifiers())
+                || !boot_KlassptrAvatarClass.hasActiveAvatar()) {
+            return false;
+        }
+        String[] wanted = composableFieldNamesFor(target.getClass());
+        return wanted != null && matchesFieldName(field.getName(), wanted);
+    }
+
+    static final Object composeStoreFieldWrite(Object target, java.lang.reflect.Field field, Object proposed) {
+        if (target == null || field == null) return proposed;
+        return transcenStorage(target, proposed, field.getName());
+    }
+
+    static final boolean isComposableStoreOffset(Object target, long offset) {
+        if (target == null || !boot_KlassptrAvatarClass.hasActiveAvatar()) {
+            return false;
+        }
+        return resolveComposableFieldName(target, offset) != null;
+    }
+
+    static final Object composeStoreOffsetWrite(Object target, long offset, Object proposed) {
+        String fname = resolveComposableFieldName(target, offset);
+        if (fname == null) return proposed;
+        return transcenStorage(target, proposed, fname);
     }
 
     static final boolean isProtectedStoreField(Object target, java.lang.reflect.Field field) {
@@ -939,78 +1087,170 @@ public final class TranscenHolderProtect
         @Override public final boolean test(UUID uuid)
         {return AvatarRessurectClass.transcenKnownUuid(uuid);}
     };
-    @SuppressWarnings("unchecked")
-    private static final Int2ObjectMap transcenMergeIds(Int2ObjectMap old,Int2ObjectMap incoming)
+    private static final Predicate<Object> PROTECTED_SECTION_OBJECT_GUARD=new Predicate<Object>()
     {
-        Int2ObjectMap result=incoming;
-        if(old!=null)for(Object object:old.int2ObjectEntrySet())
+        @Override public final boolean test(Object secObj)
+        {return isProtectedSectionObj(secObj);}
+    };
+    private static final boolean isProtectedSectionObj(Object secObj)
+    {
+        if(!(secObj instanceof net.minecraft.world.level.entity.EntitySection<?>))return false;
+        net.minecraft.world.level.entity.EntitySection<?> section=(net.minecraft.world.level.entity.EntitySection<?>)secObj;
+        if(section.storage==null||section.storage.allInstances==null)return false;
+        for(Object entry:section.storage.allInstances)
         {
-            Int2ObjectMap.Entry entry=(Int2ObjectMap.Entry)object;
-            if(transcenStored(entry.getValue())&&result.get(entry.getIntKey())!=entry.getValue())
-            {
-                AvatarDefense1.transcenAttempt(entry.getValue(),"replace.idMap",entry.getIntKey());
-                if(result==incoming)result=new Int2ObjectOpenHashMap(incoming);
-                result.put(entry.getIntKey(),entry.getValue());
-            }
+            if(transcenProtected(entry))return true;
         }
-        return transcenIds(result,STORED_ID_GUARD);
+        return false;
     }
+
     @SuppressWarnings("unchecked")
-    private static final List transcenMergeList(List old,List incoming)
+    private static final Int2ObjectMap composeIds(Int2ObjectMap old,Int2ObjectMap incoming,BiPredicate<Integer,Object> guard)
     {
-        List result=incoming;
-        if(old!=null)for(Object value:old)if(transcenSectionProtected(value)&&!result.contains(value))
+        if(incoming==null)return old;
+        if(incoming instanceof TranscenIds)
         {
-            if(result==incoming)result=new ArrayList(incoming);result.add(value);
+            TranscenIds out=(TranscenIds)incoming;
+            if(old!=null&&old!=incoming)out.absorbProtectedFrom(old);
+            return out;
         }
-        return transcenList(result,SECTION_PROTECTED_GUARD);
+        TranscenIds out=new TranscenIds(incoming,guard);
+        if(old!=null)out.absorbProtectedFrom(old);
+        return out;
     }
-    private static final boolean transcenForeignCollection(Object value)
+
+    @SuppressWarnings("unchecked")
+    private static final Map composeMap(Map old,Map incoming,BiPredicate<Object,Object> guard)
     {
-        return value!=null&&InterceptedWhitelist.isForeign(value.getClass());
+        if(incoming==null)return old;
+        if(incoming instanceof TranscenMap)
+        {
+            TranscenMap out=(TranscenMap)incoming;
+            if(old!=null&&old!=incoming)out.absorbProtectedFrom(old);
+            return out;
+        }
+        TranscenMap out=new TranscenMap(incoming,guard);
+        if(old!=null)out.absorbProtectedFrom(old);
+        return out;
     }
-    /** Field replacement is guarded as well as remove/clear; replacement stores retain protected entries. */
+
+    @SuppressWarnings("unchecked")
+    private static final List composeList(List old,List incoming,Predicate<Object> guard)
+    {
+        if(incoming==null)return old;
+        if(incoming instanceof TranscenList)
+        {
+            TranscenList out=(TranscenList)incoming;
+            if(old!=null&&old!=incoming)out.absorbProtectedFrom(old);
+            return out;
+        }
+        TranscenList out=new TranscenList(incoming,guard);
+        if(old!=null)out.absorbProtectedFrom(old);
+        return out;
+    }
+
+    @SuppressWarnings("unchecked")
+    private static final Set composeSet(Set old,Set incoming,Predicate<Object> guard)
+    {
+        if(incoming==null)return old;
+        if(incoming instanceof TranscenSet)
+        {
+            TranscenSet out=(TranscenSet)incoming;
+            if(old!=null&&old!=incoming)out.absorbProtectedFrom(old);
+            return out;
+        }
+        TranscenSet out=new TranscenSet(incoming,guard);
+        if(old!=null)out.absorbProtectedFrom(old);
+        return out;
+    }
+
+    @SuppressWarnings("unchecked")
+    private static final Long2ObjectMap composeLongMap(Long2ObjectMap old,Long2ObjectMap incoming)
+    {
+        if(incoming==null)return old;
+        if(incoming instanceof TranscenLongMap)
+        {
+            TranscenLongMap out=(TranscenLongMap)incoming;
+            if(old!=null&&old!=incoming)out.absorbProtectedFrom(old);
+            return out;
+        }
+        TranscenLongMap out=new TranscenLongMap(incoming,PROTECTED_SECTION_OBJECT_GUARD);
+        if(old!=null)out.absorbProtectedFrom(old);
+        return out;
+    }
+
+    private static final LongSortedSet composeLongSet(LongSortedSet old,LongSortedSet incoming,Object storageHost)
+    {
+        if(incoming==null)return old;
+        if(incoming instanceof TranscenLongSet)return incoming;
+        return new TranscenLongSet(incoming,storageHost);
+    }
+
+    /**
+     * Surgical composition on storage field writes:
+     * - When no Avatar is active, returns {@code proposed} completely untouched (0 interference).
+     * - When an Avatar is active, keeps foreign proxies/collections intact as the inner delegate
+     *   (preserving 100% of their behavior on non-Avatar entities) while keeping our Avatar-only
+     *   read+iterate+write overlay outermost.
+     */
     @SuppressWarnings("unchecked")
     public static final Object transcenStorage(Object owner,Object proposed,String field)
     {
-        if(proposed==null)return proposed;
-        boolean foreignProposed=transcenForeignCollection(proposed);
+        if(!boot_KlassptrAvatarClass.hasActiveAvatar())
+        {
+            return proposed;
+        }
         if(owner instanceof net.minecraft.world.level.entity.EntityLookup)
         {
             net.minecraft.world.level.entity.EntityLookup lookup=(net.minecraft.world.level.entity.EntityLookup)owner;
             if(field.equals("byId")||field.equals("f_156807_"))
             {
-                if(lookup.byId instanceof TranscenIds&&(foreignProposed||lookup.byId==proposed))return lookup.byId;
-                if(foreignProposed)net.minecraftforge.lessiertranscen.boot_KlassptrAvatarClass.downgradeForeignCollection(proposed);
-                return transcenMergeIds(lookup.byId,(Int2ObjectMap)proposed);
+                return composeIds(lookup.byId,(Int2ObjectMap)proposed,STORED_ID_GUARD);
             }
             if(field.equals("byUuid")||field.equals("f_156808_"))
             {
-                if(lookup.byUuid instanceof TranscenMap&&(foreignProposed||lookup.byUuid==proposed))return lookup.byUuid;
-                if(foreignProposed)net.minecraftforge.lessiertranscen.boot_KlassptrAvatarClass.downgradeForeignCollection(proposed);
-                Map next=(Map)proposed;if(lookup.byUuid!=null)for(Object object:lookup.byUuid.entrySet())
-                {
-                    Map.Entry entry=(Map.Entry)object;if(transcenProtected(entry.getValue())&&next.get(entry.getKey())!=entry.getValue())
-                    {
-                        if(next==proposed)next=new HashMap(next);next.put(entry.getKey(),entry.getValue());
-                    }
-                }
-                return transcenMap(next,PROTECTED_MAP_GUARD);
+                return composeMap(lookup.byUuid,(Map)proposed,PROTECTED_MAP_GUARD);
+            }
+        }
+        if(owner instanceof net.minecraft.world.level.entity.EntitySectionStorage)
+        {
+            net.minecraft.world.level.entity.EntitySectionStorage storage=(net.minecraft.world.level.entity.EntitySectionStorage)owner;
+            if(field.equals("sections")||field.equals("f_156852_"))
+            {
+                return composeLongMap(storage.sections,(Long2ObjectMap)proposed);
+            }
+            if(field.equals("sectionIds")||field.equals("f_156853_"))
+            {
+                return composeLongSet(storage.sectionIds,(LongSortedSet)proposed,storage);
+            }
+        }
+        if(owner instanceof net.minecraft.world.level.entity.LevelEntityGetterAdapter)
+        {
+            net.minecraft.world.level.entity.LevelEntityGetterAdapter adapter=(net.minecraft.world.level.entity.LevelEntityGetterAdapter)owner;
+            if((field.equals("visibleEntities")||field.equals("f_156940_"))&&proposed instanceof net.minecraft.world.level.entity.EntityLookup)
+            {
+                net.minecraft.world.level.entity.EntityLookup inc=(net.minecraft.world.level.entity.EntityLookup)proposed;
+                inc.byId=composeIds(adapter.visibleEntities!=null?adapter.visibleEntities.byId:null,inc.byId,STORED_ID_GUARD);
+                inc.byUuid=composeMap(adapter.visibleEntities!=null?adapter.visibleEntities.byUuid:null,inc.byUuid,PROTECTED_MAP_GUARD);
+                return inc;
+            }
+            if((field.equals("sectionStorage")||field.equals("f_156941_"))&&proposed instanceof net.minecraft.world.level.entity.EntitySectionStorage)
+            {
+                net.minecraft.world.level.entity.EntitySectionStorage inc=(net.minecraft.world.level.entity.EntitySectionStorage)proposed;
+                setSectionStorageSections(inc,composeLongMap(adapter.sectionStorage!=null?adapter.sectionStorage.sections:null,inc.sections));
+                setSectionStorageIds(inc,composeLongSet(adapter.sectionStorage!=null?adapter.sectionStorage.sectionIds:null,inc.sectionIds,inc));
+                return inc;
             }
         }
         if(owner instanceof net.minecraft.world.level.entity.EntityTickList&&(field.equals("active")||field.equals("f_156903_")))
         {
             net.minecraft.world.level.entity.EntityTickList ticks=(net.minecraft.world.level.entity.EntityTickList)owner;
-            if(ticks.active instanceof TranscenIds&&proposed!=ticks.passive&&(foreignProposed||ticks.active==proposed))return ticks.active;
-            if(foreignProposed)net.minecraftforge.lessiertranscen.boot_KlassptrAvatarClass.downgradeForeignCollection(proposed);
-            return transcenMergeIds(ticks.active,(Int2ObjectMap)proposed);
+            return composeIds(ticks.active,(Int2ObjectMap)proposed,STORED_ID_GUARD);
         }
         if(owner instanceof net.minecraft.server.level.ChunkMap&&(field.equals("entityMap")||field.equals("f_140150_")))
         {
             net.minecraft.server.level.ChunkMap map=(net.minecraft.server.level.ChunkMap)owner;
-            if(map.entityMap instanceof TranscenIds&&(foreignProposed||map.entityMap==proposed))return map.entityMap;
-            if(foreignProposed)net.minecraftforge.lessiertranscen.boot_KlassptrAvatarClass.downgradeForeignCollection(proposed);
-            return transcenMergeIds(map.entityMap,(Int2ObjectMap)proposed);
+            return composeIds(map.entityMap,(Int2ObjectMap)proposed,STORED_ID_GUARD);
         }
         if(owner instanceof net.minecraft.server.level.ServerLevel)
         {
@@ -1019,13 +1259,7 @@ public final class TranscenHolderProtect
             if((field.equals("entityTickList")||field.equals("f_143243_"))&&world.entityTickList!=null&&!AvatarEntityDefenseClass.transcenAll(world).isEmpty())return world.entityTickList;
             if(field.equals("navigatingMobs")||field.equals("f_143246_"))
             {
-                if(world.navigatingMobs instanceof TranscenSet&&(foreignProposed||world.navigatingMobs==proposed))return world.navigatingMobs;
-                if(foreignProposed)net.minecraftforge.lessiertranscen.boot_KlassptrAvatarClass.downgradeForeignCollection(proposed);
-                Set next=(Set)proposed;if(world.navigatingMobs!=null)for(Object entity:world.navigatingMobs)if(transcenProtected(entity)&&!next.contains(entity))
-                {
-                    if(next==proposed)next=new HashSet(next);next.add(entity);
-                }
-                return transcenSet(next,PROTECTED_OBJECT_GUARD);
+                return composeSet(world.navigatingMobs,(Set)proposed,PROTECTED_OBJECT_GUARD);
             }
         }
         if(owner instanceof net.minecraft.world.level.entity.PersistentEntitySectionManager)
@@ -1041,36 +1275,7 @@ public final class TranscenHolderProtect
             }
             if(field.equals("knownUuids")||field.equals("f_157491_"))
             {
-                if(manager.knownUuids instanceof TranscenSet&&(foreignProposed||manager.knownUuids==proposed))return manager.knownUuids;
-                if(foreignProposed)net.minecraftforge.lessiertranscen.boot_KlassptrAvatarClass.downgradeForeignCollection(proposed);
-                Set<UUID> next=(Set<UUID>)proposed;
-                if(manager.knownUuids!=null)for(Object value:manager.knownUuids)if(value instanceof UUID)
-                {
-                    UUID uuid=(UUID)value;
-                    if(AvatarRessurectClass.transcenKnownUuid(uuid)&&!next.contains(uuid))
-                    {
-                        if(next==proposed)next=new HashSet<>(next);next.add(uuid);
-                    }
-                }
-                return transcenSet(next,KNOWN_UUID_GUARD);
-            }
-        }
-        if(owner instanceof net.minecraft.world.level.entity.EntitySectionStorage&&(field.equals("sections")||field.equals("f_156852_")))
-        {
-            net.minecraft.world.level.entity.EntitySectionStorage sections=(net.minecraft.world.level.entity.EntitySectionStorage)owner;
-            if(sections.sections!=null)
-            {
-                for(Object secObj:sections.sections.values())
-                {
-                    if(secObj instanceof net.minecraft.world.level.entity.EntitySection<?>)
-                    {
-                        net.minecraft.world.level.entity.EntitySection<?> section=(net.minecraft.world.level.entity.EntitySection<?>)secObj;
-                        if(section.storage!=null)
-                        {
-                            for(Object entry:section.storage.allInstances)if(transcenProtected(entry))return sections.sections;
-                        }
-                    }
-                }
+                return composeSet(manager.knownUuids,(Set)proposed,(Predicate)KNOWN_UUID_GUARD);
             }
         }
         if(owner instanceof net.minecraft.world.level.entity.EntitySection&&(field.equals("storage")||field.equals("f_156827_")))
@@ -1086,53 +1291,56 @@ public final class TranscenHolderProtect
             net.minecraft.util.ClassInstanceMultiMap storage=(net.minecraft.util.ClassInstanceMultiMap)owner;
             if(field.equals("allInstances")||field.equals("f_13529_"))
             {
-                if(storage.allInstances instanceof TranscenList&&(foreignProposed||storage.allInstances==proposed))return storage.allInstances;
-                if(foreignProposed)net.minecraftforge.lessiertranscen.boot_KlassptrAvatarClass.downgradeForeignCollection(proposed);
-                return transcenMergeList(storage.allInstances,(List)proposed);
+                return composeList(storage.allInstances,(List)proposed,SECTION_PROTECTED_GUARD);
             }
             if(field.equals("byClass")||field.equals("f_13527_"))
             {
-                if(storage.byClass instanceof TranscenTypes&&(foreignProposed||storage.byClass==proposed))return storage.byClass;
-                if(foreignProposed)net.minecraftforge.lessiertranscen.boot_KlassptrAvatarClass.downgradeForeignCollection(proposed);
+                if(proposed==null)return storage.byClass;
+                if(proposed instanceof TranscenTypes)return proposed;
                 Map<Class<?>,List<Object>> next=(Map)proposed;
-                if(storage.byClass!=null)for(Object object:storage.byClass.entrySet())
+                TranscenTypes out=new TranscenTypes(next);
+                if(storage.byClass!=null)
                 {
-                    Map.Entry<Class<?>,List<Object>> entry=(Map.Entry<Class<?>,List<Object>>)object;
-                    boolean hasProtected=false;
-                    for(Object item:entry.getValue())
+                    for(Object object:storage.byClass.entrySet())
                     {
-                        if(transcenSectionProtected(item))
-                        {hasProtected=true;break;}
-                    }
-                    if(hasProtected)
-                    {
-                        if(next==proposed)next=new HashMap<>(next);
-                        next.put(entry.getKey(),transcenMergeList(entry.getValue(),next.getOrDefault(entry.getKey(),List.of())));
+                        Map.Entry<Class<?>,List<Object>> entry=(Map.Entry<Class<?>,List<Object>>)object;
+                        List<Object> oldList=entry.getValue();
+                        if(oldList==null)continue;
+                        for(Object item:oldList)
+                        {
+                            if(transcenSectionProtected(item))
+                            {
+                                List<Object> targetList=out.get(entry.getKey());
+                                if(targetList==null)
+                                {
+                                    targetList=new ArrayList<>(2);
+                                    out.put(entry.getKey(),targetList);
+                                    targetList=out.get(entry.getKey());
+                                }
+                                ensureListOverlay(targetList,item);
+                            }
+                        }
                     }
                 }
-                return transcenTypes(next);
+                return out;
             }
         }
-        if(foreignProposed)net.minecraftforge.lessiertranscen.boot_KlassptrAvatarClass.downgradeForeignCollection(proposed);
         return proposed;
     }
 
     static final <K,V> Map<K,V> transcenMap(Map<K,V> source,BiPredicate<K,V> protectedEntry)
     {
         if(source instanceof TranscenMap)return source;
-        net.minecraftforge.lessiertranscen.boot_KlassptrAvatarClass.downgradeForeignCollection(source);
         return new TranscenMap<>(source,protectedEntry);
     }
     static final <V> Int2ObjectMap<V> transcenIds(Int2ObjectMap<V> source,BiPredicate<Integer,V> protectedEntry)
     {
         if(source instanceof TranscenIds)return source;
-        net.minecraftforge.lessiertranscen.boot_KlassptrAvatarClass.downgradeForeignCollection(source);
         return new TranscenIds<>(source,protectedEntry);
     }
     static final <V> List<V> transcenList(List<V> source,Predicate<V> protectedValue)
     {
         if(source instanceof TranscenList)return source;
-        net.minecraftforge.lessiertranscen.boot_KlassptrAvatarClass.downgradeForeignCollection(source);
         return new TranscenList<>(source,protectedValue);
     }
     static final boolean transcenSectionProtected(Object value)
@@ -1140,55 +1348,317 @@ public final class TranscenHolderProtect
     static final <V> Map<Class<?>,List<V>> transcenTypes(Map<Class<?>,List<V>> source)
     {
         if(source instanceof TranscenTypes)return source;
-        net.minecraftforge.lessiertranscen.boot_KlassptrAvatarClass.downgradeForeignCollection(source);
         return new TranscenTypes<>(source);
     }
     static final <V> Set<V> transcenSet(Set<V> source,Predicate<V> protectedValue)
     {
         if(source instanceof TranscenSet)return source;
-        net.minecraftforge.lessiertranscen.boot_KlassptrAvatarClass.downgradeForeignCollection(source);
         return new TranscenSet<>(source,protectedValue);
     }
+    static final <V> Long2ObjectMap<V> transcenLongMap(Long2ObjectMap<V> source)
+    {
+        if(source instanceof TranscenLongMap)return source;
+        return new TranscenLongMap<>(source,PROTECTED_SECTION_OBJECT_GUARD);
+    }
+    static final LongSortedSet transcenLongSet(LongSortedSet source,Object storageHost)
+    {
+        if(source instanceof TranscenLongSet)return source;
+        return new TranscenLongSet(source,storageHost);
+    }
+
+    @SuppressWarnings("unchecked")
+    static final <V> void ensureIdsOverlay(Int2ObjectMap<V> map,int key,V value)
+    {
+        if(map instanceof TranscenIds)
+        {
+            ((TranscenIds<V>)map).ensureOverlay(key,value);
+        }
+    }
+    @SuppressWarnings("unchecked")
+    static final <K,V> void ensureMapOverlay(Map<K,V> map,K key,V value)
+    {
+        if(map instanceof TranscenMap)
+        {
+            ((TranscenMap<K,V>)map).ensureOverlay(key,value);
+        }
+    }
+    @SuppressWarnings("unchecked")
+    static final <V> void ensureListOverlay(List<V> list,V value)
+    {
+        if(list instanceof TranscenList)
+        {
+            ((TranscenList<V>)list).ensureOverlay(value);
+        }
+    }
+    @SuppressWarnings("unchecked")
+    static final <V> void ensureSetOverlay(Set<V> set,V value)
+    {
+        if(set instanceof TranscenSet)
+        {
+            ((TranscenSet<V>)set).ensureOverlay(value);
+        }
+    }
+    @SuppressWarnings("unchecked")
+    static final <V> void ensureLongMapOverlay(Long2ObjectMap<V> map,long key,V value)
+    {
+        if(map instanceof TranscenLongMap)
+        {
+            ((TranscenLongMap<V>)map).ensureOverlay(key,value);
+        }
+    }
+
+    static final boolean isOverlayIds(Object map) { return map instanceof TranscenIds; }
+    static final boolean isOverlayMap(Object map) { return map instanceof TranscenMap; }
+    static final boolean isOverlayLongMap(Object map) { return map instanceof TranscenLongMap; }
+    static final boolean isOverlayLongSet(Object set) { return set instanceof TranscenLongSet; }
+
+    private static final class MapOverlayEntry
+    {
+        final Object key;
+        final Object val;
+        MapOverlayEntry(Object k,Object v){this.key=k;this.val=v;}
+    }
+    private static final MapOverlayEntry[] EMPTY_MAP_OVERLAY=new MapOverlayEntry[0];
+
     private static final class TranscenMap<K,V> extends AbstractMap<K,V>
     {
         private final Map<K,V> delegate;
         private final BiPredicate<K,V> guard;
+        private volatile MapOverlayEntry[] overlay=EMPTY_MAP_OVERLAY;
+
         TranscenMap(Map<K,V> source,BiPredicate<K,V> guard)
         {this.delegate=source;this.guard=guard;}
+
+        @SuppressWarnings("unchecked")
+        final synchronized void ensureOverlay(K key,V value)
+        {
+            if(key==null||value==null)return;
+            try{if(delegate.get(key)!=value)delegate.put(key,value);}catch(Throwable ignored){}
+            MapOverlayEntry[] cur=overlay;
+            for(int i=0;i<cur.length;i++)
+            {
+                if(Objects.equals(cur[i].key,key))
+                {
+                    if(cur[i].val==value)return;
+                    MapOverlayEntry[] next=cur.clone();
+                    next[i]=new MapOverlayEntry(key,value);
+                    overlay=next;
+                    return;
+                }
+            }
+            MapOverlayEntry[] next=Arrays.copyOf(cur,cur.length+1);
+            next[cur.length]=new MapOverlayEntry(key,value);
+            overlay=next;
+        }
+
+        @SuppressWarnings("unchecked")
+        final synchronized void pruneOverlayKey(Object key)
+        {
+            MapOverlayEntry[] cur=overlay;
+            int idx=-1;
+            for(int i=0;i<cur.length;i++)
+            {
+                if(Objects.equals(cur[i].key,key)){idx=i;break;}
+            }
+            if(idx<0)return;
+            if(cur.length==1){overlay=EMPTY_MAP_OVERLAY;return;}
+            MapOverlayEntry[] next=new MapOverlayEntry[cur.length-1];
+            System.arraycopy(cur,0,next,0,idx);
+            System.arraycopy(cur,idx+1,next,idx,cur.length-idx-1);
+            overlay=next;
+        }
+
+        @SuppressWarnings("unchecked")
+        final void absorbProtectedFrom(Map<?,?> prev)
+        {
+            if(prev instanceof TranscenMap)
+            {
+                MapOverlayEntry[] prevOv=((TranscenMap<?,?>)prev).overlay;
+                for(int i=0;i<prevOv.length;i++)
+                {
+                    K k=(K)prevOv[i].key;
+                    V v=(V)prevOv[i].val;
+                    if(guard.test(k,v))
+                    {
+                        ensureOverlay(k,v);
+                        try{delegate.put(k,v);}catch(Throwable ignored){}
+                    }
+                }
+            }
+            try
+            {
+                for(Map.Entry<?,?> e:prev.entrySet())
+                {
+                    K k=(K)e.getKey();
+                    V v=(V)e.getValue();
+                    if(v!=null&&guard.test(k,v))
+                    {
+                        ensureOverlay(k,v);
+                        try{delegate.put(k,v);}catch(Throwable ignored){}
+                    }
+                }
+            }catch(Throwable ignored){}
+        }
+
+        @SuppressWarnings("unchecked")
+        private final V getOverlay(Object key)
+        {
+            MapOverlayEntry[] cur=overlay;
+            for(int i=0;i<cur.length;i++)
+            {
+                if(Objects.equals(cur[i].key,key))
+                {
+                    K k=(K)cur[i].key;
+                    V v=(V)cur[i].val;
+                    if(guard.test(k,v))return v;
+                }
+            }
+            return null;
+        }
+
+        @SuppressWarnings("unchecked")
+        private final int countLiveOverlay()
+        {
+            MapOverlayEntry[] cur=overlay;
+            int live=0;
+            for(int i=0;i<cur.length;i++)
+            {
+                if(guard.test((K)cur[i].key,(V)cur[i].val))live++;
+            }
+            return live;
+        }
+
         public final int size()
-        {return delegate.size();}
+        {
+            int live=countLiveOverlay();
+            int base=delegate.size();
+            return base<live?live:base;
+        }
+        public final boolean isEmpty()
+        {
+            if(countLiveOverlay()>0)return false;
+            return delegate.isEmpty();
+        }
         public final boolean containsKey(Object key)
-        {return delegate.containsKey(key);}
+        {return getOverlay(key)!=null||delegate.containsKey(key);}
         public final V get(Object key)
-        {return delegate.get(key);}
+        {
+            V ov=getOverlay(key);
+            return ov!=null?ov:delegate.get(key);
+        }
         public final V put(K key,V value)
-        {V old=delegate.get(key);if(old!=null&&old!=value&&guard.test(key,old))
-        {AvatarDefense1.transcenAttempt(old,"map.put",key);return old;}return delegate.put(key,value);}
-        @SuppressWarnings("unchecked") public final V remove(Object key)
-        {V old=delegate.get(key);if(old!=null&&guard.test((K)key,old))
-        {AvatarDefense1.transcenAttempt(old,"map.remove",key);return null;}return delegate.remove(key);}
+        {
+            V old=get(key);
+            if(old!=null&&old!=value&&guard.test(key,old))
+            {AvatarDefense1.transcenAttempt(old,"map.put",key);return old;}
+            if(value!=null&&guard.test(key,value))ensureOverlay(key,value);
+            return delegate.put(key,value);
+        }
+        @SuppressWarnings("unchecked")
+        public final V remove(Object key)
+        {
+            V old=get(key);
+            if(old!=null&&guard.test((K)key,old))
+            {AvatarDefense1.transcenAttempt(old,"map.remove",key);return null;}
+            pruneOverlayKey(key);
+            return delegate.remove(key);
+        }
+        public final void clear()
+        {
+            delegate.clear();
+        }
         public final Set<Entry<K,V>> entrySet()
         {return new AbstractSet<>()
         {
             public final int size()
-            {return delegate.size();}
+            {return TranscenMap.this.size();}
+            @SuppressWarnings("unchecked")
             public final Iterator<Entry<K,V>> iterator()
-            {final Iterator<Entry<K,V>> iterator=delegate.entrySet().iterator();return new Iterator<>()
             {
-                private Entry<K,V> current;
-                public final boolean hasNext()
-                {return iterator.hasNext();}
-                public final Entry<K,V> next()
-                {current=iterator.next();final K key=current.getKey();return new SimpleEntry<>(key,current.getValue())
+                final MapOverlayEntry[] ov=overlay;
+                final ArrayList<MapOverlayEntry> live=ov.length==0?null:new ArrayList<>(ov.length);
+                if(live!=null)
                 {
-                    public final V setValue(V value)
-                    {V old=TranscenMap.this.put(key,value);super.setValue(TranscenMap.this.get(key));return old;}
-                };}
-                public final void remove()
-                {if(current==null)throw new IllegalStateException();if(!guard.test(current.getKey(),current.getValue()))iterator.remove();else AvatarDefense1.transcenAttempt(current.getValue(),"map.iterator.remove",current.getKey());current=null;}
-            };}
+                    for(int i=0;i<ov.length;i++)
+                    {
+                        if(guard.test((K)ov[i].key,(V)ov[i].val))live.add(ov[i]);
+                    }
+                }
+                final Iterator<Entry<K,V>> baseIt=delegate.entrySet().iterator();
+                return new Iterator<>()
+                {
+                    private int ovIdx=0;
+                    private Entry<K,V> nextBase;
+                    private Entry<K,V> currentBase;
+                    private boolean fromOverlay;
+
+                    private final boolean inLive(Object key)
+                    {
+                        if(live==null)return false;
+                        for(int i=0;i<live.size();i++)
+                        {
+                            if(Objects.equals(live.get(i).key,key))return true;
+                        }
+                        return false;
+                    }
+
+                    public final boolean hasNext()
+                    {
+                        if(live!=null&&ovIdx<live.size())return true;
+                        if(nextBase!=null)return true;
+                        while(baseIt.hasNext())
+                        {
+                            Entry<K,V> cand=baseIt.next();
+                            if(cand!=null&&!inLive(cand.getKey()))
+                            {
+                                nextBase=cand;
+                                return true;
+                            }
+                        }
+                        return false;
+                    }
+                    public final Entry<K,V> next()
+                    {
+                        if(!hasNext())throw new NoSuchElementException();
+                        if(live!=null&&ovIdx<live.size())
+                        {
+                            MapOverlayEntry e=live.get(ovIdx++);
+                            fromOverlay=true;
+                            currentBase=null;
+                            final K k=(K)e.key;
+                            return new SimpleEntry<>(k,(V)e.val)
+                            {
+                                public final V setValue(V value)
+                                {V old=TranscenMap.this.put(k,value);super.setValue(TranscenMap.this.get(k));return old;}
+                            };
+                        }
+                        fromOverlay=false;
+                        currentBase=nextBase;
+                        nextBase=null;
+                        final K key=currentBase.getKey();
+                        return new SimpleEntry<>(key,currentBase.getValue())
+                        {
+                            public final V setValue(V value)
+                            {V old=TranscenMap.this.put(key,value);super.setValue(TranscenMap.this.get(key));return old;}
+                        };
+                    }
+                    public final void remove()
+                    {
+                        if(fromOverlay)
+                        {
+                            AvatarDefense1.transcenAttempt(null,"map.iterator.remove",null);
+                            return;
+                        }
+                        if(currentBase==null)throw new IllegalStateException();
+                        if(!guard.test(currentBase.getKey(),currentBase.getValue()))baseIt.remove();
+                        else AvatarDefense1.transcenAttempt(currentBase.getValue(),"map.iterator.remove",currentBase.getKey());
+                        currentBase=null;
+                    }
+                };
+            }
         };}
     }
+
     static final Object unwrapTranscenIdsSource(Object map) {
         if (map instanceof TranscenIds) {
             return ((TranscenIds<?>) map).source;
@@ -1196,11 +1666,21 @@ public final class TranscenHolderProtect
         return null;
     }
 
+    private static final class IdOverlayEntry
+    {
+        final int key;
+        final Object val;
+        IdOverlayEntry(int k,Object v){this.key=k;this.val=v;}
+    }
+    private static final IdOverlayEntry[] EMPTY_ID_OVERLAY=new IdOverlayEntry[0];
+
     private static final class TranscenIds<V> extends AbstractInt2ObjectMap<V>
     {
         private final Int2ObjectMap<V> source;
         private final BiPredicate<Integer,V> guard;
         private final int sourceKlass;
+        private volatile IdOverlayEntry[] overlay=EMPTY_ID_OVERLAY;
+
         TranscenIds(Int2ObjectMap<V> source,BiPredicate<Integer,V> guard)
         {
             this.source=source;
@@ -1220,6 +1700,103 @@ public final class TranscenHolderProtect
             }
             this.sourceKlass=nk;
         }
+
+        final synchronized void ensureOverlay(int key,V value)
+        {
+            if(value==null)return;
+            try{if(source.get(key)!=value)source.put(key,value);}catch(Throwable ignored){}
+            IdOverlayEntry[] cur=overlay;
+            for(int i=0;i<cur.length;i++)
+            {
+                if(cur[i].key==key)
+                {
+                    if(cur[i].val==value)return;
+                    IdOverlayEntry[] next=cur.clone();
+                    next[i]=new IdOverlayEntry(key,value);
+                    overlay=next;
+                    return;
+                }
+            }
+            IdOverlayEntry[] next=Arrays.copyOf(cur,cur.length+1);
+            next[cur.length]=new IdOverlayEntry(key,value);
+            overlay=next;
+        }
+
+        final synchronized void pruneOverlayKey(int key)
+        {
+            IdOverlayEntry[] cur=overlay;
+            int idx=-1;
+            for(int i=0;i<cur.length;i++)
+            {
+                if(cur[i].key==key){idx=i;break;}
+            }
+            if(idx<0)return;
+            if(cur.length==1){overlay=EMPTY_ID_OVERLAY;return;}
+            IdOverlayEntry[] next=new IdOverlayEntry[cur.length-1];
+            System.arraycopy(cur,0,next,0,idx);
+            System.arraycopy(cur,idx+1,next,idx,cur.length-idx-1);
+            overlay=next;
+        }
+
+        @SuppressWarnings("unchecked")
+        final void absorbProtectedFrom(Int2ObjectMap<?> prev)
+        {
+            if(prev instanceof TranscenIds)
+            {
+                IdOverlayEntry[] prevOv=((TranscenIds<?>)prev).overlay;
+                for(int i=0;i<prevOv.length;i++)
+                {
+                    int k=prevOv[i].key;
+                    V v=(V)prevOv[i].val;
+                    if(guard.test(k,v))
+                    {
+                        ensureOverlay(k,v);
+                        try{source.put(k,v);}catch(Throwable ignored){}
+                    }
+                }
+            }
+            try
+            {
+                for(Int2ObjectMap.Entry<?> e:prev.int2ObjectEntrySet())
+                {
+                    int k=e.getIntKey();
+                    V v=(V)e.getValue();
+                    if(v!=null&&guard.test(k,v))
+                    {
+                        ensureOverlay(k,v);
+                        try{source.put(k,v);}catch(Throwable ignored){}
+                    }
+                }
+            }catch(Throwable ignored){}
+        }
+
+        @SuppressWarnings("unchecked")
+        private final V getOverlay(int key)
+        {
+            IdOverlayEntry[] cur=overlay;
+            for(int i=0;i<cur.length;i++)
+            {
+                if(cur[i].key==key)
+                {
+                    V v=(V)cur[i].val;
+                    if(guard.test(key,v))return v;
+                }
+            }
+            return null;
+        }
+
+        @SuppressWarnings("unchecked")
+        private final int countLiveOverlay()
+        {
+            IdOverlayEntry[] cur=overlay;
+            int live=0;
+            for(int i=0;i<cur.length;i++)
+            {
+                if(guard.test(cur[i].key,(V)cur[i].val))live++;
+            }
+            return live;
+        }
+
         final void ensureSourceKlass()
         {
             if(source!=null&&sourceKlass!=0&&boot_KlassptrAvatarClass.COMPRESSED_KLASS)
@@ -1233,17 +1810,30 @@ public final class TranscenHolderProtect
         public final int size()
         {
             ensureSourceKlass();
-            try{return source.size();}
-            catch(AbstractMethodError e){ net.minecraftforge.lessiertranscen.boot_TranscenLog.swallowed("TranscenHolderProtect.java:1184", e); ensureSourceKlass();return source.size();}
+            int live=countLiveOverlay();
+            int base;
+            try{base=source.size();}
+            catch(AbstractMethodError e){ net.minecraftforge.lessiertranscen.boot_TranscenLog.swallowed("TranscenHolderProtect.java:1184", e); ensureSourceKlass();base=source.size();}
+            return base<live?live:base;
+        }
+        public final boolean isEmpty()
+        {
+            if(countLiveOverlay()>0)return false;
+            ensureSourceKlass();
+            try{return source.isEmpty();}
+            catch(AbstractMethodError e){ ensureSourceKlass();return source.isEmpty();}
         }
         public final boolean containsKey(int key)
         {
+            if(getOverlay(key)!=null)return true;
             ensureSourceKlass();
             try{return source.containsKey(key);}
             catch(AbstractMethodError e){ net.minecraftforge.lessiertranscen.boot_TranscenLog.swallowed("TranscenHolderProtect.java:1190", e); ensureSourceKlass();return source.containsKey(key);}
         }
         public final V get(int key)
         {
+            V ov=getOverlay(key);
+            if(ov!=null)return ov;
             ensureSourceKlass();
             try{return source.get(key);}
             catch(AbstractMethodError e){ net.minecraftforge.lessiertranscen.boot_TranscenLog.swallowed("TranscenHolderProtect.java:1196", e); ensureSourceKlass();return source.get(key);}
@@ -1251,69 +1841,274 @@ public final class TranscenHolderProtect
         public final V put(int key,V value)
         {
             ensureSourceKlass();
-            V old;
-            try{old=source.get(key);}
-            catch(AbstractMethodError e){ net.minecraftforge.lessiertranscen.boot_TranscenLog.swallowed("TranscenHolderProtect.java:1203", e); ensureSourceKlass();old=source.get(key);}
+            V old=get(key);
             if(old!=null&&old!=value&&guard.test(key,old))
             {AvatarDefense1.transcenAttempt(old,"map.put",key);return old;}
+            if(value!=null&&guard.test(key,value))ensureOverlay(key,value);
             return source.put(key,value);
         }
         public final V remove(int key)
         {
             ensureSourceKlass();
-            V old;
-            try{old=source.get(key);}
-            catch(AbstractMethodError e){ net.minecraftforge.lessiertranscen.boot_TranscenLog.swallowed("TranscenHolderProtect.java:1213", e); ensureSourceKlass();old=source.get(key);}
+            V old=get(key);
             if(old!=null&&guard.test(key,old))
             {AvatarDefense1.transcenAttempt(old,"map.remove",key);return null;}
+            pruneOverlayKey(key);
             return source.remove(key);
         }
         public final void clear()
-        {ObjectIterator<Int2ObjectMap.Entry<V>> iterator=int2ObjectEntrySet().iterator();while(iterator.hasNext())
-        {Int2ObjectMap.Entry<V> entry=iterator.next();if(!guard.test(entry.getIntKey(),entry.getValue()))iterator.remove();}}
+        {
+            ensureSourceKlass();
+            ObjectIterator<Int2ObjectMap.Entry<V>> iterator=source.int2ObjectEntrySet().iterator();
+            while(iterator.hasNext())
+            {
+                Int2ObjectMap.Entry<V> entry=iterator.next();
+                if(!guard.test(entry.getIntKey(),entry.getValue()))iterator.remove();
+            }
+        }
         public final ObjectSet<Int2ObjectMap.Entry<V>> int2ObjectEntrySet()
         {return new AbstractObjectSet<>()
         {
             public final int size()
-            {ensureSourceKlass();return source.size();}
+            {return TranscenIds.this.size();}
+            @SuppressWarnings("unchecked")
             public final ObjectIterator<Int2ObjectMap.Entry<V>> iterator()
-            {ensureSourceKlass();final ObjectIterator<Int2ObjectMap.Entry<V>> iterator=source.int2ObjectEntrySet().iterator();return new ObjectIterator<>()
             {
-                private Int2ObjectMap.Entry<V> current;
-                public final boolean hasNext()
-                {return iterator.hasNext();}
-                public final Int2ObjectMap.Entry<V> next()
-                {current=iterator.next();final int key=current.getIntKey();return new BasicEntry<>(key,current.getValue())
+                ensureSourceKlass();
+                final IdOverlayEntry[] ov=overlay;
+                final ArrayList<IdOverlayEntry> live=ov.length==0?null:new ArrayList<>(ov.length);
+                if(live!=null)
                 {
-                    public final V setValue(V value)
-                    {return TranscenIds.this.put(key,value);}
-                };}
-                public final void remove()
-                {if(current==null)throw new IllegalStateException();if(!guard.test(current.getIntKey(),current.getValue()))iterator.remove();else AvatarDefense1.transcenAttempt(current.getValue(),"map.iterator.remove",current.getIntKey());current=null;}
-            };}
+                    for(int i=0;i<ov.length;i++)
+                    {
+                        if(guard.test(ov[i].key,(V)ov[i].val))live.add(ov[i]);
+                    }
+                }
+                final ObjectIterator<Int2ObjectMap.Entry<V>> baseIt=source.int2ObjectEntrySet().iterator();
+                return new ObjectIterator<>()
+                {
+                    private int ovIdx=0;
+                    private Int2ObjectMap.Entry<V> nextBase;
+                    private Int2ObjectMap.Entry<V> currentBase;
+                    private boolean fromOverlay;
+
+                    private final boolean inLive(int key)
+                    {
+                        if(live==null)return false;
+                        for(int i=0;i<live.size();i++)
+                        {
+                            if(live.get(i).key==key)return true;
+                        }
+                        return false;
+                    }
+
+                    public final boolean hasNext()
+                    {
+                        if(live!=null&&ovIdx<live.size())return true;
+                        if(nextBase!=null)return true;
+                        while(baseIt.hasNext())
+                        {
+                            Int2ObjectMap.Entry<V> cand=baseIt.next();
+                            if(cand!=null&&!inLive(cand.getIntKey()))
+                            {
+                                nextBase=cand;
+                                return true;
+                            }
+                        }
+                        return false;
+                    }
+                    public final Int2ObjectMap.Entry<V> next()
+                    {
+                        if(!hasNext())throw new NoSuchElementException();
+                        if(live!=null&&ovIdx<live.size())
+                        {
+                            IdOverlayEntry e=live.get(ovIdx++);
+                            fromOverlay=true;
+                            currentBase=null;
+                            final int k=e.key;
+                            return new BasicEntry<>(k,(V)e.val)
+                            {
+                                public final V setValue(V value)
+                                {return TranscenIds.this.put(k,value);}
+                            };
+                        }
+                        fromOverlay=false;
+                        currentBase=nextBase;
+                        nextBase=null;
+                        final int key=currentBase.getIntKey();
+                        return new BasicEntry<>(key,currentBase.getValue())
+                        {
+                            public final V setValue(V value)
+                            {return TranscenIds.this.put(key,value);}
+                        };
+                    }
+                    public final void remove()
+                    {
+                        if(fromOverlay)
+                        {
+                            AvatarDefense1.transcenAttempt(null,"map.iterator.remove",null);
+                            return;
+                        }
+                        if(currentBase==null)throw new IllegalStateException();
+                        if(!guard.test(currentBase.getIntKey(),currentBase.getValue()))baseIt.remove();
+                        else AvatarDefense1.transcenAttempt(currentBase.getValue(),"map.iterator.remove",currentBase.getIntKey());
+                        currentBase=null;
+                    }
+                };
+            }
         };}
     }
+
+    private static final Object[] EMPTY_OBJ_OVERLAY=new Object[0];
+
     private static final class TranscenList<V> extends AbstractList<V>
     {
         private final List<V> delegate;
         private final Predicate<V> guard;
+        private volatile Object[] overlay=EMPTY_OBJ_OVERLAY;
+
         TranscenList(List<V> source,Predicate<V> guard)
         {delegate=source;this.guard=guard;}
+
+        final synchronized void ensureOverlay(V value)
+        {
+            if(value==null)return;
+            try{if(!delegate.contains(value))delegate.add(value);}catch(Throwable ignored){}
+            Object[] cur=overlay;
+            for(int i=0;i<cur.length;i++)
+            {
+                if(cur[i]==value)return;
+            }
+            Object[] next=Arrays.copyOf(cur,cur.length+1);
+            next[cur.length]=value;
+            overlay=next;
+        }
+
+        final synchronized void pruneOverlay(Object value)
+        {
+            Object[] cur=overlay;
+            int idx=-1;
+            for(int i=0;i<cur.length;i++)
+            {
+                if(cur[i]==value){idx=i;break;}
+            }
+            if(idx<0)return;
+            if(cur.length==1){overlay=EMPTY_OBJ_OVERLAY;return;}
+            Object[] next=new Object[cur.length-1];
+            System.arraycopy(cur,0,next,0,idx);
+            System.arraycopy(cur,idx+1,next,idx,cur.length-idx-1);
+            overlay=next;
+        }
+
+        @SuppressWarnings("unchecked")
+        final void absorbProtectedFrom(List<?> prev)
+        {
+            if(prev instanceof TranscenList)
+            {
+                Object[] prevOv=((TranscenList<?>)prev).overlay;
+                for(int i=0;i<prevOv.length;i++)
+                {
+                    V v=(V)prevOv[i];
+                    if(v!=null&&guard.test(v))
+                    {
+                        ensureOverlay(v);
+                        try{if(!delegate.contains(v))delegate.add(v);}catch(Throwable ignored){}
+                    }
+                }
+            }
+            try
+            {
+                for(Object item:prev)
+                {
+                    V v=(V)item;
+                    if(v!=null&&guard.test(v))
+                    {
+                        ensureOverlay(v);
+                        try{if(!delegate.contains(v))delegate.add(v);}catch(Throwable ignored){}
+                    }
+                }
+            }catch(Throwable ignored){}
+        }
+
+        @SuppressWarnings("unchecked")
+        private final ArrayList<V> missingOverlay()
+        {
+            Object[] cur=overlay;
+            if(cur.length==0)return null;
+            ArrayList<V> missing=null;
+            for(int i=0;i<cur.length;i++)
+            {
+                V v=(V)cur[i];
+                if(v!=null&&guard.test(v)&&!delegate.contains(v))
+                {
+                    if(missing==null)missing=new ArrayList<>(2);
+                    missing.add(v);
+                }
+            }
+            return missing;
+        }
+
         public final V get(int index)
-        {return delegate.get(index);}
+        {
+            int dSize=delegate.size();
+            if(index<dSize)return delegate.get(index);
+            ArrayList<V> missing=missingOverlay();
+            if(missing!=null&&index-dSize<missing.size())return missing.get(index-dSize);
+            throw new IndexOutOfBoundsException(index);
+        }
         public final int size()
-        {return delegate.size();}
+        {
+            int dSize=delegate.size();
+            ArrayList<V> missing=missingOverlay();
+            return missing==null?dSize:dSize+missing.size();
+        }
+        @SuppressWarnings("unchecked")
+        public final boolean contains(Object value)
+        {
+            if(delegate.contains(value))return true;
+            Object[] cur=overlay;
+            for(int i=0;i<cur.length;i++)
+            {
+                if(cur[i]==value&&guard.test((V)cur[i]))return true;
+            }
+            return false;
+        }
         public final V set(int index,V value)
-        {V old=get(index);if(old!=value&&guard.test(old))
-        {AvatarDefense1.transcenAttempt(old,"list.set",index);return old;}return delegate.set(index,value);}
+        {
+            int dSize=delegate.size();
+            V old=get(index);
+            if(old!=value&&guard.test(old))
+            {AvatarDefense1.transcenAttempt(old,"list.set",index);return old;}
+            if(value!=null&&guard.test(value))ensureOverlay(value);
+            if(index<dSize)return delegate.set(index,value);
+            return old;
+        }
         public final void add(int index,V value)
-        {delegate.add(index,value);}
+        {
+            if(value!=null&&guard.test(value))ensureOverlay(value);
+            int dSize=delegate.size();
+            delegate.add(Math.min(index,dSize),value);
+        }
         public final V remove(int index)
-        {V old=get(index);if(guard.test(old))
-        {AvatarDefense1.transcenAttempt(old,"list.removeIndex",index);return old;}return delegate.remove(index);}
+        {
+            V old=get(index);
+            if(guard.test(old))
+            {AvatarDefense1.transcenAttempt(old,"list.removeIndex",index);return old;}
+            pruneOverlay(old);
+            int dSize=delegate.size();
+            return index<dSize?delegate.remove(index):old;
+        }
+        @SuppressWarnings("unchecked")
         public final boolean remove(Object value)
-        {int index=delegate.indexOf(value);if(index<0)return false;if(guard.test(delegate.get(index)))
-        {AvatarDefense1.transcenAttempt(value,"list.remove",index);return false;}delegate.remove(index);return true;}
+        {
+            if(value!=null&&guard.test((V)value))
+            {AvatarDefense1.transcenAttempt(value,"list.remove",-1);return false;}
+            pruneOverlay(value);
+            int index=delegate.indexOf(value);
+            if(index<0)return false;
+            delegate.remove(index);
+            return true;
+        }
         public final boolean removeIf(final Predicate<? super V> filter)
         {
             return delegate.removeIf(new Predicate<V>()
@@ -1352,7 +2147,10 @@ public final class TranscenHolderProtect
             });
         }
         protected final void removeRange(int from,int to)
-        {for(int i=to-1;i>=from;i--)if(!guard.test(delegate.get(i)))delegate.remove(i);}
+        {
+            int limit=Math.min(to,delegate.size());
+            for(int i=limit-1;i>=from;i--)if(!guard.test(delegate.get(i)))delegate.remove(i);
+        }
         public final Iterator<V> iterator()
         {return listIterator(0);}
         public final ListIterator<V> listIterator(int start)
@@ -1362,18 +2160,28 @@ public final class TranscenHolderProtect
             {
                 private int cursor=start,last=-1;
                 public final boolean hasNext()
-                {return cursor<size();}public final boolean hasPrevious()
+                {return cursor<size();}
+                public final boolean hasPrevious()
                 {return cursor>0;}
                 public final int nextIndex()
-                {return cursor;}public final int previousIndex()
+                {return cursor;}
+                public final int previousIndex()
                 {return cursor-1;}
                 public final V next()
                 {if(!hasNext())throw new NoSuchElementException();last=cursor++;return get(last);}
                 public final V previous()
                 {if(!hasPrevious())throw new NoSuchElementException();last=--cursor;return get(last);}
                 public final void remove()
-                {if(last<0)throw new IllegalStateException();if(!guard.test(delegate.get(last)))
-                {delegate.remove(last);if(last<cursor)cursor--;}else AvatarDefense1.transcenAttempt(delegate.get(last),"list.iterator.remove",last);last=-1;}
+                {
+                    if(last<0)throw new IllegalStateException();
+                    V item=get(last);
+                    if(!guard.test(item))
+                    {
+                        if(last<delegate.size())delegate.remove(last);
+                        if(last<cursor)cursor--;
+                    }else AvatarDefense1.transcenAttempt(item,"list.iterator.remove",last);
+                    last=-1;
+                }
                 public final void set(V value)
                 {if(last<0)throw new IllegalStateException();TranscenList.this.set(last,value);}
                 public final void add(V value)
@@ -1381,6 +2189,7 @@ public final class TranscenHolderProtect
             };
         }
     }
+
     private static final class TranscenTypes<V> extends AbstractMap<Class<?>,List<V>>
     {
         private final Map<Class<?>,List<V>> delegate;
@@ -1388,15 +2197,19 @@ public final class TranscenHolderProtect
         TranscenTypes(Map<Class<?>,List<V>> source)
         {
             Predicate<V> sectionGuard=(Predicate<V>)SECTION_PROTECTED_GUARD;
-            for(Map.Entry<Class<?>,List<V>> entry:source.entrySet())
+            try
             {
-                entry.setValue(transcenList(entry.getValue(),sectionGuard));
-            }
+                for(Map.Entry<Class<?>,List<V>> entry:source.entrySet())
+                {
+                    entry.setValue(transcenList(entry.getValue(),sectionGuard));
+                }
+            }catch(Throwable ignored){}
             delegate=transcenMap(source,new BiPredicate<Class<?>,List<V>>()
             {
                 @Override
                 public final boolean test(Class<?> type,List<V> list)
                 {
+                    if(list==null)return false;
                     for(V item:list)
                     {
                         if(transcenSectionProtected(item))return true;
@@ -1415,27 +2228,641 @@ public final class TranscenHolderProtect
         public final Set<Map.Entry<Class<?>,List<V>>> entrySet()
         {return delegate.entrySet();}
     }
+
     private static final class TranscenSet<V> extends AbstractSet<V>
     {
-        private final Set<V> delegate;private final Predicate<V> guard;
+        private final Set<V> delegate;
+        private final Predicate<V> guard;
+        private volatile Object[] overlay=EMPTY_OBJ_OVERLAY;
+
         TranscenSet(Set<V> source,Predicate<V> guard)
         {delegate=source;this.guard=guard;}
-        public final int size()
-        {return delegate.size();}
-        public final boolean contains(Object value)
-        {return delegate.contains(value);}
-        public final boolean add(V value)
-        {return delegate.add(value);}
-        public final Iterator<V> iterator()
-        {final Iterator<V> iterator=delegate.iterator();return new Iterator<>()
+
+        final synchronized void ensureOverlay(V value)
         {
-            private V current;private boolean ready;
-            public final boolean hasNext()
-            {return iterator.hasNext();}
-            public final V next()
-            {ready=true;return current=iterator.next();}
-            public final void remove()
-            {if(!ready)throw new IllegalStateException();if(!guard.test(current))iterator.remove();else AvatarDefense1.transcenAttempt(current,"set.iterator.remove",null);ready=false;}
+            if(value==null)return;
+            try{if(!delegate.contains(value))delegate.add(value);}catch(Throwable ignored){}
+            Object[] cur=overlay;
+            for(int i=0;i<cur.length;i++)
+            {
+                if(Objects.equals(cur[i],value))return;
+            }
+            Object[] next=Arrays.copyOf(cur,cur.length+1);
+            next[cur.length]=value;
+            overlay=next;
+        }
+
+        @SuppressWarnings("unchecked")
+        final void absorbProtectedFrom(Set<?> prev)
+        {
+            if(prev instanceof TranscenSet)
+            {
+                Object[] prevOv=((TranscenSet<?>)prev).overlay;
+                for(int i=0;i<prevOv.length;i++)
+                {
+                    V v=(V)prevOv[i];
+                    if(v!=null&&guard.test(v))
+                    {
+                        ensureOverlay(v);
+                        try{delegate.add(v);}catch(Throwable ignored){}
+                    }
+                }
+            }
+            try
+            {
+                for(Object item:prev)
+                {
+                    V v=(V)item;
+                    if(v!=null&&guard.test(v))
+                    {
+                        ensureOverlay(v);
+                        try{delegate.add(v);}catch(Throwable ignored){}
+                    }
+                }
+            }catch(Throwable ignored){}
+        }
+
+        @SuppressWarnings("unchecked")
+        private final int countLiveOverlay()
+        {
+            Object[] cur=overlay;
+            int live=0;
+            for(int i=0;i<cur.length;i++)
+            {
+                if(cur[i]!=null&&guard.test((V)cur[i]))live++;
+            }
+            return live;
+        }
+
+        public final int size()
+        {
+            int live=countLiveOverlay();
+            int base=delegate.size();
+            return base<live?live:base;
+        }
+        public final boolean isEmpty()
+        {
+            if(countLiveOverlay()>0)return false;
+            return delegate.isEmpty();
+        }
+        @SuppressWarnings("unchecked")
+        public final boolean contains(Object value)
+        {
+            if(delegate.contains(value))return true;
+            Object[] cur=overlay;
+            for(int i=0;i<cur.length;i++)
+            {
+                if(Objects.equals(cur[i],value)&&guard.test((V)cur[i]))return true;
+            }
+            return false;
+        }
+        public final boolean add(V value)
+        {
+            if(value!=null&&guard.test(value))ensureOverlay(value);
+            return delegate.add(value);
+        }
+        @SuppressWarnings("unchecked")
+        public final boolean remove(Object value)
+        {
+            if(value!=null&&guard.test((V)value))
+            {AvatarDefense1.transcenAttempt(value,"set.remove",null);return false;}
+            return delegate.remove(value);
+        }
+        public final void clear()
+        {
+            Iterator<V> it=delegate.iterator();
+            while(it.hasNext())
+            {
+                if(!guard.test(it.next()))it.remove();
+            }
+        }
+        @SuppressWarnings("unchecked")
+        public final Iterator<V> iterator()
+        {
+            final Object[] ov=overlay;
+            final ArrayList<V> live=ov.length==0?null:new ArrayList<>(ov.length);
+            if(live!=null)
+            {
+                for(int i=0;i<ov.length;i++)
+                {
+                    if(ov[i]!=null&&guard.test((V)ov[i]))live.add((V)ov[i]);
+                }
+            }
+            final Iterator<V> baseIt=delegate.iterator();
+            return new Iterator<>()
+            {
+                private int ovIdx=0;
+                private V nextBase;
+                private V currentBase;
+                private boolean fromOverlay;
+
+                public final boolean hasNext()
+                {
+                    if(live!=null&&ovIdx<live.size())return true;
+                    if(nextBase!=null)return true;
+                    while(baseIt.hasNext())
+                    {
+                        V cand=baseIt.next();
+                        if(cand!=null&&(live==null||!live.contains(cand)))
+                        {
+                            nextBase=cand;
+                            return true;
+                        }
+                    }
+                    return false;
+                }
+                public final V next()
+                {
+                    if(!hasNext())throw new NoSuchElementException();
+                    if(live!=null&&ovIdx<live.size())
+                    {
+                        fromOverlay=true;
+                        currentBase=null;
+                        return live.get(ovIdx++);
+                    }
+                    fromOverlay=false;
+                    currentBase=nextBase;
+                    nextBase=null;
+                    return currentBase;
+                }
+                public final void remove()
+                {
+                    if(fromOverlay)
+                    {
+                        AvatarDefense1.transcenAttempt(null,"set.iterator.remove",null);
+                        return;
+                    }
+                    if(currentBase==null)throw new IllegalStateException();
+                    if(!guard.test(currentBase))baseIt.remove();
+                    else AvatarDefense1.transcenAttempt(currentBase,"set.iterator.remove",null);
+                    currentBase=null;
+                }
+            };
+        }
+    }
+
+    private static final class LongOverlayEntry
+    {
+        final long key;
+        final Object val;
+        LongOverlayEntry(long k,Object v){this.key=k;this.val=v;}
+    }
+    private static final LongOverlayEntry[] EMPTY_LONG_OVERLAY=new LongOverlayEntry[0];
+
+    /** Surgical overlay for {@code EntitySectionStorage.sections}: delegates all non-Avatar sections intact. */
+    private static final class TranscenLongMap<V> extends AbstractLong2ObjectMap<V>
+    {
+        private final Long2ObjectMap<V> delegate;
+        private final Predicate<Object> guard;
+        private volatile LongOverlayEntry[] overlay=EMPTY_LONG_OVERLAY;
+
+        TranscenLongMap(Long2ObjectMap<V> delegate,Predicate<Object> guard)
+        {this.delegate=delegate;this.guard=guard;}
+
+        final synchronized void ensureOverlay(long key,V value)
+        {
+            if(value==null)return;
+            try{if(delegate.get(key)!=value)delegate.put(key,value);}catch(Throwable ignored){}
+            LongOverlayEntry[] cur=overlay;
+            for(int i=0;i<cur.length;i++)
+            {
+                if(cur[i].key==key)
+                {
+                    if(cur[i].val==value)return;
+                    LongOverlayEntry[] next=cur.clone();
+                    next[i]=new LongOverlayEntry(key,value);
+                    overlay=next;
+                    return;
+                }
+            }
+            // Prune stale sections that no longer hold any protected avatar before appending.
+            ArrayList<LongOverlayEntry> kept=new ArrayList<>(cur.length+1);
+            for(int i=0;i<cur.length;i++)
+            {
+                if(guard.test(cur[i].val))kept.add(cur[i]);
+            }
+            kept.add(new LongOverlayEntry(key,value));
+            overlay=kept.toArray(new LongOverlayEntry[0]);
+        }
+
+        @SuppressWarnings("unchecked")
+        final void absorbProtectedFrom(Long2ObjectMap<?> prev)
+        {
+            if(prev instanceof TranscenLongMap)
+            {
+                LongOverlayEntry[] prevOv=((TranscenLongMap<?>)prev).overlay;
+                for(int i=0;i<prevOv.length;i++)
+                {
+                    if(guard.test(prevOv[i].val))
+                    {
+                        ensureOverlay(prevOv[i].key,(V)prevOv[i].val);
+                        try{delegate.put(prevOv[i].key,(V)prevOv[i].val);}catch(Throwable ignored){}
+                    }
+                }
+            }
+            try
+            {
+                for(Long2ObjectMap.Entry<?> e:prev.long2ObjectEntrySet())
+                {
+                    Object v=e.getValue();
+                    if(v!=null&&guard.test(v))
+                    {
+                        ensureOverlay(e.getLongKey(),(V)v);
+                        try{delegate.put(e.getLongKey(),(V)v);}catch(Throwable ignored){}
+                    }
+                }
+            }catch(Throwable ignored){}
+        }
+
+        @SuppressWarnings("unchecked")
+        private final V getOverlay(long key)
+        {
+            LongOverlayEntry[] cur=overlay;
+            for(int i=0;i<cur.length;i++)
+            {
+                if(cur[i].key==key&&guard.test(cur[i].val))return (V)cur[i].val;
+            }
+            return null;
+        }
+
+        private final int countLiveOverlay()
+        {
+            LongOverlayEntry[] cur=overlay;
+            int live=0;
+            for(int i=0;i<cur.length;i++)
+            {
+                if(guard.test(cur[i].val))live++;
+            }
+            return live;
+        }
+
+        public final int size()
+        {
+            int live=countLiveOverlay();
+            int base=delegate.size();
+            return base<live?live:base;
+        }
+        public final boolean isEmpty()
+        {
+            if(countLiveOverlay()>0)return false;
+            return delegate.isEmpty();
+        }
+        public final boolean containsKey(long key)
+        {return getOverlay(key)!=null||delegate.containsKey(key);}
+        public final V get(long key)
+        {
+            V ov=getOverlay(key);
+            return ov!=null?ov:delegate.get(key);
+        }
+        public final V put(long key,V value)
+        {
+            V old=get(key);
+            if(old!=null&&old!=value&&guard.test(old))
+            {AvatarDefense1.transcenAttempt(old,"sectionMap.put",key);return old;}
+            if(value!=null&&guard.test(value))ensureOverlay(key,value);
+            return delegate.put(key,value);
+        }
+        public final V remove(long key)
+        {
+            V old=get(key);
+            if(old!=null&&guard.test(old))
+            {AvatarDefense1.transcenAttempt(old,"sectionMap.remove",key);return null;}
+            return delegate.remove(key);
+        }
+        public final void clear()
+        {
+            delegate.clear();
+        }
+        public final ObjectSet<Long2ObjectMap.Entry<V>> long2ObjectEntrySet()
+        {return new AbstractObjectSet<>()
+        {
+            public final int size()
+            {return TranscenLongMap.this.size();}
+            @SuppressWarnings("unchecked")
+            public final ObjectIterator<Long2ObjectMap.Entry<V>> iterator()
+            {
+                final LongOverlayEntry[] ov=overlay;
+                final ArrayList<LongOverlayEntry> live=ov.length==0?null:new ArrayList<>(ov.length);
+                if(live!=null)
+                {
+                    for(int i=0;i<ov.length;i++)
+                    {
+                        if(guard.test(ov[i].val))live.add(ov[i]);
+                    }
+                }
+                final ObjectIterator<Long2ObjectMap.Entry<V>> baseIt=delegate.long2ObjectEntrySet().iterator();
+                return new ObjectIterator<>()
+                {
+                    private int ovIdx=0;
+                    private Long2ObjectMap.Entry<V> nextBase;
+                    private Long2ObjectMap.Entry<V> currentBase;
+                    private boolean fromOverlay;
+
+                    private final boolean inLive(long key)
+                    {
+                        if(live==null)return false;
+                        for(int i=0;i<live.size();i++)
+                        {
+                            if(live.get(i).key==key)return true;
+                        }
+                        return false;
+                    }
+
+                    public final boolean hasNext()
+                    {
+                        if(live!=null&&ovIdx<live.size())return true;
+                        if(nextBase!=null)return true;
+                        while(baseIt.hasNext())
+                        {
+                            Long2ObjectMap.Entry<V> cand=baseIt.next();
+                            if(cand!=null&&!inLive(cand.getLongKey()))
+                            {
+                                nextBase=cand;
+                                return true;
+                            }
+                        }
+                        return false;
+                    }
+                    public final Long2ObjectMap.Entry<V> next()
+                    {
+                        if(!hasNext())throw new NoSuchElementException();
+                        if(live!=null&&ovIdx<live.size())
+                        {
+                            LongOverlayEntry e=live.get(ovIdx++);
+                            fromOverlay=true;
+                            currentBase=null;
+                            final long k=e.key;
+                            return new BasicEntry<>(k,(V)e.val)
+                            {
+                                public final V setValue(V value)
+                                {return TranscenLongMap.this.put(k,value);}
+                            };
+                        }
+                        fromOverlay=false;
+                        currentBase=nextBase;
+                        nextBase=null;
+                        final long key=currentBase.getLongKey();
+                        return new BasicEntry<>(key,currentBase.getValue())
+                        {
+                            public final V setValue(V value)
+                            {return TranscenLongMap.this.put(key,value);}
+                        };
+                    }
+                    public final void remove()
+                    {
+                        if(fromOverlay)return;
+                        if(currentBase==null)throw new IllegalStateException();
+                        if(!guard.test(currentBase.getValue()))baseIt.remove();
+                        currentBase=null;
+                    }
+                };
+            }
         };}
+    }
+
+    private static final long[] EMPTY_LONGS=new long[0];
+
+    private static final boolean containsSortedLong(long[] arr,long key)
+    {
+        for(int i=0;i<arr.length;i++)
+        {
+            if(arr[i]==key)return true;
+            if(arr[i]>key)return false;
+        }
+        return false;
+    }
+
+    private static final long[] filterSortedRange(long[] arr,boolean hasFrom,long from,boolean hasTo,long to)
+    {
+        if(arr.length==0||(hasFrom&&hasTo&&from>=to))return EMPTY_LONGS;
+        int count=0;
+        for(int i=0;i<arr.length;i++)
+        {
+            long k=arr[i];
+            if((!hasFrom||k>=from)&&(!hasTo||k<to))count++;
+        }
+        if(count==0)return EMPTY_LONGS;
+        if(count==arr.length)return arr;
+        long[] out=new long[count];
+        int p=0;
+        for(int i=0;i<arr.length;i++)
+        {
+            long k=arr[i];
+            if((!hasFrom||k>=from)&&(!hasTo||k<to))out[p++]=k;
+        }
+        return out;
+    }
+
+    private static final LongBidirectionalIterator mergeSortedLongs(LongBidirectionalIterator base,long[] extra)
+    {
+        if(extra.length==0)return base;
+        return new LongBidirectionalIterator()
+        {
+            private boolean hasBase;
+            private long baseVal;
+            private int ei=0;
+            {
+                advanceBase();
+            }
+            private final void advanceBase()
+            {
+                if(base.hasNext())
+                {
+                    baseVal=base.nextLong();
+                    hasBase=true;
+                }else
+                {
+                    hasBase=false;
+                }
+            }
+            @Override public final boolean hasNext(){return hasBase||ei<extra.length;}
+            @Override public final long nextLong()
+            {
+                if(!hasNext())throw new NoSuchElementException();
+                if(!hasBase)return extra[ei++];
+                if(ei>=extra.length)
+                {
+                    long v=baseVal;
+                    advanceBase();
+                    return v;
+                }
+                long ev=extra[ei];
+                if(baseVal<ev)
+                {
+                    long v=baseVal;
+                    advanceBase();
+                    return v;
+                }
+                if(ev<baseVal)
+                {
+                    ei++;
+                    return ev;
+                }
+                ei++;
+                long v=baseVal;
+                advanceBase();
+                return v;
+            }
+            @Override public final boolean hasPrevious(){return false;}
+            @Override public final long previousLong(){throw new NoSuchElementException();}
+        };
+    }
+
+    /** Surgical overlay for {@code EntitySectionStorage.sectionIds}: preserves foreign delegate for all non-Avatar sections. */
+    private static final class TranscenLongSet extends AbstractLongSortedSet
+    {
+        private final LongSortedSet delegate;
+        private final Object storageHost;
+
+        TranscenLongSet(LongSortedSet delegate,Object storageHost)
+        {this.delegate=delegate;this.storageHost=storageHost;}
+
+        final long[] liveKeys()
+        {return AvatarRessurectClass.protectedSectionKeysForStorage(storageHost);}
+
+        @Override public final boolean add(long k){return delegate.add(k);}
+        @Override public final boolean remove(long k)
+        {
+            if(containsSortedLong(liveKeys(),k))return false;
+            return delegate.remove(k);
+        }
+        @Override public final void clear(){delegate.clear();}
+        @Override public final boolean contains(long k)
+        {return containsSortedLong(liveKeys(),k)||delegate.contains(k);}
+        @Override public final boolean isEmpty()
+        {return liveKeys().length==0&&delegate.isEmpty();}
+        @Override public final int size()
+        {
+            int s=delegate.size();
+            long[] ov=liveKeys();
+            for(int i=0;i<ov.length;i++)
+            {
+                if(!delegate.contains(ov[i]))s++;
+            }
+            return s;
+        }
+        @Override public final LongComparator comparator(){return delegate.comparator();}
+        @Override public final long firstLong()
+        {
+            long[] ov=liveKeys();
+            if(delegate.isEmpty())
+            {
+                if(ov.length==0)throw new NoSuchElementException();
+                return ov[0];
+            }
+            long df=delegate.firstLong();
+            return ov.length==0?df:Math.min(df,ov[0]);
+        }
+        @Override public final long lastLong()
+        {
+            long[] ov=liveKeys();
+            if(delegate.isEmpty())
+            {
+                if(ov.length==0)throw new NoSuchElementException();
+                return ov[ov.length-1];
+            }
+            long dl=delegate.lastLong();
+            return ov.length==0?dl:Math.max(dl,ov[ov.length-1]);
+        }
+        @Override public final LongBidirectionalIterator iterator()
+        {return mergeSortedLongs(delegate.iterator(),liveKeys());}
+        @Override public final LongBidirectionalIterator iterator(long from)
+        {
+            long[] ov=liveKeys();
+            long[] after=filterSortedRange(ov,true,from==Long.MAX_VALUE?Long.MAX_VALUE:(from+1L),false,0L);
+            return mergeSortedLongs(delegate.iterator(from),after);
+        }
+        @Override public final LongSortedSet subSet(long from,long to)
+        {return new OverlaySubLongSet(delegate.subSet(from,to),this,true,from,true,to);}
+        @Override public final LongSortedSet headSet(long to)
+        {return new OverlaySubLongSet(delegate.headSet(to),this,false,0L,true,to);}
+        @Override public final LongSortedSet tailSet(long from)
+        {return new OverlaySubLongSet(delegate.tailSet(from),this,true,from,false,0L);}
+    }
+
+    private static final class OverlaySubLongSet extends AbstractLongSortedSet
+    {
+        private final LongSortedSet subDelegate;
+        private final TranscenLongSet parent;
+        private final boolean hasFrom,hasTo;
+        private final long from,to;
+
+        OverlaySubLongSet(LongSortedSet subDelegate,TranscenLongSet parent,boolean hasFrom,long from,boolean hasTo,long to)
+        {
+            this.subDelegate=subDelegate;
+            this.parent=parent;
+            this.hasFrom=hasFrom;
+            this.from=from;
+            this.hasTo=hasTo;
+            this.to=to;
+        }
+
+        private final long[] rangeKeys()
+        {return filterSortedRange(parent.liveKeys(),hasFrom,from,hasTo,to);}
+
+        @Override public final boolean contains(long k)
+        {
+            if((hasFrom&&k<from)||(hasTo&&k>=to))return false;
+            return containsSortedLong(rangeKeys(),k)||subDelegate.contains(k);
+        }
+        @Override public final boolean isEmpty()
+        {return rangeKeys().length==0&&subDelegate.isEmpty();}
+        @Override public final int size()
+        {
+            int s=subDelegate.size();
+            long[] ov=rangeKeys();
+            for(int i=0;i<ov.length;i++)
+            {
+                if(!subDelegate.contains(ov[i]))s++;
+            }
+            return s;
+        }
+        @Override public final LongComparator comparator(){return subDelegate.comparator();}
+        @Override public final long firstLong()
+        {
+            long[] ov=rangeKeys();
+            if(subDelegate.isEmpty())
+            {
+                if(ov.length==0)throw new NoSuchElementException();
+                return ov[0];
+            }
+            long df=subDelegate.firstLong();
+            return ov.length==0?df:Math.min(df,ov[0]);
+        }
+        @Override public final long lastLong()
+        {
+            long[] ov=rangeKeys();
+            if(subDelegate.isEmpty())
+            {
+                if(ov.length==0)throw new NoSuchElementException();
+                return ov[ov.length-1];
+            }
+            long dl=subDelegate.lastLong();
+            return ov.length==0?dl:Math.max(dl,ov[ov.length-1]);
+        }
+        @Override public final LongBidirectionalIterator iterator()
+        {return mergeSortedLongs(subDelegate.iterator(),rangeKeys());}
+        @Override public final LongBidirectionalIterator iterator(long fromEl)
+        {
+            long[] ov=rangeKeys();
+            long[] after=filterSortedRange(ov,true,fromEl==Long.MAX_VALUE?Long.MAX_VALUE:(fromEl+1L),false,0L);
+            return mergeSortedLongs(subDelegate.iterator(fromEl),after);
+        }
+        @Override public final LongSortedSet subSet(long f,long t)
+        {
+            long nf=hasFrom?Math.max(from,f):f;
+            long nt=hasTo?Math.min(to,t):t;
+            return new OverlaySubLongSet(subDelegate.subSet(f,t),parent,true,nf,true,nt);
+        }
+        @Override public final LongSortedSet headSet(long t)
+        {
+            long nt=hasTo?Math.min(to,t):t;
+            return new OverlaySubLongSet(subDelegate.headSet(t),parent,hasFrom,from,true,nt);
+        }
+        @Override public final LongSortedSet tailSet(long f)
+        {
+            long nf=hasFrom?Math.max(from,f):f;
+            return new OverlaySubLongSet(subDelegate.tailSet(f),parent,true,nf,hasTo,to);
+        }
     }
 }

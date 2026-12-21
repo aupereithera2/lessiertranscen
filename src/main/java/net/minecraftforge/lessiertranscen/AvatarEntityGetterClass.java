@@ -23,7 +23,8 @@ public final class AvatarEntityGetterClass
     private static final Map<Object, Level> TRANSCEN_CONTEXT = Collections.synchronizedMap(new IdentityHashMap<>());
     private static final Map<Object, EntityLookup<?>> TRANSCEN_LOOKUPS = Collections.synchronizedMap(new IdentityHashMap<>());
     private static final Map<Object, EntitySectionStorage<?>> TRANSCEN_SECTIONS = Collections.synchronizedMap(new IdentityHashMap<>());
-    private static final Set<Level> TRANSCEN_LEVELS = Collections.synchronizedSet(Collections.newSetFromMap(new IdentityHashMap<>()));
+    private static final Object LEVELS_LOCK = new Object();
+    private static volatile Level[] LEVEL_ARRAY = new Level[0];
 
     private static final ClassValue<long[]> FOREIGN_CONTEXT_OFFSETS = new ClassValue<>()
     {
@@ -71,7 +72,21 @@ public final class AvatarEntityGetterClass
         if (!TRANSCEN_CONTEXT.containsKey(level))
         {
             net.minecraftforge.lessiertranscen.boot_KlassptrAvatarClass.registerLevel(level);
-            TRANSCEN_LEVELS.add(level);
+            synchronized (LEVELS_LOCK)
+            {
+                Level[] cur = LEVEL_ARRAY;
+                boolean found = false;
+                for (int i = 0; i < cur.length; i++)
+                {
+                    if (cur[i] == level) { found = true; break; }
+                }
+                if (!found)
+                {
+                    Level[] next = Arrays.copyOf(cur, cur.length + 1);
+                    next[cur.length] = level;
+                    LEVEL_ARRAY = next;
+                }
+            }
             TRANSCEN_CONTEXT.put(level, level);
             EntityLookup<?> directLookup = transcenDirectLookup(level);
             EntitySectionStorage<?> directSections = transcenDirectSections(level);
@@ -173,7 +188,28 @@ public final class AvatarEntityGetterClass
 
     static final void transcenClear(Level level)
     {
-        TRANSCEN_LEVELS.remove(level);
+        synchronized (LEVELS_LOCK)
+        {
+            Level[] cur = LEVEL_ARRAY;
+            int idx = -1;
+            for (int i = 0; i < cur.length; i++)
+            {
+                if (cur[i] == level) { idx = i; break; }
+            }
+            if (idx >= 0)
+            {
+                if (cur.length == 1)
+                {
+                    LEVEL_ARRAY = new Level[0];
+                } else
+                {
+                    Level[] next = new Level[cur.length - 1];
+                    System.arraycopy(cur, 0, next, 0, idx);
+                    System.arraycopy(cur, idx + 1, next, idx, cur.length - idx - 1);
+                    LEVEL_ARRAY = next;
+                }
+            }
+        }
         synchronized (TRANSCEN_CONTEXT)
         {
             for (Iterator<Level> iterator = TRANSCEN_CONTEXT.values().iterator(); iterator.hasNext(); )
@@ -301,10 +337,8 @@ public final class AvatarEntityGetterClass
     }
 
     private static final Level transcenMatchActiveLevel(Object context) {
-        List<Level> levels;
-        synchronized (TRANSCEN_LEVELS) {
-            levels = TRANSCEN_LEVELS.isEmpty() ? new ArrayList<Level>() : new ArrayList<Level>(TRANSCEN_LEVELS);
-        }
+        Level[] snap = LEVEL_ARRAY;
+        List<Level> levels = snap.length == 0 ? new ArrayList<Level>() : new ArrayList<Level>(Arrays.asList(snap));
         if (levels.isEmpty()) {
             try {
                 net.minecraft.server.MinecraftServer srv = net.minecraftforge.server.ServerLifecycleHooks.getCurrentServer();

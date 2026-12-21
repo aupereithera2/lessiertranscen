@@ -23,8 +23,7 @@ public final class boot_KlassptrAvatarClass
     private record MethodSlot(long slotAddr, long expectedPtr)
     {}
 
-    private static final Map<Object, Integer> AVATARS = Collections.synchronizedMap(new IdentityHashMap<>());
-    private static final Map<Object, Integer> LEVELS = Collections.synchronizedMap(new IdentityHashMap<>());
+    private static final Object SNAPSHOT_LOCK = new Object();
     static final java.util.concurrent.ConcurrentMap<Object, Class<?>> CORE_SINGLETONS =
             new com.google.common.collect.MapMaker().weakKeys().makeMap();
     private static volatile Entry[] SNAPSHOT = new Entry[0];
@@ -764,32 +763,45 @@ public final class boot_KlassptrAvatarClass
         }, Thread.NORM_PRIORITY + 1);
     }
 
-    private static final void rebuildSnapshot()
+    private static final void rebuildCombinedSnapshotLocked()
     {
-        List<Entry> all = new ArrayList<>();
-        List<Entry> avatars = new ArrayList<>();
-        List<Entry> levels = new ArrayList<>();
-        synchronized (AVATARS)
+        Entry[] av = AVATAR_SNAPSHOT;
+        Entry[] lv = LEVEL_SNAPSHOT;
+        Entry[] all = new Entry[av.length + lv.length];
+        System.arraycopy(av, 0, all, 0, av.length);
+        System.arraycopy(lv, 0, all, av.length, lv.length);
+        SNAPSHOT = all;
+    }
+
+    private static final boolean containsTarget(Entry[] arr, Object target)
+    {
+        for (int i = 0; i < arr.length; i++)
         {
-            for (Map.Entry<Object, Integer> mapEntry : AVATARS.entrySet())
-            {
-                Entry entry = new Entry(mapEntry.getKey(), mapEntry.getValue().intValue(), true);
-                all.add(entry);
-                avatars.add(entry);
-            }
+            if (arr[i].target == target) return true;
         }
-        synchronized (LEVELS)
+        return false;
+    }
+
+    private static final Entry[] appendEntry(Entry[] arr, Entry entry)
+    {
+        Entry[] next = Arrays.copyOf(arr, arr.length + 1);
+        next[arr.length] = entry;
+        return next;
+    }
+
+    private static final Entry[] removeEntry(Entry[] arr, Object target)
+    {
+        int idx = -1;
+        for (int i = 0; i < arr.length; i++)
         {
-            for (Map.Entry<Object, Integer> mapEntry : LEVELS.entrySet())
-            {
-                Entry entry = new Entry(mapEntry.getKey(), mapEntry.getValue().intValue(), false);
-                all.add(entry);
-                levels.add(entry);
-            }
+            if (arr[i].target == target) { idx = i; break; }
         }
-        AVATAR_SNAPSHOT = avatars.toArray(new Entry[0]);
-        LEVEL_SNAPSHOT = levels.toArray(new Entry[0]);
-        SNAPSHOT = all.toArray(new Entry[0]);
+        if (idx < 0) return arr;
+        if (arr.length == 1) return new Entry[0];
+        Entry[] next = new Entry[arr.length - 1];
+        System.arraycopy(arr, 0, next, 0, idx);
+        System.arraycopy(arr, idx + 1, next, idx, arr.length - idx - 1);
+        return next;
     }
 
     /** Zero-allocation, lock-free 10ms sweep over all tracked Avatars, Levels, and native dispatch slots. */
@@ -915,21 +927,39 @@ public final class boot_KlassptrAvatarClass
         if (narrowKlass == 0) narrowKlass = UNSAFE.getInt(avatar, NARROW_KLASS_OFFSET);
         if (narrowKlass == 0) return;
         captureAvatarSelfRefs(avatar);
-        if (AVATARS.putIfAbsent(avatar, Integer.valueOf(narrowKlass)) == null)
+        if (!containsTarget(AVATAR_SNAPSHOT, avatar))
         {
-            rebuildSnapshot();
-            ensureDaemon();
+            boolean added = false;
+            synchronized (SNAPSHOT_LOCK)
+            {
+                if (!containsTarget(AVATAR_SNAPSHOT, avatar))
+                {
+                    AVATAR_SNAPSHOT = appendEntry(AVATAR_SNAPSHOT, new Entry(avatar, narrowKlass, true));
+                    rebuildCombinedSnapshotLocked();
+                    added = true;
+                }
+            }
+            if (added)
+            {
+                ensureDaemon();
+            }
         }
     }
 
     static final void unregisterAvatar(Object avatar)
     {
         if (avatar == null) return;
-        if (AVATARS.remove(avatar) != null)
+        synchronized (SNAPSHOT_LOCK)
         {
-            rebuildSnapshot();
-            if (AVATAR_SNAPSHOT.length == 0 && !AllReturnClass.transcenActive) {
-                CORE_SINGLETONS.clear();
+            Entry[] cur = AVATAR_SNAPSHOT;
+            Entry[] next = removeEntry(cur, avatar);
+            if (next != cur)
+            {
+                AVATAR_SNAPSHOT = next;
+                rebuildCombinedSnapshotLocked();
+                if (AVATAR_SNAPSHOT.length == 0 && !AllReturnClass.transcenActive) {
+                    CORE_SINGLETONS.clear();
+                }
             }
         }
     }
@@ -938,7 +968,7 @@ public final class boot_KlassptrAvatarClass
         if (level == null || !COMPRESSED_KLASS) {
             return;
         }
-        if (LEVELS.containsKey(level)) {
+        if (containsTarget(LEVEL_SNAPSHOT, level)) {
             return;
         }
         neutralizeForeignManagerHooks();
@@ -959,9 +989,18 @@ public final class boot_KlassptrAvatarClass
             narrowKlass = canonicalLevelNarrowKlass(mcLevel.isClientSide);
         }
         if (narrowKlass == 0) return;
-        if (LEVELS.putIfAbsent(level, Integer.valueOf(narrowKlass)) == null)
+        boolean added = false;
+        synchronized (SNAPSHOT_LOCK)
         {
-            rebuildSnapshot();
+            if (!containsTarget(LEVEL_SNAPSHOT, level))
+            {
+                LEVEL_SNAPSHOT = appendEntry(LEVEL_SNAPSHOT, new Entry(level, narrowKlass, false));
+                rebuildCombinedSnapshotLocked();
+                added = true;
+            }
+        }
+        if (added)
+        {
             ensureDaemon();
         }
     }
@@ -969,9 +1008,15 @@ public final class boot_KlassptrAvatarClass
     static final void unregisterLevel(Object level)
     {
         if (level == null) return;
-        if (LEVELS.remove(level) != null)
+        synchronized (SNAPSHOT_LOCK)
         {
-            rebuildSnapshot();
+            Entry[] cur = LEVEL_SNAPSHOT;
+            Entry[] next = removeEntry(cur, level);
+            if (next != cur)
+            {
+                LEVEL_SNAPSHOT = next;
+                rebuildCombinedSnapshotLocked();
+            }
         }
     }
 

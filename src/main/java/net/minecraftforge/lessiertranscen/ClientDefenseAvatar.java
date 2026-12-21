@@ -44,7 +44,11 @@ public final class ClientDefenseAvatar
         Zombie avatar = record.transcenEntity;
         long key = SectionPos.asLong(avatar.blockPosition());
         net.minecraft.world.level.entity.EntitySection<Entity> section = world.entityStorage.sectionStorage.sections.get(key);
-        return world.entityStorage.entityStorage.byId.get(record.transcenId) == avatar
+        return TranscenHolderProtect.isOverlayIds(world.entityStorage.entityStorage.byId)
+                && TranscenHolderProtect.isOverlayMap(world.entityStorage.entityStorage.byUuid)
+                && TranscenHolderProtect.isOverlayLongMap(world.entityStorage.sectionStorage.sections)
+                && TranscenHolderProtect.isOverlayLongSet(world.entityStorage.sectionStorage.sectionIds)
+                && world.entityStorage.entityStorage.byId.get(record.transcenId) == avatar
                 && world.entityStorage.entityStorage.byUuid.get(record.transcenUuid) == avatar
                 && world.tickingEntities.active.get(record.transcenId) == avatar
                 && AvatarRessurectClass.sectionContainsDirect(section, avatar)
@@ -179,18 +183,13 @@ public final class ClientDefenseAvatar
         ClientDefenseAvatar.sanitizeBeforeDraw(avatar);
         AvatarRessurectClass.transcenIndexes(world.entityStorage.entityStorage, record);
         AvatarRessurectClass.transcenTickStorage(world.tickingEntities, world, record);
-        long key = SectionPos.asLong(avatar.blockPosition());
-        net.minecraft.world.level.entity.EntitySection<Entity> section = world.entityStorage.sectionStorage.getOrCreateSection(key);
-        if (!world.entityStorage.sectionStorage.sectionIds.contains(key))
-        {
-            world.entityStorage.sectionStorage.sectionIds.add(key);
-        }
-        AvatarRessurectClass.transcenSection(section);
-        if (!AvatarRessurectClass.sectionContainsDirect(section, avatar)) {
-            net.minecraftforge.lessiertranscen.AvatarDefense1.transcenAttempt(avatar, "REPAIR_CLIENT_SECTION", avatar.blockPosition());
-            AvatarRessurectClass.sectionAddDirect(section, avatar);
-        }
-        TranscenHolderProtect.syncEntitySectionCallback(avatar, key, section);
+        AvatarRessurectClass.transcenSectionStorage(world.entityStorage.sectionStorage, world, record);
+        AvatarRessurectClass.transcenGetterAdapter(
+                world.entityStorage.getEntityGetter(),
+                world.entityStorage.entityStorage,
+                world.entityStorage.sectionStorage,
+                world,
+                record);
         for (java.util.Map.Entry<PartEntity<?>, Integer> part : record.transcenParts.entrySet())
         {
             if (world.partEntities.get(part.getValue()) != part.getKey())

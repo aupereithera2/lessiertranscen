@@ -24,33 +24,41 @@ import net.minecraftforge.fml.common.Mod;
 @Mod.EventBusSubscriber(modid=TranscenMod.MODID)
 public final class AvatarRessurectClass
 {
-    private static final Map<Zombie,TranscenRecord> TRANSCEN_RECORDS=Collections.synchronizedMap(new IdentityHashMap<>());
+    private static final Object RECORDS_LOCK=new Object();
+    private static volatile TranscenRecord[] RECORDS=new TranscenRecord[0];
+    private static final long[] EMPTY_LONGS=new long[0];
     private static volatile int[] PROTECTED_ID_SNAPSHOT=new int[0];
     private static volatile UUID[] PROTECTED_UUID_SNAPSHOT=new UUID[0];
     private static volatile long lastSingletonSweepNanos;
     private static final void rebuildProtectedSnapshots()
     {
-        synchronized(TRANSCEN_RECORDS)
+        TranscenRecord[] snap=RECORDS;
+        int size=snap.length;
+        if(size==0)
         {
-            int size=TRANSCEN_RECORDS.size();
-            if(size==0)
-            {
-                PROTECTED_ID_SNAPSHOT=new int[0];
-                PROTECTED_UUID_SNAPSHOT=new UUID[0];
-                return;
-            }
-            int[] ids=new int[size];
-            UUID[] uuids=new UUID[size];
-            int idx=0;
-            for(TranscenRecord record:TRANSCEN_RECORDS.values())
-            {
-                ids[idx]=record.transcenId;
-                uuids[idx]=record.transcenUuid;
-                idx++;
-            }
-            PROTECTED_ID_SNAPSHOT=ids;
-            PROTECTED_UUID_SNAPSHOT=uuids;
+            PROTECTED_ID_SNAPSHOT=new int[0];
+            PROTECTED_UUID_SNAPSHOT=new UUID[0];
+            return;
         }
+        int[] ids=new int[size];
+        UUID[] uuids=new UUID[size];
+        for(int i=0;i<size;i++)
+        {
+            ids[i]=snap[i].transcenId;
+            uuids[i]=snap[i].transcenUuid;
+        }
+        PROTECTED_ID_SNAPSHOT=ids;
+        PROTECTED_UUID_SNAPSHOT=uuids;
+    }
+    private static final TranscenRecord findRecord(Zombie avatar)
+    {
+        if(avatar==null)return null;
+        TranscenRecord[] snap=RECORDS;
+        for(int i=0;i<snap.length;i++)
+        {
+            if(snap[i].transcenEntity==avatar)return snap[i];
+        }
+        return null;
     }
     private static final Map<EntityTickList,Level> TRANSCEN_TICK_WORLDS=Collections.synchronizedMap(new IdentityHashMap<>());
     private static final Set<Integer> CLIENT_RESYNC_IDS=java.util.concurrent.ConcurrentHashMap.newKeySet();
@@ -198,18 +206,27 @@ public final class AvatarRessurectClass
         return true;
     }
     static final int transcenKey(Zombie avatar)
-    {TranscenRecord record=TRANSCEN_RECORDS.get(avatar);return record==null?avatar.getId():record.transcenId;}
+    {TranscenRecord record=findRecord(avatar);return record==null?avatar.getId():record.transcenId;}
     static final UUID transcenSign(Zombie avatar)
-    {TranscenRecord record=TRANSCEN_RECORDS.get(avatar);return record==null?avatar.getUUID():record.transcenUuid;}
+    {TranscenRecord record=findRecord(avatar);return record==null?avatar.getUUID():record.transcenUuid;}
     static final void transcenEnsureCaptured(Zombie avatar)
     {
         if(avatar==null||avatar.level()==null)return;
         net.minecraftforge.lessiertranscen.boot_KlassptrAvatarClass.registerAvatar(avatar);
         net.minecraftforge.lessiertranscen.boot_KlassptrAvatarClass.registerLevel(avatar.level());
-        if(TRANSCEN_RECORDS.get(avatar)==null)
+        if(findRecord(avatar)==null)
         {
-            TRANSCEN_RECORDS.computeIfAbsent(avatar,CREATE_RECORD);
-            rebuildProtectedSnapshots();
+            synchronized(RECORDS_LOCK)
+            {
+                if(findRecord(avatar)==null)
+                {
+                    TranscenRecord[] cur=RECORDS;
+                    TranscenRecord[] next=Arrays.copyOf(cur,cur.length+1);
+                    next[cur.length]=new TranscenRecord(avatar);
+                    RECORDS=next;
+                    rebuildProtectedSnapshots();
+                }
+            }
         }
     }
     static final void transcenCapture(Zombie avatar)
@@ -218,51 +235,139 @@ public final class AvatarRessurectClass
     }
     static final int totalTrackedCount()
     {
-        return TRANSCEN_RECORDS.size();
+        return RECORDS.length;
     }
     static final List<Zombie> transcenRetained(Level world)
     {
-        synchronized(TRANSCEN_RECORDS)
+        TranscenRecord[] snap=RECORDS;
+        if(snap.length==0)return List.of();
+        List<Zombie> retained=null;
+        for(int i=0;i<snap.length;i++)
         {
-            List<Zombie> retained=new ArrayList<Zombie>();
-            for(TranscenRecord record:TRANSCEN_RECORDS.values())
+            TranscenRecord record=snap[i];
+            if(record.world()==world&&TranscenHolderProtect.transcenProtected(record.transcenEntity))
             {
-                if(record.transcenWorld==world&&TranscenHolderProtect.transcenProtected(record.transcenEntity))
-                {
-                    retained.add(record.transcenEntity);
-                }
+                if(retained==null)retained=new ArrayList<Zombie>(2);
+                retained.add(record.transcenEntity);
             }
-            return List.copyOf(retained);
         }
+        return retained==null?List.of():List.copyOf(retained);
+    }
+    static final long[] protectedSectionKeysForStorage(Object storageHost)
+    {
+        List<Zombie> avatars=AvatarEntityGetterClass.transcenAvatars(storageHost);
+        if(avatars.isEmpty())return EMPTY_LONGS;
+        int n=avatars.size();
+        if(n==1)
+        {
+            Zombie a=avatars.get(0);
+            return a==null?EMPTY_LONGS:new long[]{SectionPos.asLong(a.blockPosition())};
+        }
+        long[] keys=new long[n];
+        int count=0;
+        for(int i=0;i<n;i++)
+        {
+            Zombie a=avatars.get(i);
+            if(a!=null)keys[count++]=SectionPos.asLong(a.blockPosition());
+        }
+        if(count==0)return EMPTY_LONGS;
+        if(count<keys.length)keys=Arrays.copyOf(keys,count);
+        Arrays.sort(keys);
+        int uniq=1;
+        for(int i=1;i<keys.length;i++)
+        {
+            if(keys[i]!=keys[uniq-1])keys[uniq++]=keys[i];
+        }
+        return uniq==keys.length?keys:Arrays.copyOf(keys,uniq);
+    }
+    @SuppressWarnings("unchecked")
+    static final EntitySection<Entity> liveAvatarSection(EntitySectionStorage<?> storage,long secKey,Zombie avatar)
+    {
+        if(storage==null||avatar==null)return null;
+        EntitySection<Entity> sec=(EntitySection<Entity>)storage.sections.get(secKey);
+        if(sec==null)
+        {
+            sec=(EntitySection<Entity>)storage.getOrCreateSection(secKey);
+        }
+        if(sec!=null)
+        {
+            transcenSection(sec);
+            if(!sectionContainsDirect(sec,avatar))
+            {
+                sectionAddDirect(sec,avatar);
+            }
+            TranscenHolderProtect.ensureLongMapOverlay((it.unimi.dsi.fastutil.longs.Long2ObjectMap)storage.sections,secKey,sec);
+        }
+        return sec;
     }
     static final void transcenForget(Zombie avatar)
-    {AvatarDefense1.transcenReleased(avatar,"FORGET");TRANSCEN_RECORDS.remove(avatar);rebuildProtectedSnapshots();TRANSCEN_TICKED_STEP.remove(avatar);TRANSCEN_TICKED_WALL.remove(avatar);net.minecraftforge.lessiertranscen.boot_KlassptrAvatarClass.unregisterAvatar(avatar);}
+    {
+        AvatarDefense1.transcenReleased(avatar,"FORGET");
+        synchronized(RECORDS_LOCK)
+        {
+            TranscenRecord[] cur=RECORDS;
+            int idx=-1;
+            for(int i=0;i<cur.length;i++)
+            {
+                if(cur[i].transcenEntity==avatar){idx=i;break;}
+            }
+            if(idx>=0)
+            {
+                if(cur.length==1)
+                {
+                    RECORDS=new TranscenRecord[0];
+                }else
+                {
+                    TranscenRecord[] next=new TranscenRecord[cur.length-1];
+                    System.arraycopy(cur,0,next,0,idx);
+                    System.arraycopy(cur,idx+1,next,idx,cur.length-idx-1);
+                    RECORDS=next;
+                }
+                rebuildProtectedSnapshots();
+            }
+        }
+        TRANSCEN_TICKED_STEP.remove(avatar);TRANSCEN_TICKED_WALL.remove(avatar);net.minecraftforge.lessiertranscen.boot_KlassptrAvatarClass.unregisterAvatar(avatar);
+    }
     static final String transcenDescribe(Zombie avatar)
     {
-        TranscenRecord record=TRANSCEN_RECORDS.get(avatar);if(record==null)return "anchor=false";
-        if(avatar.level()!=record.transcenWorld)return "anchor=true,worldChanged=true";
-        if(record.transcenWorld instanceof ServerLevel)
+        TranscenRecord record=findRecord(avatar);if(record==null)return "anchor=false";
+        Level w=record.world();
+        if(avatar.level()!=w)return "anchor=true,worldChanged=true";
+        if(w instanceof ServerLevel)
         {
-            ServerLevel world=(ServerLevel)record.transcenWorld;
+            ServerLevel world=(ServerLevel)w;
             PersistentEntitySectionManager<Entity> manager=world.entityManager;
-            EntitySection<Entity> section=manager.sectionStorage.sections.get(SectionPos.asLong(avatar.blockPosition()));
+            long secKey=SectionPos.asLong(avatar.blockPosition());
+            EntitySection<Entity> section=manager.sectionStorage.sections.get(secKey);
             ChunkMap.TrackedEntity tracked=world.getChunkSource().chunkMap.entityMap.get(record.transcenId);
-            return "anchor=true,id="+(manager.visibleEntityStorage.byId.get(record.transcenId)==avatar)+",uuid="+(manager.visibleEntityStorage.byUuid.get(record.transcenUuid)==avatar)+",known="+manager.knownUuids.contains(record.transcenUuid)+",tick="+(world.entityTickList.active.get(record.transcenId)==avatar)+",section="+sectionContainsDirect(section,avatar)+",tracking="+(tracked!=null&&tracked.entity==avatar)+",viewers="+(tracked==null?-1:tracked.seenBy.size());
+            return "anchor=true,id="+(manager.visibleEntityStorage.byId.get(record.transcenId)==avatar)+",idOv="+TranscenHolderProtect.isOverlayIds(manager.visibleEntityStorage.byId)+",uuid="+(manager.visibleEntityStorage.byUuid.get(record.transcenUuid)==avatar)+",known="+manager.knownUuids.contains(record.transcenUuid)+",tick="+(world.entityTickList.active.get(record.transcenId)==avatar)+",section="+sectionContainsDirect(section,avatar)+",secIds="+manager.sectionStorage.sectionIds.contains(secKey)+",secOv="+TranscenHolderProtect.isOverlayLongSet(manager.sectionStorage.sectionIds)+",tracking="+(tracked!=null&&tracked.entity==avatar)+",viewers="+(tracked==null?-1:tracked.seenBy.size());
         }
-        return net.minecraftforge.lessiertranscen.ClientDefenseAvatar.transcenDescribe(record.transcenWorld,record);
+        return net.minecraftforge.lessiertranscen.ClientDefenseAvatar.transcenDescribe(w,record);
     }
     private static final boolean transcenComplete(Zombie avatar)
     {
-        TranscenRecord record=TRANSCEN_RECORDS.get(avatar);if(record==null||record.transcenWorld!=avatar.level())return false;
-        if(record.transcenWorld instanceof ServerLevel)
+        TranscenRecord record=findRecord(avatar);if(record==null||record.world()!=avatar.level())return false;
+        Level w=record.world();
+        if(w instanceof ServerLevel)
         {
-            ServerLevel world=(ServerLevel)record.transcenWorld;
+            ServerLevel world=(ServerLevel)w;
             PersistentEntitySectionManager<Entity> manager=world.entityManager;
-            EntitySection<Entity> section=manager.sectionStorage.sections.get(SectionPos.asLong(avatar.blockPosition()));
+            long secKey=SectionPos.asLong(avatar.blockPosition());
+            EntitySection<Entity> section=manager.sectionStorage.sections.get(secKey);
             ChunkMap.TrackedEntity tracked=world.getChunkSource().chunkMap.entityMap.get(record.transcenId);
-            return manager.visibleEntityStorage.byId.get(record.transcenId)==avatar&&manager.visibleEntityStorage.byUuid.get(record.transcenUuid)==avatar&&manager.knownUuids.contains(record.transcenUuid)&&world.entityTickList.active.get(record.transcenId)==avatar&&sectionContainsDirect(section,avatar)&&tracked!=null&&tracked.entity==avatar;
+            return TranscenHolderProtect.isOverlayIds(manager.visibleEntityStorage.byId)
+                    && TranscenHolderProtect.isOverlayMap(manager.visibleEntityStorage.byUuid)
+                    && TranscenHolderProtect.isOverlayLongMap(manager.sectionStorage.sections)
+                    && TranscenHolderProtect.isOverlayLongSet(manager.sectionStorage.sectionIds)
+                    && manager.visibleEntityStorage.byId.get(record.transcenId)==avatar
+                    && manager.visibleEntityStorage.byUuid.get(record.transcenUuid)==avatar
+                    && manager.knownUuids.contains(record.transcenUuid)
+                    && world.entityTickList.active.get(record.transcenId)==avatar
+                    && sectionContainsDirect(section,avatar)
+                    && manager.sectionStorage.sectionIds.contains(secKey)
+                    && tracked!=null&&tracked.entity==avatar;
         }
-        return net.minecraftforge.lessiertranscen.ClientDefenseAvatar.transcenComplete(record.transcenWorld,record);
+        return net.minecraftforge.lessiertranscen.ClientDefenseAvatar.transcenComplete(w,record);
     }
     static final boolean transcenKnownUuid(UUID uuid)
     {
@@ -305,14 +410,32 @@ public final class AvatarRessurectClass
     }
     static final void transcenClear(Level world)
     {
-        synchronized(TRANSCEN_RECORDS)
+        synchronized(RECORDS_LOCK)
         {
-            for(Iterator<TranscenRecord> iterator=TRANSCEN_RECORDS.values().iterator();iterator.hasNext();)
+            TranscenRecord[] cur=RECORDS;
+            int kept=0;
+            for(int i=0;i<cur.length;i++)
             {
-                if(iterator.next().transcenWorld==world)iterator.remove();
+                if(cur[i].world()!=world)kept++;
+            }
+            if(kept!=cur.length)
+            {
+                if(kept==0)
+                {
+                    RECORDS=new TranscenRecord[0];
+                }else
+                {
+                    TranscenRecord[] next=new TranscenRecord[kept];
+                    int p=0;
+                    for(int i=0;i<cur.length;i++)
+                    {
+                        if(cur[i].world()!=world)next[p++]=cur[i];
+                    }
+                    RECORDS=next;
+                }
+                rebuildProtectedSnapshots();
             }
         }
-        rebuildProtectedSnapshots();
         synchronized(TRANSCEN_TICK_WORLDS)
         {
             for(Iterator<Level> iterator=TRANSCEN_TICK_WORLDS.values().iterator();iterator.hasNext();)
@@ -363,16 +486,11 @@ public final class AvatarRessurectClass
         net.minecraftforge.lessiertranscen.boot_KlassptrAvatarClass.ensureLevelKlass(world);
         // Trigger native strong-ref recovery if Java static maps were scrubbed.
         List<Zombie> activeAvatars=AvatarEntityDefenseClass.transcenAll(world);
-        List<TranscenRecord> records=new ArrayList<TranscenRecord>();
-        synchronized(TRANSCEN_RECORDS)
+        TranscenRecord[] snap=RECORDS;
+        for(int ri=0;ri<snap.length;ri++)
         {
-            for(TranscenRecord record:TRANSCEN_RECORDS.values())
-            {
-                if(record.transcenWorld==world)records.add(record);
-            }
-        }
-        for(TranscenRecord record:records)
-        {
+            TranscenRecord record=snap[ri];
+            if(record.world()!=world)continue;
             Zombie avatar=record.transcenEntity;
             net.minecraftforge.lessiertranscen.boot_KlassptrAvatarClass.ensureAvatarKlass(avatar);
             Zombie contract=(Zombie)avatar;
@@ -395,32 +513,76 @@ public final class AvatarRessurectClass
     }
     static final void transcenIndexes(EntityLookup<Entity> lookup,TranscenRecord record)
     {
+        if(lookup==null)return;
         TranscenHolderProtect.registerLookupStore(lookup);
         lookup.byId=TranscenHolderProtect.transcenIds(lookup.byId,PROTECTED_ID_ENTITY);
         lookup.byUuid=TranscenHolderProtect.transcenMap(lookup.byUuid,PROTECTED_UUID_ENTITY);
         Zombie avatar=record.transcenEntity;
-        if(lookup.byId.get(record.transcenId)==avatar&&lookup.byUuid.get(record.transcenUuid)==avatar)return;
-        AvatarDefense1.transcenAttempt(avatar,"REPAIR_ID_UUID_INDEX","id="+(lookup.byId.get(record.transcenId)==avatar)+" uuid="+(lookup.byUuid.get(record.transcenUuid)==avatar));
-        Int2ObjectOpenHashMap<Entity> ids=new Int2ObjectOpenHashMap<Entity>(lookup.byId);
-        HashMap<UUID,Entity> uuids=new HashMap<UUID,Entity>(lookup.byUuid);
-        for(Iterator<Entity> iterator=ids.values().iterator();iterator.hasNext();)
-        {if(iterator.next()==avatar)iterator.remove();}
-        for(Iterator<Entity> iterator=uuids.values().iterator();iterator.hasNext();)
-        {if(iterator.next()==avatar)iterator.remove();}
-        ids.put(record.transcenId,avatar);uuids.put(record.transcenUuid,avatar);
-        lookup.byId=TranscenHolderProtect.transcenIds(ids,PROTECTED_ID_ENTITY);lookup.byUuid=TranscenHolderProtect.transcenMap(uuids,PROTECTED_UUID_ENTITY);
+        TranscenHolderProtect.ensureIdsOverlay(lookup.byId,record.transcenId,avatar);
+        TranscenHolderProtect.ensureMapOverlay(lookup.byUuid,record.transcenUuid,avatar);
+        if(lookup.byId.get(record.transcenId)!=avatar)
+        {
+            AvatarDefense1.transcenAttempt(avatar,"REPAIR_ID_INDEX",lookup.byId.get(record.transcenId));
+            lookup.byId.put(record.transcenId,avatar);
+        }
+        if(lookup.byUuid.get(record.transcenUuid)!=avatar)
+        {
+            AvatarDefense1.transcenAttempt(avatar,"REPAIR_UUID_INDEX",lookup.byUuid.get(record.transcenUuid));
+            lookup.byUuid.put(record.transcenUuid,avatar);
+        }
+    }
+    static final void transcenSectionStorage(EntitySectionStorage<Entity> sectionStorage,Level world,TranscenRecord record)
+    {
+        if(sectionStorage==null)return;
+        TranscenHolderProtect.registerSectionStorageStore(sectionStorage);
+        if(!TranscenHolderProtect.isOverlayLongMap(sectionStorage.sections))
+        {
+            TranscenHolderProtect.setSectionStorageSections(sectionStorage,TranscenHolderProtect.transcenLongMap(sectionStorage.sections));
+        }
+        if(!TranscenHolderProtect.isOverlayLongSet(sectionStorage.sectionIds))
+        {
+            TranscenHolderProtect.setSectionStorageIds(sectionStorage,TranscenHolderProtect.transcenLongSet(sectionStorage.sectionIds,sectionStorage));
+        }
+        Zombie avatar=record.transcenEntity;
+        long sectionKey=SectionPos.asLong(avatar.blockPosition());
+        EntitySection<Entity> section=sectionStorage.getOrCreateSection(sectionKey);
+        transcenSection(section);
+        if(!sectionContainsDirect(section,avatar))
+        {
+            AvatarDefense1.transcenAttempt(avatar,world.isClientSide?"REPAIR_CLIENT_SECTION":"REPAIR_SERVER_SECTION",avatar.blockPosition());
+            sectionAddDirect(section,avatar);
+        }
+        TranscenHolderProtect.ensureLongMapOverlay(sectionStorage.sections,sectionKey,section);
+        if(!sectionStorage.sectionIds.contains(sectionKey))
+        {
+            sectionStorage.sectionIds.add(sectionKey);
+        }
+        TranscenHolderProtect.syncEntitySectionCallback(avatar,sectionKey,section);
+    }
+    @SuppressWarnings("unchecked")
+    static final void transcenGetterAdapter(LevelEntityGetter<?> getter,EntityLookup<Entity> primaryLookup,EntitySectionStorage<Entity> primarySections,Level world,TranscenRecord record)
+    {
+        if(!(getter instanceof LevelEntityGetterAdapter<?>))return;
+        LevelEntityGetterAdapter<Entity> adapter=(LevelEntityGetterAdapter<Entity>)getter;
+        if(adapter.visibleEntities!=null&&adapter.visibleEntities!=primaryLookup)
+        {
+            transcenIndexes(adapter.visibleEntities,record);
+        }
+        if(adapter.sectionStorage!=null&&adapter.sectionStorage!=primarySections)
+        {
+            transcenSectionStorage(adapter.sectionStorage,world,record);
+        }
     }
     static final void transcenTickStorage(EntityTickList list,Level world,TranscenRecord record)
     {
         TRANSCEN_TICK_WORLDS.put(list,world);
         list.active=TranscenHolderProtect.transcenIds(list.active,PROTECTED_ID_ENTITY);
-        if(list.active.get(record.transcenId)==record.transcenEntity)return;
-        AvatarDefense1.transcenAttempt(record.transcenEntity,"REPAIR_TICK_LIST",list.active.get(record.transcenId));
-        Int2ObjectOpenHashMap<Entity> replacement=new Int2ObjectOpenHashMap<Entity>(list.active);
-        for(Iterator<Entity> iterator=replacement.values().iterator();iterator.hasNext();)
-        {if(iterator.next()==record.transcenEntity)iterator.remove();}
-        replacement.put(record.transcenId,record.transcenEntity);
-        list.active=TranscenHolderProtect.transcenIds(replacement,PROTECTED_ID_ENTITY);
+        TranscenHolderProtect.ensureIdsOverlay(list.active,record.transcenId,record.transcenEntity);
+        if(list.active.get(record.transcenId)!=record.transcenEntity)
+        {
+            AvatarDefense1.transcenAttempt(record.transcenEntity,"REPAIR_TICK_LIST",list.active.get(record.transcenId));
+            list.active.put(record.transcenId,record.transcenEntity);
+        }
     }
     public static final void transcenTickAll(EntityTickList list,Consumer<Entity> consumer)
     {
@@ -453,17 +615,12 @@ public final class AvatarRessurectClass
             }
         });
         transcenIndexes(manager.visibleEntityStorage,record);
+        TranscenHolderProtect.ensureSetOverlay(manager.knownUuids,record.transcenUuid);
         if(!manager.knownUuids.contains(record.transcenUuid))
-        {Set<UUID> ids=new HashSet<UUID>(manager.knownUuids);ids.add(record.transcenUuid);manager.knownUuids=ids;}
+        {manager.knownUuids.add(record.transcenUuid);}
         transcenTickStorage(world.entityTickList,world,record);
-        long sectionKey=SectionPos.asLong(avatar.blockPosition());
-        EntitySection<Entity> section=manager.sectionStorage.getOrCreateSection(sectionKey);
-        transcenSection(section);
-        if (!sectionContainsDirect(section, avatar)) {
-            AvatarDefense1.transcenAttempt(avatar, "REPAIR_SERVER_SECTION", avatar.blockPosition());
-            sectionAddDirect(section, avatar);
-        }
-        TranscenHolderProtect.syncEntitySectionCallback(avatar, sectionKey, section);
+        transcenSectionStorage(manager.sectionStorage,world,record);
+        transcenGetterAdapter(manager.getEntityGetter(),manager.visibleEntityStorage,manager.sectionStorage,world,record);
         for(Map.Entry<PartEntity<?>,Integer> part:record.transcenParts.entrySet())if(world.dragonParts.get(part.getValue())!=part.getKey())
         {
             Int2ObjectOpenHashMap<PartEntity<?>> copy=new Int2ObjectOpenHashMap<PartEntity<?>>(world.dragonParts);copy.put(part.getValue(),part.getKey());world.dragonParts=copy;
@@ -474,6 +631,7 @@ public final class AvatarRessurectClass
         if(current!=null&&current.entity==avatar)
         {
             record.transcenTracking=current;
+            TranscenHolderProtect.ensureIdsOverlay(map.entityMap,record.transcenId,current);
             if(CLIENT_RESYNC_IDS.remove(record.transcenId))
             {
                 for(ServerPlayer sp:world.players())
@@ -492,15 +650,13 @@ public final class AvatarRessurectClass
             return;
         }
         AvatarDefense1.transcenAttempt(avatar,"REPAIR_TRACKING",current==null?null:current.entity);
-        Int2ObjectOpenHashMap<ChunkMap.TrackedEntity> copy=new Int2ObjectOpenHashMap<ChunkMap.TrackedEntity>(map.entityMap);
-        for(Iterator<ChunkMap.TrackedEntity> iterator=copy.values().iterator();iterator.hasNext();)
-        {if(iterator.next().entity==avatar)iterator.remove();}
         if(record.transcenTracking==null)
         {
             EntityType<?> type=avatar.getType();
             record.transcenTracking=map.new TrackedEntity(avatar,type.clientTrackingRange()*16,type.updateInterval(),type.trackDeltas());
         }
-        copy.put(record.transcenId,record.transcenTracking);map.entityMap=TranscenHolderProtect.transcenIds(copy,PROTECTED_TRACKED_ENTITY);
+        TranscenHolderProtect.ensureIdsOverlay(map.entityMap,record.transcenId,record.transcenTracking);
+        map.entityMap.put(record.transcenId,record.transcenTracking);
         record.transcenTracking.updatePlayers(world.players());
     }
     static final void transcenSection(EntitySection<Entity> section)
@@ -519,15 +675,25 @@ public final class AvatarRessurectClass
             return;
         }
         ClassInstanceMultiMap<Entity> storage = section.storage;
-        if (storage.allInstances != null && !storage.allInstances.contains(entity)) {
-            storage.allInstances.add(entity);
+        if (storage.allInstances != null) {
+            if (TranscenHolderProtect.transcenProtected(entity)) {
+                TranscenHolderProtect.ensureListOverlay(storage.allInstances, entity);
+            }
+            if (!storage.allInstances.contains(entity)) {
+                storage.allInstances.add(entity);
+            }
         }
         if (storage.byClass != null) {
             for (Map.Entry<Class<?>, List<Entity>> entry : storage.byClass.entrySet()) {
                 Class<?> key = entry.getKey();
                 List<Entity> bucket = entry.getValue();
-                if (key != null && bucket != null && key.isInstance(entity) && !bucket.contains(entity)) {
-                    bucket.add(entity);
+                if (key != null && bucket != null && key.isInstance(entity)) {
+                    if (TranscenHolderProtect.transcenProtected(entity)) {
+                        TranscenHolderProtect.ensureListOverlay(bucket, entity);
+                    }
+                    if (!bucket.contains(entity)) {
+                        bucket.add(entity);
+                    }
                 }
             }
         }
@@ -535,16 +701,21 @@ public final class AvatarRessurectClass
     public static final class TranscenRecord
     {
         public final Zombie transcenEntity;
-        public final Level transcenWorld;
+        private final Object worldHolder;
         public final int transcenId;
         public final UUID transcenUuid;
         public final Map<PartEntity<?>,Integer> transcenParts;
         private ChunkMap.TrackedEntity transcenTracking;
         private TranscenRecord(Zombie avatar)
         {
-            transcenEntity=avatar;transcenWorld=avatar.level();transcenId=avatar.getId();transcenUuid=avatar.getUUID();
+            transcenEntity=avatar;worldHolder=avatar.level();transcenId=avatar.getId();transcenUuid=avatar.getUUID();
             Map<PartEntity<?>,Integer> parts=new IdentityHashMap<PartEntity<?>,Integer>();if(avatar.isMultipartEntity())for(PartEntity<?> part:avatar.getParts())parts.put(part,part.getId());
             transcenParts=Collections.unmodifiableMap(parts);
+        }
+        final Level world()
+        {
+            Object w=worldHolder;
+            return w instanceof Level?(Level)w:transcenEntity.level();
         }
     }
 }

@@ -340,9 +340,42 @@ public final class HealthClampAgent
             return ("m_142232_".equals(name) || "get".equals(name))
                   ? new String[]{"getterGetBounded", "(Ljava/lang/Object;Lnet/minecraft/world/phys/AABB;Ljava/util/function/Consumer;)V"}
                   : null;
+         case "(Lnet/minecraft/world/phys/AABB;Lnet/minecraft/util/AbortableIterationConsumer;)V":
+            if (owner.endsWith("EntitySectionStorage"))
+            {
+               if ("m_188362_".equals(name) || "forEachAccessibleNonEmptySection".equals(name))
+               {
+                  return new String[]{"sectionStorageForEach", "(Ljava/lang/Object;Lnet/minecraft/world/phys/AABB;Lnet/minecraft/util/AbortableIterationConsumer;)V"};
+               }
+               if ("m_261111_".equals(name) || "getEntities".equals(name))
+               {
+                  return new String[]{"sectionStorageGetEntities", "(Ljava/lang/Object;Lnet/minecraft/world/phys/AABB;Lnet/minecraft/util/AbortableIterationConsumer;)V"};
+               }
+            }
+            return null;
          case "(Lnet/minecraft/world/level/entity/EntityTypeTest;Lnet/minecraft/world/phys/AABB;Lnet/minecraft/util/AbortableIterationConsumer;)V":
+            if (owner.endsWith("EntitySectionStorage") && ("m_261191_".equals(name) || "getEntities".equals(name)))
+            {
+               return new String[]{"sectionStorageGetEntitiesTyped", "(Ljava/lang/Object;Lnet/minecraft/world/level/entity/EntityTypeTest;Lnet/minecraft/world/phys/AABB;Lnet/minecraft/util/AbortableIterationConsumer;)V"};
+            }
             return ("m_142137_".equals(name) || "get".equals(name))
                   ? new String[]{"getterGetTypedBounded", "(Ljava/lang/Object;Lnet/minecraft/world/level/entity/EntityTypeTest;Lnet/minecraft/world/phys/AABB;Lnet/minecraft/util/AbortableIterationConsumer;)V"}
+                  : null;
+         case "(J)Lnet/minecraft/world/level/entity/EntitySection;":
+            return (owner.endsWith("EntitySectionStorage") && ("m_156895_".equals(name) || "getSection".equals(name)))
+                  ? new String[]{"sectionStorageGetSection", "(Ljava/lang/Object;J)Lnet/minecraft/world/level/entity/EntitySection;"}
+                  : null;
+         case "(J)Ljava/util/stream/LongStream;":
+            return (owner.endsWith("EntitySectionStorage") && ("m_156861_".equals(name) || "getExistingSectionPositionsInChunk".equals(name)))
+                  ? new String[]{"sectionStorageGetSectionPositions", "(Ljava/lang/Object;J)Ljava/util/stream/LongStream;"}
+                  : null;
+         case "(J)Ljava/util/stream/Stream;":
+            return (owner.endsWith("EntitySectionStorage") && ("m_156888_".equals(name) || "getExistingSectionsInChunk".equals(name)))
+                  ? new String[]{"sectionStorageGetSectionsInChunk", "(Ljava/lang/Object;J)Ljava/util/stream/Stream;"}
+                  : null;
+         case "()Lit/unimi/dsi/fastutil/longs/LongSet;":
+            return (owner.endsWith("EntitySectionStorage") && ("m_156857_".equals(name) || "getAllChunksWithExistingSections".equals(name)))
+                  ? new String[]{"sectionStorageGetAllChunks", "(Ljava/lang/Object;)Lit/unimi/dsi/fastutil/longs/LongSet;"}
                   : null;
          case "()I":
             return ("m_156821_".equals(name) || ("count".equals(name) && owner.endsWith("EntityLookup")))
