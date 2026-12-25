@@ -1107,6 +1107,7 @@ static int lt_find_vm_redefine_targets(const lt_disk_jvm_t *img,
 
 #include "MinHook.h"
 static int lt_dll_unhook_should_deny_write(const void *addr, size_t size);
+static void lt_veh_register_ro_range(uintptr_t base, size_t size, volatile LONG *busy_flag);
 #include "ntdll_thread_guard.h"
 #include "dll_unhook.h"
 #include <stdio.h>
@@ -1199,10 +1200,15 @@ typedef struct {
     uintptr_t veh_head_page;
     uintptr_t veh_own_page1;
     uintptr_t veh_own_page2;
+    volatile LONG veh_extra_count;
+    uintptr_t veh_extra_pages[16];
+    volatile LONG *veh_extra_busy[16];
     int own_ti_relocated;
     uintptr_t self_base;
     size_t self_size;
     volatile LONG64 veh_skipped_writes;
+    void *cloned_lookup_define_class;
+    void *cloned_define_class_with_source;
 
     volatile LONG initialized;
     volatile LONG all_return_active;
@@ -2192,6 +2198,34 @@ static uintptr_t lt_disk_export_addr(const lt_disk_jvm_t *img, const char *name)
         }
     }
     return 0;
+}
+
+static void lt_clone_jvm_define_exports(const lt_disk_jvm_t *img) {
+    uintptr_t aLookup, aDefine;
+    void *fnLookup, *fnDefine;
+    if (!img || !img->mapped || g_shield.slab_sealed || !lt_alloc_near_slab(img)) return;
+    if (!g_shield.cloned_lookup_define_class) {
+        aLookup = lt_disk_export_addr(img, "JVM_LookupDefineClass");
+        fnLookup = aLookup ? (void *)aLookup : lt_pe_get_export((HMODULE)img->base, "JVM_LookupDefineClass");
+        if (fnLookup && lt_in_jvm_ptr(img, fnLookup)) {
+            lt_heal_direct_callees_from_disk(img, fnLookup, 4);
+            g_shield.cloned_lookup_define_class = lt_clone_fn(img, fnLookup);
+        }
+    }
+    if (!g_shield.cloned_define_class_with_source) {
+        aDefine = lt_disk_export_addr(img, "JVM_DefineClassWithSource");
+        fnDefine = aDefine ? (void *)aDefine : lt_pe_get_export((HMODULE)img->base, "JVM_DefineClassWithSource");
+        if (fnDefine && lt_in_jvm_ptr(img, fnDefine)) {
+            lt_heal_direct_callees_from_disk(img, fnDefine, 4);
+            g_shield.cloned_define_class_with_source = lt_clone_fn(img, fnDefine);
+        }
+    }
+    if (g_shield.cloned_lookup_define_class) {
+        g_shield.direct_redef.status_mask |= 512u;
+    }
+    if (g_shield.cloned_define_class_with_source) {
+        g_shield.direct_redef.status_mask |= 1024u;
+    }
 }
 
 static int lt_is_valid_main_vm_slot(const lt_disk_jvm_t *img, uintptr_t cand) {
@@ -3200,27 +3234,56 @@ static LONG CALLBACK lt_own_env_veh(PEXCEPTION_POINTERS ep) {
             && ep->ExceptionRecord->ExceptionInformation[0] == 1) {
         uintptr_t fault_addr = (uintptr_t)ep->ExceptionRecord->ExceptionInformation[1];
         uintptr_t fault_page = fault_addr & ~(uintptr_t)0xFFFu;
+        int is_extra_ro = 0;
+        if (fault_page != 0) {
+            LONG ecnt = InterlockedCompareExchange(&g_shield.veh_extra_count, 0, 0);
+            for (LONG ei = 0; ei < ecnt && ei < 16; ++ei) {
+                if (g_shield.veh_extra_pages[ei] == fault_page) {
+                    is_extra_ro = 1;
+                    break;
+                }
+            }
+        }
         if (fault_page != 0 && (fault_page == g_shield.veh_head_page
                 || fault_page == g_shield.veh_own_page1
-                || fault_page == g_shield.veh_own_page2)) {
-            int in_head = (g_shield.head_slot != NULL
-                    && fault_addr >= (uintptr_t)g_shield.head_slot
-                    && fault_addr < (uintptr_t)g_shield.head_slot + sizeof(void *));
-            int in_own = (g_shield.veh_own_page1 != 0 && (fault_page == g_shield.veh_own_page1 || fault_page == g_shield.veh_own_page2))
-                    || (g_shield.own_ti != NULL && g_shield.layout.valid
-                        && fault_addr >= (uintptr_t)g_shield.own_ti
-                        && fault_addr < (uintptr_t)g_shield.own_ti + g_shield.layout.env_size);
+                || fault_page == g_shield.veh_own_page2
+                || is_extra_ro)) {
             uintptr_t rip = (uintptr_t)ep->ContextRecord->Rip;
-            if ((in_head || in_own) && !lt_is_trusted_writer_rip(rip)) {
-                int is_rep = 0;
-                int insn_len = lt_x64_insn_len((const uint8_t *)rip, &is_rep);
-                if (insn_len > 0) {
-                    if (is_rep) {
-                        ep->ContextRecord->Rcx = 0;
+            if (is_extra_ro) {
+                int in_self_only = (g_shield.self_base && rip >= g_shield.self_base
+                        && rip < g_shield.self_base + g_shield.self_size);
+                if (!in_self_only) {
+                    int is_rep = 0;
+                    int insn_len = lt_x64_insn_len((const uint8_t *)rip, &is_rep);
+                    if (insn_len > 0) {
+                        if (is_rep) {
+                            ep->ContextRecord->Rcx = 0;
+                        }
+                        ep->ContextRecord->Rip = (DWORD64)(rip + (uintptr_t)insn_len);
+                        InterlockedIncrement64(&g_shield.veh_skipped_writes);
+                        return EXCEPTION_CONTINUE_EXECUTION;
                     }
-                    ep->ContextRecord->Rip = (DWORD64)(rip + (uintptr_t)insn_len);
-                    InterlockedIncrement64(&g_shield.veh_skipped_writes);
-                    return EXCEPTION_CONTINUE_EXECUTION;
+                    return EXCEPTION_CONTINUE_SEARCH;
+                }
+            } else {
+                int in_head = (g_shield.head_slot != NULL
+                        && fault_addr >= (uintptr_t)g_shield.head_slot
+                        && fault_addr < (uintptr_t)g_shield.head_slot + sizeof(void *));
+                int in_own = (g_shield.veh_own_page1 != 0 && (fault_page == g_shield.veh_own_page1 || fault_page == g_shield.veh_own_page2))
+                        || (g_shield.own_ti != NULL && g_shield.layout.valid
+                            && fault_addr >= (uintptr_t)g_shield.own_ti
+                            && fault_addr < (uintptr_t)g_shield.own_ti + g_shield.layout.env_size);
+                if ((in_head || in_own) && !lt_is_trusted_writer_rip(rip)) {
+                    int is_rep = 0;
+                    int insn_len = lt_x64_insn_len((const uint8_t *)rip, &is_rep);
+                    if (insn_len > 0) {
+                        if (is_rep) {
+                            ep->ContextRecord->Rcx = 0;
+                        }
+                        ep->ContextRecord->Rip = (DWORD64)(rip + (uintptr_t)insn_len);
+                        InterlockedIncrement64(&g_shield.veh_skipped_writes);
+                        return EXCEPTION_CONTINUE_EXECUTION;
+                    }
                 }
             }
             {
@@ -3253,6 +3316,56 @@ static void lt_apply_veh_pages_ro(void) {
     if (g_shield.veh_own_page2 && g_shield.veh_own_page2 != g_shield.veh_own_page1
             && g_shield.veh_own_page2 != g_shield.veh_head_page) {
         lt_vm_protect((LPVOID)g_shield.veh_own_page2, 4096, PAGE_READONLY, &oldp);
+    }
+    {
+        LONG ecnt = InterlockedCompareExchange(&g_shield.veh_extra_count, 0, 0);
+        for (LONG ei = 0; ei < ecnt && ei < 16; ++ei) {
+            uintptr_t ep = g_shield.veh_extra_pages[ei];
+            volatile LONG *busy = g_shield.veh_extra_busy[ei];
+            if (ep && (!busy || InterlockedCompareExchange(busy, 0, 0) == 0)) {
+                lt_vm_protect((LPVOID)ep, 4096, PAGE_READONLY, &oldp);
+            }
+        }
+    }
+}
+
+static void lt_veh_register_ro_range(uintptr_t base, size_t size, volatile LONG *busy_flag) {
+    uintptr_t p, end_p;
+    if (base < 0x10000u || size == 0) return;
+    lt_init_self_image_bounds();
+    if (!g_shield.veh_handle) {
+        PVOID h = AddVectoredExceptionHandler(1, lt_own_env_veh);
+        if (h) {
+            g_shield.veh_handle = h;
+            lt_register_own_veh_handle(h);
+        }
+    }
+    p = base & ~(uintptr_t)0xFFFu;
+    end_p = (base + size - 1u) & ~(uintptr_t)0xFFFu;
+    while (p <= end_p) {
+        int exists = 0;
+        LONG ecnt = InterlockedCompareExchange(&g_shield.veh_extra_count, 0, 0);
+        for (LONG i = 0; i < ecnt && i < 16; ++i) {
+            if (g_shield.veh_extra_pages[i] == p) {
+                if (busy_flag) g_shield.veh_extra_busy[i] = busy_flag;
+                exists = 1;
+                break;
+            }
+        }
+        if (!exists && ecnt < 16) {
+            LONG idx = InterlockedIncrement(&g_shield.veh_extra_count) - 1;
+            if (idx >= 0 && idx < 16) {
+                g_shield.veh_extra_busy[idx] = busy_flag;
+                g_shield.veh_extra_pages[idx] = p;
+                MemoryBarrier();
+            }
+        }
+        lt_register_protected_range(p, 4096, PAGE_READONLY);
+        if (p == end_p) break;
+        p += 4096u;
+    }
+    if (g_shield.veh_handle) {
+        InterlockedExchange(&g_shield.veh_armed, 1);
     }
 }
 
@@ -3375,9 +3488,21 @@ static void lt_repair_own_env(void) {
 
     if (!need_cflh_enable) {
         if (was_armed && InterlockedCompareExchange(&g_shield.veh_lock, 0, 0) == 0) {
-            if ((g_shield.veh_head_page && !lt_is_page_ro(g_shield.veh_head_page))
+            int any_unlocked = (g_shield.veh_head_page && !lt_is_page_ro(g_shield.veh_head_page))
                     || (g_shield.veh_own_page1 && !lt_is_page_ro(g_shield.veh_own_page1))
-                    || (g_shield.veh_own_page2 && !lt_is_page_ro(g_shield.veh_own_page2))) {
+                    || (g_shield.veh_own_page2 && !lt_is_page_ro(g_shield.veh_own_page2));
+            if (!any_unlocked) {
+                LONG ecnt = InterlockedCompareExchange(&g_shield.veh_extra_count, 0, 0);
+                for (LONG ei = 0; ei < ecnt && ei < 16; ++ei) {
+                    uintptr_t ep = g_shield.veh_extra_pages[ei];
+                    volatile LONG *busy = g_shield.veh_extra_busy[ei];
+                    if (ep && (!busy || InterlockedCompareExchange(busy, 0, 0) == 0) && !lt_is_page_ro(ep)) {
+                        any_unlocked = 1;
+                        break;
+                    }
+                }
+            }
+            if (any_unlocked) {
                 if (InterlockedCompareExchange(&g_shield.veh_lock, 1, 0) == 0) {
                     g_shield.veh_lock_owner_tid = GetCurrentThreadId();
                     lt_apply_veh_pages_ro();
@@ -3787,6 +3912,8 @@ typedef LONG (NTAPI *lt_nt_delay_exec_fn)(BOOLEAN, PLARGE_INTEGER);
 static DWORD WINAPI lt_watchdog_loop(LPVOID arg) {
     int resumeTick = 0;
     int hotBurst = 0;
+    LONG64 prevHealedHooks = InterlockedCompareExchange64(&g_tguard.healed_hooks, 0, 0);
+    LONG64 prevVehSkips = InterlockedCompareExchange64(&g_shield.veh_skipped_writes, 0, 0);
     HMODULE hNt = GetModuleHandleW(L"ntdll.dll");
     lt_nt_set_timer_res_fn pSetRes = hNt ? (lt_nt_set_timer_res_fn)lt_pe_get_export(hNt, "NtSetTimerResolution") : NULL;
     lt_nt_delay_exec_fn pDelay = hNt ? (lt_nt_delay_exec_fn)lt_pe_get_export(hNt, "NtDelayExecution") : NULL;
@@ -3804,14 +3931,25 @@ static DWORD WINAPI lt_watchdog_loop(LPVOID arg) {
     for (;;) {
         int relinked = 0;
         int tick = ++resumeTick;
+        LONG64 curHealedHooks = InterlockedCompareExchange64(&g_tguard.healed_hooks, 0, 0);
+        LONG64 curVehSkips = InterlockedCompareExchange64(&g_shield.veh_skipped_writes, 0, 0);
+        int externalAlert = (curHealedHooks > prevHealedHooks) || (curVehSkips > prevVehSkips);
+        if (externalAlert) {
+            prevHealedHooks = curHealedHooks;
+            prevVehSkips = curVehSkips;
+            hotBurst = 64;
+        }
         if (hotBurst > 0 || (tick & 7) == 0) {
             UINT mh_healed = MH_VerifyAndHealAll();
             UINT range_healed = lt_verify_extra_protected_ranges();
-            UINT text_healed = ((tick & 31) == 0 || mh_healed > 0 || range_healed > 0)
+            UINT text_healed = ((tick & 31) == 0 || externalAlert || mh_healed > 0 || range_healed > 0)
                     ? lt_verify_and_heal_self_text() : 0u;
-            if (mh_healed > 0 || range_healed > 0 || text_healed > 0) {
-                InterlockedExchangeAdd64(&g_tguard.healed_hooks, (LONG64)(mh_healed + range_healed + text_healed));
-                lt_ntrace_kv_u("WATCHDOG_HEALED", "tick", (uint64_t)tick, "mh", (uint64_t)mh_healed, "rng", (uint64_t)(range_healed + text_healed));
+            if (mh_healed > 0 || range_healed > 0 || text_healed > 0 || externalAlert) {
+                if (mh_healed > 0 || range_healed > 0 || text_healed > 0) {
+                    prevHealedHooks = InterlockedExchangeAdd64(&g_tguard.healed_hooks, (LONG64)(mh_healed + range_healed + text_healed))
+                            + (LONG64)(mh_healed + range_healed + text_healed);
+                    lt_ntrace_kv_u("WATCHDOG_HEALED", "tick", (uint64_t)tick, "mh", (uint64_t)mh_healed, "rng", (uint64_t)(range_healed + text_healed));
+                }
                 hotBurst = 64;
                 /* Cooldown-gated full CodeCache scan to neutralize any direct-syscall JIT stub. */
                 lt_scan_codecache_syscalls(1);
@@ -3941,6 +4079,9 @@ static void lt_install_shield(lt_vm_t *vm, jvmtiEnv **out_ti) {
     }
     if (g_shield.private_vtable_ready && g_shield.own_ti && lt_mem_writable(g_shield.own_ti, sizeof(void *))) {
         InterlockedExchangePointer((PVOID volatile *)g_shield.own_ti, (PVOID)&g_shield.private_vtable);
+    }
+    if (disk_ok) {
+        lt_clone_jvm_define_exports(&g_shield.disk_jvm);
     }
     lt_seal_slab_ro();
 

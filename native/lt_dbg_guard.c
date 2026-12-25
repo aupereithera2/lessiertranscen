@@ -40,6 +40,21 @@ static void verify_and_reseal_own_dacl(void) {
 
 typedef LONG (NTAPI *pfn_NtQueryInformationProcess)(
         HANDLE, ULONG, PVOID, ULONG, PULONG);
+typedef LONG (NTAPI *pfn_NtQueryVirtualMemory)(
+        HANDLE, PVOID, ULONG, PVOID, SIZE_T, PSIZE_T);
+
+typedef struct {
+    USHORT Length;
+    USHORT MaximumLength;
+    PWSTR  Buffer;
+} LT_UNICODE_STRING;
+
+typedef struct {
+    uint64_t mem_ptr;
+    uint64_t low_off;
+    uint64_t high_off;
+    uint64_t scan_cursor;
+} lt_remote_codeheap_t;
 
 typedef struct {
     PVOID Reserved1;
@@ -75,7 +90,15 @@ typedef struct {
 
 #define LT_MAX_PROT_TIDS 64
 #define LT_STATUS_FASTFAIL 0xC0000409u
+#define LT_STATUS_ACCESS_VIOLATION 0xC0000005u
+#define LT_STATUS_ILLEGAL_INSN 0xC000001Du
+#define LT_STATUS_PRIV_INSN 0xC0000096u
 #define LT_DBG_IPC_MAGIC 0x4C54495043313131ULL
+
+#define LT_FAULT_ORIGIN_SELF            1
+#define LT_FAULT_ORIGIN_WHITELISTED_IMG 2
+#define LT_FAULT_ORIGIN_PRIVATE_EXEC    3
+#define LT_FAULT_ORIGIN_FOREIGN_DLL     4
 
 typedef struct {
     uint64_t magic;
@@ -87,7 +110,13 @@ typedef struct {
     uint64_t sealedProtTidsAddr;
     uint64_t fastfailMagic;
     uint64_t fastfailArmedAddr;
+    uint64_t jvmBase;
+    uint64_t jvmSize;
+    uint64_t codeheapsAddr;
+    uint64_t codeheapCountAddr;
     wchar_t  readyEvtName[128];
+    wchar_t  jdkBinDir[260];
+    wchar_t  lwjglDir[260];
 } lt_dbg_guard_ipc_t;
 
 static uint64_t parse_u64_dec(const wchar_t *s) {
@@ -150,6 +179,122 @@ static int is_exec_addr(HANDLE hProc, uint64_t addr) {
     DWORD p = mbi.Protect & 0xFFu;
     return p == PAGE_EXECUTE || p == PAGE_EXECUTE_READ
             || p == PAGE_EXECUTE_READWRITE || p == PAGE_EXECUTE_WRITECOPY;
+}
+
+static wchar_t lt_towlower_ascii(wchar_t c) {
+    return (c >= L'A' && c <= L'Z') ? (wchar_t)(c + 32) : c;
+}
+
+static int lt_wcs_contains_ci(const wchar_t *hay, size_t hayLen, const wchar_t *needle) {
+    size_t nlen;
+    if (!hay || !needle || !needle[0]) return 0;
+    nlen = wcslen(needle);
+    if (nlen == 0 || nlen > hayLen) return 0;
+    for (size_t i = 0; i + nlen <= hayLen; ++i) {
+        size_t j = 0;
+        while (j < nlen && lt_towlower_ascii(hay[i + j]) == lt_towlower_ascii(needle[j])) {
+            j++;
+        }
+        if (j == nlen) return 1;
+    }
+    return 0;
+}
+
+static const wchar_t *lt_strip_drive_prefix(const wchar_t *path) {
+    if (!path) return L"";
+    if (((path[0] >= L'A' && path[0] <= L'Z') || (path[0] >= L'a' && path[0] <= L'z')) && path[1] == L':') {
+        return path + 2;
+    }
+    return path;
+}
+
+static int is_addr_in_target_codeheap(HANDLE hProc, uint64_t codeheapsAddr, uint64_t codeheapCountAddr, uint64_t addr) {
+    LONG cnt = 0;
+    lt_remote_codeheap_t chs[16];
+    if (!hProc || codeheapsAddr < 0x10000ULL || codeheapCountAddr < 0x10000ULL || addr < 0x10000ULL) return 0;
+    if (!read_mem(hProc, codeheapCountAddr, &cnt, sizeof(cnt)) || cnt <= 0) return 0;
+    if (cnt > 16) cnt = 16;
+    if (!read_mem(hProc, codeheapsAddr, chs, (size_t)cnt * sizeof(lt_remote_codeheap_t))) return 0;
+    for (LONG i = 0; i < cnt; ++i) {
+        uint64_t lo = 0, hi = 0;
+        if (chs[i].mem_ptr < 0x10000ULL) continue;
+        if (!read_mem(hProc, chs[i].mem_ptr + chs[i].low_off, &lo, sizeof(lo))) continue;
+        if (!read_mem(hProc, chs[i].mem_ptr + chs[i].high_off, &hi, sizeof(hi))) continue;
+        if (lo >= 0x10000ULL && hi > lo && addr >= lo && addr < hi) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
+static int classify_fault_origin(
+        HANDLE hProc, uint64_t rip,
+        uint64_t selfBase, uint64_t selfSize,
+        uint64_t jvmBase, uint64_t jvmSize,
+        const wchar_t *jdkDirNoDrive, const wchar_t *lwjglDirNoDrive,
+        pfn_NtQueryVirtualMemory fnQvm) {
+    MEMORY_BASIC_INFORMATION mbi;
+    if (selfSize > 0 && rip >= selfBase && rip < (selfBase + selfSize)) {
+        return LT_FAULT_ORIGIN_SELF;
+    }
+    if (jvmSize > 0 && rip >= jvmBase && rip < (jvmBase + jvmSize)) {
+        return LT_FAULT_ORIGIN_WHITELISTED_IMG;
+    }
+    if (!hProc || rip < 0x10000ULL) return LT_FAULT_ORIGIN_WHITELISTED_IMG;
+    if (VirtualQueryEx(hProc, (LPCVOID)(uintptr_t)rip, &mbi, sizeof(mbi)) != sizeof(mbi)) {
+        return LT_FAULT_ORIGIN_WHITELISTED_IMG;
+    }
+    if (mbi.Type != MEM_IMAGE) {
+        return LT_FAULT_ORIGIN_PRIVATE_EXEC;
+    }
+    if (!fnQvm) return LT_FAULT_ORIGIN_WHITELISTED_IMG;
+    {
+        uint8_t nameBuf[1280];
+        SIZE_T retLen = 0;
+        memset(nameBuf, 0, sizeof(nameBuf));
+        if (fnQvm(hProc, (PVOID)(uintptr_t)rip, 2u /* MemoryMappedFilenameInformation */,
+                nameBuf, sizeof(nameBuf) - sizeof(wchar_t), &retLen) != 0) {
+            return LT_FAULT_ORIGIN_WHITELISTED_IMG;
+        }
+        LT_UNICODE_STRING *us = (LT_UNICODE_STRING *)nameBuf;
+        if (!us->Buffer || us->Length < 4u) {
+            return LT_FAULT_ORIGIN_WHITELISTED_IMG;
+        }
+        size_t chars = us->Length / sizeof(wchar_t);
+        const wchar_t *path = us->Buffer;
+        if (lt_wcs_contains_ci(path, chars, L"\\windows\\system32\\")
+                || lt_wcs_contains_ci(path, chars, L"\\windows\\syswow64\\")
+                || lt_wcs_contains_ci(path, chars, L"\\windows\\winsxs\\")) {
+            return LT_FAULT_ORIGIN_WHITELISTED_IMG;
+        }
+        if (jdkDirNoDrive && jdkDirNoDrive[0] && lt_wcs_contains_ci(path, chars, jdkDirNoDrive)) {
+            return LT_FAULT_ORIGIN_WHITELISTED_IMG;
+        }
+        if (lwjglDirNoDrive && lwjglDirNoDrive[0] && lt_wcs_contains_ci(path, chars, lwjglDirNoDrive)) {
+            return LT_FAULT_ORIGIN_WHITELISTED_IMG;
+        }
+        /* Extract file basename to keep graphics/audio/CRT/LWJGL drivers whitelisted. */
+        const wchar_t *base = path;
+        size_t baseLen = chars;
+        for (size_t k = chars; k > 0; --k) {
+            if (path[k - 1] == L'\\' || path[k - 1] == L'/') {
+                base = path + k;
+                baseLen = chars - k;
+                break;
+            }
+        }
+        static const wchar_t *const kSafePrefixes[] = {
+            L"lwjgl", L"glfw", L"openal", L"jemalloc", L"opengl32",
+            L"nvoglv", L"nvwgf", L"nvapi", L"atio6axx", L"amdxc", L"ig12icd", L"ig9icd", L"ig75icd",
+            L"vcruntime", L"ucrtbase", L"msvcp", L"msvcr", L"dbghelp", L"symsrv", L"vulkan-"
+        };
+        for (size_t pi = 0; pi < sizeof(kSafePrefixes) / sizeof(kSafePrefixes[0]); ++pi) {
+            if (lt_wcs_contains_ci(base, baseLen, kSafePrefixes[pi])) {
+                return LT_FAULT_ORIGIN_WHITELISTED_IMG;
+            }
+        }
+        return LT_FAULT_ORIGIN_FOREIGN_DLL;
+    }
 }
 
 static int get_image_bounds(HANDLE hProc, uint64_t addr, uint64_t *baseOut, uint64_t *endOut,
@@ -476,6 +621,22 @@ int WINAPI WinMain(HINSTANCE hInst, HINSTANCE hPrev, LPSTR lpCmdLine, int nCmdSh
     memcpy(readyEvtName, cfg.readyEvtName, sizeof(readyEvtName));
     uint64_t fastfailMagic = cfg.fastfailMagic;
     uint64_t fastfailArmedAddr = cfg.fastfailArmedAddr;
+    uint64_t jvmBase = cfg.jvmBase;
+    uint64_t jvmSize = cfg.jvmSize;
+    uint64_t codeheapsAddr = cfg.codeheapsAddr;
+    uint64_t codeheapCountAddr = cfg.codeheapCountAddr;
+    wchar_t jdkBinDir[260];
+    wchar_t lwjglDir[260];
+    memcpy(jdkBinDir, cfg.jdkBinDir, sizeof(jdkBinDir));
+    memcpy(lwjglDir, cfg.lwjglDir, sizeof(lwjglDir));
+    jdkBinDir[259] = L'\0';
+    lwjglDir[259] = L'\0';
+    const wchar_t *jdkDirNoDrive = lt_strip_drive_prefix(jdkBinDir);
+    const wchar_t *lwjglDirNoDrive = lt_strip_drive_prefix(lwjglDir);
+    HMODULE hNtLocal = GetModuleHandleA("ntdll.dll");
+    pfn_NtQueryVirtualMemory fnQvm = hNtLocal
+            ? (pfn_NtQueryVirtualMemory)GetProcAddress(hNtLocal, "NtQueryVirtualMemory")
+            : NULL;
     SecureZeroMemory(&cfg, sizeof(cfg));
 
     if (targetPid == 0 || targetPid == GetCurrentProcessId()) return 3;
@@ -656,6 +817,83 @@ int WINAPI WinMain(HINSTANCE hInst, HINSTANCE hPrev, LPSTR lpCmdLine, int nCmdSh
                     } else {
                         contStatus = DBG_EXCEPTION_NOT_HANDLED;
                     }
+                    break;
+                }
+
+                /* Recover protected critical threads from foreign-induced illegal/privileged instructions
+                   (ud2/hlt/cli) or intentional low-address null-page writes inside foreign non-whitelisted DLLs.
+                   Never intercepts HotSpot CodeCache implicit NPEs, safepoint polls, or system/JDK/LWJGL frames. */
+                if (code == LT_STATUS_ILLEGAL_INSN || code == LT_STATUS_PRIV_INSN) {
+                    int origin = classify_fault_origin(
+                            hProc, exAddr, selfBase, selfSize, jvmBase, jvmSize,
+                            jdkDirNoDrive, lwjglDirNoDrive, fnQvm);
+                    int foreignTrap = (origin == LT_FAULT_ORIGIN_FOREIGN_DLL)
+                            || (origin == LT_FAULT_ORIGIN_PRIVATE_EXEC
+                                && !is_addr_in_target_codeheap(hProc, codeheapsAddr, codeheapCountAddr, exAddr));
+                    if (foreignTrap && is_protected_tid_in_target(hProc, protTidsAddr, ev.dwThreadId)) {
+                        HANDLE hThr = OpenThread(
+                                THREAD_GET_CONTEXT | THREAD_SET_CONTEXT | THREAD_QUERY_INFORMATION,
+                                FALSE, ev.dwThreadId);
+                        if (hThr) {
+                            CONTEXT ctx;
+                            memset(&ctx, 0, sizeof(ctx));
+                            ctx.ContextFlags = CONTEXT_FULL;
+                            if (GetThreadContext(hThr, &ctx)) {
+                                int handled = recover_critical_thread(hProc, &ctx);
+                                if (!handled) {
+                                    BYTE opb[2] = { 0, 0 };
+                                    if (read_mem(hProc, ctx.Rip, opb, 2)) {
+                                        if (opb[0] == 0x0F && opb[1] == 0x0B) {
+                                            ctx.Rip += 2u;
+                                            ctx.Rax = 0;
+                                            handled = 1;
+                                        } else if (opb[0] == 0xF4 || opb[0] == 0xFA) {
+                                            ctx.Rip += 1u;
+                                            ctx.Rax = 0;
+                                            handled = 1;
+                                        }
+                                    }
+                                }
+                                if (handled && SetThreadContext(hThr, &ctx)) {
+                                    contStatus = DBG_CONTINUE;
+                                    CloseHandle(hThr);
+                                    break;
+                                }
+                            }
+                            CloseHandle(hThr);
+                        }
+                    }
+                    contStatus = DBG_EXCEPTION_NOT_HANDLED;
+                    break;
+                }
+
+                if (code == LT_STATUS_ACCESS_VIOLATION
+                        && ev.u.Exception.ExceptionRecord.NumberParameters >= 2
+                        && ev.u.Exception.ExceptionRecord.ExceptionInformation[0] == 1
+                        && (uint64_t)ev.u.Exception.ExceptionRecord.ExceptionInformation[1] < 0x10000ULL) {
+                    int origin = classify_fault_origin(
+                            hProc, exAddr, selfBase, selfSize, jvmBase, jvmSize,
+                            jdkDirNoDrive, lwjglDirNoDrive, fnQvm);
+                    if (origin == LT_FAULT_ORIGIN_FOREIGN_DLL
+                            && is_protected_tid_in_target(hProc, protTidsAddr, ev.dwThreadId)) {
+                        HANDLE hThr = OpenThread(
+                                THREAD_GET_CONTEXT | THREAD_SET_CONTEXT | THREAD_QUERY_INFORMATION,
+                                FALSE, ev.dwThreadId);
+                        if (hThr) {
+                            CONTEXT ctx;
+                            memset(&ctx, 0, sizeof(ctx));
+                            ctx.ContextFlags = CONTEXT_FULL;
+                            if (GetThreadContext(hThr, &ctx)
+                                    && recover_critical_thread(hProc, &ctx)
+                                    && SetThreadContext(hThr, &ctx)) {
+                                contStatus = DBG_CONTINUE;
+                                CloseHandle(hThr);
+                                break;
+                            }
+                            CloseHandle(hThr);
+                        }
+                    }
+                    contStatus = DBG_EXCEPTION_NOT_HANDLED;
                     break;
                 }
 

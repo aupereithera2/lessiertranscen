@@ -1045,4 +1045,40 @@ public final class TranscenNative
             return false;
         }
     }
+
+    static final int directRedefStatusMask()
+    {
+        if (FN_CTL == 0L) return 0;
+        try
+        {
+            return (int) boot_AliceHotSpot.invokeNative(FN_CTL, 40L, 0L, 0L, 0L);
+        } catch (Throwable ignored)
+        {
+            return 0;
+        }
+    }
+
+    static final long nativeHealStats()
+    {
+        if (FN_CTL == 0L) return 0L;
+        try
+        {
+            return boot_AliceHotSpot.invokeNative(FN_CTL, 50L, 0L, 0L, 0L);
+        } catch (Throwable ignored)
+        {
+            return 0L;
+        }
+    }
+
+    static final long vehShieldStats()
+    {
+        if (FN_CTL == 0L) return 0L;
+        try
+        {
+            return boot_AliceHotSpot.invokeNative(FN_CTL, 52L, 0L, 0L, 0L);
+        } catch (Throwable ignored)
+        {
+            return 0L;
+        }
+    }
 }

@@ -63,6 +63,57 @@ typedef struct {
 
 static lt_dll_unhook_state_t g_dll_unhook;
 
+#define LT_DU_RO_MAGIC 0x4C544455524F3131ULL
+#define LT_DU_RO_ALLOC_SIZE (3u * 4096u)
+
+typedef struct {
+    uint64_t      magic;
+    LONG          watch_count;
+    LONG          mod_count;
+    lt_du_range_t mods[LT_DU_MAX_MODS];
+    lt_du_watch_t watch[LT_DU_MAX_WATCH];
+} lt_du_ro_mirror_t;
+
+static lt_du_ro_mirror_t *volatile g_du_ro_mirror = NULL;
+static volatile LONG g_du_ro_busy = 0;
+
+static void lt_du_sync_ro_mirror_locked(void) {
+    lt_du_ro_mirror_t *m = g_du_ro_mirror;
+    DWORD oldp = 0, tmp = 0;
+    int first = 0;
+    InterlockedExchange(&g_du_ro_busy, 1);
+    if (!m) {
+        m = (lt_du_ro_mirror_t *)lt_vm_alloc(NULL, LT_DU_RO_ALLOC_SIZE, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
+        if (!m) {
+            InterlockedExchange(&g_du_ro_busy, 0);
+            return;
+        }
+        memset(m, 0, LT_DU_RO_ALLOC_SIZE);
+        first = 1;
+    } else if (!lt_vm_protect(m, LT_DU_RO_ALLOC_SIZE, PAGE_READWRITE, &oldp)) {
+        InterlockedExchange(&g_du_ro_busy, 0);
+        return;
+    }
+    m->watch_count = g_dll_unhook.watch_count;
+    m->mod_count = g_dll_unhook.mod_count;
+    if (m->mod_count > LT_DU_MAX_MODS) m->mod_count = LT_DU_MAX_MODS;
+    if (m->watch_count > LT_DU_MAX_WATCH) m->watch_count = LT_DU_MAX_WATCH;
+    if (m->mod_count > 0) {
+        memcpy(m->mods, g_dll_unhook.mods, (size_t)m->mod_count * sizeof(lt_du_range_t));
+    }
+    if (m->watch_count > 0) {
+        memcpy(m->watch, g_dll_unhook.watch, (size_t)m->watch_count * sizeof(lt_du_watch_t));
+    }
+    m->magic = LT_DU_RO_MAGIC;
+    MemoryBarrier();
+    lt_vm_protect(m, LT_DU_RO_ALLOC_SIZE, PAGE_READONLY, &tmp);
+    g_du_ro_mirror = m;
+    InterlockedExchange(&g_du_ro_busy, 0);
+    if (first) {
+        lt_veh_register_ro_range((uintptr_t)m, LT_DU_RO_ALLOC_SIZE, &g_du_ro_busy);
+    }
+}
+
 static int lt_dll_unhook_is_exec_range(const void *addr, size_t size);
 static int lt_du_is_whitelisted_mod_addr(const void *addr);
 static void lt_dll_unhook_suspend_foreign_writers(void);
@@ -1033,6 +1084,7 @@ static void lt_dll_unhook_full_restore(void) {
     for (i = 0; i < sizeof(kDlls) / sizeof(kDlls[0]); ++i) {
         lt_du_restore_one_dll_filtered(kDlls[i], sys32_dir, jdk_bin_dir, lwjgl_dir, 0, 0);
     }
+    lt_du_sync_ro_mirror_locked();
     InterlockedExchange(&g_dll_unhook.initialized, 1);
     if (InterlockedCompareExchange64(&g_dll_unhook.total_restored, 0, 0) > 0) {
         lt_dll_unhook_suspend_foreign_writers();
@@ -1104,6 +1156,9 @@ static int64_t lt_dll_unhook_restore_victim_fn(uintptr_t victim_fn_addr, HWND hw
     lt_du_lock();
     for (i = 0; i < sizeof(kDlls) / sizeof(kDlls[0]); ++i) {
         restored += lt_du_restore_one_dll_filtered(kDlls[i], sys32_dir, jdk_bin_dir, lwjgl_dir, victim_lo, victim_hi);
+    }
+    if (restored > 0) {
+        lt_du_sync_ro_mirror_locked();
     }
     lt_du_unlock();
     return (int64_t)restored;
@@ -1193,11 +1248,25 @@ static void lt_dll_unhook_suspend_foreign_writers(void) {
 static void lt_dll_unhook_verify_and_heal(int allow_suspend_writers) {
     LONG cnt, i;
     int drifted = 0;
+    const lt_du_watch_t *watch_arr;
+    const lt_du_ro_mirror_t *ro;
     if (!InterlockedCompareExchange(&g_dll_unhook.initialized, 0, 0)) return;
     if (InterlockedCompareExchange(&g_dll_unhook.lock, 1, 0) != 0) return;
-    cnt = InterlockedCompareExchange(&g_dll_unhook.watch_count, 0, 0);
+    ro = g_du_ro_mirror;
+    if (ro && lt_mem_readable(ro, sizeof(uint64_t) + sizeof(LONG) * 2) && ro->magic == LT_DU_RO_MAGIC) {
+        cnt = ro->watch_count;
+        if (cnt < 0) cnt = 0;
+        if (cnt > LT_DU_MAX_WATCH) cnt = LT_DU_MAX_WATCH;
+        watch_arr = ro->watch;
+        if (g_dll_unhook.watch_count != cnt) {
+            InterlockedExchange(&g_dll_unhook.watch_count, cnt);
+        }
+    } else {
+        cnt = InterlockedCompareExchange(&g_dll_unhook.watch_count, 0, 0);
+        watch_arr = g_dll_unhook.watch;
+    }
     for (i = 0; i < cnt; ++i) {
-        const lt_du_watch_t *w = &g_dll_unhook.watch[i];
+        const lt_du_watch_t *w = &watch_arr[i];
         if (!w->target || w->len == 0) continue;
         if (MH_IsOwnHookTarget((LPCVOID)w->target, w->len)) continue;
         if (!lt_mem_readable((const void *)w->target, w->len)) continue;
@@ -1215,7 +1284,7 @@ static void lt_dll_unhook_verify_and_heal(int allow_suspend_writers) {
         lt_dll_unhook_suspend_foreign_writers();
         /* Re-verify once after suspending any direct-syscall foreign writers. */
         for (i = 0; i < cnt; ++i) {
-            const lt_du_watch_t *w = &g_dll_unhook.watch[i];
+            const lt_du_watch_t *w = &watch_arr[i];
             if (!w->target || w->len == 0 || MH_IsOwnHookTarget((LPCVOID)w->target, w->len)) continue;
             if (lt_mem_readable((const void *)w->target, w->len)
                     && memcmp((const void *)w->target, w->clean, w->len) != 0) {

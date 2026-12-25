@@ -4,6 +4,7 @@ import java.lang.invoke.MethodHandle;
 import java.lang.invoke.MethodHandles;
 import java.lang.invoke.MethodType;
 import java.lang.invoke.VarHandle;
+import java.lang.reflect.Array;
 import java.lang.reflect.Constructor;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
@@ -14,12 +15,14 @@ import java.nio.ByteOrder;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.security.ProtectionDomain;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.locks.LockSupport;
 
 /**
  * Layer-0 standalone direct-memory, syscall, heap, metadata-offset, instantiation,
@@ -44,6 +47,7 @@ import java.util.concurrent.ConcurrentHashMap;
  */
 public final class boot_DirectMemory
 {
+    public static final int INVALID_FIELD_OFFSET = -1;
     public static final int MEM_COMMIT = 0x1000;
     public static final int MEM_RESERVE = 0x2000;
     public static final int PAGE_READONLY = 0x02;
@@ -104,9 +108,17 @@ public final class boot_DirectMemory
     {
         long slot = 0x1122334455667788L;
         int count = 0x55AA33CC;
+        short sSlot = 0x1234;
+        byte bSlot = 0x2A;
         Object refSlot;
         Object nullSlot;
     }
+
+    private static volatile MethodHandle MH_CL_DEFINE_CLASS;
+    private static volatile MethodHandle MH_DIRECT_BUF_CLEANER;
+    private static volatile MethodHandle MH_DIRECT_BUF_ATTACHMENT;
+    private static volatile MethodHandle MH_CLEANER_CLEAN;
+    private static volatile boolean CLEANER_INIT_DONE;
 
     private static volatile long SELF_KLASS;
     private static volatile long STUB_PAGE;
@@ -2440,13 +2452,17 @@ public final class boot_DirectMemory
     {
         final long processHeap;
         final long rtlAlloc;
+        final long rtlReAlloc;
         final long rtlFree;
+        final long rtlSize;
 
-        private HeapApi(long processHeap, long rtlAlloc, long rtlFree)
+        private HeapApi(long processHeap, long rtlAlloc, long rtlReAlloc, long rtlFree, long rtlSize)
         {
             this.processHeap = processHeap;
             this.rtlAlloc = rtlAlloc;
+            this.rtlReAlloc = rtlReAlloc;
             this.rtlFree = rtlFree;
+            this.rtlSize = rtlSize;
         }
 
         static HeapApi tryInit(Scaffold s, VmLayout vm, SyscallEngine sys)
@@ -2484,10 +2500,12 @@ public final class boot_DirectMemory
             if (ntdll <= 0x10000L) return null;
             long heap = s.getLong(peb + 0x30L);
             long allocFn = lookupExport(s, ntdll, "RtlAllocateHeap");
+            long reAllocFn = lookupExport(s, ntdll, "RtlReAllocateHeap");
             long freeFn = lookupExport(s, ntdll, "RtlFreeHeap");
+            long sizeFn = lookupExport(s, ntdll, "RtlSizeHeap");
             if (heap > 0x10000L && allocFn != 0L && freeFn != 0L)
             {
-                return new HeapApi(heap, allocFn, freeFn);
+                return new HeapApi(heap, allocFn, reAllocFn, freeFn, sizeFn);
             }
             return null;
         }
@@ -3294,16 +3312,129 @@ public final class boot_DirectMemory
                 0x59, 0x4C, (byte) 0x89, (byte) 0xEC, (byte) 0xFF, (byte) 0xE1
             });
 
+            // +0x740: directGetObjShort(Object o, long off) -> S: movsx eax, word ptr [rdx+r8]; ret
+            putStub(s, page + 0x740L, new byte[]{ 0x42, 0x0F, (byte) 0xBF, 0x04, 0x02, (byte) 0xC3 });
+            putStub(s, page + 0x760L, new byte[]{
+                0x48, (byte) 0x8B, 0x54, 0x24, 0x18,
+                0x48, (byte) 0x8B, 0x44, 0x24, 0x08,
+                0x0F, (byte) 0xBF, 0x04, 0x02,
+                0x59, 0x4C, (byte) 0x89, (byte) 0xEC, (byte) 0xFF, (byte) 0xE1
+            });
+
+            // +0x780: directPutObjShort(Object o, long off, short val) -> V: mov word ptr [rdx+r8], r9w; ret
+            putStub(s, page + 0x780L, new byte[]{ 0x66, 0x46, (byte) 0x89, 0x0C, 0x02, (byte) 0xC3 });
+            putStub(s, page + 0x7A0L, new byte[]{
+                0x48, (byte) 0x8B, 0x54, 0x24, 0x20,
+                0x48, (byte) 0x8B, 0x44, 0x24, 0x10,
+                (byte) 0x8B, 0x4C, 0x24, 0x08,
+                0x66, (byte) 0x89, 0x0C, 0x02,
+                0x59, 0x4C, (byte) 0x89, (byte) 0xEC, (byte) 0xFF, (byte) 0xE1
+            });
+
+            // +0x7C0: directLoadFence()V -> lfence; ret
+            putStub(s, page + 0x7C0L, new byte[]{ 0x0F, (byte) 0xAE, (byte) 0xE8, (byte) 0xC3 });
+            putStub(s, page + 0x7E0L, new byte[]{ 0x0F, (byte) 0xAE, (byte) 0xE8, 0x59, 0x4C, (byte) 0x89, (byte) 0xEC, (byte) 0xFF, (byte) 0xE1 });
+
+            // +0x800: directCasInt(long addr, int expected, int val) -> Z
+            putStub(s, page + 0x800L, new byte[]{
+                0x44, (byte) 0x89, (byte) 0xC0,
+                (byte) 0xF0, 0x44, 0x0F, (byte) 0xB1, 0x0A,
+                0x0F, (byte) 0x94, (byte) 0xC0,
+                0x0F, (byte) 0xB6, (byte) 0xC0,
+                (byte) 0xC3
+            });
+            putStub(s, page + 0x820L, new byte[]{
+                0x48, (byte) 0x8B, 0x54, 0x24, 0x18,
+                (byte) 0x8B, 0x44, 0x24, 0x10,
+                (byte) 0x8B, 0x4C, 0x24, 0x08,
+                (byte) 0xF0, 0x0F, (byte) 0xB1, 0x0A,
+                0x0F, (byte) 0x94, (byte) 0xC0,
+                0x0F, (byte) 0xB6, (byte) 0xC0,
+                0x59, 0x4C, (byte) 0x89, (byte) 0xEC, (byte) 0xFF, (byte) 0xE1
+            });
+
+            // +0x860: directGetAndAddObjLong(Object o, long off, long delta) -> J
+            putStub(s, page + 0x860L, new byte[]{
+                0x4C, (byte) 0x89, (byte) 0xC8,
+                (byte) 0xF0, 0x4A, 0x0F, (byte) 0xC1, 0x04, 0x02,
+                (byte) 0xC3
+            });
+            putStub(s, page + 0x880L, new byte[]{
+                0x48, (byte) 0x8B, 0x54, 0x24, 0x28,
+                0x4C, (byte) 0x8B, 0x44, 0x24, 0x18,
+                0x48, (byte) 0x8B, 0x44, 0x24, 0x08,
+                (byte) 0xF0, 0x4A, 0x0F, (byte) 0xC1, 0x04, 0x02,
+                0x59, 0x4C, (byte) 0x89, (byte) 0xEC, (byte) 0xFF, (byte) 0xE1
+            });
+
+            // +0x8C0: directCompareAndExchangeObjLong(Object o, long off, long expected, long val) -> J
+            putStub(s, page + 0x8C0L, new byte[]{
+                0x4C, (byte) 0x89, (byte) 0xC8,
+                (byte) 0xF0, 0x4A, 0x0F, (byte) 0xB1, 0x3C, 0x02,
+                (byte) 0xC3
+            });
+            putStub(s, page + 0x8E0L, new byte[]{
+                0x48, (byte) 0x8B, 0x54, 0x24, 0x38,
+                0x4C, (byte) 0x8B, 0x44, 0x24, 0x28,
+                0x48, (byte) 0x8B, 0x44, 0x24, 0x18,
+                0x4C, (byte) 0x8B, 0x4C, 0x24, 0x08,
+                (byte) 0xF0, 0x4E, 0x0F, (byte) 0xB1, 0x0C, 0x02,
+                0x59, 0x4C, (byte) 0x89, (byte) 0xEC, (byte) 0xFF, (byte) 0xE1
+            });
+
+            // +0x920: directCompareAndExchangeObjInt(Object o, long off, int expected, int val) -> I
+            putStub(s, page + 0x920L, new byte[]{
+                0x44, (byte) 0x89, (byte) 0xC8,
+                (byte) 0xF0, 0x42, 0x0F, (byte) 0xB1, 0x3C, 0x02,
+                (byte) 0xC3
+            });
+            putStub(s, page + 0x940L, new byte[]{
+                0x48, (byte) 0x8B, 0x54, 0x24, 0x28,
+                0x4C, (byte) 0x8B, 0x44, 0x24, 0x18,
+                (byte) 0x8B, 0x44, 0x24, 0x10,
+                (byte) 0x8B, 0x4C, 0x24, 0x08,
+                (byte) 0xF0, 0x42, 0x0F, (byte) 0xB1, 0x0C, 0x02,
+                0x59, 0x4C, (byte) 0x89, (byte) 0xEC, (byte) 0xFF, (byte) 0xE1
+            });
+
+            // +0x980: directGetAndSetObjInt(Object o, long off, int val) -> I
+            putStub(s, page + 0x980L, new byte[]{
+                0x44, (byte) 0x89, (byte) 0xC8,
+                0x42, (byte) 0x87, 0x04, 0x02,
+                (byte) 0xC3
+            });
+            putStub(s, page + 0x9A0L, new byte[]{
+                0x48, (byte) 0x8B, 0x54, 0x24, 0x20,
+                0x4C, (byte) 0x8B, 0x44, 0x24, 0x10,
+                (byte) 0x8B, 0x44, 0x24, 0x08,
+                0x42, (byte) 0x87, 0x04, 0x02,
+                0x59, 0x4C, (byte) 0x89, (byte) 0xEC, (byte) 0xFF, (byte) 0xE1
+            });
+
+            // +0x9C0: directGetAndSetObjLong(Object o, long off, long val) -> J
+            putStub(s, page + 0x9C0L, new byte[]{
+                0x4C, (byte) 0x89, (byte) 0xC8,
+                0x4A, (byte) 0x87, 0x04, 0x02,
+                (byte) 0xC3
+            });
+            putStub(s, page + 0x9E0L, new byte[]{
+                0x48, (byte) 0x8B, 0x54, 0x24, 0x28,
+                0x4C, (byte) 0x8B, 0x44, 0x24, 0x18,
+                0x48, (byte) 0x8B, 0x44, 0x24, 0x08,
+                0x4A, (byte) 0x87, 0x04, 0x02,
+                0x59, 0x4C, (byte) 0x89, (byte) 0xEC, (byte) 0xFF, (byte) 0xE1
+            });
+
             s.fullFence();
 
-            byte[] snap = new byte[0x740];
+            byte[] snap = new byte[0xA20];
             for (int i = 0; i < snap.length; i++) snap[i] = s.getByte(page + i);
             STUB_PAGE = page;
             STUB_SNAPSHOT = snap;
             sys.protectInit(s, page, 4096L, PAGE_EXECUTE_READ);
             s.fullFence();
 
-            List<StubLock> locks = new ArrayList<>(26);
+            List<StubLock> locks = new ArrayList<>(35);
             lock3Entries(s, vm, locks, "directGetByte", "(J)B", page + 0x020L, page + 0x000L);
             lock3Entries(s, vm, locks, "directPutByte", "(JB)V", page + 0x060L, page + 0x040L);
             lock3Entries(s, vm, locks, "directGetShort", "(J)S", page + 0x0A0L, page + 0x080L);
@@ -3330,10 +3461,19 @@ public final class boot_DirectMemory
             lock3Entries(s, vm, locks, "directCasObjInt", "(Ljava/lang/Object;JII)Z", page + 0x640L, page + 0x620L);
             lock3Entries(s, vm, locks, "directGetObjRefCompressed", "(Ljava/lang/Object;JJI)Ljava/lang/Object;", page + 0x6A0L, page + 0x680L);
             lock3Entries(s, vm, locks, "directGetObjRefUncompressed", "(Ljava/lang/Object;J)Ljava/lang/Object;", page + 0x700L, page + 0x6E0L);
+            lock3Entries(s, vm, locks, "directGetObjShort", "(Ljava/lang/Object;J)S", page + 0x760L, page + 0x740L);
+            lock3Entries(s, vm, locks, "directPutObjShort", "(Ljava/lang/Object;JS)V", page + 0x7A0L, page + 0x780L);
+            lock3Entries(s, vm, locks, "directLoadFence", "()V", page + 0x7E0L, page + 0x7C0L);
+            lock3Entries(s, vm, locks, "directCasInt", "(JII)Z", page + 0x820L, page + 0x800L);
+            lock3Entries(s, vm, locks, "directGetAndAddObjLong", "(Ljava/lang/Object;JJ)J", page + 0x880L, page + 0x860L);
+            lock3Entries(s, vm, locks, "directCompareAndExchangeObjLong", "(Ljava/lang/Object;JJJ)J", page + 0x8E0L, page + 0x8C0L);
+            lock3Entries(s, vm, locks, "directCompareAndExchangeObjInt", "(Ljava/lang/Object;JII)I", page + 0x940L, page + 0x920L);
+            lock3Entries(s, vm, locks, "directGetAndSetObjInt", "(Ljava/lang/Object;JI)I", page + 0x9A0L, page + 0x980L);
+            lock3Entries(s, vm, locks, "directGetAndSetObjLong", "(Ljava/lang/Object;JJ)J", page + 0x9E0L, page + 0x9C0L);
 
             SELF_KLASS = vm.selfKlass;
             LOCKED_STUBS = locks.toArray(new StubLock[0]);
-            if (locks.size() != 26)
+            if (locks.size() != 35)
             {
                 unbindAllStubLocks(s, vm);
                 return false;
@@ -3449,6 +3589,49 @@ public final class boot_DirectMemory
             cell.nullSlot = null;
             if (directGetObjRefStub(vm, cell, nullOff) != null) return false;
             if (directGetObjRefStub(vm, cell, refOff) != boot_DirectMemory.class) return false;
+
+            // Exercise the 9 additional welded x64 leaf stubs + Unsafe-parity primitives
+            long sOff = resolveFieldOffsetMeta(SelfTestCell.class, "sSlot", false);
+            long bOff = resolveFieldOffsetMeta(SelfTestCell.class, "bSlot", false);
+            if (sOff <= 0L || bOff <= 0L) return false;
+            directPutObjShort(cell, sOff, (short) 0x6B4D);
+            if (directGetObjShort(cell, sOff) != (short) 0x6B4D) return false;
+            if (!directCasObjShort(cell, sOff, (short) 0x6B4D, (short) 0x2E71)) return false;
+            if (directGetObjShort(cell, sOff) != (short) 0x2E71) return false;
+            directPutObjByte(cell, bOff, (byte) 0x35);
+            if (directCompareAndExchangeObjByte(cell, bOff, (byte) 0x35, (byte) 0x69) != (byte) 0x35) return false;
+            if (directGetObjByte(cell, bOff) != (byte) 0x69) return false;
+            if (directGetAndBitwiseOrObjByte(cell, bOff, (byte) 0x10) != (byte) 0x69) return false;
+            if (directGetObjByte(cell, bOff) != (byte) 0x79) return false;
+            directPutInt(mem + 8L, 0x10203040);
+            if (!directCasInt(mem + 8L, 0x10203040, 0x50607080)) return false;
+            if (directCasInt(mem + 8L, 0x10203040, 0x11111111)) return false;
+            if (directGetInt(mem + 8L) != 0x50607080) return false;
+            directPutObjLong(cell, slotOff, 100L);
+            if (directGetAndAddObjLong(cell, slotOff, 45L) != 100L) return false;
+            if (directGetObjLong(cell, slotOff) != 145L) return false;
+            if (directCompareAndExchangeObjLong(cell, slotOff, 999L, 1L) != 145L) return false;
+            if (directCompareAndExchangeObjLong(cell, slotOff, 145L, 777L) != 145L) return false;
+            if (directGetAndSetObjLong(cell, slotOff, 888L) != 777L) return false;
+            if (directGetObjLong(cell, slotOff) != 888L) return false;
+            directPutObjInt(cell, cntOff, 42);
+            if (directCompareAndExchangeObjInt(cell, cntOff, 7, 9) != 42) return false;
+            if (directCompareAndExchangeObjInt(cell, cntOff, 42, 99) != 42) return false;
+            if (directGetAndSetObjInt(cell, cntOff, 123) != 99) return false;
+            if (directGetObjInt(cell, cntOff) != 123) return false;
+            if (directGetAndBitwiseXorObjInt(cell, cntOff, 0xFF) != 123) return false;
+            if (directGetObjInt(cell, cntOff) != (123 ^ 0xFF)) return false;
+            // Verify copySwapMemory (4-byte swap) + unaligned BE read/write + reallocateMemory
+            directPutInt(mem + 16L, 0x11223344);
+            directCopySwapMemory(null, mem + 16L, null, mem + 20L, 4L, 4L);
+            if (directGetInt(mem + 20L) != 0x44332211) return false;
+            directPutLongUnaligned(buf, base + 1L, 0x0102030405060708L, true);
+            if (directGetLongUnaligned(buf, base + 1L, true) != 0x0102030405060708L) return false;
+            long resized = directReallocateMemory(mem, 128L);
+            if (resized == 0L) return false;
+            mem = resized;
+            if (directGetInt(mem + 20L) != 0x44332211) return false;
+            directLoadFence();
             directStoreFence();
             directFullFence();
             return true;
@@ -3970,6 +4153,111 @@ public final class boot_DirectMemory
         return false;
     }
 
+    public static final short directGetObjShort(Object o, long off)
+    {
+        if (tryAutoHealMethods()) return directGetObjShort(o, off);
+        if (SCAFFOLD != null && SCAFFOLD.hasObjRw())
+        {
+            int lo = SCAFFOLD.getObjByte(o, off) & 0xFF;
+            int hi = SCAFFOLD.getObjByte(o, off + 1L) & 0xFF;
+            return (short) ((hi << 8) | lo);
+        }
+        return 0;
+    }
+
+    public static final void directPutObjShort(Object o, long off, short val)
+    {
+        if (tryAutoHealMethods()) { directPutObjShort(o, off, val); return; }
+        if (SCAFFOLD != null && SCAFFOLD.hasObjRw())
+        {
+            SCAFFOLD.putObjByte(o, off, (byte) val);
+            SCAFFOLD.putObjByte(o, off + 1L, (byte) (val >>> 8));
+        }
+    }
+
+    public static final void directLoadFence()
+    {
+        if (tryAutoHealMethods()) { directLoadFence(); return; }
+        if (SCAFFOLD != null) SCAFFOLD.fullFence();
+    }
+
+    public static final boolean directCasInt(long addr, int expected, int val)
+    {
+        if (tryAutoHealMethods()) return directCasInt(addr, expected, val);
+        if (X64_STUBS_INSTALLED) return false;
+        if (SCAFFOLD != null)
+        {
+            int cur = SCAFFOLD.getInt(addr);
+            if (cur == expected) { SCAFFOLD.putInt(addr, val); return true; }
+        }
+        return false;
+    }
+
+    public static final long directGetAndAddObjLong(Object o, long off, long delta)
+    {
+        if (tryAutoHealMethods()) return directGetAndAddObjLong(o, off, delta);
+        if (X64_STUBS_INSTALLED) return 0L;
+        if (SCAFFOLD != null && SCAFFOLD.hasObjRw())
+        {
+            long cur = SCAFFOLD.getObjLong(o, off);
+            SCAFFOLD.putObjLong(o, off, cur + delta);
+            return cur;
+        }
+        return 0L;
+    }
+
+    public static final long directCompareAndExchangeObjLong(Object o, long off, long expected, long val)
+    {
+        if (tryAutoHealMethods()) return directCompareAndExchangeObjLong(o, off, expected, val);
+        if (X64_STUBS_INSTALLED) return 0L;
+        if (SCAFFOLD != null && SCAFFOLD.hasObjRw())
+        {
+            long cur = SCAFFOLD.getObjLong(o, off);
+            if (cur == expected) SCAFFOLD.putObjLong(o, off, val);
+            return cur;
+        }
+        return 0L;
+    }
+
+    public static final int directCompareAndExchangeObjInt(Object o, long off, int expected, int val)
+    {
+        if (tryAutoHealMethods()) return directCompareAndExchangeObjInt(o, off, expected, val);
+        if (X64_STUBS_INSTALLED) return 0;
+        if (SCAFFOLD != null && SCAFFOLD.hasObjRw())
+        {
+            int cur = SCAFFOLD.getObjInt(o, off);
+            if (cur == expected) SCAFFOLD.putObjInt(o, off, val);
+            return cur;
+        }
+        return 0;
+    }
+
+    public static final int directGetAndSetObjInt(Object o, long off, int val)
+    {
+        if (tryAutoHealMethods()) return directGetAndSetObjInt(o, off, val);
+        if (X64_STUBS_INSTALLED) return 0;
+        if (SCAFFOLD != null && SCAFFOLD.hasObjRw())
+        {
+            int cur = SCAFFOLD.getObjInt(o, off);
+            SCAFFOLD.putObjInt(o, off, val);
+            return cur;
+        }
+        return 0;
+    }
+
+    public static final long directGetAndSetObjLong(Object o, long off, long val)
+    {
+        if (tryAutoHealMethods()) return directGetAndSetObjLong(o, off, val);
+        if (X64_STUBS_INSTALLED) return 0L;
+        if (SCAFFOLD != null && SCAFFOLD.hasObjRw())
+        {
+            long cur = SCAFFOLD.getObjLong(o, off);
+            SCAFFOLD.putObjLong(o, off, val);
+            return cur;
+        }
+        return 0L;
+    }
+
     private static final Object directGetObjRefCompressed(Object o, long off, long base, int shift)
     {
         if (tryAutoHealMethods()) return directGetObjRefCompressed(o, off, base, shift);
@@ -4459,5 +4747,1125 @@ public final class boot_DirectMemory
             } catch (Throwable ignored) {}
         }
         if (SCAFFOLD != null) SCAFFOLD.ensureClassInitialized(cls);
+    }
+
+    // -------------------------------------------------------------------------
+    // Extended jdk.internal.misc.Unsafe parity API (100% direct welded stubs / syscalls)
+    // -------------------------------------------------------------------------
+
+    public static final boolean directGetBoolean(long addr)
+    {
+        return directGetByte(addr) != 0;
+    }
+
+    public static final void directPutBoolean(long addr, boolean val)
+    {
+        directPutByte(addr, val ? (byte) 1 : (byte) 0);
+    }
+
+    public static final char directGetChar(long addr)
+    {
+        return (char) directGetShort(addr);
+    }
+
+    public static final void directPutChar(long addr, char val)
+    {
+        directPutShort(addr, (short) val);
+    }
+
+    public static final float directGetFloat(long addr)
+    {
+        return Float.intBitsToFloat(directGetInt(addr));
+    }
+
+    public static final void directPutFloat(long addr, float val)
+    {
+        directPutInt(addr, Float.floatToRawIntBits(val));
+    }
+
+    public static final double directGetDouble(long addr)
+    {
+        return Double.longBitsToDouble(directGetLong(addr));
+    }
+
+    public static final void directPutDouble(long addr, double val)
+    {
+        directPutLong(addr, Double.doubleToRawLongBits(val));
+    }
+
+    public static final void directPutAddress(long addr, long val)
+    {
+        directPutLong(addr, val);
+    }
+
+    public static final char directGetObjChar(Object o, long off)
+    {
+        return (char) directGetObjShort(o, off);
+    }
+
+    public static final void directPutObjChar(Object o, long off, char val)
+    {
+        directPutObjShort(o, off, (short) val);
+    }
+
+    public static final long directGetObjAddress(Object o, long off)
+    {
+        return directGetObjLong(o, off);
+    }
+
+    public static final void directPutObjAddress(Object o, long off, long val)
+    {
+        directPutObjLong(o, off, val);
+    }
+
+    // --- Volatile / Acquire / Release / Opaque modes (all 9 Java types) ---
+
+    public static final boolean directGetObjBooleanVolatile(Object o, long off)
+    {
+        return directGetObjByte(o, off) != 0;
+    }
+
+    public static final byte directGetObjByteVolatile(Object o, long off)
+    {
+        return directGetObjByte(o, off);
+    }
+
+    public static final void directPutObjByteVolatile(Object o, long off, byte val)
+    {
+        directPutObjByte(o, off, val);
+        directFullFence();
+    }
+
+    public static final short directGetObjShortVolatile(Object o, long off)
+    {
+        return directGetObjShort(o, off);
+    }
+
+    public static final void directPutObjShortVolatile(Object o, long off, short val)
+    {
+        directPutObjShort(o, off, val);
+        directFullFence();
+    }
+
+    public static final char directGetObjCharVolatile(Object o, long off)
+    {
+        return (char) directGetObjShort(o, off);
+    }
+
+    public static final void directPutObjCharVolatile(Object o, long off, char val)
+    {
+        directPutObjShort(o, off, (short) val);
+        directFullFence();
+    }
+
+    public static final void directPutObjLongVolatile(Object o, long off, long val)
+    {
+        directPutObjLong(o, off, val);
+        directFullFence();
+    }
+
+    public static final float directGetObjFloatVolatile(Object o, long off)
+    {
+        return Float.intBitsToFloat(directGetObjIntVolatile(o, off));
+    }
+
+    public static final void directPutObjFloatVolatile(Object o, long off, float val)
+    {
+        directPutObjInt(o, off, Float.floatToRawIntBits(val));
+        directFullFence();
+    }
+
+    public static final double directGetObjDoubleVolatile(Object o, long off)
+    {
+        return Double.longBitsToDouble(directGetObjLongVolatile(o, off));
+    }
+
+    public static final void directPutObjDoubleVolatile(Object o, long off, double val)
+    {
+        directPutObjLong(o, off, Double.doubleToRawLongBits(val));
+        directFullFence();
+    }
+
+    public static final Object directGetReferenceAcquire(Object o, long off) { return directGetReferenceVolatile(o, off); }
+    public static final boolean directGetObjBooleanAcquire(Object o, long off) { return directGetObjBooleanVolatile(o, off); }
+    public static final byte directGetObjByteAcquire(Object o, long off) { return directGetObjByteVolatile(o, off); }
+    public static final short directGetObjShortAcquire(Object o, long off) { return directGetObjShortVolatile(o, off); }
+    public static final char directGetObjCharAcquire(Object o, long off) { return directGetObjCharVolatile(o, off); }
+    public static final int directGetObjIntAcquire(Object o, long off) { return directGetObjIntVolatile(o, off); }
+    public static final long directGetObjLongAcquire(Object o, long off) { return directGetObjLongVolatile(o, off); }
+    public static final float directGetObjFloatAcquire(Object o, long off) { return directGetObjFloatVolatile(o, off); }
+    public static final double directGetObjDoubleAcquire(Object o, long off) { return directGetObjDoubleVolatile(o, off); }
+
+    public static final void directPutReferenceRelease(Object o, long off, Object val) { directPutReference(o, off, val); }
+    public static final void directPutObjBooleanRelease(Object o, long off, boolean val) { directPutObjBoolean(o, off, val); }
+    public static final void directPutObjByteRelease(Object o, long off, byte val) { directPutObjByte(o, off, val); }
+    public static final void directPutObjShortRelease(Object o, long off, short val) { directPutObjShort(o, off, val); }
+    public static final void directPutObjCharRelease(Object o, long off, char val) { directPutObjChar(o, off, val); }
+    public static final void directPutObjIntRelease(Object o, long off, int val) { directPutObjInt(o, off, val); }
+    public static final void directPutObjLongRelease(Object o, long off, long val) { directPutObjLong(o, off, val); }
+    public static final void directPutObjFloatRelease(Object o, long off, float val) { directPutObjFloat(o, off, val); }
+    public static final void directPutObjDoubleRelease(Object o, long off, double val) { directPutObjDouble(o, off, val); }
+
+    public static final Object directGetReferenceOpaque(Object o, long off) { return directGetReferenceVolatile(o, off); }
+    public static final boolean directGetObjBooleanOpaque(Object o, long off) { return directGetObjBooleanVolatile(o, off); }
+    public static final byte directGetObjByteOpaque(Object o, long off) { return directGetObjByteVolatile(o, off); }
+    public static final short directGetObjShortOpaque(Object o, long off) { return directGetObjShortVolatile(o, off); }
+    public static final char directGetObjCharOpaque(Object o, long off) { return directGetObjCharVolatile(o, off); }
+    public static final int directGetObjIntOpaque(Object o, long off) { return directGetObjIntVolatile(o, off); }
+    public static final long directGetObjLongOpaque(Object o, long off) { return directGetObjLongVolatile(o, off); }
+    public static final float directGetObjFloatOpaque(Object o, long off) { return directGetObjFloatVolatile(o, off); }
+    public static final double directGetObjDoubleOpaque(Object o, long off) { return directGetObjDoubleVolatile(o, off); }
+
+    public static final void directPutReferenceOpaque(Object o, long off, Object val) { directPutReference(o, off, val); }
+    public static final void directPutObjBooleanOpaque(Object o, long off, boolean val) { directPutObjBoolean(o, off, val); }
+    public static final void directPutObjByteOpaque(Object o, long off, byte val) { directPutObjByte(o, off, val); }
+    public static final void directPutObjShortOpaque(Object o, long off, short val) { directPutObjShort(o, off, val); }
+    public static final void directPutObjCharOpaque(Object o, long off, char val) { directPutObjChar(o, off, val); }
+    public static final void directPutObjIntOpaque(Object o, long off, int val) { directPutObjInt(o, off, val); }
+    public static final void directPutObjLongOpaque(Object o, long off, long val) { directPutObjLong(o, off, val); }
+    public static final void directPutObjFloatOpaque(Object o, long off, float val) { directPutObjFloat(o, off, val); }
+    public static final void directPutObjDoubleOpaque(Object o, long off, double val) { directPutObjDouble(o, off, val); }
+
+    // --- Fences & platform queries ---
+
+    public static final void directLoadLoadFence()
+    {
+        directLoadFence();
+    }
+
+    public static final void directStoreStoreFence()
+    {
+        directStoreFence();
+    }
+
+    public static final int directPageSize()
+    {
+        return 4096;
+    }
+
+    public static final boolean directIsBigEndian()
+    {
+        return ByteOrder.nativeOrder() == ByteOrder.BIG_ENDIAN;
+    }
+
+    public static final boolean directUnalignedAccess()
+    {
+        return true;
+    }
+
+    public static final int directDataCacheLineFlushSize()
+    {
+        return 64;
+    }
+
+    public static final long directDataCacheLineAlignDown(long addr)
+    {
+        return addr & ~63L;
+    }
+
+    public static final boolean directIsWritebackEnabled()
+    {
+        return false;
+    }
+
+    public static final void directWritebackMemory(long addr, long length)
+    {
+        if (addr != 0L && length > 0L)
+        {
+            directFullFence();
+        }
+    }
+
+    public static final int directGetLoadAverage(double[] loadavg, int nelems)
+    {
+        return -1;
+    }
+
+    // --- Off-heap & On-heap CompareAndExchange / CAS / WeakCAS (all 9 types) ---
+
+    public static final int directCompareAndExchangeInt(long addr, int expected, int val)
+    {
+        return directCompareAndExchangeObjInt(null, addr, expected, val);
+    }
+
+    public static final long directCompareAndExchangeLong(long addr, long expected, long val)
+    {
+        return directCompareAndExchangeObjLong(null, addr, expected, val);
+    }
+
+    public static final int directGetAndSetInt(long addr, int val)
+    {
+        return directGetAndSetObjInt(null, addr, val);
+    }
+
+    public static final byte directCompareAndExchangeObjByte(Object o, long off, byte expected, byte val)
+    {
+        long wordOff = off & ~3L;
+        int shift = ((int) (off & 3L)) << 3;
+        int mask = 0xFF << shift;
+        int maskedVal = (val & 0xFF) << shift;
+        int fullWord = directGetObjIntVolatile(o, wordOff);
+        for (;;)
+        {
+            byte cur = (byte) ((fullWord >>> shift) & 0xFF);
+            if (cur != expected) return cur;
+            int nextWord = (fullWord & ~mask) | maskedVal;
+            int witness = directCompareAndExchangeObjInt(o, wordOff, fullWord, nextWord);
+            if (witness == fullWord) return cur;
+            fullWord = witness;
+        }
+    }
+
+    public static final boolean directCasObjByte(Object o, long off, byte expected, byte val)
+    {
+        return directCompareAndExchangeObjByte(o, off, expected, val) == expected;
+    }
+
+    public static final short directCompareAndExchangeObjShort(Object o, long off, short expected, short val)
+    {
+        if ((off & 3L) == 3L)
+        {
+            if ((off & 7L) == 7L) throw new IllegalArgumentException("Unaligned short CAS crossing 8-byte boundary");
+            long qOff = off & ~7L;
+            int qShift = ((int) (off & 7L)) << 3;
+            long qMask = 0xFFFFL << qShift;
+            long qVal = (val & 0xFFFFL) << qShift;
+            long fullQ = directGetObjLongVolatile(o, qOff);
+            for (;;)
+            {
+                short cur = (short) ((fullQ >>> qShift) & 0xFFFFL);
+                if (cur != expected) return cur;
+                long nextQ = (fullQ & ~qMask) | qVal;
+                long witness = directCompareAndExchangeObjLong(o, qOff, fullQ, nextQ);
+                if (witness == fullQ) return cur;
+                fullQ = witness;
+            }
+        }
+        long wordOff = off & ~3L;
+        int shift = ((int) (off & 3L)) << 3;
+        int mask = 0xFFFF << shift;
+        int maskedVal = (val & 0xFFFF) << shift;
+        int fullWord = directGetObjIntVolatile(o, wordOff);
+        for (;;)
+        {
+            short cur = (short) ((fullWord >>> shift) & 0xFFFF);
+            if (cur != expected) return cur;
+            int nextWord = (fullWord & ~mask) | maskedVal;
+            int witness = directCompareAndExchangeObjInt(o, wordOff, fullWord, nextWord);
+            if (witness == fullWord) return cur;
+            fullWord = witness;
+        }
+    }
+
+    public static final boolean directCasObjShort(Object o, long off, short expected, short val)
+    {
+        return directCompareAndExchangeObjShort(o, off, expected, val) == expected;
+    }
+
+    public static final char directCompareAndExchangeObjChar(Object o, long off, char expected, char val)
+    {
+        return (char) directCompareAndExchangeObjShort(o, off, (short) expected, (short) val);
+    }
+
+    public static final boolean directCasObjChar(Object o, long off, char expected, char val)
+    {
+        return directCasObjShort(o, off, (short) expected, (short) val);
+    }
+
+    public static final boolean directCompareAndExchangeObjBoolean(Object o, long off, boolean expected, boolean val)
+    {
+        return directCompareAndExchangeObjByte(o, off, expected ? (byte) 1 : (byte) 0, val ? (byte) 1 : (byte) 0) != 0;
+    }
+
+    public static final boolean directCasObjBoolean(Object o, long off, boolean expected, boolean val)
+    {
+        return directCasObjByte(o, off, expected ? (byte) 1 : (byte) 0, val ? (byte) 1 : (byte) 0);
+    }
+
+    public static final float directCompareAndExchangeObjFloat(Object o, long off, float expected, float val)
+    {
+        return Float.intBitsToFloat(directCompareAndExchangeObjInt(
+                o, off, Float.floatToRawIntBits(expected), Float.floatToRawIntBits(val)));
+    }
+
+    public static final boolean directCasObjFloat(Object o, long off, float expected, float val)
+    {
+        return directCasObjInt(o, off, Float.floatToRawIntBits(expected), Float.floatToRawIntBits(val));
+    }
+
+    public static final double directCompareAndExchangeObjDouble(Object o, long off, double expected, double val)
+    {
+        return Double.longBitsToDouble(directCompareAndExchangeObjLong(
+                o, off, Double.doubleToRawLongBits(expected), Double.doubleToRawLongBits(val)));
+    }
+
+    public static final boolean directCasObjDouble(Object o, long off, double expected, double val)
+    {
+        return directCasObjLong(o, off, Double.doubleToRawLongBits(expected), Double.doubleToRawLongBits(val));
+    }
+
+    public static final Object directCompareAndExchangeReference(Object o, long off, Object expected, Object val)
+    {
+        for (;;)
+        {
+            Object cur = directGetReferenceVolatile(o, off);
+            if (cur != expected) return cur;
+            if (directCasReference(o, off, expected, val)) return expected;
+        }
+    }
+
+    public static final int directCompareAndExchangeObjIntAcquire(Object o, long off, int expected, int val) { return directCompareAndExchangeObjInt(o, off, expected, val); }
+    public static final int directCompareAndExchangeObjIntRelease(Object o, long off, int expected, int val) { return directCompareAndExchangeObjInt(o, off, expected, val); }
+    public static final long directCompareAndExchangeObjLongAcquire(Object o, long off, long expected, long val) { return directCompareAndExchangeObjLong(o, off, expected, val); }
+    public static final long directCompareAndExchangeObjLongRelease(Object o, long off, long expected, long val) { return directCompareAndExchangeObjLong(o, off, expected, val); }
+    public static final byte directCompareAndExchangeObjByteAcquire(Object o, long off, byte expected, byte val) { return directCompareAndExchangeObjByte(o, off, expected, val); }
+    public static final byte directCompareAndExchangeObjByteRelease(Object o, long off, byte expected, byte val) { return directCompareAndExchangeObjByte(o, off, expected, val); }
+    public static final short directCompareAndExchangeObjShortAcquire(Object o, long off, short expected, short val) { return directCompareAndExchangeObjShort(o, off, expected, val); }
+    public static final short directCompareAndExchangeObjShortRelease(Object o, long off, short expected, short val) { return directCompareAndExchangeObjShort(o, off, expected, val); }
+    public static final char directCompareAndExchangeObjCharAcquire(Object o, long off, char expected, char val) { return directCompareAndExchangeObjChar(o, off, expected, val); }
+    public static final char directCompareAndExchangeObjCharRelease(Object o, long off, char expected, char val) { return directCompareAndExchangeObjChar(o, off, expected, val); }
+    public static final boolean directCompareAndExchangeObjBooleanAcquire(Object o, long off, boolean expected, boolean val) { return directCompareAndExchangeObjBoolean(o, off, expected, val); }
+    public static final boolean directCompareAndExchangeObjBooleanRelease(Object o, long off, boolean expected, boolean val) { return directCompareAndExchangeObjBoolean(o, off, expected, val); }
+    public static final float directCompareAndExchangeObjFloatAcquire(Object o, long off, float expected, float val) { return directCompareAndExchangeObjFloat(o, off, expected, val); }
+    public static final float directCompareAndExchangeObjFloatRelease(Object o, long off, float expected, float val) { return directCompareAndExchangeObjFloat(o, off, expected, val); }
+    public static final double directCompareAndExchangeObjDoubleAcquire(Object o, long off, double expected, double val) { return directCompareAndExchangeObjDouble(o, off, expected, val); }
+    public static final double directCompareAndExchangeObjDoubleRelease(Object o, long off, double expected, double val) { return directCompareAndExchangeObjDouble(o, off, expected, val); }
+    public static final Object directCompareAndExchangeReferenceAcquire(Object o, long off, Object expected, Object val) { return directCompareAndExchangeReference(o, off, expected, val); }
+    public static final Object directCompareAndExchangeReferenceRelease(Object o, long off, Object expected, Object val) { return directCompareAndExchangeReference(o, off, expected, val); }
+
+    public static final boolean directWeakCasObjInt(Object o, long off, int expected, int val) { return directCasObjInt(o, off, expected, val); }
+    public static final boolean directWeakCasObjIntPlain(Object o, long off, int expected, int val) { return directCasObjInt(o, off, expected, val); }
+    public static final boolean directWeakCasObjIntAcquire(Object o, long off, int expected, int val) { return directCasObjInt(o, off, expected, val); }
+    public static final boolean directWeakCasObjIntRelease(Object o, long off, int expected, int val) { return directCasObjInt(o, off, expected, val); }
+    public static final boolean directWeakCasObjLong(Object o, long off, long expected, long val) { return directCasObjLong(o, off, expected, val); }
+    public static final boolean directWeakCasObjLongPlain(Object o, long off, long expected, long val) { return directCasObjLong(o, off, expected, val); }
+    public static final boolean directWeakCasObjLongAcquire(Object o, long off, long expected, long val) { return directCasObjLong(o, off, expected, val); }
+    public static final boolean directWeakCasObjLongRelease(Object o, long off, long expected, long val) { return directCasObjLong(o, off, expected, val); }
+    public static final boolean directWeakCasObjByte(Object o, long off, byte expected, byte val) { return directCasObjByte(o, off, expected, val); }
+    public static final boolean directWeakCasObjBytePlain(Object o, long off, byte expected, byte val) { return directCasObjByte(o, off, expected, val); }
+    public static final boolean directWeakCasObjByteAcquire(Object o, long off, byte expected, byte val) { return directCasObjByte(o, off, expected, val); }
+    public static final boolean directWeakCasObjByteRelease(Object o, long off, byte expected, byte val) { return directCasObjByte(o, off, expected, val); }
+    public static final boolean directWeakCasObjShort(Object o, long off, short expected, short val) { return directCasObjShort(o, off, expected, val); }
+    public static final boolean directWeakCasObjShortPlain(Object o, long off, short expected, short val) { return directCasObjShort(o, off, expected, val); }
+    public static final boolean directWeakCasObjShortAcquire(Object o, long off, short expected, short val) { return directCasObjShort(o, off, expected, val); }
+    public static final boolean directWeakCasObjShortRelease(Object o, long off, short expected, short val) { return directCasObjShort(o, off, expected, val); }
+    public static final boolean directWeakCasObjChar(Object o, long off, char expected, char val) { return directCasObjChar(o, off, expected, val); }
+    public static final boolean directWeakCasObjCharPlain(Object o, long off, char expected, char val) { return directCasObjChar(o, off, expected, val); }
+    public static final boolean directWeakCasObjCharAcquire(Object o, long off, char expected, char val) { return directCasObjChar(o, off, expected, val); }
+    public static final boolean directWeakCasObjCharRelease(Object o, long off, char expected, char val) { return directCasObjChar(o, off, expected, val); }
+    public static final boolean directWeakCasObjBoolean(Object o, long off, boolean expected, boolean val) { return directCasObjBoolean(o, off, expected, val); }
+    public static final boolean directWeakCasObjBooleanPlain(Object o, long off, boolean expected, boolean val) { return directCasObjBoolean(o, off, expected, val); }
+    public static final boolean directWeakCasObjBooleanAcquire(Object o, long off, boolean expected, boolean val) { return directCasObjBoolean(o, off, expected, val); }
+    public static final boolean directWeakCasObjBooleanRelease(Object o, long off, boolean expected, boolean val) { return directCasObjBoolean(o, off, expected, val); }
+    public static final boolean directWeakCasObjFloat(Object o, long off, float expected, float val) { return directCasObjFloat(o, off, expected, val); }
+    public static final boolean directWeakCasObjFloatPlain(Object o, long off, float expected, float val) { return directCasObjFloat(o, off, expected, val); }
+    public static final boolean directWeakCasObjFloatAcquire(Object o, long off, float expected, float val) { return directCasObjFloat(o, off, expected, val); }
+    public static final boolean directWeakCasObjFloatRelease(Object o, long off, float expected, float val) { return directCasObjFloat(o, off, expected, val); }
+    public static final boolean directWeakCasObjDouble(Object o, long off, double expected, double val) { return directCasObjDouble(o, off, expected, val); }
+    public static final boolean directWeakCasObjDoublePlain(Object o, long off, double expected, double val) { return directCasObjDouble(o, off, expected, val); }
+    public static final boolean directWeakCasObjDoubleAcquire(Object o, long off, double expected, double val) { return directCasObjDouble(o, off, expected, val); }
+    public static final boolean directWeakCasObjDoubleRelease(Object o, long off, double expected, double val) { return directCasObjDouble(o, off, expected, val); }
+    public static final boolean directWeakCasReference(Object o, long off, Object expected, Object val) { return directCasReference(o, off, expected, val); }
+    public static final boolean directWeakCasReferencePlain(Object o, long off, Object expected, Object val) { return directCasReference(o, off, expected, val); }
+    public static final boolean directWeakCasReferenceAcquire(Object o, long off, Object expected, Object val) { return directCasReference(o, off, expected, val); }
+    public static final boolean directWeakCasReferenceRelease(Object o, long off, Object expected, Object val) { return directCasReference(o, off, expected, val); }
+
+    // --- Atomic GetAndSet (all 9 Java types) ---
+
+    public static final byte directGetAndSetObjByte(Object o, long off, byte val)
+    {
+        byte cur;
+        do { cur = directGetObjByteVolatile(o, off); } while (!directCasObjByte(o, off, cur, val));
+        return cur;
+    }
+
+    public static final boolean directGetAndSetObjBoolean(Object o, long off, boolean val)
+    {
+        return directGetAndSetObjByte(o, off, val ? (byte) 1 : (byte) 0) != 0;
+    }
+
+    public static final short directGetAndSetObjShort(Object o, long off, short val)
+    {
+        short cur;
+        do { cur = directGetObjShortVolatile(o, off); } while (!directCasObjShort(o, off, cur, val));
+        return cur;
+    }
+
+    public static final char directGetAndSetObjChar(Object o, long off, char val)
+    {
+        return (char) directGetAndSetObjShort(o, off, (short) val);
+    }
+
+    public static final float directGetAndSetObjFloat(Object o, long off, float val)
+    {
+        return Float.intBitsToFloat(directGetAndSetObjInt(o, off, Float.floatToRawIntBits(val)));
+    }
+
+    public static final double directGetAndSetObjDouble(Object o, long off, double val)
+    {
+        return Double.longBitsToDouble(directGetAndSetObjLong(o, off, Double.doubleToRawLongBits(val)));
+    }
+
+    public static final Object directGetAndSetReference(Object o, long off, Object val)
+    {
+        Object cur;
+        do { cur = directGetReferenceVolatile(o, off); } while (!directCasReference(o, off, cur, val));
+        return cur;
+    }
+
+    public static final int directGetAndSetObjIntAcquire(Object o, long off, int val) { return directGetAndSetObjInt(o, off, val); }
+    public static final int directGetAndSetObjIntRelease(Object o, long off, int val) { return directGetAndSetObjInt(o, off, val); }
+    public static final long directGetAndSetObjLongAcquire(Object o, long off, long val) { return directGetAndSetObjLong(o, off, val); }
+    public static final long directGetAndSetObjLongRelease(Object o, long off, long val) { return directGetAndSetObjLong(o, off, val); }
+    public static final byte directGetAndSetObjByteAcquire(Object o, long off, byte val) { return directGetAndSetObjByte(o, off, val); }
+    public static final byte directGetAndSetObjByteRelease(Object o, long off, byte val) { return directGetAndSetObjByte(o, off, val); }
+    public static final boolean directGetAndSetObjBooleanAcquire(Object o, long off, boolean val) { return directGetAndSetObjBoolean(o, off, val); }
+    public static final boolean directGetAndSetObjBooleanRelease(Object o, long off, boolean val) { return directGetAndSetObjBoolean(o, off, val); }
+    public static final short directGetAndSetObjShortAcquire(Object o, long off, short val) { return directGetAndSetObjShort(o, off, val); }
+    public static final short directGetAndSetObjShortRelease(Object o, long off, short val) { return directGetAndSetObjShort(o, off, val); }
+    public static final char directGetAndSetObjCharAcquire(Object o, long off, char val) { return directGetAndSetObjChar(o, off, val); }
+    public static final char directGetAndSetObjCharRelease(Object o, long off, char val) { return directGetAndSetObjChar(o, off, val); }
+    public static final float directGetAndSetObjFloatAcquire(Object o, long off, float val) { return directGetAndSetObjFloat(o, off, val); }
+    public static final float directGetAndSetObjFloatRelease(Object o, long off, float val) { return directGetAndSetObjFloat(o, off, val); }
+    public static final double directGetAndSetObjDoubleAcquire(Object o, long off, double val) { return directGetAndSetObjDouble(o, off, val); }
+    public static final double directGetAndSetObjDoubleRelease(Object o, long off, double val) { return directGetAndSetObjDouble(o, off, val); }
+    public static final Object directGetAndSetReferenceAcquire(Object o, long off, Object val) { return directGetAndSetReference(o, off, val); }
+    public static final Object directGetAndSetReferenceRelease(Object o, long off, Object val) { return directGetAndSetReference(o, off, val); }
+
+    // --- Atomic GetAndAdd (all 7 numeric types) ---
+
+    public static final byte directGetAndAddObjByte(Object o, long off, byte delta)
+    {
+        byte cur;
+        do { cur = directGetObjByteVolatile(o, off); } while (!directCasObjByte(o, off, cur, (byte) (cur + delta)));
+        return cur;
+    }
+
+    public static final short directGetAndAddObjShort(Object o, long off, short delta)
+    {
+        short cur;
+        do { cur = directGetObjShortVolatile(o, off); } while (!directCasObjShort(o, off, cur, (short) (cur + delta)));
+        return cur;
+    }
+
+    public static final char directGetAndAddObjChar(Object o, long off, char delta)
+    {
+        char cur;
+        do { cur = directGetObjCharVolatile(o, off); } while (!directCasObjChar(o, off, cur, (char) (cur + delta)));
+        return cur;
+    }
+
+    public static final float directGetAndAddObjFloat(Object o, long off, float delta)
+    {
+        int curBits;
+        float cur;
+        do
+        {
+            curBits = directGetObjIntVolatile(o, off);
+            cur = Float.intBitsToFloat(curBits);
+        } while (!directCasObjInt(o, off, curBits, Float.floatToRawIntBits(cur + delta)));
+        return cur;
+    }
+
+    public static final double directGetAndAddObjDouble(Object o, long off, double delta)
+    {
+        long curBits;
+        double cur;
+        do
+        {
+            curBits = directGetObjLongVolatile(o, off);
+            cur = Double.longBitsToDouble(curBits);
+        } while (!directCasObjLong(o, off, curBits, Double.doubleToRawLongBits(cur + delta)));
+        return cur;
+    }
+
+    public static final int directGetAndAddObjIntAcquire(Object o, long off, int delta) { return directGetAndAddObjInt(o, off, delta); }
+    public static final int directGetAndAddObjIntRelease(Object o, long off, int delta) { return directGetAndAddObjInt(o, off, delta); }
+    public static final long directGetAndAddObjLongAcquire(Object o, long off, long delta) { return directGetAndAddObjLong(o, off, delta); }
+    public static final long directGetAndAddObjLongRelease(Object o, long off, long delta) { return directGetAndAddObjLong(o, off, delta); }
+    public static final byte directGetAndAddObjByteAcquire(Object o, long off, byte delta) { return directGetAndAddObjByte(o, off, delta); }
+    public static final byte directGetAndAddObjByteRelease(Object o, long off, byte delta) { return directGetAndAddObjByte(o, off, delta); }
+    public static final short directGetAndAddObjShortAcquire(Object o, long off, short delta) { return directGetAndAddObjShort(o, off, delta); }
+    public static final short directGetAndAddObjShortRelease(Object o, long off, short delta) { return directGetAndAddObjShort(o, off, delta); }
+    public static final char directGetAndAddObjCharAcquire(Object o, long off, char delta) { return directGetAndAddObjChar(o, off, delta); }
+    public static final char directGetAndAddObjCharRelease(Object o, long off, char delta) { return directGetAndAddObjChar(o, off, delta); }
+    public static final float directGetAndAddObjFloatAcquire(Object o, long off, float delta) { return directGetAndAddObjFloat(o, off, delta); }
+    public static final float directGetAndAddObjFloatRelease(Object o, long off, float delta) { return directGetAndAddObjFloat(o, off, delta); }
+    public static final double directGetAndAddObjDoubleAcquire(Object o, long off, double delta) { return directGetAndAddObjDouble(o, off, delta); }
+    public static final double directGetAndAddObjDoubleRelease(Object o, long off, double delta) { return directGetAndAddObjDouble(o, off, delta); }
+
+    // --- Atomic GetAndBitwise Or / And / Xor (Boolean, Byte, Short, Char, Int, Long) ---
+
+    public static final int directGetAndBitwiseOrObjInt(Object o, long off, int mask)
+    {
+        int cur = directGetObjIntVolatile(o, off);
+        for (;;)
+        {
+            int witness = directCompareAndExchangeObjInt(o, off, cur, cur | mask);
+            if (witness == cur) return cur;
+            cur = witness;
+        }
+    }
+
+    public static final int directGetAndBitwiseAndObjInt(Object o, long off, int mask)
+    {
+        int cur = directGetObjIntVolatile(o, off);
+        for (;;)
+        {
+            int witness = directCompareAndExchangeObjInt(o, off, cur, cur & mask);
+            if (witness == cur) return cur;
+            cur = witness;
+        }
+    }
+
+    public static final int directGetAndBitwiseXorObjInt(Object o, long off, int mask)
+    {
+        int cur = directGetObjIntVolatile(o, off);
+        for (;;)
+        {
+            int witness = directCompareAndExchangeObjInt(o, off, cur, cur ^ mask);
+            if (witness == cur) return cur;
+            cur = witness;
+        }
+    }
+
+    public static final long directGetAndBitwiseOrObjLong(Object o, long off, long mask)
+    {
+        long cur = directGetObjLongVolatile(o, off);
+        for (;;)
+        {
+            long witness = directCompareAndExchangeObjLong(o, off, cur, cur | mask);
+            if (witness == cur) return cur;
+            cur = witness;
+        }
+    }
+
+    public static final long directGetAndBitwiseAndObjLong(Object o, long off, long mask)
+    {
+        long cur = directGetObjLongVolatile(o, off);
+        for (;;)
+        {
+            long witness = directCompareAndExchangeObjLong(o, off, cur, cur & mask);
+            if (witness == cur) return cur;
+            cur = witness;
+        }
+    }
+
+    public static final long directGetAndBitwiseXorObjLong(Object o, long off, long mask)
+    {
+        long cur = directGetObjLongVolatile(o, off);
+        for (;;)
+        {
+            long witness = directCompareAndExchangeObjLong(o, off, cur, cur ^ mask);
+            if (witness == cur) return cur;
+            cur = witness;
+        }
+    }
+
+    public static final byte directGetAndBitwiseOrObjByte(Object o, long off, byte mask)
+    {
+        byte cur = directGetObjByteVolatile(o, off);
+        for (;;)
+        {
+            byte witness = directCompareAndExchangeObjByte(o, off, cur, (byte) (cur | mask));
+            if (witness == cur) return cur;
+            cur = witness;
+        }
+    }
+
+    public static final byte directGetAndBitwiseAndObjByte(Object o, long off, byte mask)
+    {
+        byte cur = directGetObjByteVolatile(o, off);
+        for (;;)
+        {
+            byte witness = directCompareAndExchangeObjByte(o, off, cur, (byte) (cur & mask));
+            if (witness == cur) return cur;
+            cur = witness;
+        }
+    }
+
+    public static final byte directGetAndBitwiseXorObjByte(Object o, long off, byte mask)
+    {
+        byte cur = directGetObjByteVolatile(o, off);
+        for (;;)
+        {
+            byte witness = directCompareAndExchangeObjByte(o, off, cur, (byte) (cur ^ mask));
+            if (witness == cur) return cur;
+            cur = witness;
+        }
+    }
+
+    public static final boolean directGetAndBitwiseOrObjBoolean(Object o, long off, boolean mask)
+    {
+        return directGetAndBitwiseOrObjByte(o, off, mask ? (byte) 1 : (byte) 0) != 0;
+    }
+
+    public static final boolean directGetAndBitwiseAndObjBoolean(Object o, long off, boolean mask)
+    {
+        return directGetAndBitwiseAndObjByte(o, off, mask ? (byte) 1 : (byte) 0) != 0;
+    }
+
+    public static final boolean directGetAndBitwiseXorObjBoolean(Object o, long off, boolean mask)
+    {
+        return directGetAndBitwiseXorObjByte(o, off, mask ? (byte) 1 : (byte) 0) != 0;
+    }
+
+    public static final short directGetAndBitwiseOrObjShort(Object o, long off, short mask)
+    {
+        short cur = directGetObjShortVolatile(o, off);
+        for (;;)
+        {
+            short witness = directCompareAndExchangeObjShort(o, off, cur, (short) (cur | mask));
+            if (witness == cur) return cur;
+            cur = witness;
+        }
+    }
+
+    public static final short directGetAndBitwiseAndObjShort(Object o, long off, short mask)
+    {
+        short cur = directGetObjShortVolatile(o, off);
+        for (;;)
+        {
+            short witness = directCompareAndExchangeObjShort(o, off, cur, (short) (cur & mask));
+            if (witness == cur) return cur;
+            cur = witness;
+        }
+    }
+
+    public static final short directGetAndBitwiseXorObjShort(Object o, long off, short mask)
+    {
+        short cur = directGetObjShortVolatile(o, off);
+        for (;;)
+        {
+            short witness = directCompareAndExchangeObjShort(o, off, cur, (short) (cur ^ mask));
+            if (witness == cur) return cur;
+            cur = witness;
+        }
+    }
+
+    public static final char directGetAndBitwiseOrObjChar(Object o, long off, char mask)
+    {
+        return (char) directGetAndBitwiseOrObjShort(o, off, (short) mask);
+    }
+
+    public static final char directGetAndBitwiseAndObjChar(Object o, long off, char mask)
+    {
+        return (char) directGetAndBitwiseAndObjShort(o, off, (short) mask);
+    }
+
+    public static final char directGetAndBitwiseXorObjChar(Object o, long off, char mask)
+    {
+        return (char) directGetAndBitwiseXorObjShort(o, off, (short) mask);
+    }
+
+    public static final boolean directGetAndBitwiseOrObjBooleanAcquire(Object o, long off, boolean mask) { return directGetAndBitwiseOrObjBoolean(o, off, mask); }
+    public static final boolean directGetAndBitwiseOrObjBooleanRelease(Object o, long off, boolean mask) { return directGetAndBitwiseOrObjBoolean(o, off, mask); }
+    public static final boolean directGetAndBitwiseAndObjBooleanAcquire(Object o, long off, boolean mask) { return directGetAndBitwiseAndObjBoolean(o, off, mask); }
+    public static final boolean directGetAndBitwiseAndObjBooleanRelease(Object o, long off, boolean mask) { return directGetAndBitwiseAndObjBoolean(o, off, mask); }
+    public static final boolean directGetAndBitwiseXorObjBooleanAcquire(Object o, long off, boolean mask) { return directGetAndBitwiseXorObjBoolean(o, off, mask); }
+    public static final boolean directGetAndBitwiseXorObjBooleanRelease(Object o, long off, boolean mask) { return directGetAndBitwiseXorObjBoolean(o, off, mask); }
+    public static final byte directGetAndBitwiseOrObjByteAcquire(Object o, long off, byte mask) { return directGetAndBitwiseOrObjByte(o, off, mask); }
+    public static final byte directGetAndBitwiseOrObjByteRelease(Object o, long off, byte mask) { return directGetAndBitwiseOrObjByte(o, off, mask); }
+    public static final byte directGetAndBitwiseAndObjByteAcquire(Object o, long off, byte mask) { return directGetAndBitwiseAndObjByte(o, off, mask); }
+    public static final byte directGetAndBitwiseAndObjByteRelease(Object o, long off, byte mask) { return directGetAndBitwiseAndObjByte(o, off, mask); }
+    public static final byte directGetAndBitwiseXorObjByteAcquire(Object o, long off, byte mask) { return directGetAndBitwiseXorObjByte(o, off, mask); }
+    public static final byte directGetAndBitwiseXorObjByteRelease(Object o, long off, byte mask) { return directGetAndBitwiseXorObjByte(o, off, mask); }
+    public static final short directGetAndBitwiseOrObjShortAcquire(Object o, long off, short mask) { return directGetAndBitwiseOrObjShort(o, off, mask); }
+    public static final short directGetAndBitwiseOrObjShortRelease(Object o, long off, short mask) { return directGetAndBitwiseOrObjShort(o, off, mask); }
+    public static final short directGetAndBitwiseAndObjShortAcquire(Object o, long off, short mask) { return directGetAndBitwiseAndObjShort(o, off, mask); }
+    public static final short directGetAndBitwiseAndObjShortRelease(Object o, long off, short mask) { return directGetAndBitwiseAndObjShort(o, off, mask); }
+    public static final short directGetAndBitwiseXorObjShortAcquire(Object o, long off, short mask) { return directGetAndBitwiseXorObjShort(o, off, mask); }
+    public static final short directGetAndBitwiseXorObjShortRelease(Object o, long off, short mask) { return directGetAndBitwiseXorObjShort(o, off, mask); }
+    public static final char directGetAndBitwiseOrObjCharAcquire(Object o, long off, char mask) { return directGetAndBitwiseOrObjChar(o, off, mask); }
+    public static final char directGetAndBitwiseOrObjCharRelease(Object o, long off, char mask) { return directGetAndBitwiseOrObjChar(o, off, mask); }
+    public static final char directGetAndBitwiseAndObjCharAcquire(Object o, long off, char mask) { return directGetAndBitwiseAndObjChar(o, off, mask); }
+    public static final char directGetAndBitwiseAndObjCharRelease(Object o, long off, char mask) { return directGetAndBitwiseAndObjChar(o, off, mask); }
+    public static final char directGetAndBitwiseXorObjCharAcquire(Object o, long off, char mask) { return directGetAndBitwiseXorObjChar(o, off, mask); }
+    public static final char directGetAndBitwiseXorObjCharRelease(Object o, long off, char mask) { return directGetAndBitwiseXorObjChar(o, off, mask); }
+    public static final int directGetAndBitwiseOrObjIntAcquire(Object o, long off, int mask) { return directGetAndBitwiseOrObjInt(o, off, mask); }
+    public static final int directGetAndBitwiseOrObjIntRelease(Object o, long off, int mask) { return directGetAndBitwiseOrObjInt(o, off, mask); }
+    public static final int directGetAndBitwiseAndObjIntAcquire(Object o, long off, int mask) { return directGetAndBitwiseAndObjInt(o, off, mask); }
+    public static final int directGetAndBitwiseAndObjIntRelease(Object o, long off, int mask) { return directGetAndBitwiseAndObjInt(o, off, mask); }
+    public static final int directGetAndBitwiseXorObjIntAcquire(Object o, long off, int mask) { return directGetAndBitwiseXorObjInt(o, off, mask); }
+    public static final int directGetAndBitwiseXorObjIntRelease(Object o, long off, int mask) { return directGetAndBitwiseXorObjInt(o, off, mask); }
+    public static final long directGetAndBitwiseOrObjLongAcquire(Object o, long off, long mask) { return directGetAndBitwiseOrObjLong(o, off, mask); }
+    public static final long directGetAndBitwiseOrObjLongRelease(Object o, long off, long mask) { return directGetAndBitwiseOrObjLong(o, off, mask); }
+    public static final long directGetAndBitwiseAndObjLongAcquire(Object o, long off, long mask) { return directGetAndBitwiseAndObjLong(o, off, mask); }
+    public static final long directGetAndBitwiseAndObjLongRelease(Object o, long off, long mask) { return directGetAndBitwiseAndObjLong(o, off, mask); }
+    public static final long directGetAndBitwiseXorObjLongAcquire(Object o, long off, long mask) { return directGetAndBitwiseXorObjLong(o, off, mask); }
+    public static final long directGetAndBitwiseXorObjLongRelease(Object o, long off, long mask) { return directGetAndBitwiseXorObjLong(o, off, mask); }
+
+    // --- Heap reallocation, on-heap memset, byte-swapping copy, unaligned endian access ---
+
+    public static final long directReallocateMemory(long address, long bytes)
+    {
+        if (bytes < 0L) throw new IllegalArgumentException("Negative size: " + bytes);
+        if (bytes == 0L)
+        {
+            directFreeMemory(address);
+            return 0L;
+        }
+        if (address == 0L)
+        {
+            return directAllocateMemory(bytes);
+        }
+        HeapApi heap = HEAP;
+        Long oldKey = Long.valueOf(address);
+        if (heap != null && SYSCALL != null && DIRECT_HEAP_PTRS.contains(oldKey))
+        {
+            if (heap.rtlReAlloc != 0L)
+            {
+                long newPtr = invokeNative(heap.rtlReAlloc, heap.processHeap, 0L, address, bytes);
+                if (newPtr != 0L)
+                {
+                    if (newPtr != address)
+                    {
+                        DIRECT_HEAP_PTRS.remove(oldKey);
+                        DIRECT_HEAP_PTRS.add(Long.valueOf(newPtr));
+                    }
+                    return newPtr;
+                }
+            }
+            if (heap.rtlSize != 0L)
+            {
+                long oldSize = invokeNative(heap.rtlSize, heap.processHeap, 0L, address, 0L);
+                if (oldSize >= 0L)
+                {
+                    long fresh = directAllocateMemory(bytes);
+                    if (fresh != 0L)
+                    {
+                        directCopyMemory(null, address, null, fresh, Math.min(oldSize, bytes));
+                        directFreeMemory(address);
+                        return fresh;
+                    }
+                }
+            }
+        }
+        long fresh = directAllocateMemory(bytes);
+        if (fresh != 0L)
+        {
+            ByteBuffer pinned = PINNED_BUFFERS.get(oldKey);
+            if (pinned != null)
+            {
+                directCopyMemory(null, address, null, fresh, Math.min((long) pinned.capacity(), bytes));
+                directFreeMemory(address);
+            }
+        }
+        return fresh;
+    }
+
+    public static final void directCopyMemory(long srcAddress, long dstAddress, long bytes)
+    {
+        directCopyMemory(null, srcAddress, null, dstAddress, bytes);
+    }
+
+    public static final void directSetMemory(Object o, long offset, long bytes, byte val)
+    {
+        if (bytes <= 0L) return;
+        if (o == null)
+        {
+            directSetMemory(offset, bytes, val);
+            return;
+        }
+        if (X64_STUBS_INSTALLED)
+        {
+            long pattern = (val & 0xFFL) * 0x0101010101010101L;
+            long i = 0L;
+            for (; i + 8L <= bytes; i += 8L) directPutObjLong(o, offset + i, pattern);
+            for (; i < bytes; i++) directPutObjByte(o, offset + i, val);
+            return;
+        }
+        for (long i = 0L; i < bytes; i++) directPutObjByte(o, offset + i, val);
+    }
+
+    public static final void directCopySwapMemory(
+            Object srcBase, long srcOff, Object dstBase, long dstOff, long bytes, long elemSize)
+    {
+        if (bytes <= 0L) return;
+        if (elemSize != 2L && elemSize != 4L && elemSize != 8L)
+        {
+            throw new IllegalArgumentException("elemSize must be 2, 4, or 8: " + elemSize);
+        }
+        if ((bytes % elemSize) != 0L)
+        {
+            throw new IllegalArgumentException("bytes must be a multiple of elemSize");
+        }
+        boolean backward = (srcBase == dstBase && dstOff > srcOff && dstOff < srcOff + bytes);
+        if (elemSize == 2L)
+        {
+            if (backward)
+            {
+                for (long i = bytes - 2L; i >= 0L; i -= 2L)
+                {
+                    short v = Short.reverseBytes(srcBase == null ? directGetShort(srcOff + i) : directGetObjShort(srcBase, srcOff + i));
+                    if (dstBase == null) directPutShort(dstOff + i, v); else directPutObjShort(dstBase, dstOff + i, v);
+                }
+            } else
+            {
+                for (long i = 0L; i < bytes; i += 2L)
+                {
+                    short v = Short.reverseBytes(srcBase == null ? directGetShort(srcOff + i) : directGetObjShort(srcBase, srcOff + i));
+                    if (dstBase == null) directPutShort(dstOff + i, v); else directPutObjShort(dstBase, dstOff + i, v);
+                }
+            }
+        } else if (elemSize == 4L)
+        {
+            if (backward)
+            {
+                for (long i = bytes - 4L; i >= 0L; i -= 4L)
+                {
+                    int v = Integer.reverseBytes(srcBase == null ? directGetInt(srcOff + i) : directGetObjInt(srcBase, srcOff + i));
+                    if (dstBase == null) directPutInt(dstOff + i, v); else directPutObjInt(dstBase, dstOff + i, v);
+                }
+            } else
+            {
+                for (long i = 0L; i < bytes; i += 4L)
+                {
+                    int v = Integer.reverseBytes(srcBase == null ? directGetInt(srcOff + i) : directGetObjInt(srcBase, srcOff + i));
+                    if (dstBase == null) directPutInt(dstOff + i, v); else directPutObjInt(dstBase, dstOff + i, v);
+                }
+            }
+        } else
+        {
+            if (backward)
+            {
+                for (long i = bytes - 8L; i >= 0L; i -= 8L)
+                {
+                    long v = Long.reverseBytes(srcBase == null ? directGetLong(srcOff + i) : directGetObjLong(srcBase, srcOff + i));
+                    if (dstBase == null) directPutLong(dstOff + i, v); else directPutObjLong(dstBase, dstOff + i, v);
+                }
+            } else
+            {
+                for (long i = 0L; i < bytes; i += 8L)
+                {
+                    long v = Long.reverseBytes(srcBase == null ? directGetLong(srcOff + i) : directGetObjLong(srcBase, srcOff + i));
+                    if (dstBase == null) directPutLong(dstOff + i, v); else directPutObjLong(dstBase, dstOff + i, v);
+                }
+            }
+        }
+    }
+
+    public static final void directCopySwapMemory(long srcAddr, long dstAddr, long bytes, long elemSize)
+    {
+        directCopySwapMemory(null, srcAddr, null, dstAddr, bytes, elemSize);
+    }
+
+    public static final short directGetShortUnaligned(Object o, long off)
+    {
+        return o == null ? directGetShort(off) : directGetObjShort(o, off);
+    }
+
+    public static final short directGetShortUnaligned(Object o, long off, boolean bigEndian)
+    {
+        short v = directGetShortUnaligned(o, off);
+        return (bigEndian != directIsBigEndian()) ? Short.reverseBytes(v) : v;
+    }
+
+    public static final void directPutShortUnaligned(Object o, long off, short val)
+    {
+        if (o == null) directPutShort(off, val); else directPutObjShort(o, off, val);
+    }
+
+    public static final void directPutShortUnaligned(Object o, long off, short val, boolean bigEndian)
+    {
+        short v = (bigEndian != directIsBigEndian()) ? Short.reverseBytes(val) : val;
+        directPutShortUnaligned(o, off, v);
+    }
+
+    public static final char directGetCharUnaligned(Object o, long off)
+    {
+        return (char) directGetShortUnaligned(o, off);
+    }
+
+    public static final char directGetCharUnaligned(Object o, long off, boolean bigEndian)
+    {
+        return (char) directGetShortUnaligned(o, off, bigEndian);
+    }
+
+    public static final void directPutCharUnaligned(Object o, long off, char val)
+    {
+        directPutShortUnaligned(o, off, (short) val);
+    }
+
+    public static final void directPutCharUnaligned(Object o, long off, char val, boolean bigEndian)
+    {
+        directPutShortUnaligned(o, off, (short) val, bigEndian);
+    }
+
+    public static final int directGetIntUnaligned(Object o, long off)
+    {
+        return o == null ? directGetInt(off) : directGetObjInt(o, off);
+    }
+
+    public static final int directGetIntUnaligned(Object o, long off, boolean bigEndian)
+    {
+        int v = directGetIntUnaligned(o, off);
+        return (bigEndian != directIsBigEndian()) ? Integer.reverseBytes(v) : v;
+    }
+
+    public static final void directPutIntUnaligned(Object o, long off, int val)
+    {
+        if (o == null) directPutInt(off, val); else directPutObjInt(o, off, val);
+    }
+
+    public static final void directPutIntUnaligned(Object o, long off, int val, boolean bigEndian)
+    {
+        int v = (bigEndian != directIsBigEndian()) ? Integer.reverseBytes(val) : val;
+        directPutIntUnaligned(o, off, v);
+    }
+
+    public static final long directGetLongUnaligned(Object o, long off)
+    {
+        return o == null ? directGetLong(off) : directGetObjLong(o, off);
+    }
+
+    public static final long directGetLongUnaligned(Object o, long off, boolean bigEndian)
+    {
+        long v = directGetLongUnaligned(o, off);
+        return (bigEndian != directIsBigEndian()) ? Long.reverseBytes(v) : v;
+    }
+
+    public static final void directPutLongUnaligned(Object o, long off, long val)
+    {
+        if (o == null) directPutLong(off, val); else directPutObjLong(o, off, val);
+    }
+
+    public static final void directPutLongUnaligned(Object o, long off, long val, boolean bigEndian)
+    {
+        long v = (bigEndian != directIsBigEndian()) ? Long.reverseBytes(val) : val;
+        directPutLongUnaligned(o, off, v);
+    }
+
+    // --- Unchecked throw, park/unpark, uninitialized primitive array, ByteBuffer cleaner, defineClass ---
+
+    @SuppressWarnings("unchecked")
+    private static final <T extends Throwable> void sneakyThrowInternal(Throwable t) throws T
+    {
+        throw (T) t;
+    }
+
+    public static final void directThrowException(Throwable t)
+    {
+        if (t == null) throw new NullPointerException();
+        boot_DirectMemory.<RuntimeException>sneakyThrowInternal(t);
+    }
+
+    public static final void directUnpark(Object thread)
+    {
+        if (thread instanceof Thread)
+        {
+            LockSupport.unpark((Thread) thread);
+        }
+    }
+
+    public static final void directPark(boolean isAbsolute, long time)
+    {
+        if (time == 0L && !isAbsolute)
+        {
+            LockSupport.park();
+        } else if (isAbsolute)
+        {
+            LockSupport.parkUntil(time);
+        } else
+        {
+            LockSupport.parkNanos(time);
+        }
+    }
+
+    public static final Object directAllocateUninitializedArray(Class<?> componentType, int length)
+    {
+        if (componentType == null) throw new IllegalArgumentException("Component type is null");
+        if (!componentType.isPrimitive()) throw new IllegalArgumentException("Component type is not primitive: " + componentType);
+        if (length < 0) throw new IllegalArgumentException("Negative length: " + length);
+        return Array.newInstance(componentType, length);
+    }
+
+    public static final void directInvokeCleaner(ByteBuffer directBuffer)
+    {
+        if (directBuffer == null || !directBuffer.isDirect())
+        {
+            throw new IllegalArgumentException("buffer is not direct");
+        }
+        if (!CLEANER_INIT_DONE)
+        {
+            try
+            {
+                Class<?> dbCls = Class.forName("sun.nio.ch.DirectBuffer");
+                Class<?> cleanerCls = Class.forName("jdk.internal.ref.Cleaner");
+                MH_DIRECT_BUF_CLEANER = TRUSTED_LOOKUP.findVirtual(dbCls, "cleaner", MethodType.methodType(cleanerCls));
+                MH_DIRECT_BUF_ATTACHMENT = TRUSTED_LOOKUP.findVirtual(dbCls, "attachment", MethodType.methodType(Object.class));
+                MH_CLEANER_CLEAN = TRUSTED_LOOKUP.findVirtual(cleanerCls, "clean", MethodType.methodType(void.class));
+            } catch (Throwable ignored)
+            {
+            } finally
+            {
+                CLEANER_INIT_DONE = true;
+            }
+        }
+        MethodHandle mhAtt = MH_DIRECT_BUF_ATTACHMENT;
+        MethodHandle mhGet = MH_DIRECT_BUF_CLEANER;
+        MethodHandle mhClean = MH_CLEANER_CLEAN;
+        if (mhAtt != null && mhGet != null && mhClean != null)
+        {
+            try
+            {
+                if (mhAtt.invoke(directBuffer) != null)
+                {
+                    throw new IllegalArgumentException("duplicate or slice direct buffer cannot be cleaned");
+                }
+                Object cleaner = mhGet.invoke(directBuffer);
+                if (cleaner != null)
+                {
+                    mhClean.invoke(cleaner);
+                }
+            } catch (IllegalArgumentException e)
+            {
+                throw e;
+            } catch (Throwable t)
+            {
+                directThrowException(t);
+            }
+        }
+    }
+
+    public static final Class<?> directDefineClass(
+            String name, byte[] b, int off, int len, ClassLoader loader, ProtectionDomain pd)
+    {
+        if (b == null) throw new NullPointerException();
+        if (loader != null)
+        {
+            try
+            {
+                MethodHandle mh = MH_CL_DEFINE_CLASS;
+                if (mh == null)
+                {
+                    mh = TRUSTED_LOOKUP.findVirtual(
+                            ClassLoader.class,
+                            "defineClass",
+                            MethodType.methodType(Class.class, String.class, byte[].class, int.class, int.class, ProtectionDomain.class));
+                    MH_CL_DEFINE_CLASS = mh;
+                }
+                return (Class<?>) mh.invoke(loader, name, b, off, len, pd);
+            } catch (Throwable t)
+            {
+                directThrowException(t);
+            }
+        }
+        Object iu = OPTIONAL_INTERNAL_UNSAFE;
+        if (iu != null)
+        {
+            try
+            {
+                MethodHandle mh = TRUSTED_LOOKUP.findVirtual(
+                        iu.getClass(),
+                        "defineClass",
+                        MethodType.methodType(Class.class, String.class, byte[].class, int.class, int.class, ClassLoader.class, ProtectionDomain.class));
+                return (Class<?>) mh.invoke(iu, name, b, off, len, null, pd);
+            } catch (Throwable t)
+            {
+                directThrowException(t);
+            }
+        }
+        throw new UnsupportedOperationException("No bootstrap class-definer available for null loader");
     }
 }

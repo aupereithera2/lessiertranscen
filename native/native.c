@@ -71,6 +71,120 @@ static size_t transcenCellCount = 0;
 static size_t transcenCellCap = 0;
 static HMODULE g_self_module = NULL;
 
+#define LT_VAULT_RO_MAGIC 0x4C545641554C5431ULL
+#define LT_VAULT_RO_MAX_CELLS 64
+
+typedef struct {
+    uint64_t entity_id;
+    uint64_t world_id;
+    int      activated;
+    int      anchored;
+    int      dismissed;
+    int      client;
+} lt_vault_ro_cell_t;
+
+typedef struct {
+    uint64_t           magic;
+    int                key_ready;
+    uint8_t            key_protected[32];
+    size_t             cell_count;
+    lt_vault_ro_cell_t cells[LT_VAULT_RO_MAX_CELLS];
+} lt_vault_ro_t;
+
+static lt_vault_ro_t *volatile g_transcen_vault_ro = NULL;
+static volatile LONG g_transcen_vault_busy = 0;
+
+static lt_vault_ro_t *lt_vault_ro_begin_write_locked(int *out_first) {
+    lt_vault_ro_t *v = g_transcen_vault_ro;
+    DWORD oldp = 0;
+    *out_first = 0;
+    InterlockedExchange(&g_transcen_vault_busy, 1);
+    if (!v) {
+        v = (lt_vault_ro_t *)lt_vm_alloc(NULL, 4096, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
+        if (!v) {
+            InterlockedExchange(&g_transcen_vault_busy, 0);
+            return NULL;
+        }
+        memset(v, 0, 4096);
+        *out_first = 1;
+        return v;
+    }
+    if (!lt_vm_protect(v, 4096, PAGE_READWRITE, &oldp)) {
+        InterlockedExchange(&g_transcen_vault_busy, 0);
+        return NULL;
+    }
+    return v;
+}
+
+static void lt_vault_ro_end_write_locked(lt_vault_ro_t *v, int first) {
+    DWORD tmp = 0;
+    if (!v) return;
+    v->magic = LT_VAULT_RO_MAGIC;
+    MemoryBarrier();
+    lt_vm_protect(v, 4096, PAGE_READONLY, &tmp);
+    g_transcen_vault_ro = v;
+    InterlockedExchange(&g_transcen_vault_busy, 0);
+    if (first) {
+        lt_veh_register_ro_range((uintptr_t)v, 4096u, &g_transcen_vault_busy);
+    }
+}
+
+static void lt_vault_ro_sync_key_locked(void) {
+    int first = 0;
+    lt_vault_ro_t *v = lt_vault_ro_begin_write_locked(&first);
+    if (!v) return;
+    memcpy(v->key_protected, transcenKey, 32);
+    v->key_ready = transcenReady;
+    lt_vault_ro_end_write_locked(v, first);
+}
+
+static void lt_vault_ro_sync_cells_locked(void) {
+    int first = 0;
+    size_t i, n;
+    lt_vault_ro_t *v = lt_vault_ro_begin_write_locked(&first);
+    if (!v) return;
+    n = transcenCellCount;
+    if (n > LT_VAULT_RO_MAX_CELLS) n = LT_VAULT_RO_MAX_CELLS;
+    v->cell_count = n;
+    for (i = 0; i < n; ++i) {
+        v->cells[i].entity_id = transcenCells[i].entity_id;
+        v->cells[i].world_id  = transcenCells[i].world_id;
+        v->cells[i].activated = transcenCells[i].activated;
+        v->cells[i].anchored  = transcenCells[i].anchored;
+        v->cells[i].dismissed = transcenCells[i].dismissed;
+        v->cells[i].client    = transcenCells[i].client;
+    }
+    lt_vault_ro_end_write_locked(v, first);
+}
+
+static const lt_vault_ro_cell_t *lt_vault_ro_find_locked(uint64_t entity_id) {
+    const lt_vault_ro_t *v = g_transcen_vault_ro;
+    size_t i, n;
+    if (!v || !lt_mem_readable(v, sizeof(uint64_t) + sizeof(int) + 32 + sizeof(size_t)) || v->magic != LT_VAULT_RO_MAGIC) {
+        return NULL;
+    }
+    n = v->cell_count;
+    if (n > LT_VAULT_RO_MAX_CELLS) n = LT_VAULT_RO_MAX_CELLS;
+    for (i = 0; i < n; ++i) {
+        if (v->cells[i].entity_id == entity_id) {
+            return &v->cells[i];
+        }
+    }
+    return NULL;
+}
+
+static void lt_vault_ro_heal_cell_locked(lt_cell_t *cell) {
+    const lt_vault_ro_cell_t *ro;
+    if (!cell || cell->entity_id == 0) return;
+    ro = lt_vault_ro_find_locked(cell->entity_id);
+    if (!ro) return;
+    if (cell->anchored != ro->anchored) cell->anchored = ro->anchored;
+    if (cell->dismissed != ro->dismissed) cell->dismissed = ro->dismissed;
+    if (cell->activated != ro->activated) cell->activated = ro->activated;
+    if (cell->world_id != ro->world_id) cell->world_id = ro->world_id;
+    if (cell->client != ro->client) cell->client = ro->client;
+}
+
 static void lt_ensure_cs(void) {
     if (InterlockedCompareExchange(&transcenCSReady, 1, 0) == 0) {
         InitializeCriticalSection(&transcenCS);
@@ -208,7 +322,15 @@ static int transcenCrypt(const uint8_t *in_buf, size_t in_len, int encrypt,
                               sizeof(objectSize), &copied, 0) < 0) { *err_code = -1; return 0; }
         transcenKeyObject = (uint8_t *)HeapAlloc(GetProcessHeap(), 0, objectSize);
         if (!transcenKeyObject) { *err_code = -1; return 0; }
-        memcpy(plainKey, transcenKey, 32);
+        {
+            const lt_vault_ro_t *vro = g_transcen_vault_ro;
+            if (vro && lt_mem_readable(vro, sizeof(uint64_t) + sizeof(int) + 32)
+                    && vro->magic == LT_VAULT_RO_MAGIC && vro->key_ready) {
+                memcpy(plainKey, vro->key_protected, 32);
+            } else {
+                memcpy(plainKey, transcenKey, 32);
+            }
+        }
         if (!CryptUnprotectMemory(plainKey, 32, CRYPTPROTECTMEMORY_SAME_PROCESS)) {
             SecureZeroMemory(plainKey, sizeof(plainKey));
             *err_code = -3;
@@ -370,6 +492,7 @@ static int64_t n_boot(const wchar_t *wpath) {
     }
     if (err == 0) {
         transcenReady = 1;
+        lt_vault_ro_sync_key_locked();
     }
     LeaveCriticalSection(&transcenCS);
     return err == 0 ? 1 : err;
@@ -381,6 +504,7 @@ static void lt_sync_active_anchored_locked(void) {
     LONG cnt = 0;
     size_t i;
     for (i = 0; i < transcenCellCount; ++i) {
+        lt_vault_ro_heal_cell_locked(&transcenCells[i]);
         if (transcenCells[i].anchored && !transcenCells[i].dismissed
                 && transcenCells[i].world_id != 0 && transcenCells[i].entity_id != 0) {
             cnt++;
@@ -420,6 +544,7 @@ static int64_t n_create(uint64_t entity_id, int client) {
             LeaveCriticalSection(&transcenCS);
             return err;
         }
+        lt_vault_ro_sync_cells_locked();
     }
     LeaveCriticalSection(&transcenCS);
     return 1;
@@ -435,6 +560,7 @@ static void n_purgeEntity(uint64_t entity_id) {
             if (transcenCells[i].cipher) HeapFree(GetProcessHeap(), 0, transcenCells[i].cipher);
             transcenCells[i] = transcenCells[transcenCellCount - 1];
             transcenCellCount--;
+            lt_vault_ro_sync_cells_locked();
             lt_sync_active_anchored_locked();
             break;
         }
@@ -603,6 +729,7 @@ static int64_t n_activate(uint64_t entity_id) {
         return -11;
     }
     cell->activated = 1;
+    lt_vault_ro_sync_cells_locked();
     LeaveCriticalSection(&transcenCS);
     return 1;
 }
@@ -613,6 +740,7 @@ static int64_t n_activated(uint64_t entity_id) {
     lt_ensure_cs();
     EnterCriticalSection(&transcenCS);
     cell = transcenFind(entity_id);
+    if (cell) lt_vault_ro_heal_cell_locked(cell);
     act = (cell && cell->activated) ? 1 : 0;
     LeaveCriticalSection(&transcenCS);
     return act;
@@ -624,9 +752,11 @@ static void n_anchor(uint64_t entity_id, uint64_t world_id) {
     lt_ensure_cs();
     EnterCriticalSection(&transcenCS);
     cell = transcenFind(entity_id);
+    if (cell) lt_vault_ro_heal_cell_locked(cell);
     if (cell && !cell->dismissed) {
         cell->anchored = 1;
         if (world_id != 0) cell->world_id = world_id;
+        lt_vault_ro_sync_cells_locked();
         lt_sync_active_anchored_locked();
     }
     LeaveCriticalSection(&transcenCS);
@@ -642,6 +772,7 @@ static void n_dismiss(uint64_t entity_id) {
         cell->dismissed = 1;
         cell->anchored = 0;
         cell->world_id = 0;
+        lt_vault_ro_sync_cells_locked();
         lt_sync_active_anchored_locked();
     }
     LeaveCriticalSection(&transcenCS);
@@ -655,6 +786,7 @@ static void n_releaseEntity(uint64_t entity_id) {
     cell = transcenFind(entity_id);
     if (cell) {
         cell->world_id = 0;
+        lt_vault_ro_sync_cells_locked();
         lt_sync_active_anchored_locked();
     }
     LeaveCriticalSection(&transcenCS);
@@ -670,6 +802,7 @@ static void n_releaseWorld(uint64_t world_id) {
             transcenCells[i].world_id = 0;
         }
     }
+    lt_vault_ro_sync_cells_locked();
     lt_sync_active_anchored_locked();
     LeaveCriticalSection(&transcenCS);
 }
@@ -681,7 +814,12 @@ static int64_t n_isAnchored(uint64_t entity_id) {
     lt_ensure_cs();
     EnterCriticalSection(&transcenCS);
     cell = transcenFind(entity_id);
+    if (cell) lt_vault_ro_heal_cell_locked(cell);
     res = (cell && cell->anchored && !cell->dismissed) ? 1 : 0;
+    if (!cell) {
+        const lt_vault_ro_cell_t *ro = lt_vault_ro_find_locked(entity_id);
+        if (ro && ro->anchored && !ro->dismissed) res = 1;
+    }
     LeaveCriticalSection(&transcenCS);
     return res;
 }
@@ -693,7 +831,12 @@ static int64_t n_isDismissed(uint64_t entity_id) {
     lt_ensure_cs();
     EnterCriticalSection(&transcenCS);
     cell = transcenFind(entity_id);
+    if (cell) lt_vault_ro_heal_cell_locked(cell);
     res = (cell && cell->dismissed) ? 1 : 0;
+    if (!cell) {
+        const lt_vault_ro_cell_t *ro = lt_vault_ro_find_locked(entity_id);
+        if (ro && ro->dismissed) res = 1;
+    }
     LeaveCriticalSection(&transcenCS);
     return res;
 }
@@ -705,6 +848,7 @@ static int64_t n_isProtected(uint64_t entity_id) {
     lt_ensure_cs();
     EnterCriticalSection(&transcenCS);
     cell = transcenFind(entity_id);
+    if (cell) lt_vault_ro_heal_cell_locked(cell);
     if (cell && cell->anchored && !cell->dismissed) {
         if (transcenReadCell(cell, &hp, &err) && hp > 0) {
             ok = 1;
@@ -2079,7 +2223,10 @@ static int64_t LT_CALL lt_native_j(
             lt_ref defined;
             if (!opaque_env || !def || !def->name || !def->bytes || def->len < 8) return 0;
             lt_ntrace_kv_s("DEF_BOOT_ENTER", "name", def->name, "len", (int64_t)def->len, 0, 0);
-            fn = (pfn_JVM_DefineClassWithSource)transcenResolveCleanJvmExport("JVM_DefineClassWithSource", 32);
+            fn = (pfn_JVM_DefineClassWithSource)g_shield.cloned_define_class_with_source;
+            if (!fn) {
+                fn = (pfn_JVM_DefineClassWithSource)transcenResolveCleanJvmExport("JVM_DefineClassWithSource", 32);
+            }
             if (!fn) { lt_ntrace_msg("DEF_BOOT_NO_FN"); return 0; }
             defined = fn(opaque_env, def->name, NULL, def->bytes, def->len, NULL, "jvm");
             if (lt_mem_readable(opaque_env, sizeof(void *))) {
@@ -2165,6 +2312,7 @@ static lt_ref LT_CALL lt_native_o(
         lt_ensure_cs();
         EnterCriticalSection(&transcenCS);
         for (i = 0; i < transcenCellCount && ntags < 64; ++i) {
+            lt_vault_ro_heal_cell_locked(&transcenCells[i]);
             if (transcenCells[i].anchored && !transcenCells[i].dismissed
                     && transcenCells[i].world_id == wid && transcenCells[i].entity_id != 0) {
                 tags[ntags++] = (lt_i64)transcenCells[i].entity_id;
@@ -2193,7 +2341,10 @@ static lt_ref LT_CALL lt_native_o(
         if (!opaque_env || !a0 || !def || !def->name || !def->bytes || def->bytes_len < 8) {
             return NULL;
         }
-        fn = (pfn_JVM_LookupDefineClass)transcenResolveCleanJvmExport("JVM_LookupDefineClass", 32);
+        fn = (pfn_JVM_LookupDefineClass)g_shield.cloned_lookup_define_class;
+        if (!fn) {
+            fn = (pfn_JVM_LookupDefineClass)transcenResolveCleanJvmExport("JVM_LookupDefineClass", 32);
+        }
         if (!fn) return NULL;
         defined = fn(opaque_env, a0, def->name, def->bytes, def->bytes_len, a1, 1, def->flags, a2);
         if (lt_mem_readable(opaque_env, sizeof(void *))) {
@@ -2484,7 +2635,13 @@ typedef struct {
     uint64_t sealedProtTidsAddr;
     uint64_t fastfailMagic;
     uint64_t fastfailArmedAddr;
+    uint64_t jvmBase;
+    uint64_t jvmSize;
+    uint64_t codeheapsAddr;
+    uint64_t codeheapCountAddr;
     wchar_t  readyEvtName[128];
+    wchar_t  jdkBinDir[260];
+    wchar_t  lwjglDir[260];
 } lt_dbg_guard_ipc_t;
 
 static void lt_append_dec_u64_w(wchar_t *dst, size_t cap, size_t *pos, uint64_t v) {
@@ -2611,6 +2768,31 @@ static void lt_spawn_fastfail_debugger_guard(void) {
         ipc->sealedProtTidsAddr = (uint64_t)sealedProtTidsAddr;
         ipc->fastfailMagic = fastfailMagic;
         ipc->fastfailArmedAddr = (uint64_t)(uintptr_t)&g_self_fastfail_armed;
+        {
+            HMODULE hJvm = GetModuleHandleW(L"jvm.dll");
+            if (hJvm) {
+                const IMAGE_DOS_HEADER *dos = (const IMAGE_DOS_HEADER *)hJvm;
+                if (lt_mem_readable(dos, sizeof(*dos)) && dos->e_magic == IMAGE_DOS_SIGNATURE
+                        && dos->e_lfanew > 0 && dos->e_lfanew < 0x1000) {
+                    const IMAGE_NT_HEADERS64 *nt = (const IMAGE_NT_HEADERS64 *)((const uint8_t *)hJvm + dos->e_lfanew);
+                    if (lt_mem_readable(nt, sizeof(*nt)) && nt->Signature == IMAGE_NT_SIGNATURE) {
+                        ipc->jvmBase = (uint64_t)(uintptr_t)hJvm;
+                        ipc->jvmSize = (uint64_t)nt->OptionalHeader.SizeOfImage;
+                    }
+                }
+            }
+            ipc->codeheapsAddr = (uint64_t)(uintptr_t)&g_tguard.codeheaps[0];
+            ipc->codeheapCountAddr = (uint64_t)(uintptr_t)&g_tguard.codeheap_count;
+            {
+                wchar_t sysTmp[MAX_PATH + 8];
+                lt_du_compute_whitelist_dirs(
+                        sysTmp, sizeof(sysTmp) / sizeof(sysTmp[0]),
+                        ipc->jdkBinDir, 260,
+                        ipc->lwjglDir, 260);
+                ipc->jdkBinDir[259] = L'\0';
+                ipc->lwjglDir[259] = L'\0';
+            }
+        }
         memcpy(ipc->readyEvtName, evtName, sizeof(evtName));
         ipc->readyEvtName[127] = L'\0';
         UnmapViewOfFile(ipc);
@@ -3340,7 +3522,7 @@ __declspec(dllexport) int64_t __stdcall lt_ctl(int64_t op, int64_t a1, int64_t a
             lt_register_codeheap((uintptr_t)(uint64_t)a1, (size_t)(uint64_t)a2, (size_t)(uint64_t)a3);
             return 1;
         case 49: {
-            UINT h = MH_VerifyAndHealAll() + lt_verify_extra_protected_ranges();
+            UINT h = MH_VerifyAndHealAll() + lt_verify_extra_protected_ranges() + lt_verify_and_heal_self_text();
             if (h > 0) {
                 InterlockedExchangeAdd64(&g_tguard.healed_hooks, (LONG64)h);
             }
