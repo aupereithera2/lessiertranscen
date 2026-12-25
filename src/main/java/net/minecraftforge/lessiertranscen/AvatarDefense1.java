@@ -179,7 +179,9 @@ public final class AvatarDefense1
             cause.printStackTrace(System.err);reportingFailure.printStackTrace(System.err);
         }finally
         {
-            if(transcenFile!=null)transcenFile.flush();System.err.flush();System.out.flush();Runtime.getRuntime().halt(86);
+            if(transcenFile!=null)transcenFile.flush();System.err.flush();System.out.flush();
+            try{TranscenNative.armUserExit();}catch(Throwable ignored){}
+            Runtime.getRuntime().halt(86);
         }
         throw new AssertionError("Runtime.halt returned",cause);
     }

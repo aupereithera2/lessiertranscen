@@ -885,17 +885,26 @@ public final class VanillaClassRestorer
             }
         };
 
-        Thread[] workers = new Thread[workerCount];
+        final java.util.concurrent.CountDownLatch workersDone = new java.util.concurrent.CountDownLatch(workerCount);
         for (int w = 0; w < workerCount; w++) {
-            Thread t = new Thread(workerTask, "lt-restore-prep-" + w);
-            t.setDaemon(true);
-            t.setPriority(Thread.NORM_PRIORITY + 1);
-            workers[w] = t;
-            t.start();
+            Runnable wrapped = new Runnable() {
+                @Override
+                public final void run() {
+                    try {
+                        workerTask.run();
+                    } finally {
+                        workersDone.countDown();
+                    }
+                }
+            };
+            if (!boot_AliceHotSpot.spawnNativeDaemon("lt-restore-prep-" + w, wrapped, Thread.NORM_PRIORITY + 1)) {
+                wrapped.run();
+            }
         }
-        for (int w = 0; w < workerCount; w++) {
+        while (true) {
             try {
-                workers[w].join();
+                workersDone.await();
+                break;
             } catch (InterruptedException interrupted) {
                 Thread.interrupted();
             }

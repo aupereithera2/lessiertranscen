@@ -1,7 +1,5 @@
 package net.minecraftforge.lessiertranscen;
 
-import jdk.internal.misc.Unsafe;
-
 import java.lang.invoke.CallSite;
 import java.lang.invoke.MethodHandle;
 import java.lang.invoke.MethodHandles;
@@ -17,8 +15,6 @@ import java.util.Collection;
  */
 public final class MethodDecompiler
 {
-    private static final Unsafe UNSAFE = boot_AliceHotSpot.UNSAFE;
-
     private static volatile long _marked_for_deoptimization_offset = boot_AliceHotSpot.CompiledMethod_mark_for_deopt_offset;
     private static volatile byte _marked_for_deoptimization_value = (byte) 2;
     private static volatile int markOffsetProbeAttempts;

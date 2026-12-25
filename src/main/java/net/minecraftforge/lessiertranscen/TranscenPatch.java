@@ -567,7 +567,15 @@ public final class TranscenPatch
     }
     private static final boolean transcenModernType(Class<?> type)
     {
-        String resource=type.getName().replace('.','/')+".class";
+        String slash=type.getName().replace('.','/');
+        byte[] clean=InterceptedWhitelist.isOwn(type)
+                ?boot_Boot2.readCleanOwnClassBytes(slash)
+                :(InterceptedWhitelist.isMinecraft(type)?InterceptedWhitelist.readCleanMinecraftBytes(slash):null);
+        if(clean!=null&&clean.length>=8)
+        {
+            return ((((clean[6]&0xFF)<<8)|(clean[7]&0xFF))>=50);
+        }
+        String resource=slash+".class";
         try(java.io.InputStream stream=type.getClassLoader()==null?ClassLoader.getSystemResourceAsStream(resource):type.getClassLoader().getResourceAsStream(resource))
         {
             if(stream==null)return false;

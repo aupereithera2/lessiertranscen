@@ -1,7 +1,5 @@
 package net.minecraftforge.lessiertranscen;
 
-import jdk.internal.misc.Unsafe;
-
 import java.lang.reflect.Modifier;
 import java.util.ArrayList;
 import java.util.List;
@@ -20,7 +18,6 @@ import java.util.concurrent.ConcurrentHashMap;
  */
 public final class ConstMethodPatcher
 {
-    private static final Unsafe UNSAFE = boot_AliceHotSpot.UNSAFE;
     private static final long AUTO_RESTORE_DELAY_MS = 1000L;
 
     private record MethodPatchRecord(
@@ -219,8 +216,15 @@ public final class ConstMethodPatcher
     private static final ActiveStackSnapshot snapshotActiveStackFrames() {
         java.util.HashMap<String, Object> map = new java.util.HashMap<String, Object>(64);
         try {
-            Map<Thread, StackTraceElement[]> traces = Thread.getAllStackTraces();
-            for (StackTraceElement[] frames : traces.values()) {
+            for (Thread t : TranscenNative.allLiveThreads()) {
+                if (t == null) {
+                    continue;
+                }
+                Thread.State st = t.getState();
+                if (st == Thread.State.NEW || st == Thread.State.TERMINATED) {
+                    continue;
+                }
+                StackTraceElement[] frames = t.getStackTrace();
                 if (frames == null) {
                     continue;
                 }

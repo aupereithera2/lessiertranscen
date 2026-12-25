@@ -11,7 +11,6 @@ import org.objectweb.asm.ClassReader;
 import org.objectweb.asm.Opcodes;
 import org.objectweb.asm.Type;
 import org.objectweb.asm.tree.*;
-import jdk.internal.misc.Unsafe;
 
 /**
  * Startup bytecode data-flow scanner for custom health storage and getters (zero method-name heuristics, zero JNI).
@@ -20,7 +19,6 @@ import jdk.internal.misc.Unsafe;
  */
 public final class HealthFieldAnalyser
 {
-    private static final Unsafe UNSAFE = boot_AliceHotSpot.UNSAFE;
     private static final Set<String> WATCHED_FLOAT_GETTERS = ConcurrentHashMap.newKeySet();
     private static final Set<String> WATCHED_DOUBLE_GETTERS = ConcurrentHashMap.newKeySet();
     private static final Set<String> BACKING_FIELDS = ConcurrentHashMap.newKeySet();

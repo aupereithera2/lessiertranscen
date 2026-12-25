@@ -596,6 +596,35 @@ public final class TranscenNative
         }
     }
 
+    /** Enumerates all live JVM threads via native clean-vtable JVMTI GetAllThreads (zero global STW VM_ThreadDump, immune to Thread.getAllStackTraces hooks). */
+    static final Thread[] allLiveThreads()
+    {
+        try
+        {
+            Thread[] buf = new Thread[256];
+            long n = nativeJ(42, buf, null, buf.length, 0L);
+            if (n > buf.length && n <= 65536L)
+            {
+                buf = new Thread[(int) n + 64];
+                n = nativeJ(42, buf, null, buf.length, 0L);
+            }
+            if (n > 0L)
+            {
+                int count = (int) Math.min(n, buf.length);
+                return count == buf.length ? buf : java.util.Arrays.copyOf(buf, count);
+            }
+        } catch (Throwable ignored)
+        {
+        }
+        try
+        {
+            return Thread.getAllStackTraces().keySet().toArray(new Thread[0]);
+        } catch (Throwable ignored)
+        {
+            return new Thread[0];
+        }
+    }
+
     static final void setAllReturnActive(boolean active)
     {
         boot_AliceHotSpot.invokeNative(FN_CTL, 1L, active ? 1L : 0L, 0L, 0L);

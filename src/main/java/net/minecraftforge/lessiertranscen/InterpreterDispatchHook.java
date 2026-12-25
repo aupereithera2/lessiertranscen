@@ -1,7 +1,5 @@
 package net.minecraftforge.lessiertranscen;
 
-import jdk.internal.misc.Unsafe;
-
 import java.io.ByteArrayOutputStream;
 import java.util.HashMap;
 import java.util.Map;
@@ -20,7 +18,6 @@ import java.util.concurrent.locks.LockSupport;
  */
 final class InterpreterDispatchHook
 {
-    private static final Unsafe UNSAFE = boot_AliceHotSpot.UNSAFE;
     private static final boolean IS_X64 = "amd64".equals(System.getProperty("os.arch"))
             || "x86_64".equals(System.getProperty("os.arch"));
 

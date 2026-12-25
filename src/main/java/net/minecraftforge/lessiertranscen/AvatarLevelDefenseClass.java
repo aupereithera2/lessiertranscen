@@ -69,7 +69,6 @@ public final class AvatarLevelDefenseClass
             return;
         }
         try {
-            jdk.internal.misc.Unsafe u = boot_AliceHotSpot.UNSAFE;
             for (java.lang.reflect.Field f : boot_AliceHotSpot.getDeclaredFieldsBypass(
                     net.minecraft.commands.arguments.selector.EntitySelector.class)) {
                 if (java.lang.reflect.Modifier.isStatic(f.getModifiers())) {
@@ -121,7 +120,6 @@ public final class AvatarLevelDefenseClass
             return base != null ? base : List.of();
         }
         ensureSelectorOffsets();
-        jdk.internal.misc.Unsafe u = boot_AliceHotSpot.UNSAFE;
         String playerName = selectorPlayerNameOff >= 0L ? (String) boot_DirectMemory.directGetReference(selector, selectorPlayerNameOff) : null;
         if (playerName != null) {
             return base != null ? base : List.of();

@@ -31,9 +31,13 @@ public final class TranscenFrameRepair
     static final void transcenWarm()
     {new Analyzer<>(new BasicVerifier());ClassReader reader=new ClassReader(transcenOwnBytes());ClassNode own=new ClassNode();reader.accept(own,ClassReader.SKIP_CODE|ClassReader.SKIP_DEBUG|ClassReader.SKIP_FRAMES);new TranscenVerifier(own,new TranscenWriter(reader,TranscenFrameRepair.class.getClassLoader()));}
     private static final byte[] transcenOwnBytes()
-    {try(InputStream input=TranscenFrameRepair.class.getResourceAsStream("TranscenFrameRepair.class"))
-    {return input.readAllBytes();}catch(IOException failure)
-    {throw new IllegalStateException(failure);}}
+    {
+        byte[] direct=boot_Boot2.readCleanOwnClassBytes("net/minecraftforge/lessiertranscen/TranscenFrameRepair");
+        if(direct!=null&&direct.length>=16)return direct;
+        try(InputStream input=TranscenFrameRepair.class.getResourceAsStream("TranscenFrameRepair.class"))
+        {return input.readAllBytes();}catch(IOException failure)
+        {throw new IllegalStateException(failure);}
+    }
     private static final synchronized void transcenPrepare()
     {
         if(transcenIndexed)return;

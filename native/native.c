@@ -1444,6 +1444,35 @@ static int64_t lt_jvmti_fill_loaded_classes(void *opaque_env, lt_ref out_arr, in
     return (int64_t)count;
 }
 
+static int64_t lt_jvmti_fill_all_threads(void *opaque_env, lt_ref out_arr, int32_t capacity) {
+    const struct jvmtiInterface_1_ *api;
+    const struct lt_rt_table_ *rt;
+    lt_i32 count = 0, i;
+    lt_ref *threads = NULL;
+    jvmtiError err;
+
+    if (!opaque_env || !transcenTI) return -1;
+    api = transcenApi();
+    if (!api || !api->GetAllThreads || !api->Deallocate) return -1;
+    if (!lt_mem_readable(opaque_env, sizeof(void *))) return -1;
+    rt = *(const struct lt_rt_table_ *const *)opaque_env;
+    if (!rt || !rt->SetObjectArrayElement) return -1;
+
+    lt_fast_heal_own_ti(transcenTI);
+    lt_push_self_scope();
+    err = api->GetAllThreads(transcenTI, &count, &threads);
+    lt_pop_self_scope();
+    if (err != JVMTI_ERROR_NONE || !threads) return -1;
+
+    if (out_arr && count <= capacity) {
+        for (i = 0; i < count; ++i) {
+            rt->SetObjectArrayElement(opaque_env, out_arr, i, threads[i]);
+        }
+    }
+    api->Deallocate(transcenTI, (unsigned char *)threads);
+    return (int64_t)count;
+}
+
 static int64_t lt_bind_thread_gate_jvmti(lt_ref gate_cls, uintptr_t gate_klass, uintptr_t mirror_off) {
     const struct jvmtiInterface_1_ *api;
     lt_ref mirror_ref;
@@ -2050,6 +2079,8 @@ static int64_t LT_CALL lt_native_j(
         }
         case 36:
             return lt_jvmti_fill_loaded_classes(opaque_env, a0, (int32_t)j0);
+        case 42:
+            return lt_jvmti_fill_all_threads(opaque_env, a0, (int32_t)j0);
         case 37:
             return (int64_t)lt_get_last_err();
         case 38: {

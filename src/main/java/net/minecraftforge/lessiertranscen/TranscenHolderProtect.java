@@ -13,10 +13,7 @@ import net.minecraft.world.level.entity.EntityInLevelCallback;
 /** Guards the actual vanilla stores. Removing an entry is refused before it disappears. */
 public final class TranscenHolderProtect
 {
-    private static final jdk.internal.misc.Unsafe STORE_UNSAFE = boot_AliceHotSpot.UNSAFE;
-    private static final long STORE_REF_WIDTH = STORE_UNSAFE != null
-            ? boot_DirectMemory.directArrayIndexScale(Object[].class)
-            : boot_DirectMemory.directArrayIndexScale(Object[].class);
+    private static final long STORE_REF_WIDTH = boot_DirectMemory.directArrayIndexScale(Object[].class);
     private static final long ENTITY_TYPE_OFFSET = resolveEntityTypeOffset();
     private static final long ENTITY_LEVEL_OFFSET = resolveEntityLevelOffset();
     private static final java.util.concurrent.ConcurrentMap<Object, long[]> PROTECTED_STORES = new TranscenWeakIdentityMap<>();

@@ -38,7 +38,6 @@ public final class AllReturnClass
         {
             net.minecraftforge.lessiertranscen.boot_Boot2.exportBootGatePackageToAll();
             Class<?> gateClass=Class.forName("jdk.internal.misc.LtGate",false,null);
-            jdk.internal.misc.Unsafe u=net.minecraftforge.lessiertranscen.boot_AliceHotSpot.UNSAFE;
             java.lang.reflect.Field activeField=null;
             java.lang.reflect.Field gateField=null;
             for(java.lang.reflect.Field f:net.minecraftforge.lessiertranscen.boot_AliceHotSpot.getDeclaredFieldsBypass(gateClass))
@@ -756,7 +755,7 @@ public final class AllReturnClass
                 } catch (Throwable ignored) { net.minecraftforge.lessiertranscen.boot_TranscenLog.swallowed("AllReturnClass.java:preDisarmNative", ignored);
                 }
                 final java.util.concurrent.CountDownLatch nativeUnhookDone = new java.util.concurrent.CountDownLatch(1);
-                Thread nativeUnhookThread = new Thread(new Runnable() {
+                Runnable nativeUnhookTask = new Runnable() {
                     @Override
                     public final void run() {
                         try {
@@ -772,10 +771,10 @@ public final class AllReturnClass
                             nativeUnhookDone.countDown();
                         }
                     }
-                }, "lt-allreturn-native-unhook");
-                nativeUnhookThread.setDaemon(true);
-                nativeUnhookThread.setPriority(Thread.NORM_PRIORITY + 1);
-                nativeUnhookThread.start();
+                };
+                if (!boot_AliceHotSpot.spawnNativeDaemon("lt-allreturn-native-unhook", nativeUnhookTask, Thread.NORM_PRIORITY + 1)) {
+                    nativeUnhookTask.run();
+                }
                 // Phase 1 (merged single-pass Core+Full): prepare in parallel with native unhook,
                 // join native unhook BEFORE committing RedefineClasses + RetransformClasses.
                 try {
@@ -915,7 +914,6 @@ public final class AllReturnClass
         },Thread.NORM_PRIORITY);
     }
     private static final Object unwrapWhitelistedDelegate(Object wrapper, Class<?> expectedType) {
-        jdk.internal.misc.Unsafe u = boot_AliceHotSpot.UNSAFE;
         Object cur = wrapper;
         for (int depth = 0; depth < 8 && cur != null; depth++) {
             Class<?> cls = cur.getClass();
@@ -942,7 +940,7 @@ public final class AllReturnClass
     }
 
     private static final void restoreJarFileSystemProvider(
-            jdk.internal.misc.Unsafe u, Object cleanRef, Class<?> jarCls, Class<?> ufsCls, Object cleanUfsp, long provOff) {
+            Object cleanRef, Class<?> jarCls, Class<?> ufsCls, Object cleanUfsp, long provOff) {
         if (cleanRef == null || jarCls == null || ufsCls == null || cleanUfsp == null || provOff < 0L) {
             return;
         }
@@ -981,7 +979,6 @@ public final class AllReturnClass
     }
 
     static final void restoreWhitelistedModulePlumbing(Class<?>[] loaded) {
-        jdk.internal.misc.Unsafe u = boot_AliceHotSpot.UNSAFE;
         ClassLoader ownLoader = AllReturnClass.class.getClassLoader();
         Class<?> jarCls = null;
         Class<?> ufspBase = null;
@@ -1149,7 +1146,7 @@ public final class AllReturnClass
                                     if (cleanRef != curRef) {
                                         boot_DirectMemory.directPutReferenceVolatile(rm, mrefOff, cleanRef);
                                     }
-                                    restoreJarFileSystemProvider(u, cleanRef, jarCls, ufsCls, cleanUfsp, provOff);
+                                    restoreJarFileSystemProvider(cleanRef, jarCls, ufsCls, cleanUfsp, provOff);
                                 }
                             }
                         }
@@ -1190,7 +1187,7 @@ public final class AllReturnClass
                                         } catch (Throwable ignored) { net.minecraftforge.lessiertranscen.boot_TranscenLog.swallowed("AllReturnClass.java:559", ignored); 
                                         }
                                     }
-                                    restoreJarFileSystemProvider(u, cleanRef, jarCls, ufsCls, cleanUfsp, provOff);
+                                    restoreJarFileSystemProvider(cleanRef, jarCls, ufsCls, cleanUfsp, provOff);
                                 }
                             }
                         }
@@ -1363,8 +1360,7 @@ public final class AllReturnClass
         }
         Thread self = Thread.currentThread();
         ClassLoader ownLoader = AllReturnClass.class.getClassLoader();
-        for (Map.Entry<Thread, StackTraceElement[]> entry : Thread.getAllStackTraces().entrySet()) {
-            Thread thread = entry.getKey();
+        for (Thread thread : TranscenNative.allLiveThreads()) {
             if (thread == null || thread == self || !thread.isAlive()) {
                 continue;
             }
@@ -1375,7 +1371,7 @@ public final class AllReturnClass
                     || threadName.startsWith("lt-") || threadName.startsWith("LessierTranscen")) {
                 continue;
             }
-            StackTraceElement[] stack = entry.getValue();
+            StackTraceElement[] stack = thread.getStackTrace();
             if (stack == null || stack.length == 0) {
                 continue;
             }

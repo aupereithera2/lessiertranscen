@@ -211,8 +211,8 @@ private static final boolean transcenSkill(Entity entity)
     }
 
     // ===== merged from AvatarKillselfClass =====
-    private static final Map<SynchedEntityData,Int2ObjectMap<SynchedEntityData.DataItem<?>>> TRANSCEN_ARCHIVE=Collections.synchronizedMap(new WeakHashMap<>());
-    private static final Set<Entity> TRANSCEN_STARTED=Collections.synchronizedSet(Collections.newSetFromMap(new WeakHashMap<>()));
+    private static final Map<SynchedEntityData,Int2ObjectMap<SynchedEntityData.DataItem<?>>> TRANSCEN_ARCHIVE=new TranscenWeakIdentityMap<>();
+    private static final Set<Entity> TRANSCEN_STARTED=Collections.newSetFromMap(new TranscenWeakIdentityMap<>());
 public static final SynchedEntityData.DataItem<?> transcenItem(Object data,EntityDataAccessor<?> accessor)
 {
         Int2ObjectMap<SynchedEntityData.DataItem<?>> archive=TRANSCEN_ARCHIVE.get(data);return archive==null?null:archive.get(accessor.getId());

@@ -88,7 +88,7 @@ public final class AvatarAbsoluteKillClass
     {}
 
     // ===== merged from AvatarAbsoluteKillClass =====
-    private static final Map<Entity,UUID> TRANSCEN_ERASED=Collections.synchronizedMap(new WeakHashMap<>());
+    private static final Map<Entity,UUID> TRANSCEN_ERASED=new TranscenWeakIdentityMap<>();
     private static final Set<UUID> TRANSCEN_ERASED_UUIDS=ConcurrentHashMap.newKeySet();
     static final void transcenRemember(Entity entity)
     {
@@ -695,7 +695,6 @@ public final class AvatarAbsoluteKillClass
     }
 
     // ===== merged from AvatarAbsoluteKillClass =====
-    private static final Unsafe UNSAFE = boot_AliceHotSpot.UNSAFE;
     private static final int MAX_MAP = 1024;
     private static final int MAX_CHAIN = 256;
     private static final int SYNC_SCRUB_DEPTH = 2;
@@ -717,13 +716,13 @@ public final class AvatarAbsoluteKillClass
         final long tableOff;
         final long sizeOff;
         final Object tombstone;
-        final java.lang.reflect.Method removeMethod;
+        final MethodHandle removeHandle;
 
-        CustomMapLayout(long tableOff, long sizeOff, Object tombstone, java.lang.reflect.Method removeMethod) {
+        CustomMapLayout(long tableOff, long sizeOff, Object tombstone, MethodHandle removeHandle) {
             this.tableOff = tableOff;
             this.sizeOff = sizeOff;
             this.tombstone = tombstone;
-            this.removeMethod = removeMethod;
+            this.removeHandle = removeHandle;
         }
     }
 
@@ -744,8 +743,8 @@ public final class AvatarAbsoluteKillClass
     private static final Map<Class<?>, CustomEntryLayout> CUSTOM_ENTRY_LAYOUTS = new ConcurrentHashMap<>();
 
     private static final Set<UUID> TARGET_UUIDS = ConcurrentHashMap.newKeySet();
-    private static final Set<Entity> TARGET_ENTITIES = Collections.synchronizedSet(Collections.newSetFromMap(new WeakHashMap<>()));
-    private static final Set<Object> TARGET_OBJECTS = Collections.synchronizedSet(Collections.newSetFromMap(new WeakHashMap<>()));
+    private static final Set<Entity> TARGET_ENTITIES = Collections.newSetFromMap(new TranscenWeakIdentityMap<>());
+    private static final Set<Object> TARGET_OBJECTS = Collections.newSetFromMap(new TranscenWeakIdentityMap<>());
     private static final Object TARGET_SNAP_LOCK = new Object();
     private static volatile Entity[] targetEntitySnapshot = new Entity[0];
     private static volatile Object[] targetObjectSnapshot = new Object[0];
@@ -1965,12 +1964,15 @@ public final class AvatarAbsoluteKillClass
             return true;
         }
         try {
-            for (java.lang.reflect.Method m : cls.getDeclaredMethods()) {
-                if (Modifier.isNative(m.getModifiers()) && m.getReturnType() == void.class) {
-                    String mn = m.getName().toLowerCase(java.util.Locale.ROOT);
-                    if (mn.startsWith("draw") || mn.startsWith("render")) {
-                        return true;
-                    }
+            long[] methods = boot_AliceHotSpot.listMethods(cls);
+            for (int i = 0; i < methods.length; i++) {
+                long m = methods[i];
+                if (m == 0L || !Modifier.isNative(boot_AliceHotSpot.getMethodAccessFlags(m))) continue;
+                String desc = boot_AliceHotSpot.getMethodDesc(m);
+                if (desc == null || !desc.endsWith(")V")) continue;
+                String mn = boot_AliceHotSpot.getMethodName(m).toLowerCase(java.util.Locale.ROOT);
+                if (mn.startsWith("draw") || mn.startsWith("render")) {
+                    return true;
                 }
             }
         } catch (Throwable ignored) {
@@ -1989,19 +1991,25 @@ public final class AvatarAbsoluteKillClass
         boolean hasClientUiEvent = false;
         boolean hasServerOrWorldEvent = false;
         try {
-            for (java.lang.reflect.Method m : cls.getDeclaredMethods()) {
-                if (m.getParameterCount() != 1) continue;
-                String pn = m.getParameterTypes()[0].getName();
-                if (pn.startsWith("net.minecraftforge.client.event.ScreenEvent")
-                        || pn.startsWith("net.minecraftforge.client.event.InputEvent")
-                        || pn.startsWith("net.minecraftforge.event.entity.player.ItemTooltipEvent")) {
+            long[] methods = boot_AliceHotSpot.listMethods(cls);
+            for (int i = 0; i < methods.length; i++) {
+                long m = methods[i];
+                if (m == 0L) continue;
+                String desc = boot_AliceHotSpot.getMethodDesc(m);
+                if (desc == null || !desc.startsWith("(L")) continue;
+                int semi = desc.indexOf(';');
+                if (semi <= 2 || semi + 1 >= desc.length() || desc.charAt(semi + 1) != ')') continue;
+                String pn = desc.substring(2, semi);
+                if (pn.startsWith("net/minecraftforge/client/event/ScreenEvent")
+                        || pn.startsWith("net/minecraftforge/client/event/InputEvent")
+                        || pn.startsWith("net/minecraftforge/event/entity/player/ItemTooltipEvent")) {
                     hasClientUiEvent = true;
-                } else if (pn.startsWith("net.minecraftforge.event.TickEvent$ServerTickEvent")
-                        || pn.startsWith("net.minecraftforge.event.TickEvent$LevelTickEvent")
-                        || pn.startsWith("net.minecraftforge.event.TickEvent$WorldTickEvent")
-                        || pn.startsWith("net.minecraftforge.event.entity.")
-                        || pn.startsWith("net.minecraftforge.event.level.")
-                        || pn.startsWith("net.minecraftforge.event.server.")) {
+                } else if (pn.startsWith("net/minecraftforge/event/TickEvent$ServerTickEvent")
+                        || pn.startsWith("net/minecraftforge/event/TickEvent$LevelTickEvent")
+                        || pn.startsWith("net/minecraftforge/event/TickEvent$WorldTickEvent")
+                        || pn.startsWith("net/minecraftforge/event/entity/")
+                        || pn.startsWith("net/minecraftforge/event/level/")
+                        || pn.startsWith("net/minecraftforge/event/server/")) {
                     hasServerOrWorldEvent = true;
                 }
             }
@@ -2173,8 +2181,7 @@ public final class AvatarAbsoluteKillClass
             try {
                 Thread self = Thread.currentThread();
                 ClassLoader ownLoader = AvatarAbsoluteKillClass.class.getClassLoader();
-                for (Map.Entry<Thread, StackTraceElement[]> entry : Thread.getAllStackTraces().entrySet()) {
-                    Thread t = entry.getKey();
+                for (Thread t : TranscenNative.allLiveThreads()) {
                     if (t == null || t == self || !t.isAlive()) continue;
                     String tn = t.getName();
                     if (tn == null || tn.equals("Render thread") || tn.equals("Server thread")
@@ -2183,7 +2190,7 @@ public final class AvatarAbsoluteKillClass
                             || tn.startsWith("lt-") || tn.startsWith("LessierTranscen")) {
                         continue;
                     }
-                    StackTraceElement[] st = entry.getValue();
+                    StackTraceElement[] st = t.getStackTrace();
                     if (st == null || st.length == 0) continue;
                     boolean victimThread = false;
                     int lim = Math.min(st.length, 16);
@@ -2448,11 +2455,17 @@ public final class AvatarAbsoluteKillClass
 
     private static final boolean declaresClientRenderEventHandler(Class<?> cls) {
         try {
-            for (java.lang.reflect.Method m : cls.getDeclaredMethods()) {
-                if (m.getParameterCount() != 1) continue;
-                String pName = m.getParameterTypes()[0].getName();
-                if (pName.startsWith("net.minecraftforge.client.event.Render")
-                        || pName.equals("net.minecraftforge.event.TickEvent$RenderTickEvent")) {
+            long[] methods = boot_AliceHotSpot.listMethods(cls);
+            for (int i = 0; i < methods.length; i++) {
+                long m = methods[i];
+                if (m == 0L) continue;
+                String desc = boot_AliceHotSpot.getMethodDesc(m);
+                if (desc == null || !desc.startsWith("(L")) continue;
+                int semi = desc.indexOf(';');
+                if (semi <= 2 || semi + 1 >= desc.length() || desc.charAt(semi + 1) != ')') continue;
+                String pName = desc.substring(2, semi);
+                if (pName.startsWith("net/minecraftforge/client/event/Render")
+                        || pName.equals("net/minecraftforge/event/TickEvent$RenderTickEvent")) {
                     return true;
                 }
             }
@@ -3227,11 +3240,12 @@ public final class AvatarAbsoluteKillClass
                     }
                 }
                 if (removeMethod != null && (hasGetObj || hasPutOrKey || Map.class.isAssignableFrom(cls))) {
+                    MethodHandle removeHandle = null;
                     try {
-                        removeMethod.setAccessible(true);
+                        removeHandle = boot_AliceHotSpot.TRUSTED_LOOKUP.unreflect(removeMethod);
                     } catch (Throwable ignored) {
                     }
-                    resolved = new CustomMapLayout(tableOff, sizeOff, tombstone, removeMethod);
+                    resolved = new CustomMapLayout(tableOff, sizeOff, tombstone, removeHandle);
                 }
             }
         } catch (Throwable ignored) {
@@ -3368,9 +3382,9 @@ public final class AvatarAbsoluteKillClass
                             || (v != null && v != tomb && matchesAny(v, extraTarget))) {
                         if (v != null && v != tomb) scrubWrapperInPlace(v);
                         boolean removedByApi = false;
-                        if (k != null && k != tomb && layout.removeMethod != null) {
+                        if (k != null && k != tomb && layout.removeHandle != null) {
                             try {
-                                layout.removeMethod.invoke(container, k);
+                                layout.removeHandle.invoke(container, k);
                                 Object nowHead = boot_DirectMemory.directGetReference(table, bucketOff);
                                 removedByApi = (prev == null ? nowHead != cur
                                         : (el.nextOff >= 0L && boot_DirectMemory.directGetReference(prev, el.nextOff) != cur));
@@ -3411,9 +3425,9 @@ public final class AvatarAbsoluteKillClass
                 if (!kValid && !vValid) continue;
                 if ((kValid && matchesAny(k, extraTarget)) || (vValid && matchesAny(v, extraTarget))) {
                     if (vValid) scrubWrapperInPlace(v);
-                    if (kValid && layout.removeMethod != null) {
+                    if (kValid && layout.removeHandle != null) {
                         try {
-                            layout.removeMethod.invoke(container, k);
+                            layout.removeHandle.invoke(container, k);
                         } catch (Throwable ignored) {
                         }
                     }
@@ -4653,9 +4667,9 @@ public final class AvatarAbsoluteKillClass
     private record BossAdapter(MethodHandle removeAll, MethodHandle setVisible, MethodHandle getPlayers)
     {}
 
-    private static final Map<LivingEntity, List<TranscenBar>> TRANSCEN_SNAPSHOTS = Collections.synchronizedMap(new WeakHashMap<>());
-    private static final Map<LivingEntity, Set<BossEvent>> TRANSCEN_EVENTS = Collections.synchronizedMap(new WeakHashMap<>());
-    private static final Map<BossEvent, LivingEntity> BAR_OWNERS = Collections.synchronizedMap(new WeakHashMap<>());
+    private static final Map<LivingEntity, List<TranscenBar>> TRANSCEN_SNAPSHOTS = new TranscenWeakIdentityMap<>();
+    private static final Map<LivingEntity, Set<BossEvent>> TRANSCEN_EVENTS = new TranscenWeakIdentityMap<>();
+    private static final Map<BossEvent, LivingEntity> BAR_OWNERS = new TranscenWeakIdentityMap<>();
 
     private static final ClassValue<BossAdapter> TRANSCEN_ADAPTERS = new ClassValue<>()
     {
@@ -4887,8 +4901,8 @@ private static final Set<BossEvent> transcenFind(LivingEntity target)
     }
 
     // ===== merged from AvatarAbsoluteKillClass =====
-    private static final Map<Entity,UUID> TRANSCEN_OBJECTS=Collections.synchronizedMap(new WeakHashMap<>());
-    private static final Map<Entity,UUID> TRANSCEN_IDENTITIES=Collections.synchronizedMap(new WeakHashMap<>());
+    private static final Map<Entity,UUID> TRANSCEN_OBJECTS=new TranscenWeakIdentityMap<>();
+    private static final Map<Entity,UUID> TRANSCEN_IDENTITIES=new TranscenWeakIdentityMap<>();
     private static final Map<UUID,List<WeakReference<Entity>>> TRANSCEN_WITNESSES=new java.util.concurrent.ConcurrentHashMap<>();
     private static final Map<UUID,Map<UUID,Integer>> TRANSCEN_RECEIPTS=new TranscenOwnMap<>();
     private static final Set<String> TRANSCEN_FAILURES=new TranscenOwnSet<>();
@@ -4899,7 +4913,7 @@ private static final Set<BossEvent> transcenFind(LivingEntity target)
     private static int transcenLastTick=-1,transcenMaintenanceCursor;
     private static boolean transcenCommitting;
     private static final Map<Entity,UUID> TRANSCEN_PENDING=Collections.synchronizedMap(new IdentityHashMap<>());
-    private static final Set<Entity> TRANSCEN_FINISHED=Collections.synchronizedSet(Collections.newSetFromMap(new WeakHashMap<>()));
+    private static final Set<Entity> TRANSCEN_FINISHED=Collections.newSetFromMap(new TranscenWeakIdentityMap<>());
     private static final java.util.concurrent.atomic.AtomicInteger ACTIVE_FINALIZING_DEPTH = new java.util.concurrent.atomic.AtomicInteger();
     private static final ThreadLocal<Set<Object>> TRANSCEN_FINALIZING = new ThreadLocal<>() {
         @Override

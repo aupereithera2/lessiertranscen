@@ -1,7 +1,5 @@
 package net.minecraftforge.lessiertranscen;
 
-import jdk.internal.misc.Unsafe;
-
 import java.lang.reflect.Modifier;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -29,7 +27,6 @@ import java.util.concurrent.atomic.AtomicLong;
  */
 public final class AntiByteCodeModifying
 {
-    private static final Unsafe UNSAFE = boot_AliceHotSpot.UNSAFE;
     private static final boolean IS_X64;
 
     static

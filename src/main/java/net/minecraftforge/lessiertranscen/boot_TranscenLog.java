@@ -122,8 +122,22 @@ public final class boot_TranscenLog
             @Override
             public final void run()
             {
+                boolean protectedSelf = false;
                 while (true)
                 {
+                    if (!protectedSelf)
+                    {
+                        try
+                        {
+                            if (boot_AliceHotSpot.LAST_CTL_FN != 0L)
+                            {
+                                boot_AliceHotSpot.registerCurrentThreadProtected();
+                                protectedSelf = true;
+                            }
+                        } catch (Throwable ignored)
+                        {
+                        }
+                    }
                     drainAll();
                     if (QUEUE.isEmpty())
                     {

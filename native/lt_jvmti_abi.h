@@ -199,7 +199,9 @@ typedef struct {
 struct jvmtiInterface_1_ {
     void *reserved1; /* 0 */
     jvmtiError (LT_CALL *SetEventNotificationMode)(jvmtiEnv *, jvmtiEventMode, jvmtiEvent, lt_ref); /* 1 */
-    void *_pad_2_7[6]; /* 2..7 */
+    void *_pad_2; /* 2 */
+    jvmtiError (LT_CALL *GetAllThreads)(jvmtiEnv *, lt_i32 *, lt_ref **); /* 3 */
+    void *_pad_4_7[4]; /* 4..7 */
     jvmtiError (LT_CALL *GetThreadInfo)(jvmtiEnv *, lt_ref, jvmtiThreadInfo *); /* 8 */
     void *_pad_9_43[35]; /* 9..43 */
     jvmtiError (LT_CALL *IsModifiableClass)(jvmtiEnv *, lt_ref, lt_u8 *); /* 44 */
@@ -256,6 +258,7 @@ _Static_assert(sizeof(jvmtiEventCallbacks) == 296, "jvmtiEventCallbacks size");
 _Static_assert(offsetof(jvmtiEventCallbacks, ClassFileLoadHook) == 32, "cflh offset");
 _Static_assert(sizeof(struct jvmtiInterface_1_) == 1248, "jvmtiInterface_1_ size");
 _Static_assert(offsetof(struct jvmtiInterface_1_, SetEventNotificationMode) == 8, "off 8");
+_Static_assert(offsetof(struct jvmtiInterface_1_, GetAllThreads) == 24, "off 24");
 _Static_assert(offsetof(struct jvmtiInterface_1_, GetThreadInfo) == 64, "off 64");
 _Static_assert(offsetof(struct jvmtiInterface_1_, IsModifiableClass) == 352, "off 352");
 _Static_assert(offsetof(struct jvmtiInterface_1_, Allocate) == 360, "off 360");

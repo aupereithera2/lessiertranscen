@@ -1057,7 +1057,6 @@ public final class AvatarAbsoluteKillRenderClass
             return cached;
         }
         long[] layout = new long[] {-1L, -1L, -1L, -1L, -1L, -1L, -1L, -1L, -1L, -1L, -1L};
-        jdk.internal.misc.Unsafe u = boot_AliceHotSpot.UNSAFE;
         for (Class<?> cur = cls; cur != null && cur != Object.class; cur = cur.getSuperclass()) {
             for (java.lang.reflect.Field field : boot_AliceHotSpot.getDeclaredFieldsBypass(cur)) {
                 if (java.lang.reflect.Modifier.isStatic(field.getModifiers())) {
@@ -1118,7 +1117,6 @@ public final class AvatarAbsoluteKillRenderClass
             return;
         }
         long[] layout = foreignStateLayout(state.getClass());
-        jdk.internal.misc.Unsafe u = boot_AliceHotSpot.UNSAFE;
         long now = System.currentTimeMillis();
         Long startMsBoxed = null;
         UUID matchedId = null;

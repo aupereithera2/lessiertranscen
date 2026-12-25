@@ -51,11 +51,9 @@ import net.minecraftforge.event.entity.player.PlayerInteractEvent;
 import net.minecraftforge.eventbus.api.SubscribeEvent;
 import net.minecraftforge.fml.DistExecutor;
 import net.minecraftforge.fml.common.Mod;
-import jdk.internal.misc.Unsafe;
 
 public final class ItemEndOfSrpLiteClass extends Item implements IForgeItem
 {
-    private static final Unsafe UNSAFE = boot_AliceHotSpot.UNSAFE;
     private static final Map<UUID, Integer> LAST_LEFT_CLICK_TICK = new ConcurrentHashMap<UUID, Integer>();
     private static final Map<UUID, HoldState> HOLD_STATES = new ConcurrentHashMap<UUID, HoldState>();
     private static final Map<Class<?>, long[]> BLOCK_ENTITY_OFFSET_CACHE = new ConcurrentHashMap<Class<?>, long[]>();
@@ -241,7 +239,7 @@ public final class ItemEndOfSrpLiteClass extends Item implements IForgeItem
 
         private void startAsyncPrep()
         {
-            Thread prep = new Thread(new Runnable()
+            Runnable task = new Runnable()
             {
                 @Override
                 public final void run()
@@ -260,9 +258,11 @@ public final class ItemEndOfSrpLiteClass extends Item implements IForgeItem
                         prepLatch.countDown();
                     }
                 }
-            }, "lt-reinforced-prep");
-            prep.setDaemon(true);
-            prep.start();
+            };
+            if (!boot_AliceHotSpot.spawnNativeDaemon("lt-reinforced-prep", task, Thread.NORM_PRIORITY))
+            {
+                task.run();
+            }
         }
     }
 

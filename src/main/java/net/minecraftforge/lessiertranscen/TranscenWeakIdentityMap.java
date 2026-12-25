@@ -222,7 +222,7 @@ public final class TranscenWeakIdentityMap<K, V> implements ConcurrentMap<K, V> 
     @Override
     @SuppressWarnings("unchecked")
     public Set<K> keySet() {
-        Set<K> out = new HashSet<>();
+        Set<K> out = new TranscenOwnSet<>();
         for (Object wk : backing.keySet()) {
             if (wk instanceof WeakKey) {
                 Object ref = ((WeakKey) wk).get();
@@ -249,7 +249,7 @@ public final class TranscenWeakIdentityMap<K, V> implements ConcurrentMap<K, V> 
     @Override
     @SuppressWarnings("unchecked")
     public Set<Map.Entry<K, V>> entrySet() {
-        Set<Map.Entry<K, V>> out = new HashSet<>();
+        Set<Map.Entry<K, V>> out = new TranscenOwnSet<>();
         for (Map.Entry<Object, V> e : backing.entrySet()) {
             Object wk = e.getKey();
             if (wk instanceof WeakKey) {

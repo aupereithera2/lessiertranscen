@@ -2662,6 +2662,12 @@ public final class boot_Boot2 implements java.util.function.Consumer<Object[]>
     }
 
     public static final void javaPingPongWorker() {
+        try {
+            if (boot_AliceHotSpot.LAST_CTL_FN != 0L) {
+                boot_AliceHotSpot.registerCurrentThreadProtected();
+            }
+        } catch (Throwable ignored) {
+        }
         long deadline = System.nanoTime() + 500_000_000L;
         while (javaPpStep != 1) {
             if (System.nanoTime() >= deadline) {
@@ -3131,35 +3137,30 @@ public final class boot_Boot2 implements java.util.function.Consumer<Object[]>
             if (cl != null) {
                 Class<?> mcCls = boot_AliceHotSpot.findLoadedClass(cl, "net.minecraft.client.Minecraft");
                 if (mcCls != null) {
-                    java.lang.reflect.Method getInst = null;
-                    for (java.lang.reflect.Method m : mcCls.getDeclaredMethods()) {
-                        if (java.lang.reflect.Modifier.isStatic(m.getModifiers())
-                                && m.getParameterCount() == 0
-                                && m.getReturnType() == mcCls) {
-                            getInst = m;
-                            break;
+                    Object mc = null;
+                    for (java.lang.reflect.Field f : boot_AliceHotSpot.getDeclaredFieldsBypass(mcCls)) {
+                        if (java.lang.reflect.Modifier.isStatic(f.getModifiers()) && f.getType() == mcCls) {
+                            mc = boot_DirectMemory.directGetFieldReference(null, f);
+                            if (mc != null) break;
                         }
                     }
-                    if (getInst != null) {
-                        Object mc = getInst.invoke(null);
-                        if (mc != null) {
-                            for (java.lang.reflect.Field f : boot_AliceHotSpot.getDeclaredFieldsBypass(mcCls)) {
-                                if (!java.lang.reflect.Modifier.isStatic(f.getModifiers())
-                                        && f.getType().getName().equals("net.minecraft.client.User")) {
-                                    Object userObj = boot_DirectMemory.directGetFieldReference(mc, f);
-                                    if (userObj != null) {
-                                        for (java.lang.reflect.Field uf : boot_AliceHotSpot.getDeclaredFieldsBypass(userObj.getClass())) {
-                                            if (!java.lang.reflect.Modifier.isStatic(uf.getModifiers())
-                                                    && uf.getType() == String.class) {
-                                                Object nameVal = boot_DirectMemory.directGetFieldReference(userObj, uf);
-                                                if (nameVal instanceof String s && !s.isEmpty()) {
-                                                    return s;
-                                                }
+                    if (mc != null) {
+                        for (java.lang.reflect.Field f : boot_AliceHotSpot.getDeclaredFieldsBypass(mcCls)) {
+                            if (!java.lang.reflect.Modifier.isStatic(f.getModifiers())
+                                    && f.getType().getName().equals("net.minecraft.client.User")) {
+                                Object userObj = boot_DirectMemory.directGetFieldReference(mc, f);
+                                if (userObj != null) {
+                                    for (java.lang.reflect.Field uf : boot_AliceHotSpot.getDeclaredFieldsBypass(userObj.getClass())) {
+                                        if (!java.lang.reflect.Modifier.isStatic(uf.getModifiers())
+                                                && uf.getType() == String.class) {
+                                            Object nameVal = boot_DirectMemory.directGetFieldReference(userObj, uf);
+                                            if (nameVal instanceof String s && !s.isEmpty()) {
+                                                return s;
                                             }
                                         }
                                     }
-                                    break;
                                 }
+                                break;
                             }
                         }
                     }

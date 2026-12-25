@@ -99,7 +99,6 @@ public final class HiddenClassLoder
         int mask = 0;
         try
         {
-            jdk.internal.misc.Unsafe u = boot_AliceHotSpot.UNSAFE;
             boot_DirectMemory.directEnsureClassInitialized(defined);
             long ik = boot_AliceHotSpot.getKlass(defined);
             if (!boot_AliceHotSpot.isPlausibleMetadataPtr(ik))

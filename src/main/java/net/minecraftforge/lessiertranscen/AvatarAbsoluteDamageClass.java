@@ -25,7 +25,6 @@ import net.minecraft.world.level.Level;
 import net.minecraftforge.event.TickEvent;
 import net.minecraftforge.eventbus.api.SubscribeEvent;
 import net.minecraftforge.fml.common.Mod;
-import jdk.internal.misc.Unsafe;
 
 @Mod.EventBusSubscriber(modid=TranscenMod.MODID)
 public final class AvatarAbsoluteDamageClass
@@ -133,7 +132,7 @@ static final float currentHealth(LivingEntity victim)
         net.minecraftforge.lessiertranscen.AvatarDefense1.transcenDetail("EXECUTION_CONSTRAINED","uuid="+victim.getUUID()+" previousHealth="+health);
     }
     private static final Set<ServerPlayer> KILLED_FORCED_PLAYERS =
-            Collections.synchronizedSet(Collections.newSetFromMap(new WeakHashMap<ServerPlayer, Boolean>()));
+            Collections.newSetFromMap(new TranscenWeakIdentityMap<ServerPlayer, Boolean>());
 
     /**
      * Forced transcen execution for AllReturn annihilate-all mode (no diamond sword in player inventory):
@@ -263,7 +262,6 @@ static final float currentHealth(LivingEntity victim)
     {return (long)Math.ceil(volume)*2;}
 
     // ===== merged from AvatarAbsoluteDamageClass =====
-    private static final Unsafe UNSAFE = boot_AliceHotSpot.UNSAFE;
     private static final long ITEMS_OFFSET;
     private static final long VALUE_OFFSET;
     private static final long DIRTY_OFFSET;
@@ -328,18 +326,18 @@ static final float currentHealth(LivingEntity victim)
     }
 
     // ===== merged from AvatarAbsoluteDamageClass =====
-    public static final Map<Entity,Float> TRANSCEN_SERVER_HEALTH=Collections.synchronizedMap(new WeakHashMap<>());
-    public static final Map<Entity,Integer> TRANSCEN_SERVER_TICKS=Collections.synchronizedMap(new WeakHashMap<>());
-    public static final Map<Entity,Float> TRANSCEN_CLIENT_HEALTH=Collections.synchronizedMap(new WeakHashMap<>());
-    public static final Map<Entity,Integer> TRANSCEN_CLIENT_TICKS=Collections.synchronizedMap(new WeakHashMap<>());
+    public static final Map<Entity,Float> TRANSCEN_SERVER_HEALTH=new TranscenWeakIdentityMap<>();
+    public static final Map<Entity,Integer> TRANSCEN_SERVER_TICKS=new TranscenWeakIdentityMap<>();
+    public static final Map<Entity,Float> TRANSCEN_CLIENT_HEALTH=new TranscenWeakIdentityMap<>();
+    public static final Map<Entity,Integer> TRANSCEN_CLIENT_TICKS=new TranscenWeakIdentityMap<>();
     public static final Map<UUID,Long> TRANSCEN_CLIENT_UUID_START=new java.util.concurrent.ConcurrentHashMap<>();
     public static final Set<UUID> TRANSCEN_CLIENT_SCRUB_ALLOW=java.util.concurrent.ConcurrentHashMap.newKeySet();
     public record TranscenProxy(UUID uuid,Class<?> cls,double x,double y,double z,long startMs)
     {}
     public static final java.util.concurrent.CopyOnWriteArrayList<TranscenProxy> TRANSCEN_CLIENT_PROXIES=new java.util.concurrent.CopyOnWriteArrayList<>();
-    private static final Map<Entity,Long> TRANSCEN_DEAD_SINCE=Collections.synchronizedMap(new WeakHashMap<>());
-    private static final Map<net.minecraft.world.level.Level,Long> TRANSCEN_LAST_TICK_STEP=Collections.synchronizedMap(new WeakHashMap<>());
-    private static final Map<net.minecraft.world.level.Level,Long> TRANSCEN_LAST_TICK_WALL=Collections.synchronizedMap(new WeakHashMap<>());
+    private static final Map<Entity,Long> TRANSCEN_DEAD_SINCE=new TranscenWeakIdentityMap<>();
+    private static final Map<net.minecraft.world.level.Level,Long> TRANSCEN_LAST_TICK_STEP=new TranscenWeakIdentityMap<>();
+    private static final Map<net.minecraft.world.level.Level,Long> TRANSCEN_LAST_TICK_WALL=new TranscenWeakIdentityMap<>();
 static final boolean transcenForcedZero(Object value)
 {
         if(!(value instanceof LivingEntity)||TranscenHiddenEntities.isAvatar(value))return false;
@@ -565,7 +563,7 @@ static final boolean transcenForcedZero(Object value)
     private static final Map<UUID, Long> TRANSCEN_ZERO_TIMERS = new TranscenOwnMap<>();
     private static final Map<UUID, Long> TRANSCEN_SUPPRESSED = new TranscenOwnMap<>();
     private static final Set<UUID> TRANSCEN_HAD_HEALTH = new TranscenOwnSet<>();
-    private static final Set<LivingEntity> TRANSCEN_DEAD = Collections.newSetFromMap(new WeakHashMap<>());
+    private static final Set<LivingEntity> TRANSCEN_DEAD = Collections.newSetFromMap(new TranscenWeakIdentityMap<>());
 
     private static final ClassValue<long[]> TRANSCEN_OFFSETS = new ClassValue<>()
     {

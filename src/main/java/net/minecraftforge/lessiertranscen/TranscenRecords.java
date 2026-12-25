@@ -37,7 +37,14 @@ public final class TranscenRecords
         TranscenImage image=TRANSCEN_IMAGES.get(key);
         if(image==null)
         {
-            try(java.io.InputStream stream=type.getResourceAsStream("/"+name+".class"))
+            byte[] clean = InterceptedWhitelist.isOwn(type)
+                    ? boot_Boot2.readCleanOwnClassBytes(name)
+                    : (InterceptedWhitelist.isMinecraft(type) ? InterceptedWhitelist.readCleanMinecraftBytes(name) : null);
+            if (clean != null && clean.length >= 16)
+            {
+                image=transcenRead(new ClassReader(clean),"verified clean class image");
+            }
+            else try(java.io.InputStream stream=type.getResourceAsStream("/"+name+".class"))
             {
                 if(stream!=null)image=transcenRead(new ClassReader(stream.readAllBytes()),"verified class resource");
                 else

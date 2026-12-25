@@ -24,7 +24,7 @@ public final class EternalIceBlock extends BaseEntityBlock
     public static volatile Block INSTANCE;
     private static volatile Thread EXPIRING_THREAD;
     private static volatile Thread SERVER_THREAD;
-    private static final Map<LivingEntity,Long> LAST_DAMAGE=Collections.synchronizedMap(new WeakHashMap<>());
+    private static final Map<LivingEntity,Long> LAST_DAMAGE=new TranscenWeakIdentityMap<>();
     private static final java.util.concurrent.ConcurrentHashMap<Entity,Long> CONTACT=new java.util.concurrent.ConcurrentHashMap<>();
     private static final UUID LOCK=UUID.fromString("91f781a4-c745-449e-af56-ed00b1813f88");
     public EternalIceBlock(Properties properties)
