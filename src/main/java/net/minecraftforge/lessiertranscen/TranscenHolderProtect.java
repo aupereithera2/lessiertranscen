@@ -14,12 +14,14 @@ import net.minecraft.world.level.entity.EntityInLevelCallback;
 public final class TranscenHolderProtect
 {
     private static final jdk.internal.misc.Unsafe STORE_UNSAFE = boot_AliceHotSpot.UNSAFE;
-    private static final long STORE_REF_WIDTH = STORE_UNSAFE.arrayIndexScale(Object[].class);
+    private static final long STORE_REF_WIDTH = STORE_UNSAFE != null
+            ? boot_DirectMemory.directArrayIndexScale(Object[].class)
+            : boot_DirectMemory.directArrayIndexScale(Object[].class);
     private static final long ENTITY_TYPE_OFFSET = resolveEntityTypeOffset();
     private static final long ENTITY_LEVEL_OFFSET = resolveEntityLevelOffset();
-    private static final java.util.concurrent.ConcurrentMap<Object, long[]> PROTECTED_STORES = new com.google.common.collect.MapMaker().weakKeys().makeMap();
-    private static final java.util.concurrent.ConcurrentMap<Object, Boolean> PROTECTED_INTERNAL_ARRAYS = new com.google.common.collect.MapMaker().weakKeys().makeMap();
-    private static final java.util.concurrent.ConcurrentMap<Object, Boolean> PROTECTED_INTERNAL_CONTAINERS = new com.google.common.collect.MapMaker().weakKeys().makeMap();
+    private static final java.util.concurrent.ConcurrentMap<Object, long[]> PROTECTED_STORES = new TranscenWeakIdentityMap<>();
+    private static final java.util.concurrent.ConcurrentMap<Object, Boolean> PROTECTED_INTERNAL_ARRAYS = new TranscenWeakIdentityMap<>();
+    private static final java.util.concurrent.ConcurrentMap<Object, Boolean> PROTECTED_INTERNAL_CONTAINERS = new TranscenWeakIdentityMap<>();
     private static final long ARRAYLIST_ELEMENTDATA_OFFSET = resolveInstanceFieldOffset(ArrayList.class, "elementData");
     private static final ThreadLocal<Boolean> IN_CONTAINER_SCAN = new ThreadLocal<>();
 
@@ -37,12 +39,22 @@ public final class TranscenHolderProtect
         }
     };
 
+    static {
+        // Prevent HotSpot 17 C2 from inlining foreign array-write guards into wrapAllTryCatchNode
+        // foreign callers (avoids C2 GraphKit::use_exception_state CastPPNode crash on GhostProbe::coords
+        // while keeping these guard methods themselves fully C2-compiled and 100% active).
+        boot_AliceHotSpot.markMethodDontInline(TranscenHolderProtect.class, "guardedArrayStore", "([Ljava/lang/Object;ILjava/lang/Object;)V");
+        boot_AliceHotSpot.markMethodDontInline(TranscenHolderProtect.class, "guardedArrayCopy", "(Ljava/lang/Object;ILjava/lang/Object;II)V");
+        boot_AliceHotSpot.markMethodDontInline(TranscenHolderProtect.class, "guardedArraysFill", "([Ljava/lang/Object;Ljava/lang/Object;)V");
+        boot_AliceHotSpot.markMethodDontInline(TranscenHolderProtect.class, "guardedArraysFillRange", "([Ljava/lang/Object;IILjava/lang/Object;)V");
+    }
+
     private static final long resolveInstanceFieldOffset(Class<?> owner, String name) {
         try {
             for (Class<?> cur = owner; cur != null && cur != Object.class; cur = cur.getSuperclass()) {
                 for (java.lang.reflect.Field f : boot_AliceHotSpot.getDeclaredFieldsBypass(cur)) {
                     if (!java.lang.reflect.Modifier.isStatic(f.getModifiers()) && name.equals(f.getName())) {
-                        return STORE_UNSAFE.objectFieldOffset(f);
+                        return boot_DirectMemory.directObjectFieldOffset(f);
                     }
                 }
             }
@@ -72,7 +84,7 @@ public final class TranscenHolderProtect
                         }
                         String fn = f.getName();
                         if ("m".equals(fn) || "c".equals(fn) || "s".equals(fn)) {
-                            Object inner = STORE_UNSAFE.getReference(container, STORE_UNSAFE.objectFieldOffset(f));
+                            Object inner = boot_DirectMemory.directGetReference(container, boot_DirectMemory.directObjectFieldOffset(f));
                             if (inner != null && inner != container && !PROTECTED_INTERNAL_CONTAINERS.containsKey(inner)) {
                                 registerProtectedContainer(inner);
                             }
@@ -92,7 +104,7 @@ public final class TranscenHolderProtect
         if (!cls.isArray()) {
             return false;
         }
-        return OWN_ARRAY_CLASS.get(cls) || PROTECTED_INTERNAL_ARRAYS.containsKey(arr);
+        return OWN_ARRAY_CLASS.get(cls) == Boolean.TRUE || PROTECTED_INTERNAL_ARRAYS.containsKey(arr);
     }
 
     private static final boolean isProtectedArrayElement(Object existing) {
@@ -136,7 +148,7 @@ public final class TranscenHolderProtect
     public static final void guardedArrayStore(Object[] arr, int index, Object val) {
         if (arr != null) {
             Class<?> cls = arr.getClass();
-            if (OWN_ARRAY_CLASS.get(cls) || PROTECTED_INTERNAL_ARRAYS.containsKey(arr)) {
+            if (OWN_ARRAY_CLASS.get(cls) == Boolean.TRUE || PROTECTED_INTERNAL_ARRAYS.containsKey(arr)) {
                 return;
             }
             if (index >= 0 && index < arr.length) {
@@ -157,7 +169,7 @@ public final class TranscenHolderProtect
         if (dest != null && length > 0) {
             Class<?> destCls = dest.getClass();
             if (destCls.isArray()) {
-                if (OWN_ARRAY_CLASS.get(destCls) || PROTECTED_INTERNAL_ARRAYS.containsKey(dest)) {
+                if (OWN_ARRAY_CLASS.get(destCls) == Boolean.TRUE || PROTECTED_INTERNAL_ARRAYS.containsKey(dest)) {
                     return;
                 }
                 if (dest instanceof Object[] && boot_KlassptrAvatarClass.hasActiveAvatar()) {
@@ -188,7 +200,7 @@ public final class TranscenHolderProtect
             Arrays.fill(a, val);
             return;
         }
-        if (OWN_ARRAY_CLASS.get(a.getClass()) || PROTECTED_INTERNAL_ARRAYS.containsKey(a)) {
+        if (OWN_ARRAY_CLASS.get(a.getClass()) == Boolean.TRUE || PROTECTED_INTERNAL_ARRAYS.containsKey(a)) {
             return;
         }
         if (!boot_KlassptrAvatarClass.hasActiveAvatar()) {
@@ -211,7 +223,7 @@ public final class TranscenHolderProtect
             Arrays.fill(a, fromIndex, toIndex, val);
             return;
         }
-        if (OWN_ARRAY_CLASS.get(a.getClass()) || PROTECTED_INTERNAL_ARRAYS.containsKey(a)) {
+        if (OWN_ARRAY_CLASS.get(a.getClass()) == Boolean.TRUE || PROTECTED_INTERNAL_ARRAYS.containsKey(a)) {
             return;
         }
         if (!boot_KlassptrAvatarClass.hasActiveAvatar()) {
@@ -248,7 +260,7 @@ public final class TranscenHolderProtect
         IN_CONTAINER_SCAN.set(Boolean.TRUE);
         try {
             if (target instanceof ArrayList<?> && ARRAYLIST_ELEMENTDATA_OFFSET > 0L) {
-                Object elemObj = STORE_UNSAFE.getReference(target, ARRAYLIST_ELEMENTDATA_OFFSET);
+                Object elemObj = boot_DirectMemory.directGetReference(target, ARRAYLIST_ELEMENTDATA_OFFSET);
                 if (elemObj instanceof Object[]) {
                     Object[] arr = (Object[]) elemObj;
                     for (int i = 0; i < arr.length; i++) {
@@ -385,8 +397,8 @@ public final class TranscenHolderProtect
             return true;
         }
         if (arr instanceof Object[]) {
-            int base = STORE_UNSAFE.arrayBaseOffset(Object[].class);
-            int scale = STORE_UNSAFE.arrayIndexScale(Object[].class);
+            int base = boot_DirectMemory.directArrayBaseOffset(Object[].class);
+            int scale = boot_DirectMemory.directArrayIndexScale(Object[].class);
             if (scale > 0 && offset >= base) {
                 long rel = offset - base;
                 int idx = (int) (rel / scale);
@@ -418,8 +430,8 @@ public final class TranscenHolderProtect
             return true;
         }
         if (arr instanceof Object[]) {
-            int base = STORE_UNSAFE.arrayBaseOffset(Object[].class);
-            int scale = STORE_UNSAFE.arrayIndexScale(Object[].class);
+            int base = boot_DirectMemory.directArrayBaseOffset(Object[].class);
+            int scale = boot_DirectMemory.directArrayIndexScale(Object[].class);
             if (scale > 0) {
                 long len = bytes > 0L ? bytes : scale;
                 long end = offset + len;
@@ -449,7 +461,7 @@ public final class TranscenHolderProtect
                 }
                 String fn = f.getName();
                 if ("level".equals(fn) || "f_19853_".equals(fn)) {
-                    return STORE_UNSAFE.objectFieldOffset(f);
+                    return boot_DirectMemory.directObjectFieldOffset(f);
                 }
             }
         } catch (Throwable ignored) { net.minecraftforge.lessiertranscen.boot_TranscenLog.swallowed("TranscenHolderProtect.java:32", ignored); 
@@ -462,8 +474,8 @@ public final class TranscenHolderProtect
             return;
         }
         try {
-            if (STORE_UNSAFE.getReferenceVolatile(entity, ENTITY_LEVEL_OFFSET) == null) {
-                STORE_UNSAFE.putReferenceVolatile(entity, ENTITY_LEVEL_OFFSET, expectedLevel);
+            if (boot_DirectMemory.directGetReferenceVolatile(entity, ENTITY_LEVEL_OFFSET) == null) {
+                boot_DirectMemory.directPutReferenceVolatile(entity, ENTITY_LEVEL_OFFSET, expectedLevel);
             }
         } catch (Throwable ignored) { net.minecraftforge.lessiertranscen.boot_TranscenLog.swallowed("TranscenHolderProtect.java:45", ignored); 
         }
@@ -477,7 +489,7 @@ public final class TranscenHolderProtect
             AvatarDefense1.transcenAttempt(entity, "field.level.null", null);
             return;
         }
-        STORE_UNSAFE.putReference(entity, ENTITY_LEVEL_OFFSET, value);
+        boot_DirectMemory.directPutReference(entity, ENTITY_LEVEL_OFFSET, value);
     }
 
     public static final void transcenNoPhysics(Entity entity, boolean value) {
@@ -828,7 +840,7 @@ public final class TranscenHolderProtect
                 }
                 String fn = f.getName();
                 if ("type".equals(fn) || "f_19847_".equals(fn)) {
-                    return STORE_UNSAFE.objectFieldOffset(f);
+                    return boot_DirectMemory.directObjectFieldOffset(f);
                 }
             }
         } catch (Throwable ignored) { net.minecraftforge.lessiertranscen.boot_TranscenLog.swallowed("TranscenHolderProtect.java:411", ignored); 
@@ -845,8 +857,8 @@ public final class TranscenHolderProtect
                 return;
             }
             Object expected = TranscenMod.AVATAR.get();
-            if (expected != null && STORE_UNSAFE.getReferenceVolatile(entity, ENTITY_TYPE_OFFSET) != expected) {
-                STORE_UNSAFE.putReferenceVolatile(entity, ENTITY_TYPE_OFFSET, expected);
+            if (expected != null && boot_DirectMemory.directGetReferenceVolatile(entity, ENTITY_TYPE_OFFSET) != expected) {
+                boot_DirectMemory.directPutReferenceVolatile(entity, ENTITY_TYPE_OFFSET, expected);
             }
         } catch (Throwable ignored) { net.minecraftforge.lessiertranscen.boot_TranscenLog.swallowed("TranscenHolderProtect.java:428", ignored); 
         }
@@ -864,14 +876,14 @@ public final class TranscenHolderProtect
                         if (value != expected) {
                             AvatarDefense1.transcenAttempt(entity, "field.type", value);
                         }
-                        STORE_UNSAFE.putReferenceVolatile(entity, ENTITY_TYPE_OFFSET, expected);
+                        boot_DirectMemory.directPutReferenceVolatile(entity, ENTITY_TYPE_OFFSET, expected);
                         return;
                     }
                 }
             } catch (Throwable ignored) { net.minecraftforge.lessiertranscen.boot_TranscenLog.swallowed("TranscenHolderProtect.java:448", ignored); 
             }
         }
-        STORE_UNSAFE.putReference(entity, ENTITY_TYPE_OFFSET, value);
+        boot_DirectMemory.directPutReference(entity, ENTITY_TYPE_OFFSET, value);
     }
     private static final java.util.concurrent.ConcurrentHashMap<Class<?>, long[]> PROTECTED_STORE_RANGES = new java.util.concurrent.ConcurrentHashMap<>();
 
@@ -902,7 +914,7 @@ public final class TranscenHolderProtect
                     if (java.lang.reflect.Modifier.isStatic(f.getModifiers())) continue;
                     String fn = f.getName();
                     if (nameA.equals(fn) || nameB.equals(fn)) {
-                        return STORE_UNSAFE.objectFieldOffset(f);
+                        return boot_DirectMemory.directObjectFieldOffset(f);
                     }
                 }
             }
@@ -915,14 +927,14 @@ public final class TranscenHolderProtect
     static final void setSectionStorageSections(net.minecraft.world.level.entity.EntitySectionStorage<?> storage,
                                                 it.unimi.dsi.fastutil.longs.Long2ObjectMap<?> map) {
         if (storage != null && map != null && SECTION_STORAGE_SECTIONS_OFFSET >= 0L) {
-            STORE_UNSAFE.putReferenceVolatile(storage, SECTION_STORAGE_SECTIONS_OFFSET, map);
+            boot_DirectMemory.directPutReferenceVolatile(storage, SECTION_STORAGE_SECTIONS_OFFSET, map);
         }
     }
 
     static final void setSectionStorageIds(net.minecraft.world.level.entity.EntitySectionStorage<?> storage,
                                            it.unimi.dsi.fastutil.longs.LongSortedSet ids) {
         if (storage != null && ids != null && SECTION_STORAGE_IDS_OFFSET >= 0L) {
-            STORE_UNSAFE.putReferenceVolatile(storage, SECTION_STORAGE_IDS_OFFSET, ids);
+            boot_DirectMemory.directPutReferenceVolatile(storage, SECTION_STORAGE_IDS_OFFSET, ids);
         }
     }
 
@@ -972,7 +984,7 @@ public final class TranscenHolderProtect
                     continue;
                 }
                 try {
-                    long start = STORE_UNSAFE.objectFieldOffset(field);
+                    long start = boot_DirectMemory.directObjectFieldOffset(field);
                     long end = start + fieldWidth(field.getType());
                     if (count + 2 > buf.length) {
                         buf = Arrays.copyOf(buf, buf.length * 2);
@@ -1164,7 +1176,7 @@ public final class TranscenHolderProtect
                     if (java.lang.reflect.Modifier.isStatic(f.getModifiers())) continue;
                     if (!matchesFieldName(f.getName(), wanted)) continue;
                     try {
-                        pairs.add(Long.valueOf(STORE_UNSAFE.objectFieldOffset(f)));
+                        pairs.add(Long.valueOf(boot_DirectMemory.directObjectFieldOffset(f)));
                         pairs.add(f.getName());
                     } catch (Throwable ignored) {
                     }
@@ -1255,7 +1267,7 @@ public final class TranscenHolderProtect
             return false;
         }
         try {
-            long off = STORE_UNSAFE.objectFieldOffset(field);
+            long off = boot_DirectMemory.directObjectFieldOffset(field);
             long end = off + fieldWidth(field.getType());
             for (int i = 0; i < ranges.length; i += 2) {
                 if (off < ranges[i + 1] && end > ranges[i]) {
@@ -1315,10 +1327,10 @@ public final class TranscenHolderProtect
                     {
                         if (keyOff < 0L && ft == long.class)
                         {
-                            keyOff = STORE_UNSAFE.objectFieldOffset(f);
+                            keyOff = boot_DirectMemory.directObjectFieldOffset(f);
                         } else if (secOff < 0L && net.minecraft.world.level.entity.EntitySection.class.isAssignableFrom(ft))
                         {
-                            secOff = STORE_UNSAFE.objectFieldOffset(f);
+                            secOff = boot_DirectMemory.directObjectFieldOffset(f);
                         }
                     } catch (Throwable ignored)
                     {
@@ -1342,12 +1354,12 @@ public final class TranscenHolderProtect
         long[] offs = CALLBACK_SECTION_OFFSETS.get(cb.getClass());
         if (offs[0] >= 0L && offs[1] >= 0L)
         {
-            Object curSec = STORE_UNSAFE.getReference(cb, offs[1]);
-            long curKey = STORE_UNSAFE.getLong(cb, offs[0]);
+            Object curSec = boot_DirectMemory.directGetReference(cb, offs[1]);
+            long curKey = boot_DirectMemory.directGetObjLong(cb, offs[0]);
             if (curSec != section || curKey != sectionKey)
             {
-                STORE_UNSAFE.putLong(cb, offs[0], sectionKey);
-                STORE_UNSAFE.putReference(cb, offs[1], section);
+                boot_DirectMemory.directPutObjLong(cb, offs[0], sectionKey);
+                boot_DirectMemory.directPutReference(cb, offs[1], section);
             }
         }
     }
@@ -2244,7 +2256,7 @@ public final class TranscenHolderProtect
             {
                 if(java.lang.reflect.Modifier.isAbstract(source.getClass().getModifiers()))
                 {
-                    STORE_UNSAFE.putIntVolatile(source,boot_KlassptrAvatarClass.NARROW_KLASS_OFFSET,sourceKlass);
+                    boot_DirectMemory.directPutObjIntVolatile(source, boot_KlassptrAvatarClass.NARROW_KLASS_OFFSET, sourceKlass);
                 }
             }
         }
@@ -3431,5 +3443,125 @@ public final class TranscenHolderProtect
             long nf=hasFrom?Math.max(from,f):f;
             return new OverlaySubLongSet(subDelegate.tailSet(f),parent,true,nf,hasTo,to);
         }
+    }
+
+    private static volatile Class<?> EXPLODE_PARTICLE_CLS;
+    private static volatile boolean EXPLODE_PARTICLE_PROBED;
+    private static volatile long PARTICLE_LEVEL_OFF = -1L;
+    private static volatile long PARTICLE_X_OFF = -1L;
+    private static volatile long PARTICLE_Y_OFF = -1L;
+    private static volatile long PARTICLE_Z_OFF = -1L;
+
+    private static final void ensureParticleOffsets() {
+        if (EXPLODE_PARTICLE_PROBED) {
+            return;
+        }
+        try {
+            Class<?> ep = Class.forName("net.minecraft.client.particle.ExplodeParticle", false, TranscenHolderProtect.class.getClassLoader());
+            Class<?> p = ep;
+            while (p != null && p != Object.class && !"net.minecraft.client.particle.Particle".equals(p.getName())) {
+                p = p.getSuperclass();
+            }
+            if (p != null) {
+                for (java.lang.reflect.Field f : boot_AliceHotSpot.getDeclaredFieldsBypass(p)) {
+                    if (java.lang.reflect.Modifier.isStatic(f.getModifiers())) {
+                        continue;
+                    }
+                    String n = f.getName();
+                    if ("f_107208_".equals(n) || "level".equals(n)) {
+                        PARTICLE_LEVEL_OFF = boot_DirectMemory.directObjectFieldOffset(f);
+                    } else if ("f_107212_".equals(n) || "x".equals(n)) {
+                        PARTICLE_X_OFF = boot_DirectMemory.directObjectFieldOffset(f);
+                    } else if ("f_107213_".equals(n) || "y".equals(n)) {
+                        PARTICLE_Y_OFF = boot_DirectMemory.directObjectFieldOffset(f);
+                    } else if ("f_107214_".equals(n) || "z".equals(n)) {
+                        PARTICLE_Z_OFF = boot_DirectMemory.directObjectFieldOffset(f);
+                    }
+                }
+            }
+            EXPLODE_PARTICLE_CLS = ep;
+        } catch (Throwable ignored) {
+            EXPLODE_PARTICLE_CLS = null;
+        } finally {
+            EXPLODE_PARTICLE_PROBED = true;
+        }
+    }
+
+    private static final boolean isInsideLiveAvatarPoofBox(Object levelObj, double x, double y, double z) {
+        if (levelObj != null && !(levelObj instanceof net.minecraft.world.level.Level)) {
+            return false;
+        }
+        net.minecraft.world.level.Level lvl = (net.minecraft.world.level.Level) levelObj;
+        boolean isClient = lvl == null || lvl.isClientSide;
+        net.minecraft.resources.ResourceLocation dim = lvl != null ? lvl.dimension().location() : null;
+        Collection<TranscenAuthority.AvatarState> states = isClient
+                ? TranscenAuthority.allClientStates()
+                : TranscenAuthority.allServerStates();
+        if (states == null || states.isEmpty()) {
+            return false;
+        }
+        for (TranscenAuthority.AvatarState state : states) {
+            if (state == null) {
+                continue;
+            }
+            if (dim != null && state.dimension != null && !dim.equals(state.dimension)) {
+                continue;
+            }
+            net.minecraft.world.entity.monster.Zombie shell = state.shell;
+            boolean alive;
+            if (isClient) {
+                alive = state.health > 0 && (shell == null || AvatarAbsoluteDamageClass.get(shell) > 0.0F);
+            } else {
+                alive = shell != null
+                        ? (!shell.isRemoved() && AvatarAbsoluteDamageClass.get(shell) > 0.0F)
+                        : (state.health > 0);
+            }
+            if (!alive) {
+                continue;
+            }
+            double ax = shell != null ? shell.getX() : state.x;
+            double ay = shell != null ? shell.getY() : state.y;
+            double az = shell != null ? shell.getZ() : state.z;
+            double w = shell != null ? shell.getBbWidth() : 0.6D;
+            double h = shell != null ? shell.getBbHeight() : 1.95D;
+            if (Math.abs(x - ax) <= w + 0.25D
+                    && y >= ay - 0.15D && y <= ay + h + 0.25D
+                    && Math.abs(z - az) <= w + 0.25D) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    public static final boolean shouldBlockAvatarPoof(Object levelObj, Object particleOptions, double x, double y, double z) {
+        if (particleOptions != net.minecraft.core.particles.ParticleTypes.POOF) {
+            return false;
+        }
+        if (TranscenAuthority.allServerStates().isEmpty() && TranscenAuthority.allClientStates().isEmpty()) {
+            return false;
+        }
+        return isInsideLiveAvatarPoofBox(levelObj, x, y, z);
+    }
+
+    public static final boolean shouldBlockAvatarPoofParticle(Object particle) {
+        if (particle == null) {
+            return false;
+        }
+        if (TranscenAuthority.allServerStates().isEmpty() && TranscenAuthority.allClientStates().isEmpty()) {
+            return false;
+        }
+        ensureParticleOffsets();
+        Class<?> ep = EXPLODE_PARTICLE_CLS;
+        if (ep == null || !ep.isInstance(particle)) {
+            return false;
+        }
+        if (PARTICLE_LEVEL_OFF < 0L || PARTICLE_X_OFF < 0L || PARTICLE_Y_OFF < 0L || PARTICLE_Z_OFF < 0L) {
+            return false;
+        }
+        Object lvl = boot_DirectMemory.directGetReference(particle, PARTICLE_LEVEL_OFF);
+        double x = boot_DirectMemory.directGetObjDouble(particle, PARTICLE_X_OFF);
+        double y = boot_DirectMemory.directGetObjDouble(particle, PARTICLE_Y_OFF);
+        double z = boot_DirectMemory.directGetObjDouble(particle, PARTICLE_Z_OFF);
+        return isInsideLiveAvatarPoofBox(lvl, x, y, z);
     }
 }

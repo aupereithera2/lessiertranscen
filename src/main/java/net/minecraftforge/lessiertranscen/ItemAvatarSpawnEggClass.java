@@ -73,7 +73,22 @@ public final class ItemAvatarSpawnEggClass extends ForgeSpawnEggItem
         }
         net.minecraftforge.lessiertranscen.NetworkPackets.transcenAllState(false);
         AvatarBossRegestryClass.transcenClear();AvatarAbsoluteDamageClass.transcenClear();net.minecraftforge.lessiertranscen.NetworkPackets.transcenBossReset();
-        if(!net.minecraftforge.lessiertranscen.AllReturnClass.transcenActive)net.minecraftforge.lessiertranscen.ConstMethodPatcher.restoreAll();
+        if(!net.minecraftforge.lessiertranscen.AllReturnClass.transcenActive)
+        {
+            // Defer restoreAll briefly so the client Render thread finishes TranscenRemove +
+            // TranscenBossReset client sweep before foreign entity/renderer methods are restored.
+            final net.minecraft.server.MinecraftServer restoreServer = server;
+            restoreServer.tell(new net.minecraft.server.TickTask(restoreServer.getTickCount() + 2, new Runnable()
+            {
+                @Override public final void run()
+                {
+                    if(!net.minecraftforge.lessiertranscen.AllReturnClass.transcenActive)
+                    {
+                        net.minecraftforge.lessiertranscen.ConstMethodPatcher.restoreAll();
+                    }
+                }
+            }));
+        }
     }
     public final boolean onLeftClickEntity(ItemStack stack,Player player,Entity entity)
     {transcenClear(player);return true;}

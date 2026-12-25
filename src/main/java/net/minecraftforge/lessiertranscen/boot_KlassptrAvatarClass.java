@@ -28,7 +28,7 @@ public final class boot_KlassptrAvatarClass
     static volatile int METHOD_SLOTS_REV = 2;
     static volatile int PROTECTED_RANGES_REV = 2;
     static final java.util.concurrent.ConcurrentMap<Object, Class<?>> CORE_SINGLETONS =
-            new com.google.common.collect.MapMaker().weakKeys().makeMap();
+            new TranscenWeakIdentityMap<>();
     private static volatile Entry[] SNAPSHOT = new Entry[0];
     private static volatile Entry[] AVATAR_SNAPSHOT = new Entry[0];
     private static volatile Entry[] LEVEL_SNAPSHOT = new Entry[0];
@@ -72,8 +72,8 @@ public final class boot_KlassptrAvatarClass
         if (cached != null) return cached;
         try
         {
-            Object sample = cls == int[].class ? new int[0] : UNSAFE.allocateInstance(cls);
-            int narrowKlass = UNSAFE.getInt(sample, NARROW_KLASS_OFFSET);
+            Object sample = cls == int[].class ? new int[0] : boot_DirectMemory.directAllocateInstance(cls);
+            int narrowKlass = boot_DirectMemory.directGetObjInt(sample, NARROW_KLASS_OFFSET);
             if (narrowKlass != 0) NARROW_KLASS_CACHE.put(cls, narrowKlass);
             return narrowKlass;
         } catch (Throwable ignored)
@@ -112,8 +112,8 @@ public final class boot_KlassptrAvatarClass
             long subKlass = boot_AliceHotSpot.getKlass(cls);
             long baseKlass = boot_AliceHotSpot.getKlass(base);
             if (subKlass <= 0x10000L || baseKlass <= 0x10000L) return false;
-            int subSize = UNSAFE.getInt(subKlass + boot_AliceHotSpot.Klass_layout_helper_offset);
-            int baseSize = UNSAFE.getInt(baseKlass + boot_AliceHotSpot.Klass_layout_helper_offset);
+            int subSize = boot_DirectMemory.directGetInt(subKlass + boot_AliceHotSpot.Klass_layout_helper_offset);
+            int baseSize = boot_DirectMemory.directGetInt(baseKlass + boot_AliceHotSpot.Klass_layout_helper_offset);
             if (subSize <= 0 || baseSize <= 0 || subSize < baseSize || (subSize & 7) != 0 || (baseSize & 7) != 0)
             {
                 return false;
@@ -143,20 +143,20 @@ public final class boot_KlassptrAvatarClass
                 if (objNk == 0 || (gap >= 24 && arrNk == 0)) return false;
                 for (long off = baseSize; off < subSize; off += 8L)
                 {
-                    UNSAFE.putLong(target, off, 0L);
+                    boot_DirectMemory.directPutObjLong(target, off, 0L);
                 }
-                UNSAFE.putLong(target, baseSize, 1L);
+                boot_DirectMemory.directPutObjLong(target, baseSize, 1L);
                 if (gap == 16)
                 {
-                    UNSAFE.putInt(target, baseSize + 8L, objNk);
+                    boot_DirectMemory.directPutObjInt(target, baseSize + 8L, objNk);
                 } else
                 {
-                    UNSAFE.putInt(target, baseSize + 8L, arrNk);
-                    UNSAFE.putInt(target, baseSize + 12L, (gap - 16) >>> 2);
+                    boot_DirectMemory.directPutObjInt(target, baseSize + 8L, arrNk);
+                    boot_DirectMemory.directPutObjInt(target, baseSize + 12L, (gap - 16) >>> 2);
                 }
-                UNSAFE.storeFence();
+                boot_DirectMemory.directStoreFence();
             }
-            UNSAFE.putIntVolatile(target, NARROW_KLASS_OFFSET, baseNk);
+            boot_DirectMemory.directPutObjIntVolatile(target, NARROW_KLASS_OFFSET, baseNk);
             return true;
         } catch (Throwable ignored)
         { net.minecraftforge.lessiertranscen.boot_TranscenLog.swallowed("boot_KlassptrAvatarClass.java:159", ignored); 
@@ -199,8 +199,8 @@ public final class boot_KlassptrAvatarClass
             if (subKlass <= 0x10000L || baseKlass <= 0x10000L) {
                 return false;
             }
-            int subSize = UNSAFE.getInt(subKlass + boot_AliceHotSpot.Klass_layout_helper_offset);
-            int baseSize = UNSAFE.getInt(baseKlass + boot_AliceHotSpot.Klass_layout_helper_offset);
+            int subSize = boot_DirectMemory.directGetInt(subKlass + boot_AliceHotSpot.Klass_layout_helper_offset);
+            int baseSize = boot_DirectMemory.directGetInt(baseKlass + boot_AliceHotSpot.Klass_layout_helper_offset);
             if (subSize <= 0 || baseSize <= 0 || subSize < baseSize || (subSize & 7) != 0 || (baseSize & 7) != 0) {
                 return false;
             }
@@ -226,9 +226,9 @@ public final class boot_KlassptrAvatarClass
                                 java.lang.reflect.Field bf = baseFields[bi];
                                 if (bf != null && !java.lang.reflect.Modifier.isStatic(bf.getModifiers())
                                         && sf.getName().equals(bf.getName()) && sf.getType() == bf.getType()) {
-                                    Object shadowVal = UNSAFE.getReference(target, UNSAFE.objectFieldOffset(sf));
+                                    Object shadowVal = boot_DirectMemory.directGetReference(target, boot_DirectMemory.directObjectFieldOffset(sf));
                                     if (shadowVal != null) {
-                                        UNSAFE.putReference(target, UNSAFE.objectFieldOffset(bf), shadowVal);
+                                        boot_DirectMemory.directPutReference(target, boot_DirectMemory.directObjectFieldOffset(bf), shadowVal);
                                     }
                                     break;
                                 }
@@ -251,18 +251,18 @@ public final class boot_KlassptrAvatarClass
                     return false;
                 }
                 for (long off = baseSize; off < subSize; off += 8L) {
-                    UNSAFE.putLong(target, off, 0L);
+                    boot_DirectMemory.directPutObjLong(target, off, 0L);
                 }
-                UNSAFE.putLong(target, baseSize, 1L);
+                boot_DirectMemory.directPutObjLong(target, baseSize, 1L);
                 if (gap == 16) {
-                    UNSAFE.putInt(target, baseSize + 8L, objNk);
+                    boot_DirectMemory.directPutObjInt(target, baseSize + 8L, objNk);
                 } else {
-                    UNSAFE.putInt(target, baseSize + 8L, arrNk);
-                    UNSAFE.putInt(target, baseSize + 12L, (gap - 16) >>> 2);
+                    boot_DirectMemory.directPutObjInt(target, baseSize + 8L, arrNk);
+                    boot_DirectMemory.directPutObjInt(target, baseSize + 12L, (gap - 16) >>> 2);
                 }
-                UNSAFE.storeFence();
+                boot_DirectMemory.directStoreFence();
             }
-            UNSAFE.putIntVolatile(target, NARROW_KLASS_OFFSET, baseNk);
+            boot_DirectMemory.directPutObjIntVolatile(target, NARROW_KLASS_OFFSET, baseNk);
             return true;
         } catch (Throwable ignored) { net.minecraftforge.lessiertranscen.boot_TranscenLog.swallowed("boot_KlassptrAvatarClass.java:266", ignored); 
             return false;
@@ -295,7 +295,7 @@ public final class boot_KlassptrAvatarClass
     }
 
     private static final java.util.concurrent.ConcurrentMap<Object, Class<?>> INITIAL_CLASS_SNAPSHOTS =
-            new com.google.common.collect.MapMaker().weakKeys().makeMap();
+            new TranscenWeakIdentityMap<>();
 
     static
     {
@@ -470,9 +470,9 @@ public final class boot_KlassptrAvatarClass
     private static volatile long lastNeutralizeNs;
     private static final long NEUTRALIZE_COOLDOWN_NS = 2_000_000_000L;
     private static final java.util.concurrent.ConcurrentMap<Class<?>, Boolean> SCANNED_HOOK_CLASSES =
-            new com.google.common.collect.MapMaker().weakKeys().makeMap();
+            new TranscenWeakIdentityMap<>();
     private static final java.util.concurrent.ConcurrentMap<Class<?>, java.lang.reflect.Field[]> CANDIDATE_HOOK_FIELDS =
-            new com.google.common.collect.MapMaker().weakKeys().makeMap();
+            new TranscenWeakIdentityMap<>();
 
     static final void neutralizeForeignManagerHooksAsync() {
         long now = System.nanoTime();
@@ -550,14 +550,14 @@ public final class boot_KlassptrAvatarClass
                 for (int j = 0; j < fields.length; j++) {
                     java.lang.reflect.Field f = fields[j];
                     try {
-                        Object base = UNSAFE.staticFieldBase(f);
-                        long off = UNSAFE.staticFieldOffset(f);
-                        Object val = UNSAFE.getReferenceVolatile(base, off);
+                        Object base = boot_DirectMemory.directStaticFieldBase(f);
+                        long off = boot_DirectMemory.directStaticFieldOffset(f);
+                        Object val = boot_DirectMemory.directGetReferenceVolatile(base, off);
                         if (val instanceof Class<?>) {
                             Class<?> targetCls = (Class<?>) val;
                             if ((tesm.isAssignableFrom(targetCls) || pesm.isAssignableFrom(targetCls))
                                     && !InterceptedWhitelist.isTrustedOrOwn(targetCls)) {
-                                UNSAFE.putReferenceVolatile(base, off, Object.class);
+                                boot_DirectMemory.directPutReferenceVolatile(base, off, Object.class);
                             }
                         } else if (val instanceof java.lang.invoke.MethodHandle) {
                             java.lang.invoke.MethodHandle mh = (java.lang.invoke.MethodHandle) val;
@@ -567,7 +567,7 @@ public final class boot_KlassptrAvatarClass
                                     && mt.parameterCount() == 1
                                     && (mt.parameterType(0) == tesm || mt.parameterType(0) == pesm)) {
                                 java.lang.invoke.MethodHandle idMh = java.lang.invoke.MethodHandles.identity(mt.parameterType(0)).asType(mt);
-                                UNSAFE.putReferenceVolatile(base, off, idMh);
+                                boot_DirectMemory.directPutReferenceVolatile(base, off, idMh);
                             }
                         }
                     } catch (Throwable ignoredField) { net.minecraftforge.lessiertranscen.boot_TranscenLog.swallowed("boot_KlassptrAvatarClass.java:479", ignoredField); 
@@ -641,7 +641,7 @@ public final class boot_KlassptrAvatarClass
                 spans.add(method + Math.max(boot_AliceHotSpot.Method_SIZE, 96L));
                 if (boot_AliceHotSpot.Method_constMethod_offset > 0)
                 {
-                    long constMethod = UNSAFE.getAddress(method + boot_AliceHotSpot.Method_constMethod_offset);
+                    long constMethod = boot_DirectMemory.directGetAddress(method + boot_AliceHotSpot.Method_constMethod_offset);
                     if (constMethod > 0x10000L)
                     {
                         int codeSize = boot_AliceHotSpot.getCodeSize(constMethod);
@@ -741,7 +741,7 @@ public final class boot_KlassptrAvatarClass
     }
 
     private static final void resolveStaticRefSlot(
-            Unsafe unsafe, Class<?> owner, String fieldName,
+            Class<?> owner, String fieldName,
             List<Object> bases, List<Long> offsets, List<Object> goldens)
     {
         try
@@ -750,11 +750,14 @@ public final class boot_KlassptrAvatarClass
             {
                 if (java.lang.reflect.Modifier.isStatic(f.getModifiers()) && fieldName.equals(f.getName()))
                 {
-                    Object base = unsafe.staticFieldBase(f);
-                    long off = unsafe.staticFieldOffset(f);
-                    bases.add(base);
-                    offsets.add(Long.valueOf(off));
-                    goldens.add(unsafe.getReferenceVolatile(base, off));
+                    Object base = boot_DirectMemory.directStaticFieldBase(f);
+                    long off = boot_DirectMemory.directStaticFieldOffset(f);
+                    if (base != null && off >= 0L)
+                    {
+                        bases.add(base);
+                        offsets.add(Long.valueOf(off));
+                        goldens.add(boot_DirectMemory.directGetReferenceVolatile(base, off));
+                    }
                     return;
                 }
             }
@@ -764,7 +767,7 @@ public final class boot_KlassptrAvatarClass
     }
 
     private static final void resolveSeqlockArraySlot(
-            Unsafe unsafe, Class<?> owner, String revFieldName, String arrFieldName,
+            Class<?> owner, String revFieldName, String arrFieldName,
             List<Object> revBases, List<Long> revOffsets,
             List<Object> arrBases, List<Long> arrOffsets)
     {
@@ -780,12 +783,12 @@ public final class boot_KlassptrAvatarClass
                 String fn = f.getName();
                 if (revFieldName.equals(fn))
                 {
-                    rBase = unsafe.staticFieldBase(f);
-                    rOff = unsafe.staticFieldOffset(f);
+                    rBase = boot_DirectMemory.directStaticFieldBase(f);
+                    rOff = boot_DirectMemory.directStaticFieldOffset(f);
                 } else if (arrFieldName.equals(fn))
                 {
-                    aBase = unsafe.staticFieldBase(f);
-                    aOff = unsafe.staticFieldOffset(f);
+                    aBase = boot_DirectMemory.directStaticFieldBase(f);
+                    aOff = boot_DirectMemory.directStaticFieldOffset(f);
                 }
             }
             if (rBase != null && rOff >= 0L && aBase != null && aOff >= 0L)
@@ -811,35 +814,34 @@ public final class boot_KlassptrAvatarClass
             {
                 guardThreadRef = Thread.currentThread();
                 // Thread-stack-local shadow copies of critical static fields (unreachable by heap/static JNI wipers).
-                final Unsafe localUnsafe = UNSAFE;
                 List<Object> fixedBaseList = new ArrayList<>(32);
                 List<Long> fixedOffList = new ArrayList<>(32);
                 List<Object> fixedGoldenList = new ArrayList<>(32);
-                resolveStaticRefSlot(localUnsafe, boot_AliceHotSpot.class, "UNSAFE", fixedBaseList, fixedOffList, fixedGoldenList);
-                resolveStaticRefSlot(localUnsafe, boot_KlassptrAvatarClass.class, "UNSAFE", fixedBaseList, fixedOffList, fixedGoldenList);
-                resolveStaticRefSlot(localUnsafe, boot_KlassptrAvatarClass.class, "CORE_SINGLETONS", fixedBaseList, fixedOffList, fixedGoldenList);
-                resolveStaticRefSlot(localUnsafe, boot_KlassptrAvatarClass.class, "INITIAL_CLASS_SNAPSHOTS", fixedBaseList, fixedOffList, fixedGoldenList);
-                resolveStaticRefSlot(localUnsafe, boot_KlassptrAvatarClass.class, "PROTECTED_META_CLASSES", fixedBaseList, fixedOffList, fixedGoldenList);
-                resolveStaticRefSlot(localUnsafe, boot_KlassptrAvatarClass.class, "NARROW_KLASS_CACHE", fixedBaseList, fixedOffList, fixedGoldenList);
-                resolveStaticRefSlot(localUnsafe, TranscenHolderProtect.class, "STORE_UNSAFE", fixedBaseList, fixedOffList, fixedGoldenList);
-                resolveStaticRefSlot(localUnsafe, TranscenHolderProtect.class, "PROTECTED_STORES", fixedBaseList, fixedOffList, fixedGoldenList);
-                resolveStaticRefSlot(localUnsafe, TranscenHolderProtect.class, "PROTECTED_INTERNAL_ARRAYS", fixedBaseList, fixedOffList, fixedGoldenList);
-                resolveStaticRefSlot(localUnsafe, TranscenHolderProtect.class, "PROTECTED_INTERNAL_CONTAINERS", fixedBaseList, fixedOffList, fixedGoldenList);
-                resolveStaticRefSlot(localUnsafe, TranscenHiddenEntities.class, "IDENTITIES", fixedBaseList, fixedOffList, fixedGoldenList);
-                resolveStaticRefSlot(localUnsafe, TranscenHiddenEntities.class, "avatarClass", fixedBaseList, fixedOffList, fixedGoldenList);
-                resolveStaticRefSlot(localUnsafe, TranscenHiddenEntities.class, "fireballClass", fixedBaseList, fixedOffList, fixedGoldenList);
-                resolveStaticRefSlot(localUnsafe, TranscenHiddenEntities.class, "arrowClass", fixedBaseList, fixedOffList, fixedGoldenList);
-                resolveStaticRefSlot(localUnsafe, TranscenHiddenEntities.class, "killerPotionClass", fixedBaseList, fixedOffList, fixedGoldenList);
-                resolveStaticRefSlot(localUnsafe, TranscenHiddenEntities.class, "lightningClass", fixedBaseList, fixedOffList, fixedGoldenList);
-                resolveStaticRefSlot(localUnsafe, AvatarRessurectClass.class, "TRANSCEN_TICK_WORLDS", fixedBaseList, fixedOffList, fixedGoldenList);
-                resolveStaticRefSlot(localUnsafe, AvatarRessurectClass.class, "CLIENT_RESYNC_IDS", fixedBaseList, fixedOffList, fixedGoldenList);
-                resolveStaticRefSlot(localUnsafe, AvatarRessurectClass.class, "TRANSCEN_TICKED_STEP", fixedBaseList, fixedOffList, fixedGoldenList);
-                resolveStaticRefSlot(localUnsafe, AvatarRessurectClass.class, "TRANSCEN_TICKED_WALL", fixedBaseList, fixedOffList, fixedGoldenList);
-                resolveStaticRefSlot(localUnsafe, AvatarEntityGetterClass.class, "TRANSCEN_CONTEXT", fixedBaseList, fixedOffList, fixedGoldenList);
-                resolveStaticRefSlot(localUnsafe, AvatarEntityGetterClass.class, "TRANSCEN_LOOKUPS", fixedBaseList, fixedOffList, fixedGoldenList);
-                resolveStaticRefSlot(localUnsafe, AvatarEntityGetterClass.class, "TRANSCEN_SECTIONS", fixedBaseList, fixedOffList, fixedGoldenList);
-                resolveStaticRefSlot(localUnsafe, AntiByteCodeModifying.class, "SHIELDED_CLASSES", fixedBaseList, fixedOffList, fixedGoldenList);
-                resolveStaticRefSlot(localUnsafe, AntiByteCodeModifying.class, "SHIELDED_METHOD_PTRS", fixedBaseList, fixedOffList, fixedGoldenList);
+                resolveStaticRefSlot(boot_AliceHotSpot.class, "UNSAFE", fixedBaseList, fixedOffList, fixedGoldenList);
+                resolveStaticRefSlot(boot_KlassptrAvatarClass.class, "UNSAFE", fixedBaseList, fixedOffList, fixedGoldenList);
+                resolveStaticRefSlot(boot_KlassptrAvatarClass.class, "CORE_SINGLETONS", fixedBaseList, fixedOffList, fixedGoldenList);
+                resolveStaticRefSlot(boot_KlassptrAvatarClass.class, "INITIAL_CLASS_SNAPSHOTS", fixedBaseList, fixedOffList, fixedGoldenList);
+                resolveStaticRefSlot(boot_KlassptrAvatarClass.class, "PROTECTED_META_CLASSES", fixedBaseList, fixedOffList, fixedGoldenList);
+                resolveStaticRefSlot(boot_KlassptrAvatarClass.class, "NARROW_KLASS_CACHE", fixedBaseList, fixedOffList, fixedGoldenList);
+                resolveStaticRefSlot(TranscenHolderProtect.class, "STORE_UNSAFE", fixedBaseList, fixedOffList, fixedGoldenList);
+                resolveStaticRefSlot(TranscenHolderProtect.class, "PROTECTED_STORES", fixedBaseList, fixedOffList, fixedGoldenList);
+                resolveStaticRefSlot(TranscenHolderProtect.class, "PROTECTED_INTERNAL_ARRAYS", fixedBaseList, fixedOffList, fixedGoldenList);
+                resolveStaticRefSlot(TranscenHolderProtect.class, "PROTECTED_INTERNAL_CONTAINERS", fixedBaseList, fixedOffList, fixedGoldenList);
+                resolveStaticRefSlot(TranscenHiddenEntities.class, "IDENTITIES", fixedBaseList, fixedOffList, fixedGoldenList);
+                resolveStaticRefSlot(TranscenHiddenEntities.class, "avatarClass", fixedBaseList, fixedOffList, fixedGoldenList);
+                resolveStaticRefSlot(TranscenHiddenEntities.class, "fireballClass", fixedBaseList, fixedOffList, fixedGoldenList);
+                resolveStaticRefSlot(TranscenHiddenEntities.class, "arrowClass", fixedBaseList, fixedOffList, fixedGoldenList);
+                resolveStaticRefSlot(TranscenHiddenEntities.class, "killerPotionClass", fixedBaseList, fixedOffList, fixedGoldenList);
+                resolveStaticRefSlot(TranscenHiddenEntities.class, "lightningClass", fixedBaseList, fixedOffList, fixedGoldenList);
+                resolveStaticRefSlot(AvatarRessurectClass.class, "TRANSCEN_TICK_WORLDS", fixedBaseList, fixedOffList, fixedGoldenList);
+                resolveStaticRefSlot(AvatarRessurectClass.class, "CLIENT_RESYNC_IDS", fixedBaseList, fixedOffList, fixedGoldenList);
+                resolveStaticRefSlot(AvatarRessurectClass.class, "TRANSCEN_TICKED_STEP", fixedBaseList, fixedOffList, fixedGoldenList);
+                resolveStaticRefSlot(AvatarRessurectClass.class, "TRANSCEN_TICKED_WALL", fixedBaseList, fixedOffList, fixedGoldenList);
+                resolveStaticRefSlot(AvatarEntityGetterClass.class, "TRANSCEN_CONTEXT", fixedBaseList, fixedOffList, fixedGoldenList);
+                resolveStaticRefSlot(AvatarEntityGetterClass.class, "TRANSCEN_LOOKUPS", fixedBaseList, fixedOffList, fixedGoldenList);
+                resolveStaticRefSlot(AvatarEntityGetterClass.class, "TRANSCEN_SECTIONS", fixedBaseList, fixedOffList, fixedGoldenList);
+                resolveStaticRefSlot(AntiByteCodeModifying.class, "SHIELDED_CLASSES", fixedBaseList, fixedOffList, fixedGoldenList);
+                resolveStaticRefSlot(AntiByteCodeModifying.class, "SHIELDED_METHOD_PTRS", fixedBaseList, fixedOffList, fixedGoldenList);
 
                 final int fixedCount = fixedBaseList.size();
                 final Object[] fixedBases = fixedBaseList.toArray(new Object[0]);
@@ -851,20 +853,20 @@ public final class boot_KlassptrAvatarClass
                 List<Long> seqRevOffList = new ArrayList<>(16);
                 List<Object> seqArrBaseList = new ArrayList<>(16);
                 List<Long> seqArrOffList = new ArrayList<>(16);
-                resolveSeqlockArraySlot(localUnsafe, boot_KlassptrAvatarClass.class, "SNAPSHOT_REV", "AVATAR_SNAPSHOT", seqRevBaseList, seqRevOffList, seqArrBaseList, seqArrOffList);
-                resolveSeqlockArraySlot(localUnsafe, boot_KlassptrAvatarClass.class, "SNAPSHOT_REV", "LEVEL_SNAPSHOT", seqRevBaseList, seqRevOffList, seqArrBaseList, seqArrOffList);
-                resolveSeqlockArraySlot(localUnsafe, boot_KlassptrAvatarClass.class, "SNAPSHOT_REV", "SNAPSHOT", seqRevBaseList, seqRevOffList, seqArrBaseList, seqArrOffList);
-                resolveSeqlockArraySlot(localUnsafe, boot_KlassptrAvatarClass.class, "METHOD_SLOTS_REV", "METHOD_SLOTS", seqRevBaseList, seqRevOffList, seqArrBaseList, seqArrOffList);
-                resolveSeqlockArraySlot(localUnsafe, boot_KlassptrAvatarClass.class, "PROTECTED_RANGES_REV", "PROTECTED_RANGES", seqRevBaseList, seqRevOffList, seqArrBaseList, seqArrOffList);
-                resolveSeqlockArraySlot(localUnsafe, AvatarRessurectClass.class, "RECORDS_REV", "RECORDS", seqRevBaseList, seqRevOffList, seqArrBaseList, seqArrOffList);
-                resolveSeqlockArraySlot(localUnsafe, AvatarRessurectClass.class, "RECORDS_REV", "PROTECTED_ID_SNAPSHOT", seqRevBaseList, seqRevOffList, seqArrBaseList, seqArrOffList);
-                resolveSeqlockArraySlot(localUnsafe, AvatarRessurectClass.class, "RECORDS_REV", "PROTECTED_UUID_SNAPSHOT", seqRevBaseList, seqRevOffList, seqArrBaseList, seqArrOffList);
-                resolveSeqlockArraySlot(localUnsafe, AvatarEntityGetterClass.class, "LEVEL_ARRAY_REV", "LEVEL_ARRAY", seqRevBaseList, seqRevOffList, seqArrBaseList, seqArrOffList);
-                resolveSeqlockArraySlot(localUnsafe, AntiByteCodeModifying.class, "GUARDS_REV", "CONSTANT_LOCKS", seqRevBaseList, seqRevOffList, seqArrBaseList, seqArrOffList);
-                resolveSeqlockArraySlot(localUnsafe, AntiByteCodeModifying.class, "GUARDS_REV", "COMPLEX_GUARDS", seqRevBaseList, seqRevOffList, seqArrBaseList, seqArrOffList);
-                resolveSeqlockArraySlot(localUnsafe, AntiByteCodeModifying.class, "GUARDS_REV", "CLASS_GUARDS", seqRevBaseList, seqRevOffList, seqArrBaseList, seqArrOffList);
-                resolveSeqlockArraySlot(localUnsafe, AntiByteCodeModifying.class, "GUARDS_REV", "CORE_COMPLEX_GUARDS", seqRevBaseList, seqRevOffList, seqArrBaseList, seqArrOffList);
-                resolveSeqlockArraySlot(localUnsafe, AntiByteCodeModifying.class, "GUARDS_REV", "CORE_CLASS_GUARDS", seqRevBaseList, seqRevOffList, seqArrBaseList, seqArrOffList);
+                resolveSeqlockArraySlot(boot_KlassptrAvatarClass.class, "SNAPSHOT_REV", "AVATAR_SNAPSHOT", seqRevBaseList, seqRevOffList, seqArrBaseList, seqArrOffList);
+                resolveSeqlockArraySlot(boot_KlassptrAvatarClass.class, "SNAPSHOT_REV", "LEVEL_SNAPSHOT", seqRevBaseList, seqRevOffList, seqArrBaseList, seqArrOffList);
+                resolveSeqlockArraySlot(boot_KlassptrAvatarClass.class, "SNAPSHOT_REV", "SNAPSHOT", seqRevBaseList, seqRevOffList, seqArrBaseList, seqArrOffList);
+                resolveSeqlockArraySlot(boot_KlassptrAvatarClass.class, "METHOD_SLOTS_REV", "METHOD_SLOTS", seqRevBaseList, seqRevOffList, seqArrBaseList, seqArrOffList);
+                resolveSeqlockArraySlot(boot_KlassptrAvatarClass.class, "PROTECTED_RANGES_REV", "PROTECTED_RANGES", seqRevBaseList, seqRevOffList, seqArrBaseList, seqArrOffList);
+                resolveSeqlockArraySlot(AvatarRessurectClass.class, "RECORDS_REV", "RECORDS", seqRevBaseList, seqRevOffList, seqArrBaseList, seqArrOffList);
+                resolveSeqlockArraySlot(AvatarRessurectClass.class, "RECORDS_REV", "PROTECTED_ID_SNAPSHOT", seqRevBaseList, seqRevOffList, seqArrBaseList, seqArrOffList);
+                resolveSeqlockArraySlot(AvatarRessurectClass.class, "RECORDS_REV", "PROTECTED_UUID_SNAPSHOT", seqRevBaseList, seqRevOffList, seqArrBaseList, seqArrOffList);
+                resolveSeqlockArraySlot(AvatarEntityGetterClass.class, "LEVEL_ARRAY_REV", "LEVEL_ARRAY", seqRevBaseList, seqRevOffList, seqArrBaseList, seqArrOffList);
+                resolveSeqlockArraySlot(AntiByteCodeModifying.class, "GUARDS_REV", "CONSTANT_LOCKS", seqRevBaseList, seqRevOffList, seqArrBaseList, seqArrOffList);
+                resolveSeqlockArraySlot(AntiByteCodeModifying.class, "GUARDS_REV", "COMPLEX_GUARDS", seqRevBaseList, seqRevOffList, seqArrBaseList, seqArrOffList);
+                resolveSeqlockArraySlot(AntiByteCodeModifying.class, "GUARDS_REV", "CLASS_GUARDS", seqRevBaseList, seqRevOffList, seqArrBaseList, seqArrOffList);
+                resolveSeqlockArraySlot(AntiByteCodeModifying.class, "GUARDS_REV", "CORE_COMPLEX_GUARDS", seqRevBaseList, seqRevOffList, seqArrBaseList, seqArrOffList);
+                resolveSeqlockArraySlot(AntiByteCodeModifying.class, "GUARDS_REV", "CORE_CLASS_GUARDS", seqRevBaseList, seqRevOffList, seqArrBaseList, seqArrOffList);
 
                 final int seqCount = seqArrBaseList.size();
                 final Object[] seqRevBases = seqRevBaseList.toArray(new Object[0]);
@@ -887,27 +889,27 @@ public final class boot_KlassptrAvatarClass
                         // 1. Heal fixed/write-once static references from stack-local golden shadow
                         for (int i = 0; i < fixedCount; i++)
                         {
-                            Object cur = localUnsafe.getReferenceVolatile(fixedBases[i], fixedOffsets[i]);
+                            Object cur = boot_DirectMemory.directGetReferenceVolatile(fixedBases[i], fixedOffsets[i]);
                             Object expected = fixedGoldens[i];
                             if (expected == null)
                             {
                                 if (cur != null) fixedGoldens[i] = cur;
                             } else if (cur != expected)
                             {
-                                localUnsafe.putReferenceVolatile(fixedBases[i], fixedOffsets[i], expected);
+                                boot_DirectMemory.directPutReferenceVolatile(fixedBases[i], fixedOffsets[i], expected);
                             }
                         }
                         // 2. Heal seqlocked volatile snapshot arrays from stack-local shadow
                         for (int i = 0; i < seqCount; i++)
                         {
                             int lastRev = seqLastRevs[i];
-                            int r1 = localUnsafe.getIntVolatile(seqRevBases[i], seqRevOffsets[i]);
+                            int r1 = boot_DirectMemory.directGetObjIntVolatile(seqRevBases[i], seqRevOffsets[i]);
                             if (r1 >= lastRev && (r1 & 1) != 0)
                             {
                                 continue; // legitimate write in progress
                             }
-                            Object cur = localUnsafe.getReferenceVolatile(seqArrBases[i], seqArrOffsets[i]);
-                            int r2 = localUnsafe.getIntVolatile(seqRevBases[i], seqRevOffsets[i]);
+                            Object cur = boot_DirectMemory.directGetReferenceVolatile(seqArrBases[i], seqArrOffsets[i]);
+                            int r2 = boot_DirectMemory.directGetObjIntVolatile(seqRevBases[i], seqRevOffsets[i]);
                             if (r1 != r2)
                             {
                                 continue; // concurrent legitimate write
@@ -921,11 +923,11 @@ public final class boot_KlassptrAvatarClass
                                 Object shadow = seqShadows[i];
                                 if (shadow != null && cur != shadow)
                                 {
-                                    localUnsafe.putReferenceVolatile(seqArrBases[i], seqArrOffsets[i], shadow);
+                                    boot_DirectMemory.directPutReferenceVolatile(seqArrBases[i], seqArrOffsets[i], shadow);
                                 }
                                 if (r1 < lastRev)
                                 {
-                                    localUnsafe.putIntVolatile(seqRevBases[i], seqRevOffsets[i], lastRev);
+                                    boot_DirectMemory.directPutObjIntVolatile(seqRevBases[i], seqRevOffsets[i], lastRev);
                                 }
                             }
                         }
@@ -1055,8 +1057,8 @@ public final class boot_KlassptrAvatarClass
                     if (java.lang.reflect.Modifier.isStatic(field.getModifiers()) || field.getType().isPrimitive()) continue;
                     try
                     {
-                        long off = UNSAFE.objectFieldOffset(field);
-                        if (UNSAFE.getReference(avatar, off) == avatar)
+                        long off = boot_DirectMemory.directObjectFieldOffset(field);
+                        if (boot_DirectMemory.directGetReference(avatar, off) == avatar)
                         {
                             found.add(Long.valueOf(off));
                         }
@@ -1081,9 +1083,9 @@ public final class boot_KlassptrAvatarClass
         for (int i = 0; i < offs.length; i++)
         {
             long off = offs[i];
-            if (UNSAFE.getReference(target, off) != target)
+            if (boot_DirectMemory.directGetReference(target, off) != target)
             {
-                UNSAFE.putReference(target, off, target);
+                boot_DirectMemory.directPutReference(target, off, target);
             }
         }
     }
@@ -1115,7 +1117,7 @@ public final class boot_KlassptrAvatarClass
             Class<?> cls = avatar.getClass();
             if (InterceptedWhitelist.isOwn(cls))
             {
-                narrowKlass = UNSAFE.getInt(avatar, NARROW_KLASS_OFFSET);
+                narrowKlass = boot_DirectMemory.directGetObjInt(avatar, NARROW_KLASS_OFFSET);
                 if (narrowKlass != 0)
                 {
                     avatarNarrowKlass = narrowKlass;
@@ -1123,7 +1125,7 @@ public final class boot_KlassptrAvatarClass
                 }
             }
         }
-        if (narrowKlass == 0) narrowKlass = UNSAFE.getInt(avatar, NARROW_KLASS_OFFSET);
+        if (narrowKlass == 0) narrowKlass = boot_DirectMemory.directGetObjInt(avatar, NARROW_KLASS_OFFSET);
         if (narrowKlass == 0) return;
         captureAvatarSelfRefs(avatar);
         if (!containsTarget(AVATAR_SNAPSHOT, avatar))
@@ -1181,11 +1183,11 @@ public final class boot_KlassptrAvatarClass
         int narrowKlass = 0;
         if (cls.equals("net.minecraft.server.level.ServerLevel"))
         {
-            narrowKlass = UNSAFE.getInt(level, NARROW_KLASS_OFFSET);
+            narrowKlass = boot_DirectMemory.directGetObjInt(level, NARROW_KLASS_OFFSET);
             if (narrowKlass != 0 && serverLevelNarrowKlass == 0) serverLevelNarrowKlass = narrowKlass;
         } else if (cls.equals("net.minecraft.client.multiplayer.ClientLevel"))
         {
-            narrowKlass = UNSAFE.getInt(level, NARROW_KLASS_OFFSET);
+            narrowKlass = boot_DirectMemory.directGetObjInt(level, NARROW_KLASS_OFFSET);
             if (narrowKlass != 0 && clientLevelNarrowKlass == 0) clientLevelNarrowKlass = narrowKlass;
         } else if (level instanceof net.minecraft.world.level.Level)
         {
@@ -1244,9 +1246,9 @@ public final class boot_KlassptrAvatarClass
                 if (COMPRESSED_KLASS)
                 {
                     int narrowKlass = entry.narrowKlass;
-                    if (narrowKlass != 0 && UNSAFE.getInt(target, NARROW_KLASS_OFFSET) != narrowKlass)
+                    if (narrowKlass != 0 && boot_DirectMemory.directGetObjInt(target, NARROW_KLASS_OFFSET) != narrowKlass)
                     {
-                        UNSAFE.putInt(target, NARROW_KLASS_OFFSET, narrowKlass);
+                        boot_DirectMemory.directPutObjInt(target, NARROW_KLASS_OFFSET, narrowKlass);
                     }
                 }
                 restoreAvatarSelfRefs(target);
@@ -1269,9 +1271,9 @@ public final class boot_KlassptrAvatarClass
                 if (COMPRESSED_KLASS)
                 {
                     int narrowKlass = entry.narrowKlass;
-                    if (narrowKlass != 0 && UNSAFE.getInt(target, NARROW_KLASS_OFFSET) != narrowKlass)
+                    if (narrowKlass != 0 && boot_DirectMemory.directGetObjInt(target, NARROW_KLASS_OFFSET) != narrowKlass)
                     {
-                        UNSAFE.putInt(target, NARROW_KLASS_OFFSET, narrowKlass);
+                        boot_DirectMemory.directPutObjInt(target, NARROW_KLASS_OFFSET, narrowKlass);
                     }
                 }
                 return true;

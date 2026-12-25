@@ -55,6 +55,78 @@ public final class VanillaClassRestorer
     private static final Set<String> INDEXED_FOREIGN_NAMES = ConcurrentHashMap.newKeySet();
     private static final Map<String, Boolean> SHARED_FOREIGN_OWNER_CACHE = new ConcurrentHashMap<String, Boolean>();
     private static volatile boolean allReturnRestoreEnabled;
+    private static volatile List<String> targetedStripPrefixes;
+    private static final Map<Class<?>, byte[]> CAPTURED_STRIPPED_BYTES = new ConcurrentHashMap<Class<?>, byte[]>();
+    private static final Map<Class<?>, Set<String>> STRIPPED_CLASS_PREFIXES = new ConcurrentHashMap<Class<?>, Set<String>>();
+
+    static final boolean isTargetedStripActive(Class<?> type) {
+        return targetedStripPrefixes != null && type != null && ACTIVE_RESTORE_TARGETS.contains(type);
+    }
+
+    static final void captureStrippedOutput(Class<?> type, byte[] finalBytes) {
+        if (type != null && finalBytes != null && finalBytes.length >= 16
+                && isTargetedStripActive(type) && MERGED_IN_TRANSFORM.contains(type)) {
+            CAPTURED_STRIPPED_BYTES.put(type, finalBytes);
+        }
+    }
+
+    private static final Map<String, Integer> STRIPPED_GLOBAL_PREFIX_COUNTS = new ConcurrentHashMap<String, Integer>();
+
+    private static final boolean isAlreadyStrippedForAll(Class<?> cls, List<String> prefixes) {
+        Set<String> done = STRIPPED_CLASS_PREFIXES.get(cls);
+        if (done == null || done.isEmpty()) return false;
+        for (int i = 0; i < prefixes.size(); i++) {
+            String req = prefixes.get(i);
+            if (done.contains(req)) continue;
+            boolean covered = false;
+            for (String d : done) {
+                if (req.startsWith(d)) {
+                    covered = true;
+                    break;
+                }
+            }
+            if (!covered) return false;
+        }
+        return true;
+    }
+
+    private static final boolean isAllGloballyStrippedAtLoadedCount(List<String> prefixes, int loadedCount) {
+        if (STRIPPED_GLOBAL_PREFIX_COUNTS.isEmpty()) return false;
+        for (int i = 0; i < prefixes.size(); i++) {
+            String req = prefixes.get(i);
+            boolean covered = false;
+            for (Map.Entry<String, Integer> e : STRIPPED_GLOBAL_PREFIX_COUNTS.entrySet()) {
+                if (req.startsWith(e.getKey()) && e.getValue().intValue() >= loadedCount) {
+                    covered = true;
+                    break;
+                }
+            }
+            if (!covered) return false;
+        }
+        return true;
+    }
+
+    private static final void markStrippedForPrefixes(Class<?> cls, List<String> prefixes) {
+        Set<String> done = STRIPPED_CLASS_PREFIXES.computeIfAbsent(cls, k -> ConcurrentHashMap.newKeySet());
+        done.addAll(prefixes);
+    }
+
+    static final class PreparedPrefixStrip {
+        final List<String> prefixes;
+        final List<String> effectivePrefixes;
+        final List<Class<?>> dirty;
+        final List<Class<?>> injectedBridges;
+        final int loadedCount;
+
+        PreparedPrefixStrip(List<String> prefixes, List<String> effectivePrefixes,
+                List<Class<?>> dirty, List<Class<?>> injectedBridges, int loadedCount) {
+            this.prefixes = prefixes;
+            this.effectivePrefixes = effectivePrefixes;
+            this.dirty = dirty;
+            this.injectedBridges = injectedBridges;
+            this.loadedCount = loadedCount;
+        }
+    }
 
     private static final class PreparedRedefine {
         final Class<?> type;
@@ -106,7 +178,9 @@ public final class VanillaClassRestorer
                     || InterceptedWhitelist.isTransformPipelineClass(c)) {
                 continue;
             }
-            if (InterceptedWhitelist.isMinecraft(c) || InterceptedWhitelist.isForge(c)) {
+            if (InterceptedWhitelist.isMinecraft(c) || InterceptedWhitelist.isForge(c)
+                    || InterceptedWhitelist.isRestorableLibrary(c)
+                    || InterceptedWhitelist.isRestorableJdkClass(c)) {
                 INDEXED_VANILLA_CLASSES.add(c);
             }
         }
@@ -122,6 +196,7 @@ public final class VanillaClassRestorer
             "net/minecraft/client/multiplayer/MultiPlayerGameMode",
             "net/minecraft/client/multiplayer/ClientPacketListener",
             "net/minecraft/client/multiplayer/ClientLevel",
+            "net/minecraft/client/particle/ParticleEngine",
             "net/minecraft/client/renderer/ItemInHandRenderer",
             "net/minecraft/client/renderer/GameRenderer",
             "net/minecraft/client/renderer/LevelRenderer",
@@ -142,6 +217,9 @@ public final class VanillaClassRestorer
             "net/minecraft/world/level/entity/PersistentEntitySectionManager",
             "net/minecraft/world/level/entity/TransientEntitySectionManager",
             "net/minecraft/world/level/entity/LevelEntityGetterAdapter",
+            "net/minecraft/util/ClassInstanceMultiMap",
+            "net/minecraft/util/SortedArraySet",
+            "net/minecraft/network/syncher/SynchedEntityData",
             "net/minecraft/server/level/ChunkMap",
             "net/minecraft/server/level/ChunkMap$TrackedEntity",
             "net/minecraft/server/commands/SayCommand",
@@ -151,9 +229,24 @@ public final class VanillaClassRestorer
             "net/minecraft/client/sounds/SoundEngine",
             "net/minecraft/client/sounds/SoundEngineExecutor",
             "com/mojang/blaze3d/platform/Window",
+            "com/mojang/blaze3d/pipeline/RenderTarget",
             "com/mojang/blaze3d/systems/RenderSystem",
             "com/mojang/blaze3d/vertex/BufferBuilder",
-            "com/mojang/blaze3d/vertex/VertexConsumer"
+            "com/mojang/blaze3d/vertex/VertexConsumer",
+            "net/minecraft/world/level/block/state/StateHolder",
+            "net/minecraftforge/eventbus/EventBus",
+            "net/minecraft/client/gui/screens/Screen",
+            "net/minecraft/client/gui/Gui",
+            "net/minecraft/client/gui/GuiGraphics",
+            "net/minecraft/client/MouseHandler",
+            "net/minecraft/client/KeyboardHandler",
+            "net/minecraft/client/KeyMapping",
+            "com/mojang/blaze3d/platform/InputConstants",
+            "net/minecraftforge/client/settings/KeyConflictContext$2",
+            "net/minecraftforge/client/ForgeHooksClient",
+            "net/minecraftforge/client/gui/overlay/ForgeGui",
+            "net/minecraft/client/gui/screens/inventory/CreativeModeInventoryScreen",
+            "net/minecraft/client/gui/screens/inventory/AbstractContainerScreen"
     );
 
     /**
@@ -197,18 +290,22 @@ public final class VanillaClassRestorer
     private static final java.lang.invoke.MethodHandle CP_GET_SIZE;
     private static final java.lang.invoke.MethodHandle CP_GET_TAG;
     private static final java.lang.invoke.MethodHandle CP_GET_MEMBER_REF;
+    private static final java.lang.invoke.MethodHandle CP_GET_UTF8;
     private static final Object CP_TAG_FIELDREF;
     private static final Object CP_TAG_METHODREF;
     private static final Object CP_TAG_INTERFACEMETHODREF;
+    private static final Object CP_TAG_UTF8;
 
     static {
         java.lang.invoke.MethodHandle getCp = null;
         java.lang.invoke.MethodHandle getSize = null;
         java.lang.invoke.MethodHandle getTag = null;
         java.lang.invoke.MethodHandle getMember = null;
+        java.lang.invoke.MethodHandle getUtf8 = null;
         Object tagField = null;
         Object tagMethod = null;
         Object tagIface = null;
+        Object tagUtf8 = null;
         try {
             java.lang.invoke.MethodHandles.Lookup lk = boot_AliceHotSpot.TRUSTED_LOOKUP;
             Class<?> cpCls = Class.forName("jdk.internal.reflect.ConstantPool");
@@ -221,6 +318,8 @@ public final class VanillaClassRestorer
                     .asType(java.lang.invoke.MethodType.methodType(Object.class, Object.class, int.class));
             getMember = lk.findVirtual(cpCls, "getMemberRefInfoAt", java.lang.invoke.MethodType.methodType(String[].class, int.class))
                     .asType(java.lang.invoke.MethodType.methodType(String[].class, Object.class, int.class));
+            getUtf8 = lk.findVirtual(cpCls, "getUTF8At", java.lang.invoke.MethodType.methodType(String.class, int.class))
+                    .asType(java.lang.invoke.MethodType.methodType(String.class, Object.class, int.class));
             Object[] constants = tagCls.getEnumConstants();
             if (constants != null) {
                 for (int i = 0; i < constants.length; i++) {
@@ -231,6 +330,8 @@ public final class VanillaClassRestorer
                         tagMethod = constants[i];
                     } else if ("INTERFACEMETHODREF".equals(en)) {
                         tagIface = constants[i];
+                    } else if ("UTF8".equals(en)) {
+                        tagUtf8 = constants[i];
                     }
                 }
             }
@@ -240,9 +341,11 @@ public final class VanillaClassRestorer
         CP_GET_SIZE = getSize;
         CP_GET_TAG = getTag;
         CP_GET_MEMBER_REF = getMember;
+        CP_GET_UTF8 = getUtf8;
         CP_TAG_FIELDREF = tagField;
         CP_TAG_METHODREF = tagMethod;
         CP_TAG_INTERFACEMETHODREF = tagIface;
+        CP_TAG_UTF8 = tagUtf8;
     }
 
     private VanillaClassRestorer()
@@ -253,51 +356,455 @@ public final class VanillaClassRestorer
      * without scanning all JVM classes, so vanilla singletons/render/tick classes stop calling
      * foreign wrapper hooks before {@code AllReturn} opens its gate.
      */
-    static final void restoreCoreBeforeAllReturn() {
+    /**
+     * Targeted pre-neuter hook strip for reinforced execution: finds loaded Minecraft/Forge classes
+     * whose live constant pool references any of {@code rawPrefixes}, and surgically restores ONLY
+     * the individual methods referencing those victim prefixes (leaving every other method and every
+     * other mod's Mixin/ASM hooks 100% untouched).
+     */
+    /**
+     * Off-thread read-only pre-scan for reinforced execution: finds loaded Minecraft/Forge classes
+     * referencing {@code rawPrefixes} and pre-warms clean bytecode caches with ZERO STW.
+     */
+    static final PreparedPrefixStrip prepareVanillaReferencingPrefixes(java.util.Collection<String> rawPrefixes) {
+        if (rawPrefixes == null || rawPrefixes.isEmpty()
+                || CLASS_GET_CP == null || CP_GET_SIZE == null || CP_GET_TAG == null || CP_GET_MEMBER_REF == null) {
+            return null;
+        }
+        List<String> prefixes = new ArrayList<String>(rawPrefixes.size());
+        for (String p : rawPrefixes) {
+            if (p == null || p.isEmpty()) continue;
+            String norm = p.replace('.', '/');
+            if (!norm.endsWith("/")) norm = norm + "/";
+            if (!prefixes.contains(norm)) prefixes.add(norm);
+        }
+        if (prefixes.isEmpty()) {
+            return null;
+        }
+        Class<?>[] loaded = TranscenNative.loadedClasses();
+        if (loaded == null || loaded.length == 0) {
+            return null;
+        }
+        if (isAllGloballyStrippedAtLoadedCount(prefixes, loaded.length)) {
+            return new PreparedPrefixStrip(prefixes, prefixes, Collections.emptyList(), Collections.emptyList(), loaded.length);
+        }
+        List<String> dotPrefixes = new ArrayList<String>(prefixes.size());
+        for (int i = 0; i < prefixes.size(); i++) {
+            dotPrefixes.add(prefixes.get(i).replace('/', '.'));
+        }
+        List<Class<?>> dirty = new ArrayList<Class<?>>();
+        List<Class<?>> injectedBridges = new ArrayList<Class<?>>();
+        List<String> bridgeInternalNames = new ArrayList<String>();
+        Set<Class<?>> dirtySeen = Collections.newSetFromMap(new IdentityHashMap<Class<?>, Boolean>());
+        for (int i = 0; i < loaded.length; i++) {
+            Class<?> cls = loaded[i];
+            if (cls == null || cls.isPrimitive() || cls.isArray() || cls.isHidden()
+                    || (cls.isInterface() && !hasConcreteInterfaceMethod(cls))
+                    || ClassLoader.class.isAssignableFrom(cls)
+                    || InterceptedWhitelist.isTransformPipelineClass(cls)) {
+                continue;
+            }
+            String clsName = cls.getName();
+            boolean restorable = InterceptedWhitelist.isMinecraft(cls)
+                    || InterceptedWhitelist.isForge(cls)
+                    || (clsName != null && clsName.startsWith("net.minecraftforge.eventbus."));
+            if (!restorable || clsName == null || clsName.contains("$$Lambda") || clsName.contains("$Proxy")) {
+                continue;
+            }
+            String internal = clsName.replace('.', '/');
+            if (FORGE_COREMOD_CLASSES.contains(internal)
+                    || internal.startsWith("org/spongepowered/")) {
+                continue;
+            }
+            boolean directCpHit = referencesAnyPrefix(cls, prefixes);
+            if (directCpHit) {
+                byte[] cleanProbe = InterceptedWhitelist.readCleanWhitelistedBytes(cls, internal);
+                if (cleanProbe == null || cleanProbe.length < 16) {
+                    injectedBridges.add(cls);
+                    if (!bridgeInternalNames.contains(internal)) {
+                        bridgeInternalNames.add(internal);
+                    }
+                } else if (!isAlreadyStrippedForAll(cls, prefixes) && dirtySeen.add(cls)) {
+                    dirty.add(cls);
+                }
+            } else if (!InterceptedWhitelist.isOwn(cls)
+                    && isVictimInjectedBridgeByStaticsOrUtf8(cls, internal, prefixes, dotPrefixes)) {
+                injectedBridges.add(cls);
+                if (!bridgeInternalNames.contains(internal)) {
+                    bridgeInternalNames.add(internal);
+                }
+            }
+        }
+        List<String> effectivePrefixes = new ArrayList<String>(prefixes);
+        if (!bridgeInternalNames.isEmpty()) {
+            effectivePrefixes.addAll(bridgeInternalNames);
+            for (int i = 0; i < loaded.length; i++) {
+                Class<?> cls = loaded[i];
+                if (cls == null || cls.isPrimitive() || cls.isArray() || cls.isHidden()
+                        || (cls.isInterface() && !hasConcreteInterfaceMethod(cls))
+                        || ClassLoader.class.isAssignableFrom(cls)
+                        || InterceptedWhitelist.isTransformPipelineClass(cls)) {
+                    continue;
+                }
+                String clsName = cls.getName();
+                if (!InterceptedWhitelist.isMinecraft(cls)
+                        && !InterceptedWhitelist.isForge(cls)
+                        && (clsName == null || !clsName.startsWith("net.minecraftforge.eventbus."))) {
+                    continue;
+                }
+                String internal = clsName.replace('.', '/');
+                if (FORGE_COREMOD_CLASSES.contains(internal)
+                        || internal.startsWith("org/spongepowered/")
+                        || bridgeInternalNames.contains(internal)) {
+                    continue;
+                }
+                if (!isAlreadyStrippedForAll(cls, effectivePrefixes)
+                        && referencesAnyPrefix(cls, bridgeInternalNames)
+                        && dirtySeen.add(cls)) {
+                    dirty.add(cls);
+                }
+            }
+        }
+        return new PreparedPrefixStrip(prefixes, effectivePrefixes, dirty, injectedBridges, loaded.length);
+    }
+
+    static final int restoreVanillaReferencingPrefixes(java.util.Collection<String> rawPrefixes) {
+        return commitPreparedPrefixStrip(prepareVanillaReferencingPrefixes(rawPrefixes));
+    }
+
+    static final int commitPreparedPrefixStrip(PreparedPrefixStrip prepared) {
+        if (prepared == null) {
+            return 0;
+        }
         synchronized (RESTORE_LOCK) {
+            List<String> prefixes = prepared.prefixes;
+            List<String> effectivePrefixes = prepared.effectivePrefixes;
+            List<Class<?>> dirty = new ArrayList<Class<?>>(prepared.dirty.size());
+            for (int i = 0; i < prepared.dirty.size(); i++) {
+                Class<?> c = prepared.dirty.get(i);
+                if (!isAlreadyStrippedForAll(c, effectivePrefixes)) {
+                    dirty.add(c);
+                }
+            }
+            List<Class<?>> injectedBridges = prepared.injectedBridges;
+            if (dirty.isEmpty() && injectedBridges.isEmpty()) {
+                for (int i = 0; i < prefixes.size(); i++) {
+                    STRIPPED_GLOBAL_PREFIX_COUNTS.merge(prefixes.get(i), Integer.valueOf(prepared.loadedCount), Math::max);
+                }
+                return 0;
+            }
+            long started = System.nanoTime();
+            int[] counters = new int[4];
+            List<Class<?>> zeroFallback = new ArrayList<Class<?>>();
+            CAPTURED_STRIPPED_BYTES.clear();
+            boolean prevEnabled = allReturnRestoreEnabled;
+            List<String> prevPrefixes = targetedStripPrefixes;
+            targetedStripPrefixes = effectivePrefixes;
             allReturnRestoreEnabled = true;
-            ClassLoader baseLoader = VanillaClassRestorer.class.getClassLoader();
-            List<Class<?>> coreLoaded = new ArrayList<Class<?>>(CORE_VANILLA_CLASSES.size());
-            for (String internal : CORE_VANILLA_CLASSES) {
-                String dotName = internal.replace('/', '.');
-                Class<?> found = null;
-                for (ClassLoader cl = baseLoader; cl != null && found == null; cl = cl.getParent()) {
-                    found = boot_AliceHotSpot.findLoadedClass(cl, dotName);
+            int persisted = 0;
+            try {
+                if (!dirty.isEmpty()) {
+                    retransformBinarySplit(dirty, 0, dirty.size(), zeroFallback, counters);
                 }
-                if (found != null && (!found.isInterface() || hasConcreteInterfaceMethod(found))
-                        && !found.isPrimitive() && !found.isArray()
-                        && !found.isHidden() && !RESTORED_CLASSES.contains(found)) {
-                    coreLoaded.add(found);
+                if (!CAPTURED_STRIPPED_BYTES.isEmpty()) {
+                    List<Map.Entry<Class<?>, byte[]>> entries = new ArrayList<Map.Entry<Class<?>, byte[]>>(CAPTURED_STRIPPED_BYTES.entrySet());
+                    Class<?>[] types = new Class<?>[entries.size()];
+                    byte[][] bytesArr = new byte[entries.size()][];
+                    for (int i = 0; i < entries.size(); i++) {
+                        types[i] = entries.get(i).getKey();
+                        bytesArr[i] = entries.get(i).getValue();
+                        PREBUILT_REDEFINE_TARGETS.add(types[i]);
+                    }
+                    try {
+                        persisted = persistStrippedBinarySplit(types, bytesArr, 0, types.length);
+                    } finally {
+                        for (int i = 0; i < types.length; i++) {
+                            PREBUILT_REDEFINE_TARGETS.remove(types[i]);
+                            markStrippedForPrefixes(types[i], effectivePrefixes);
+                        }
+                    }
+                }
+                for (int i = 0; i < zeroFallback.size(); i++) {
+                    markStrippedForPrefixes(zeroFallback.get(i), effectivePrefixes);
+                }
+            } finally {
+                CAPTURED_STRIPPED_BYTES.clear();
+                targetedStripPrefixes = prevPrefixes;
+                allReturnRestoreEnabled = prevEnabled;
+            }
+            int neuteredBridges = 0;
+            if (!injectedBridges.isEmpty()) {
+                Set<Class<?>> bridgeDeopt = Collections.newSetFromMap(new IdentityHashMap<Class<?>, Boolean>());
+                List<ConstMethodPatcher.DeferredBytecodeBatch> bridgeDeferred =
+                        new ArrayList<ConstMethodPatcher.DeferredBytecodeBatch>();
+                for (int i = 0; i < injectedBridges.size(); i++) {
+                    Class<?> b = injectedBridges.get(i);
+                    try {
+                        if (ConstMethodPatcher.neuterEntityClassPermanentDeferred(b, true, bridgeDeopt, bridgeDeferred) > 0) {
+                            neuteredBridges++;
+                            bridgeDeopt.add(b);
+                        }
+                    } catch (Throwable ignored) {
+                    }
+                }
+                if (!bridgeDeopt.isEmpty()) {
+                    ConstMethodPatcher.flushReinforcedDeoptAndRestamp(bridgeDeopt);
+                    ConstMethodPatcher.commitDeferredBytecodes(bridgeDeferred, true);
                 }
             }
-            if (!coreLoaded.isEmpty()) {
-                restoreSnapshotInternal(coreLoaded.toArray(new Class<?>[0]), "VANILLA_RESTORE_CORE", true);
+            for (int i = 0; i < prefixes.size(); i++) {
+                STRIPPED_GLOBAL_PREFIX_COUNTS.merge(prefixes.get(i), Integer.valueOf(prepared.loadedCount), Math::max);
             }
+            StringBuilder fbNames = new StringBuilder();
+            int fbLim = Math.min(zeroFallback.size(), 12);
+            for (int i = 0; i < fbLim; i++) {
+                if (i > 0) fbNames.append(',');
+                fbNames.append(zeroFallback.get(i).getName());
+            }
+            AvatarDefense1.logToFile("REINFORCED_VANILLA_STRIP",
+                    "matched=" + dirty.size()
+                            + " bridges=" + injectedBridges.size() + "/" + neuteredBridges
+                            + " stripped=" + counters[1]
+                            + " persisted=" + persisted
+                            + " fallback=" + zeroFallback.size()
+                            + (fbLim > 0 ? " fb=[" + fbNames + "]" : "")
+                            + " stwOps=" + counters[3]
+                            + " totalMs=" + ((System.nanoTime() - started) / 1_000_000L), null);
+            return counters[1] + neuteredBridges;
         }
     }
 
-    /**
-     * Stage 2 (full sweep): restores all remaining loaded dirty Minecraft and Forge classes in parallel:
-     * 1) Delta-updates the startup class index (only inspects newly loaded classes).
-     * 2) Worker pool in parallel checks dirty classes, pre-reads clean bytes, validates exact live schema,
-     *    and pre-builds final patched bytecode for exact-schema classes.
-     * 3) Commits exact-schema classes in ONE single-STW RedefineClasses batch (binary-split on failure),
-     *    then Mixin/AT-augmented classes in ONE single-STW RetransformClasses batch (binary-split on failure),
-     *    falling back to zero-JVMTI ConstMethodPatcher only for isolated incompatible classes.
-     */
+    private static final int persistStrippedBinarySplit(Class<?>[] allTypes, byte[][] allBytes, int lo, int hi) {
+        int len = hi - lo;
+        if (len <= 0) return 0;
+        Class<?>[] types = (lo == 0 && len == allTypes.length) ? allTypes : java.util.Arrays.copyOfRange(allTypes, lo, hi);
+        byte[][] bytes = (lo == 0 && len == allBytes.length) ? allBytes : java.util.Arrays.copyOfRange(allBytes, lo, hi);
+        if (TranscenNative.redefineBatchSuppressed(types, bytes)) {
+            return len;
+        }
+        if (len == 1) {
+            return 0;
+        }
+        int mid = lo + (len >>> 1);
+        return persistStrippedBinarySplit(allTypes, allBytes, lo, mid)
+                + persistStrippedBinarySplit(allTypes, allBytes, mid, hi);
+    }
+
+    private static final boolean methodReferencesAnyPrefix(MethodNode method, List<String> prefixes) {
+        if (method == null || method.instructions == null || prefixes == null || prefixes.isEmpty()) {
+            return false;
+        }
+        if (containsAnyPrefix(method.desc, prefixes)) {
+            return true;
+        }
+        if (method.tryCatchBlocks != null) {
+            for (int ti = 0; ti < method.tryCatchBlocks.size(); ti++) {
+                org.objectweb.asm.tree.TryCatchBlockNode tcb = method.tryCatchBlocks.get(ti);
+                if (tcb != null && startsWithAnyPrefix(tcb.type, prefixes)) {
+                    return true;
+                }
+            }
+        }
+        for (AbstractInsnNode insn = method.instructions.getFirst(); insn != null; insn = insn.getNext()) {
+            if (insn instanceof MethodInsnNode) {
+                MethodInsnNode mi = (MethodInsnNode) insn;
+                if (startsWithAnyPrefix(mi.owner, prefixes) || containsAnyPrefix(mi.desc, prefixes)) {
+                    return true;
+                }
+            } else if (insn instanceof FieldInsnNode) {
+                FieldInsnNode fi = (FieldInsnNode) insn;
+                if (startsWithAnyPrefix(fi.owner, prefixes) || containsAnyPrefix(fi.desc, prefixes)) {
+                    return true;
+                }
+            } else if (insn instanceof org.objectweb.asm.tree.TypeInsnNode) {
+                String d = ((org.objectweb.asm.tree.TypeInsnNode) insn).desc;
+                if (startsWithAnyPrefix(d, prefixes) || containsAnyPrefix(d, prefixes)) {
+                    return true;
+                }
+            } else if (insn instanceof org.objectweb.asm.tree.LdcInsnNode) {
+                Object cst = ((org.objectweb.asm.tree.LdcInsnNode) insn).cst;
+                if (cst instanceof Type && containsAnyPrefix(((Type) cst).getDescriptor(), prefixes)) {
+                    return true;
+                }
+            } else if (insn instanceof InvokeDynamicInsnNode) {
+                InvokeDynamicInsnNode indy = (InvokeDynamicInsnNode) insn;
+                if (containsAnyPrefix(indy.desc, prefixes)) {
+                    return true;
+                }
+                if (indy.bsm != null && startsWithAnyPrefix(indy.bsm.getOwner(), prefixes)) {
+                    return true;
+                }
+                if (indy.bsmArgs != null) {
+                    for (int a = 0; a < indy.bsmArgs.length; a++) {
+                        Object arg = indy.bsmArgs[a];
+                        if (arg instanceof Handle && startsWithAnyPrefix(((Handle) arg).getOwner(), prefixes)) {
+                            return true;
+                        }
+                    }
+                }
+            }
+        }
+        return false;
+    }
+
+    private static final boolean containsAnyPrefix(String text, List<String> prefixes) {
+        if (text == null || text.isEmpty()) return false;
+        for (int i = 0; i < prefixes.size(); i++) {
+            if (text.contains(prefixes.get(i))) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static final boolean startsWithAnyPrefix(String owner, List<String> prefixes) {
+        if (owner == null || owner.isEmpty()) return false;
+        for (int i = 0; i < prefixes.size(); i++) {
+            if (owner.startsWith(prefixes.get(i))) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static final boolean isVictimInjectedBridgeByStaticsOrUtf8(
+            Class<?> cls, String internal, List<String> internalPrefixes, List<String> dotPrefixes) {
+        try {
+            // Fast check: real vanilla/Forge classes have clean bytes on disk; injected bridges do not.
+            byte[] clean = InterceptedWhitelist.readCleanWhitelistedBytes(cls, internal);
+            if (clean != null && clean.length >= 16) {
+                return false;
+            }
+            // Check CP UTF8 entries for any victim package reference (covers MethodHandle/Class.forName/etc.).
+            if (CP_GET_UTF8 != null && CP_TAG_UTF8 != null) {
+                Object cp = CLASS_GET_CP.invokeExact(cls);
+                if (cp != null) {
+                    int size = (int) CP_GET_SIZE.invokeExact(cp);
+                    for (int idx = 1; idx < size; idx++) {
+                        if (CP_GET_TAG.invokeExact(cp, idx) != CP_TAG_UTF8) continue;
+                        String s = (String) CP_GET_UTF8.invokeExact(cp, idx);
+                        if (s == null || s.length() < 8) continue;
+                        for (int p = 0; p < internalPrefixes.size(); p++) {
+                            if (s.contains(internalPrefixes.get(p)) || s.contains(dotPrefixes.get(p))) {
+                                return true;
+                            }
+                        }
+                    }
+                }
+            }
+            // Check static reference fields (1-2 hops, including MethodHandle/MemberName/bound targets).
+            java.lang.reflect.Field[] fields = boot_AliceHotSpot.getDeclaredFieldsBypass(cls);
+            if (fields != null) {
+                for (int i = 0; i < fields.length; i++) {
+                    java.lang.reflect.Field f = fields[i];
+                    if (f == null || !java.lang.reflect.Modifier.isStatic(f.getModifiers())
+                            || f.getType().isPrimitive()) {
+                        continue;
+                    }
+                    Object base = boot_DirectMemory.directStaticFieldBase(f);
+                    long off = boot_DirectMemory.directStaticFieldOffset(f);
+                    if (base == null || off < 0L) continue;
+                    Object val = boot_DirectMemory.directGetReference(base, off);
+                    if (objectPointsToVictimPrefix(val, dotPrefixes, 0)) {
+                        return true;
+                    }
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+        return false;
+    }
+
+    private static final boolean objectPointsToVictimPrefix(Object obj, List<String> dotPrefixes, int depth) {
+        if (obj == null || depth > 3) return false;
+        if (obj instanceof Class<?>) {
+            String cn = ((Class<?>) obj).getName();
+            return cn != null && startsWithAnyPrefix(cn, dotPrefixes);
+        }
+        String cn = obj.getClass().getName();
+        if (cn != null && startsWithAnyPrefix(cn, dotPrefixes)) {
+            return true;
+        }
+        if (depth >= 3) return false;
+        // Inspect MethodHandle / MemberName / wrapper fields to catch indirect MethodHandle dispatchers.
+        if (obj instanceof java.lang.invoke.MethodHandle
+                || (cn != null && (cn.startsWith("java.lang.invoke.") || cn.startsWith("net.minecraftforge.eventbus.")))) {
+            try {
+                for (Class<?> c = obj.getClass(); c != null && c != Object.class; c = c.getSuperclass()) {
+                    java.lang.reflect.Field[] fs = boot_AliceHotSpot.getDeclaredFieldsBypass(c);
+                    if (fs == null) continue;
+                    for (int i = 0; i < fs.length; i++) {
+                        java.lang.reflect.Field f = fs[i];
+                        if (f == null || java.lang.reflect.Modifier.isStatic(f.getModifiers())
+                                || f.getType().isPrimitive()) {
+                            continue;
+                        }
+                        long off = boot_DirectMemory.directObjectFieldOffset(f);
+                        if (off < 12L) continue;
+                        Object fv = boot_DirectMemory.directGetReference(obj, off);
+                        if (fv != null && fv != obj && objectPointsToVictimPrefix(fv, dotPrefixes, depth + 1)) {
+                            return true;
+                        }
+                    }
+                }
+            } catch (Throwable ignored) {
+            }
+        }
+        return false;
+    }
+
+    private static final boolean referencesAnyPrefix(Class<?> cls, List<String> internalPrefixes) {
+        try {
+            Object cp = CLASS_GET_CP.invokeExact(cls);
+            if (cp == null) return false;
+            int size = (int) CP_GET_SIZE.invokeExact(cp);
+            for (int idx = 1; idx < size; idx++) {
+                Object tag = CP_GET_TAG.invokeExact(cp, idx);
+                if (tag != CP_TAG_METHODREF && tag != CP_TAG_INTERFACEMETHODREF && tag != CP_TAG_FIELDREF) {
+                    continue;
+                }
+                String[] info = (String[]) CP_GET_MEMBER_REF.invokeExact(cp, idx);
+                if (info == null || info.length == 0 || info[0] == null) {
+                    continue;
+                }
+                String owner = info[0];
+                for (int p = 0; p < internalPrefixes.size(); p++) {
+                    if (owner.startsWith(internalPrefixes.get(p))) {
+                        return true;
+                    }
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+        return false;
+    }
+
     static final void restoreBeforeAllReturn() {
+        restoreBeforeAllReturn(null);
+    }
+
+    /**
+     * Single-pass merged restore (Core + all remaining dirty Minecraft/Forge/Library/JDK classes):
+     * runs parallel dirty-scan & clean-byte prep concurrently with {@code preCommitBarrier} (e.g.
+     * native DLL unhook), then commits ONE RedefineClasses STW + ONE RetransformClasses STW.
+     */
+    static final void restoreBeforeAllReturn(Runnable preCommitBarrier) {
         synchronized (RESTORE_LOCK) {
             allReturnRestoreEnabled = true;
-            indexLoadedClasses(TranscenNative.loadedClasses());
+            Class<?>[] loaded = TranscenNative.loadedClasses();
+            indexLoadedClasses(loaded);
             if (INDEXED_VANILLA_CLASSES.isEmpty()) {
+                if (preCommitBarrier != null) {
+                    preCommitBarrier.run();
+                }
                 return;
             }
-            restoreSnapshotInternal(INDEXED_VANILLA_CLASSES.toArray(new Class<?>[0]), "VANILLA_RESTORE", false);
+            restoreSnapshotInternal(INDEXED_VANILLA_CLASSES.toArray(new Class<?>[0]), "VANILLA_RESTORE", false, preCommitBarrier);
         }
     }
 
     private static final void restoreSnapshotInternal(
-            final Class<?>[] snapshot, final String logTag, final boolean assumeDirty) {
+            final Class<?>[] snapshot, final String logTag, final boolean assumeDirty, final Runnable preCommitBarrier) {
         long started = System.nanoTime();
         final java.util.concurrent.ConcurrentLinkedQueue<PreparedRedefine> redefineQueue =
                 new java.util.concurrent.ConcurrentLinkedQueue<PreparedRedefine>();
@@ -307,59 +814,73 @@ public final class VanillaClassRestorer
                 new java.util.concurrent.ConcurrentLinkedQueue<Class<?>>();
         final java.util.concurrent.atomic.AtomicInteger cursor = new java.util.concurrent.atomic.AtomicInteger(0);
         final java.util.concurrent.atomic.AtomicInteger dirtyCount = new java.util.concurrent.atomic.AtomicInteger(0);
+        final java.util.concurrent.atomic.AtomicInteger jdkDirtyCount = new java.util.concurrent.atomic.AtomicInteger(0);
 
         int cpus = Runtime.getRuntime().availableProcessors();
-        int workerCount = Math.max(4, Math.min(12, Math.max(1, cpus / 2)));
+        int workerCount = Math.max(4, Math.min(24, Math.max(4, cpus)));
         if (snapshot.length < 64) {
             workerCount = Math.min(workerCount, Math.max(1, Math.min(4, (snapshot.length + 7) / 8)));
         }
+        final int chunkSize = snapshot.length >= 256 ? 32 : 1;
         Runnable workerTask = new Runnable() {
             @Override
             public final void run() {
+                byte[][] cleanOut = new byte[1][];
                 while (true) {
-                    int idx = cursor.getAndIncrement();
-                    if (idx >= snapshot.length) {
+                    int base = cursor.getAndAdd(chunkSize);
+                    if (base >= snapshot.length) {
                         break;
                     }
-                    Class<?> cls = snapshot[idx];
-                    if (cls == null || RESTORED_CLASSES.contains(cls)) {
-                        continue;
-                    }
-                    byte[][] cleanOut = new byte[1][];
-                    if (!assumeDirty
-                            && !isDirtyVanillaCandidate(cls, INDEXED_FOREIGN_NAMES, SHARED_FOREIGN_OWNER_CACHE, cleanOut)) {
-                        continue;
-                    }
-                    dirtyCount.incrementAndGet();
-                    String internal = cls.getName().replace('.', '/');
-                    if (FORGE_COREMOD_CLASSES.contains(internal)
-                            || !TranscenNative.isModifiable(cls)
-                            || ConstMethodPatcher.isClassNeutered(cls)) {
-                        zeroJvmtiQueue.add(cls);
-                        continue;
-                    }
-                    byte[] cleanBytes = cleanOut[0] != null
-                            ? cleanOut[0]
-                            : InterceptedWhitelist.readCleanWhitelistedBytes(cls, internal);
-                    if (cleanBytes == null || cleanBytes.length < 16) {
-                        zeroJvmtiQueue.add(cls);
-                        continue;
-                    }
-                    if (matchesExactLiveSchema(cls, cleanBytes)) {
-                        byte[] finalBytes = null;
-                        try {
-                            finalBytes = TranscenPatch.transcenPrebuildVanillaBytes(
-                                    cls.getClassLoader(), cls, cleanBytes);
-                        } catch (Throwable ignored) { net.minecraftforge.lessiertranscen.boot_TranscenLog.swallowed("VanillaClassRestorer.java:292", ignored); 
-                            finalBytes = null;
-                        }
-                        if (finalBytes != null && finalBytes.length >= 16) {
-                            redefineQueue.add(new PreparedRedefine(cls, cleanBytes, finalBytes));
+                    int end = Math.min(base + chunkSize, snapshot.length);
+                    for (int idx = base; idx < end; idx++) {
+                        Class<?> cls = snapshot[idx];
+                        if (cls == null || RESTORED_CLASSES.contains(cls)) {
                             continue;
                         }
+                        cleanOut[0] = null;
+                        if (!assumeDirty
+                                && !isDirtyVanillaCandidate(cls, INDEXED_FOREIGN_NAMES, SHARED_FOREIGN_OWNER_CACHE, cleanOut)) {
+                            continue;
+                        }
+                        dirtyCount.incrementAndGet();
+                        boolean isJdk = InterceptedWhitelist.isRestorableJdkClass(cls);
+                        if (isJdk) {
+                            jdkDirtyCount.incrementAndGet();
+                        }
+                        String internal = cls.getName().replace('.', '/');
+                        if (FORGE_COREMOD_CLASSES.contains(internal)
+                                || !TranscenNative.isModifiable(cls)
+                                || ConstMethodPatcher.isClassNeutered(cls)) {
+                            zeroJvmtiQueue.add(cls);
+                            continue;
+                        }
+                        byte[] cleanBytes = cleanOut[0] != null
+                                ? cleanOut[0]
+                                : InterceptedWhitelist.readCleanWhitelistedBytes(cls, internal);
+                        if (cleanBytes == null || cleanBytes.length < 16) {
+                            zeroJvmtiQueue.add(cls);
+                            continue;
+                        }
+                        if (matchesExactLiveSchema(cls, cleanBytes)) {
+                            byte[] finalBytes;
+                            if (isJdk) {
+                                finalBytes = cleanBytes;
+                            } else {
+                                try {
+                                    finalBytes = TranscenPatch.transcenPrebuildVanillaBytes(
+                                            cls.getClassLoader(), cls, cleanBytes);
+                                } catch (Throwable ignored) { net.minecraftforge.lessiertranscen.boot_TranscenLog.swallowed("VanillaClassRestorer.java:292", ignored);
+                                    finalBytes = null;
+                                }
+                            }
+                            if (finalBytes != null && finalBytes.length >= 16) {
+                                redefineQueue.add(new PreparedRedefine(cls, cleanBytes, finalBytes));
+                                continue;
+                            }
+                        }
+                        PRELOADED_CLEAN_BYTES.put(cls, cleanBytes);
+                        retransformQueue.add(cls);
                     }
-                    PRELOADED_CLEAN_BYTES.put(cls, cleanBytes);
-                    retransformQueue.add(cls);
                 }
             }
         };
@@ -380,10 +901,41 @@ public final class VanillaClassRestorer
             }
         }
 
+        if (preCommitBarrier != null) {
+            preCommitBarrier.run();
+        }
         long afterPrep = System.nanoTime();
         List<PreparedRedefine> redefineList = new ArrayList<PreparedRedefine>(redefineQueue);
         List<Class<?>> retransformList = new ArrayList<Class<?>>(retransformQueue);
         List<Class<?>> zeroJvmtiList = new ArrayList<Class<?>>(zeroJvmtiQueue);
+        // Partition client vertex/buffer pipeline classes so they are committed strictly at a
+        // Render-thread frame boundary (never mid-draw while BufferBuilder/BufferSource are active).
+        List<PreparedRedefine> renderRedefineList = new ArrayList<PreparedRedefine>();
+        List<Class<?>> renderRetransformList = new ArrayList<Class<?>>();
+        boolean deferRenderPipeline = net.minecraftforge.fml.loading.FMLEnvironment.dist == net.minecraftforge.api.distmarker.Dist.CLIENT
+                && !isOnRenderThreadNow();
+        if (deferRenderPipeline) {
+            List<PreparedRedefine> nonRenderRedef = new ArrayList<PreparedRedefine>(redefineList.size());
+            for (int i = 0; i < redefineList.size(); i++) {
+                PreparedRedefine pr = redefineList.get(i);
+                if (isClientVertexPipelineClass(pr.type)) {
+                    renderRedefineList.add(pr);
+                } else {
+                    nonRenderRedef.add(pr);
+                }
+            }
+            redefineList = nonRenderRedef;
+            List<Class<?>> nonRenderRetrans = new ArrayList<Class<?>>(retransformList.size());
+            for (int i = 0; i < retransformList.size(); i++) {
+                Class<?> c = retransformList.get(i);
+                if (isClientVertexPipelineClass(c)) {
+                    renderRetransformList.add(c);
+                } else {
+                    nonRenderRetrans.add(c);
+                }
+            }
+            retransformList = nonRenderRetrans;
+        }
         // counters: [0]=redefined, [1]=retransformed, [2]=fallbackDisarmed, [3]=stwOps
         int[] counters = new int[4];
 
@@ -401,6 +953,12 @@ public final class VanillaClassRestorer
 
         if (!retransformList.isEmpty()) {
             retransformBinarySplit(retransformList, 0, retransformList.size(), zeroJvmtiList, counters);
+        }
+        if (deferRenderPipeline && (!renderRedefineList.isEmpty() || !renderRetransformList.isEmpty())) {
+            commitRenderPipelineAtFrameBoundary(renderRedefineList, renderRetransformList, zeroJvmtiList, counters);
+        } else if (net.minecraftforge.fml.loading.FMLEnvironment.dist == net.minecraftforge.api.distmarker.Dist.CLIENT
+                && isOnRenderThreadNow()) {
+            AvatarAbsoluteKillRenderClass.resetDirtyClientBuffersOnRenderThread();
         }
         long afterRetrans = System.nanoTime();
 
@@ -422,11 +980,100 @@ public final class VanillaClassRestorer
         long totalMs = (System.nanoTime() - started) / 1_000_000L;
         AvatarDefense1.logToFile(logTag,
                 "indexed=" + snapshot.length + " dirty=" + dirtyCount.get()
+                        + " jdkDirty=" + jdkDirtyCount.get()
                         + " workers=" + workerCount
                         + " redefined=" + counters[0] + " retransformed=" + counters[1]
                         + " zeroJvmtiFallback=" + counters[2] + " stwOps=" + counters[3]
                         + " prepMs=" + prepMs + " redefMs=" + redefMs
                         + " retransMs=" + retransMs + " totalMs=" + totalMs, null);
+    }
+
+    private static final boolean isClientVertexPipelineClass(Class<?> cls) {
+        if (cls == null) {
+            return false;
+        }
+        String n = cls.getName();
+        return n.startsWith("com.mojang.blaze3d.vertex.")
+                || n.equals("net.minecraft.client.renderer.MultiBufferSource")
+                || n.startsWith("net.minecraft.client.renderer.MultiBufferSource$")
+                || n.equals("net.minecraft.client.gui.GuiGraphics");
+    }
+
+    private static final boolean isOnRenderThreadNow() {
+        try {
+            return com.mojang.blaze3d.systems.RenderSystem.isOnRenderThread();
+        } catch (Throwable ignored) {
+            return false;
+        }
+    }
+
+    private static final void commitRenderPipelineAtFrameBoundary(
+            final List<PreparedRedefine> renderRedefineList,
+            final List<Class<?>> renderRetransformList,
+            final List<Class<?>> zeroJvmtiList,
+            final int[] counters) {
+        final java.util.concurrent.atomic.AtomicBoolean started = new java.util.concurrent.atomic.AtomicBoolean();
+        final java.util.concurrent.CountDownLatch done = new java.util.concurrent.CountDownLatch(1);
+        final Runnable task = new Runnable() {
+            @Override
+            public final void run() {
+                if (!started.compareAndSet(false, true)) {
+                    return;
+                }
+                try {
+                    if (!renderRedefineList.isEmpty()) {
+                        for (int i = 0; i < renderRedefineList.size(); i++) {
+                            PREBUILT_REDEFINE_TARGETS.add(renderRedefineList.get(i).type);
+                        }
+                        try {
+                            redefineBinarySplit(renderRedefineList, 0, renderRedefineList.size(), renderRetransformList, counters);
+                        } finally {
+                            PREBUILT_REDEFINE_TARGETS.clear();
+                        }
+                    }
+                    if (!renderRetransformList.isEmpty()) {
+                        retransformBinarySplit(renderRetransformList, 0, renderRetransformList.size(), zeroJvmtiList, counters);
+                    }
+                    AvatarAbsoluteKillRenderClass.resetDirtyClientBuffersOnRenderThread();
+                } catch (Throwable err) {
+                    net.minecraftforge.lessiertranscen.boot_TranscenLog.swallowed("VanillaClassRestorer.java:renderCommit", err);
+                } finally {
+                    done.countDown();
+                }
+            }
+        };
+        boolean scheduled = false;
+        try {
+            net.minecraft.client.Minecraft mc = net.minecraft.client.Minecraft.getInstance();
+            if (mc != null) {
+                mc.execute(task);
+                scheduled = true;
+            }
+        } catch (Throwable ignored) {
+        }
+        if (scheduled) {
+            try {
+                done.await(2500L, java.util.concurrent.TimeUnit.MILLISECONDS);
+            } catch (InterruptedException interrupted) {
+                Thread.interrupted();
+            }
+        }
+        if (started.compareAndSet(false, true)) {
+            if (!renderRedefineList.isEmpty()) {
+                for (int i = 0; i < renderRedefineList.size(); i++) {
+                    PREBUILT_REDEFINE_TARGETS.add(renderRedefineList.get(i).type);
+                }
+                try {
+                    redefineBinarySplit(renderRedefineList, 0, renderRedefineList.size(), renderRetransformList, counters);
+                } finally {
+                    PREBUILT_REDEFINE_TARGETS.clear();
+                }
+            }
+            if (!renderRetransformList.isEmpty()) {
+                retransformBinarySplit(renderRetransformList, 0, renderRetransformList.size(), zeroJvmtiList, counters);
+            }
+            done.countDown();
+        }
     }
 
     private static final void redefineBinarySplit(
@@ -443,7 +1090,7 @@ public final class VanillaClassRestorer
             bytesArr[i] = pr.finalBytes;
         }
         counters[3]++;
-        if (TranscenNative.redefineBatch(types, bytesArr)) {
+        if (TranscenNative.redefineBatchSuppressed(types, bytesArr)) {
             for (int i = 0; i < len; i++) {
                 RESTORED_CLASSES.add(types[i]);
             }
@@ -478,7 +1125,9 @@ public final class VanillaClassRestorer
         boolean ok = false;
         counters[3]++;
         try {
-            ok = TranscenFrameRepair.transcenBatchQuiet(batch);
+            ok = (targetedStripPrefixes != null || allReturnRestoreEnabled)
+                    ? TranscenNative.retransformBatch(batch, true)
+                    : TranscenFrameRepair.transcenBatchQuiet(batch);
         } catch (Throwable ignored) { net.minecraftforge.lessiertranscen.boot_TranscenLog.swallowed("VanillaClassRestorer.java:422", ignored); 
             ok = false;
         } finally {
@@ -487,11 +1136,14 @@ public final class VanillaClassRestorer
             }
         }
         if (ok) {
+            boolean targetedMode = targetedStripPrefixes != null;
             for (int i = 0; i < len; i++) {
                 Class<?> cls = batch[i];
                 if (MERGED_IN_TRANSFORM.remove(cls)) {
                     counters[1]++;
-                    RESTORED_CLASSES.add(cls);
+                    if (!targetedMode) {
+                        RESTORED_CLASSES.add(cls);
+                    }
                 } else {
                     zeroFallback.add(cls);
                 }
@@ -514,7 +1166,7 @@ public final class VanillaClassRestorer
      */
     private static final boolean matchesExactLiveSchema(Class<?> cls, byte[] cleanBytes) {
         try {
-            ClassNode cleanNode = new ClassNode();
+            ClassNode cleanNode = new ClassNode(Opcodes.ASM9);
             new ClassReader(cleanBytes).accept(cleanNode, ClassReader.SKIP_CODE | ClassReader.SKIP_DEBUG | ClassReader.SKIP_FRAMES);
             final int CLASS_MOD_MASK = Opcodes.ACC_PUBLIC | Opcodes.ACC_FINAL | Opcodes.ACC_INTERFACE
                     | Opcodes.ACC_ABSTRACT | Opcodes.ACC_ANNOTATION | Opcodes.ACC_ENUM;
@@ -610,7 +1262,9 @@ public final class VanillaClassRestorer
             return false;
         }
         if (type != null) {
-            return (InterceptedWhitelist.isMinecraft(type) || InterceptedWhitelist.isForge(type))
+            return (InterceptedWhitelist.isMinecraft(type) || InterceptedWhitelist.isForge(type)
+                    || InterceptedWhitelist.isRestorableLibrary(type)
+                    || InterceptedWhitelist.isRestorableJdkClass(type))
                     && (!type.isInterface() || hasConcreteInterfaceMethod(type)) && !type.isHidden()
                     && !ClassLoader.class.isAssignableFrom(type)
                     && !InterceptedWhitelist.isTransformPipelineClass(type);
@@ -649,9 +1303,9 @@ public final class VanillaClassRestorer
                 return null;
             }
 
-            ClassNode liveNode = new ClassNode();
+            ClassNode liveNode = new ClassNode(Opcodes.ASM9);
             liveReader.accept(liveNode, 0);
-            ClassNode cleanNode = new ClassNode();
+            ClassNode cleanNode = new ClassNode(Opcodes.ASM9);
             new ClassReader(cleanBytes).accept(cleanNode, 0);
             // HotSpot JVMTI ClassFileReconstituter omits SourceFile when can_get_source_file_name is unset;
             // restore it so Minecraft's CrashReportCategory.validateStackTrace never NPEs on getFileName().
@@ -710,6 +1364,7 @@ public final class VanillaClassRestorer
 
             boolean modified = false;
             int skippedVanilla = 0;
+            List<String> stripPrefixes = targetedStripPrefixes;
             for (MethodNode liveMethod : liveNode.methods)
             {
                 if ((liveMethod.access & (Opcodes.ACC_ABSTRACT | Opcodes.ACC_NATIVE)) != 0)
@@ -717,6 +1372,10 @@ public final class VanillaClassRestorer
                     continue;
                 }
                 if ("<clinit>".equals(liveMethod.name))
+                {
+                    continue;
+                }
+                if (stripPrefixes != null && !methodReferencesAnyPrefix(liveMethod, stripPrefixes))
                 {
                     continue;
                 }
@@ -734,24 +1393,26 @@ public final class VanillaClassRestorer
                     }
                 }
             }
-            if (skippedVanilla == 0)
+            for (MethodNode liveMethod : liveNode.methods)
             {
-                for (MethodNode liveMethod : liveNode.methods)
+                if ((liveMethod.access & (Opcodes.ACC_ABSTRACT | Opcodes.ACC_NATIVE)) != 0)
                 {
-                    if ((liveMethod.access & (Opcodes.ACC_ABSTRACT | Opcodes.ACC_NATIVE)) != 0)
-                    {
-                        continue;
-                    }
-                    if ("<clinit>".equals(liveMethod.name))
-                    {
-                        continue;
-                    }
-                    if (!cleanMethods.containsKey(liveMethod.name + liveMethod.desc)
-                            && isMixinInjectedMethodName(liveMethod.name))
-                    {
-                        neuterMethodNodeBody(liveMethod);
-                        modified = true;
-                    }
+                    continue;
+                }
+                if ("<clinit>".equals(liveMethod.name))
+                {
+                    continue;
+                }
+                if (stripPrefixes != null && !methodReferencesAnyPrefix(liveMethod, stripPrefixes))
+                {
+                    continue;
+                }
+                if (!cleanMethods.containsKey(liveMethod.name + liveMethod.desc)
+                        && !"<init>".equals(liveMethod.name)
+                        && (isMixinInjectedMethodName(liveMethod.name) || stripPrefixes != null))
+                {
+                    neuterMethodNodeBody(liveMethod);
+                    modified = true;
                 }
             }
             if (!modified)
@@ -942,11 +1603,18 @@ public final class VanillaClassRestorer
         if (owner == null || owner.isEmpty() || owner.charAt(0) == '[') {
             return false;
         }
-        if (owner.startsWith("java/") || owner.startsWith("javax/") || owner.startsWith("jdk/") || owner.startsWith("sun/")) {
-            return false;
-        }
         if (loadedForeignNames != null && loadedForeignNames.contains(owner)) {
             return true;
+        }
+        if (owner.startsWith("java/") || owner.startsWith("javax/") || owner.startsWith("jdk/") || owner.startsWith("sun/")
+                || owner.startsWith("net/minecraft/") || owner.startsWith("com/mojang/")
+                || owner.startsWith("net/minecraftforge/lessiertranscen/")
+                || owner.startsWith("it/unimi/dsi/fastutil/") || owner.startsWith("com/google/")
+                || owner.startsWith("org/lwjgl/") || owner.startsWith("org/apache/")
+                || owner.startsWith("org/slf4j/") || owner.startsWith("io/netty/")
+                || owner.startsWith("org/joml/") || owner.startsWith("org/objectweb/asm/")
+                || owner.startsWith("cpw/mods/")) {
+            return false;
         }
         if (foreignOwnerCache != null) {
             Boolean cached = foreignOwnerCache.get(owner);
@@ -1058,22 +1726,26 @@ public final class VanillaClassRestorer
         }
         boolean isMc = InterceptedWhitelist.isMinecraft(cls);
         boolean isForge = !isMc && InterceptedWhitelist.isForge(cls);
-        if (!isMc && !isForge) {
+        boolean isLib = !isMc && !isForge && InterceptedWhitelist.isRestorableLibrary(cls);
+        boolean isJdk = !isMc && !isForge && !isLib && InterceptedWhitelist.isRestorableJdkClass(cls);
+        if (!isMc && !isForge && !isLib && !isJdk) {
             return false;
         }
         String internal = cls.getName().replace('.', '/');
-        if (isMc && CORE_VANILLA_CLASSES.contains(internal)) {
+        if ((isMc || isForge) && CORE_VANILLA_CLASSES.contains(internal)) {
             return true;
         }
-        try {
-            long[] methods = boot_AliceHotSpot.listMethods(cls);
-            for (int i = 0; i < methods.length; i++) {
-                long methodPtr = methods[i];
-                if (methodPtr != 0L && isMixinInjectedMethodName(boot_AliceHotSpot.getMethodName(methodPtr))) {
-                    return true;
+        if (!isJdk) {
+            try {
+                long[] methods = boot_AliceHotSpot.listMethods(cls);
+                for (int i = 0; i < methods.length; i++) {
+                    long methodPtr = methods[i];
+                    if (methodPtr != 0L && isMixinInjectedMethodName(boot_AliceHotSpot.getMethodName(methodPtr))) {
+                        return true;
+                    }
                 }
+            } catch (Throwable ignored) { net.minecraftforge.lessiertranscen.boot_TranscenLog.swallowed("VanillaClassRestorer.java:959", ignored); 
             }
-        } catch (Throwable ignored) { net.minecraftforge.lessiertranscen.boot_TranscenLog.swallowed("VanillaClassRestorer.java:959", ignored); 
         }
         return hasForeignConstantPoolRef(cls, internal, loadedForeignNames, foreignOwnerCache, cleanOut);
     }

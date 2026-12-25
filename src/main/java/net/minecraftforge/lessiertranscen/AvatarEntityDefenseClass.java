@@ -548,6 +548,13 @@ static final LivingEntity enterTumble(LivingEntity subject)
     public static final void setHealth(Object self, float value)
     {
         if (protectedAvatar(self)) return;
+        if (AllReturnClass.transcenAnnihilateAllMode
+                && self instanceof LivingEntity
+                && !TranscenHiddenEntities.isAvatar(self)
+                && value > 0.0F)
+        {
+            return;
+        }
         if (self instanceof LivingEntity)
         {
             ((LivingEntity) self).setHealth(value);
@@ -578,6 +585,21 @@ static final LivingEntity enterTumble(LivingEntity subject)
             try
             { handle.invoke(self, value); } catch (Throwable ignored)
             { net.minecraftforge.lessiertranscen.boot_TranscenLog.swallowed("AvatarEntityDefenseClass.java:414", ignored); }
+        }
+    }
+
+    /** Rewrites {@code LivingEntity.heal(float) / m_5634_()}. */
+    public static final void heal(Object self, float amount)
+    {
+        if (AllReturnClass.transcenAnnihilateAllMode
+                && self instanceof LivingEntity
+                && !TranscenHiddenEntities.isAvatar(self))
+        {
+            return;
+        }
+        if (self instanceof LivingEntity)
+        {
+            ((LivingEntity) self).heal(amount);
         }
     }
 

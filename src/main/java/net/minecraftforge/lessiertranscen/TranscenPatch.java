@@ -149,6 +149,7 @@ public final class TranscenPatch
         // Resolve ASM and handler classes before enabling the recursive VM class-load callback.
         new ClassNode();new ClassWriter(0);new InsnList();Class.forName("net.minecraftforge.lessiertranscen.InterceptedWhitelist");Class.forName("net.minecraftforge.lessiertranscen.VanillaClassRestorer");Class.forName("net.minecraftforge.lessiertranscen.AntiByteCodeModifying");AllReturnClass.transcenPrepare();Class.forName("net.minecraftforge.lessiertranscen.boot_DirectMemory");Class.forName("net.minecraftforge.lessiertranscen.boot_KlassptrAvatarClass");Class.forName("net.minecraftforge.lessiertranscen.boot_UnsafeInterceptor");Class.forName("net.minecraftforge.lessiertranscen.AvatarAbsoluteKillClass");Class.forName("net.minecraftforge.lessiertranscen.AvatarKillselfClass");Class.forName("net.minecraftforge.lessiertranscen.AvatarEntityGetterClass");Class.forName("net.minecraftforge.lessiertranscen.AvatarLevelDefenseClass");Class.forName("net.minecraftforge.lessiertranscen.AvatarEntityDefenseClass");Class.forName("net.minecraftforge.lessiertranscen.TranscenAuthority");Class.forName("net.minecraftforge.lessiertranscen.HealthFieldAnalyser");
         TranscenFrameRepair.transcenWarm();FirstProtect.transcenWarm();
+        BootGateBridge.wire();
         if(!TranscenNative.install(TranscenPatch.class))throw new IllegalStateException("Native class-load health protection unavailable");
         transcenInstalled=true;AvatarDefense1.transcenPhase("NATIVE_INSTALLED");transcenRequired(Entity.class);transcenEnsure(net.minecraft.world.entity.monster.Zombie.class);transcenEnsure(LivingEntity.class);transcenRequired(net.minecraft.network.syncher.SynchedEntityData.class);transcenRequired(net.minecraft.world.level.entity.EntityTickList.class);
         HealthClampAgent.startJvmtiSweep();
@@ -194,6 +195,7 @@ public final class TranscenPatch
                     ||name.equals("net.minecraft.util.ClassInstanceMultiMap")
                     ||name.equals("net.minecraft.client.multiplayer.ClientLevel")
                     ||name.equals("net.minecraft.client.multiplayer.ClientLevel$EntityCallbacks")
+                    ||name.equals("net.minecraft.client.particle.ParticleEngine")
                     ||name.equals("net.minecraft.server.level.ServerLevel")
                     ||name.equals("net.minecraft.server.level.ServerLevel$EntityCallbacks")
                     ||name.equals("net.minecraft.world.level.Level")
@@ -215,16 +217,18 @@ public final class TranscenPatch
         }
         AvatarDefense1.transcenPhase("PREPARING_CLASSES");
         transcenRecheck(loaded);
-        VanillaClassRestorer.indexLoadedClasses(TranscenNative.loadedClasses());
-        ConstMethodPatcher.neuterKakikuHotspots(TranscenNative.loadedClasses());
+        final Class<?>[] refreshed=TranscenNative.loadedClasses();
+        VanillaClassRestorer.indexLoadedClasses(refreshed);
+        ConstMethodPatcher.neuterKakikuHotspots(refreshed);
         AvatarAbsoluteKillClass.warmupIndex();
         AvatarLevelDefenseClass.neuterCommandEventPermanent();
-        AntiByteCodeModifying.scanLoadedOwnClasses(TranscenNative.loadedClasses());
+        AntiByteCodeModifying.scanLoadedOwnClasses(refreshed);
         AvatarDefense1.transcenPhase("READY");
         TRANSCEN_BOOT.complete(null);
         }catch(Throwable failure)
         {TRANSCEN_BOOT.completeExceptionally(failure);AvatarDefense1.transcenFatal("install mandatory native/class guards",failure);}
     }
+
     private static final byte[] transcenReadCleanOwnBytes(ClassLoader loader, String ownName) {
         byte[] direct = boot_Boot2.readCleanOwnClassBytes(ownName);
         if (direct != null) {
@@ -252,51 +256,76 @@ public final class TranscenPatch
     private static final void transcenVerifyOwnLoaded(Class<?>[] loaded) {
         List<Class<?>> ownTypes = new ArrayList<Class<?>>();
         List<byte[]> cleanPayloads = new ArrayList<byte[]>();
-        for (int i = 0; i < loaded.length; i++) {
-            Class<?> type = loaded[i];
-            if (type == null || type.isArray() || type.isPrimitive() || type.isInterface() || type.isHidden()) {
-                continue;
+        java.util.Map<String, byte[]> dmCleanMap = null;
+        try {
+            ClassLoader ownLoader = TranscenPatch.class.getClassLoader();
+            for (int i = 0; i < loaded.length; i++) {
+                Class<?> type = loaded[i];
+                if (type == null || type.isArray() || type.isPrimitive() || type.isInterface() || type.isHidden()) {
+                    continue;
+                }
+                if (type.getClassLoader() != ownLoader) {
+                    continue;
+                }
+                String name = type.getName();
+                if (!InterceptedWhitelist.isOwn(type)
+                        || name.contains("/0x") || name.contains("+0x")
+                        || name.contains("$$Lambda") || name.contains("$Lambda$")
+                        || name.contains("$Proxy")) {
+                    continue;
+                }
+                String internal = name.replace('.', '/');
+                byte[] clean;
+                if (internal.equals("net/minecraftforge/lessiertranscen/boot_DirectMemory")
+                        || internal.startsWith("net/minecraftforge/lessiertranscen/boot_DirectMemory$")
+                        || internal.equals("net/minecraftforge/lessiertranscen/boot_VaultKey")
+                        || internal.startsWith("net/minecraftforge/lessiertranscen/boot_VaultKey$")) {
+                    if (dmCleanMap == null) {
+                        dmCleanMap = boot_Stage0.extractCleanDirectMemoryClasses(TranscenPatch.class);
+                    }
+                    clean = dmCleanMap != null ? dmCleanMap.get(internal) : null;
+                    if (clean == null) {
+                        clean = transcenReadCleanOwnBytes(type.getClassLoader(), internal);
+                    }
+                } else {
+                    clean = transcenReadCleanOwnBytes(type.getClassLoader(), internal);
+                }
+                if (clean != null && clean.length >= 16) {
+                    ownTypes.add(type);
+                    cleanPayloads.add(clean);
+                }
             }
-            // Never redefine IWP/native bootstrap/stub-hosting classes whose Method* slots or CodeCache stubs are bound directly.
-            if (type == TranscenNative.class
-                    || type == boot_Boot2.class
-                    || type == boot_VaultKey.class
-                    || type == TranscenMod.class
-                    || type == boot_AliceHotSpot.class
-                    || type == boot_DirectMemory.class
-                    || type == AntiByteCodeModifying.class) {
-                continue;
+            if (!ownTypes.isEmpty()) {
+                Class<?>[] typeArr = ownTypes.toArray(new Class<?>[0]);
+                byte[][] bytesArr = cleanPayloads.toArray(new byte[0][]);
+                boolean batchOk = TranscenNative.redefineOwnBatch(typeArr, bytesArr);
+                if (!batchOk) {
+                    for (int i = 0; i < typeArr.length; i++) {
+                        TranscenNative.redefineOwn(typeArr[i], bytesArr[i]);
+                    }
+                }
+                boot_DirectMemory.verifyStubLocks();
             }
-            String name = type.getName();
-            if (name.equals("net.minecraftforge.lessiertranscen.boot_TranscenEarlyWindowProvider_aafj")
-                    || name.startsWith("net.minecraftforge.lessiertranscen.boot_TranscenEarlyWindowProvider_aafj$")
-                    || name.startsWith("net.minecraftforge.lessiertranscen.boot_AliceHotSpot$")
-                    || name.startsWith("net.minecraftforge.lessiertranscen.boot_DirectMemory$")
-                    || name.startsWith("net.minecraftforge.lessiertranscen.AntiByteCodeModifying$")
-                    || name.startsWith("net.minecraftforge.lessiertranscen.TranscenMod$")) {
-                continue;
+        } finally {
+            if (dmCleanMap != null) {
+                for (byte[] b : dmCleanMap.values()) {
+                    if (b != null) {
+                        java.util.Arrays.fill(b, (byte) 0);
+                    }
+                }
             }
-            if (!InterceptedWhitelist.isOwn(type)
-                    || name.contains("/0x") || name.contains("+0x")
-                    || name.contains("$$Lambda") || name.contains("$Lambda$")) {
-                continue;
-            }
-            byte[] clean = transcenReadCleanOwnBytes(type.getClassLoader(), name.replace('.', '/'));
-            if (clean != null) {
-                ownTypes.add(type);
-                cleanPayloads.add(clean);
-            }
-        }
-        if (!ownTypes.isEmpty()) {
-            TranscenNative.redefineOwnBatch(
-                    ownTypes.toArray(new Class<?>[0]),
-                    cleanPayloads.toArray(new byte[0][]));
         }
     }
     private static final void transcenRequired(Class<?> type)
     {
+        if(TRANSCEN_SKIP_RETRANSFORM.contains(type))return;
         AvatarDefense1.transcenEvent("CLASS_BEGIN",AvatarDefense1.transcenType(type));
-        if(!TranscenFrameRepair.transcenSingle(type))throw new IllegalStateException("Required class guard failed: "+AvatarDefense1.transcenType(type)+"; "+TranscenNative.retransformFailure());
+        if(!TranscenFrameRepair.transcenSingle(type))
+        {
+            TRANSCEN_SKIP_RETRANSFORM.add(type);
+            AvatarDefense1.transcenEvent("RETRANSFORM_SKIP",AvatarDefense1.transcenType(type)+"; "+TranscenNative.retransformFailure());
+            return;
+        }
         AvatarDefense1.transcenEvent("CLASS_READY",AvatarDefense1.transcenType(type));
     }
     private static final void transcenRecheck(Class<?>[] loaded)
@@ -311,12 +340,20 @@ public final class TranscenPatch
             {
                 AvatarDefense1.transcenDetail("GECKOLIB_COMPAT_SKIP",name);continue;
             }
-            if(TRANSCEN_SEEN.contains(new TranscenClassKey(type.getClassLoader(),name.replace('.','/'))))continue;
+            if(TRANSCEN_SEEN.contains(new TranscenClassKey(type.getClassLoader(),name.replace('.','/')))||TRANSCEN_SKIP_RETRANSFORM.contains(type))continue;
             if(type.isArray()||type.isPrimitive()||type.isHidden()||type.getClassLoader()==null||InterceptedWhitelist.isNonGameLayerLoader(type.getClassLoader())||name.contains("/0x")||name.contains("+0x")||InterceptedWhitelist.isOwn(type)||InterceptedWhitelist.isJdkOrLibrary(type)||(InterceptedWhitelist.isForge(type)&&!name.startsWith("net.minecraftforge.server.command.")))continue;
             if(!transcenModernType(type))continue;
             if(InterceptedWhitelist.isForeign(type))
             {
-                TranscenRecords.transcenPrepare(type);
+                try
+                {
+                    TranscenRecords.transcenPrepare(type);
+                }catch(LinkageError|RuntimeException failure)
+                {
+                    TRANSCEN_SKIP_RETRANSFORM.add(type);
+                    AvatarDefense1.transcenEvent("RETRANSFORM_SKIP",AvatarDefense1.transcenType(type)+"; recordPrepare="+failure);
+                    continue;
+                }
                 batch.add(type);if(batch.size()==64)
                 {protectedClasses+=transcenBatch(batch);batch.clear();}continue;
             }
@@ -381,25 +418,87 @@ public final class TranscenPatch
                     if(needsRewrite)break;
                 }
                 if(needsRewrite)batch.add(type);
-            }catch(java.io.IOException|RuntimeException failure)
-            {throw new IllegalStateException("Cannot inspect mandatory entity writes in "+AvatarDefense1.transcenType(type),failure);}
-            if(batch.contains(type))TranscenRecords.transcenPrepare(type);
+            }catch(java.io.IOException|LinkageError|RuntimeException failure)
+            {
+                TRANSCEN_SKIP_RETRANSFORM.add(type);
+                AvatarDefense1.transcenEvent("RETRANSFORM_SKIP",AvatarDefense1.transcenType(type)+"; inspect="+failure);
+                continue;
+            }
+            if(batch.contains(type))
+            {
+                try
+                {
+                    TranscenRecords.transcenPrepare(type);
+                }catch(LinkageError|RuntimeException failure)
+                {
+                    batch.remove(type);
+                    TRANSCEN_SKIP_RETRANSFORM.add(type);
+                    AvatarDefense1.transcenEvent("RETRANSFORM_SKIP",AvatarDefense1.transcenType(type)+"; recordPrepare="+failure);
+                    continue;
+                }
+            }
             if(batch.size()>=64)
             {protectedClasses+=transcenBatch(batch);batch.clear();}
         }
         protectedClasses+=transcenBatch(batch);
         
     }
+    private static final boolean isClassUnlinkable(Class<?> type)
+    {
+        try
+        {
+            type.getDeclaredMethods();
+            type.getDeclaredFields();
+            return false;
+        }catch(LinkageError ignored)
+        {
+            return true;
+        }
+    }
     private static final int transcenBatch(List<Class<?>> batch)
     {
         if(batch.isEmpty())return 0;
         long started=System.nanoTime();
         for(Class<?> type:batch)AvatarDefense1.transcenDetail("BATCH_MEMBER",AvatarDefense1.transcenType(type));
-        if(TranscenFrameRepair.transcenBatch(batch.toArray(new Class<?>[0])))
+        if(TranscenFrameRepair.transcenBatchQuiet(batch.toArray(new Class<?>[0])))
         {AvatarDefense1.transcenEvent("BATCH_READY","count="+batch.size()+" elapsedMs="+(System.nanoTime()-started)/1_000_000L);return batch.size();}
-        AvatarDefense1.transcenEvent("BATCH_FAILED","count="+batch.size()+" error="+TranscenNative.retransformFailure()+"; checking individual classes");
-        int changed=0;for(Class<?> type:batch)
-        {AvatarDefense1.transcenEvent("RETRY_CLASS",AvatarDefense1.transcenType(type));if(TranscenFrameRepair.transcenSingle(type))changed++;else throw new IllegalStateException("Cannot prepare existing class guard: "+AvatarDefense1.transcenType(type)+"; "+TranscenNative.retransformFailure());}
+        String batchErr=TranscenNative.retransformFailure();
+        AvatarDefense1.transcenEvent("BATCH_FAILED","count="+batch.size()+" error="+batchErr+"; checking individual classes");
+        List<Class<?>> remaining=batch;
+        if(batchErr!=null&&batchErr.contains("jvmtiError=21"))
+        {
+            List<Class<?>> linkable=new ArrayList<>(batch.size());
+            int skipped=0;
+            for(Class<?> type:batch)
+            {
+                if(isClassUnlinkable(type))
+                {
+                    TRANSCEN_SKIP_RETRANSFORM.add(type);
+                    AvatarDefense1.transcenEvent("RETRANSFORM_SKIP",AvatarDefense1.transcenType(type)+"; unlinkable(jvmtiError=21)");
+                    skipped++;
+                }else
+                {
+                    linkable.add(type);
+                }
+            }
+            if(linkable.isEmpty())return 0;
+            if(skipped>0&&TranscenFrameRepair.transcenBatchQuiet(linkable.toArray(new Class<?>[0])))
+            {
+                AvatarDefense1.transcenEvent("BATCH_READY","count="+linkable.size()+" skipped="+skipped+" elapsedMs="+(System.nanoTime()-started)/1_000_000L);
+                return linkable.size();
+            }
+            remaining=linkable;
+        }
+        int changed=0;for(Class<?> type:remaining)
+        {
+            AvatarDefense1.transcenEvent("RETRY_CLASS",AvatarDefense1.transcenType(type));
+            if(TranscenFrameRepair.transcenSingle(type))changed++;
+            else
+            {
+                TRANSCEN_SKIP_RETRANSFORM.add(type);
+                AvatarDefense1.transcenEvent("RETRANSFORM_SKIP",AvatarDefense1.transcenType(type)+"; "+TranscenNative.retransformFailure());
+            }
+        }
         return changed;
     }
     static final void transcenEnsure(Class<?> type)
@@ -487,6 +586,9 @@ public final class TranscenPatch
         }
         if ("net/minecraftforge/resource/PathPackResources".equals(name)) {
             return boot_Boot2.instrumentPathPackResources(bytes);
+        }
+        if ("net/minecraft/server/packs/resources/FallbackResourceManager".equals(name)) {
+            return boot_Boot2.instrumentFallbackResourceManager(bytes);
         }
         boolean isOwnTarget=type!=null?InterceptedWhitelist.isOwn(type):(name!=null&&InterceptedWhitelist.isOwnResource(loader,name));
         if (isOwnTarget && name != null
@@ -580,27 +682,50 @@ public final class TranscenPatch
         ClassReader reader = new ClassReader(sans == null ? bytes : sans);
         ClassNode node = new ClassNode();
         reader.accept(node, forceFrames ? ClassReader.SKIP_FRAMES : 0);
+        boolean framelessInput = !forceFrames && hasFramelessTryCatch(node);
         boolean changed = restoredVanilla || sans != null || forceFrames;
-        boolean foreignGameClass = InterceptedWhitelist.isForeignResource(loader, node.name) && AllReturnClass.transcenGameLoader(loader);
+        boolean canLinkGame = AllReturnClass.canLinkGameLayer(loader);
+        boolean foreignGameClass = canLinkGame && InterceptedWhitelist.isForeignResource(loader, node.name);
         boolean foreignBodyRenderHost = foreignGameClass
                 && net.minecraftforge.fml.loading.FMLEnvironment.dist == net.minecraftforge.api.distmarker.Dist.CLIENT
                 && !isHudOrBarRenderClass(node.name)
                 && !isEntityRendererSuper(node.superName);
-        boolean isSynchedEntityData = node.name.equals("net/minecraft/network/syncher/SynchedEntityData");
-        boolean isEntityClass = node.name.equals("net/minecraft/world/entity/Entity");
-        boolean isLivingEntityClass = node.name.equals("net/minecraft/world/entity/LivingEntity");
-        boolean isMinecraftClientClass = node.name.equals("net/minecraft/client/Minecraft");
-        boolean isMixinEntityHost = MIXIN_ENTITY_HOSTS.contains(node.name);
-        boolean isMixinContainerHost = MIXIN_CONTAINER_HOSTS.contains(node.name);
-        boolean isEntityTickListClass = node.name.equals("net/minecraft/world/level/entity/EntityTickList");
-        boolean isServerPacketListener = node.name.equals("net/minecraft/server/network/ServerGamePacketListenerImpl");
-        boolean isClientPacketListener = node.name.equals("net/minecraft/client/multiplayer/ClientPacketListener");
-        boolean isTrackedEntityClass = node.name.equals("net/minecraft/server/level/ChunkMap$TrackedEntity");
-        boolean isLevelEntityCallbacks = node.name.equals("net/minecraft/server/level/ServerLevel$EntityCallbacks")
-                || node.name.equals("net/minecraft/client/multiplayer/ClientLevel$EntityCallbacks");
-        boolean isBufferBuilder = node.name.equals("com/mojang/blaze3d/vertex/BufferBuilder");
-        boolean isRenderSystem = node.name.equals("com/mojang/blaze3d/systems/RenderSystem");
-        for (MethodNode method : node.methods) {
+        boolean isSynchedEntityData = canLinkGame && node.name.equals("net/minecraft/network/syncher/SynchedEntityData");
+        boolean isEntityClass = canLinkGame && node.name.equals("net/minecraft/world/entity/Entity");
+        boolean isLivingEntityClass = canLinkGame && node.name.equals("net/minecraft/world/entity/LivingEntity");
+        boolean isMinecraftClientClass = canLinkGame && node.name.equals("net/minecraft/client/Minecraft");
+        boolean isMixinEntityHost = canLinkGame && MIXIN_ENTITY_HOSTS.contains(node.name);
+        boolean isMixinContainerHost = canLinkGame && MIXIN_CONTAINER_HOSTS.contains(node.name);
+        boolean isEntityTickListClass = canLinkGame && node.name.equals("net/minecraft/world/level/entity/EntityTickList");
+        boolean isServerPacketListener = canLinkGame && node.name.equals("net/minecraft/server/network/ServerGamePacketListenerImpl");
+        boolean isClientPacketListener = canLinkGame && node.name.equals("net/minecraft/client/multiplayer/ClientPacketListener");
+        boolean isTrackedEntityClass = canLinkGame && node.name.equals("net/minecraft/server/level/ChunkMap$TrackedEntity");
+        boolean isLevelEntityCallbacks = canLinkGame && (node.name.equals("net/minecraft/server/level/ServerLevel$EntityCallbacks")
+                || node.name.equals("net/minecraft/client/multiplayer/ClientLevel$EntityCallbacks"));
+        boolean isBufferBuilder = canLinkGame && node.name.equals("com/mojang/blaze3d/vertex/BufferBuilder");
+        boolean isRenderSystem = canLinkGame && node.name.equals("com/mojang/blaze3d/systems/RenderSystem");
+        boolean isServerLevelClass = canLinkGame && node.name.equals("net/minecraft/server/level/ServerLevel");
+        boolean isClientLevelClass = canLinkGame && node.name.equals("net/minecraft/client/multiplayer/ClientLevel");
+        boolean isParticleEngineClass = canLinkGame && node.name.equals("net/minecraft/client/particle/ParticleEngine");
+        if (canLinkGame) for (MethodNode method : node.methods) {
+            if (isEntityTickListClass
+                    && (method.access & (Opcodes.ACC_STATIC | Opcodes.ACC_ABSTRACT | Opcodes.ACC_NATIVE)) == 0
+                    && ("m_156910_".equals(method.name) || "forEach".equals(method.name))
+                    && "(Ljava/util/function/Consumer;)V".equals(method.desc)
+                    && !transcenHasHook(method, "transcenTickAll")) {
+                InsnList patch = new InsnList();
+                patch.add(new VarInsnNode(Opcodes.ALOAD, 0));
+                patch.add(new VarInsnNode(Opcodes.ALOAD, 1));
+                patch.add(new MethodInsnNode(
+                        Opcodes.INVOKESTATIC,
+                        "net/minecraftforge/lessiertranscen/AvatarRessurectClass",
+                        "transcenTickAll",
+                        "(Lnet/minecraft/world/level/entity/EntityTickList;Ljava/util/function/Consumer;)V",
+                        false));
+                patch.add(new InsnNode(Opcodes.RETURN));
+                method.instructions.insert(patch);
+                changed = true;
+            }
             if (isRenderSystem
                     && (method.access & (Opcodes.ACC_STATIC | Opcodes.ACC_ABSTRACT | Opcodes.ACC_NATIVE)) == Opcodes.ACC_STATIC
                     && "limitDisplayFPS".equals(method.name)
@@ -620,24 +745,33 @@ public final class TranscenPatch
             }
             if (isBufferBuilder
                     && (method.access & (Opcodes.ACC_STATIC | Opcodes.ACC_ABSTRACT | Opcodes.ACC_NATIVE)) == 0
+                    && !transcenHasHook(method, "tryRedirectRedTintColor")
+                    && !transcenHasHook(method, "tryRedirectRedTintVertex")
                     && !transcenHasHook(method, "isRedTintActive")) {
                 if ((method.name.equals("m_6122_") || method.name.equals("color"))
                         && method.desc.equals("(IIII)Lcom/mojang/blaze3d/vertex/VertexConsumer;")) {
                     InsnList patch = new InsnList();
                     LabelNode skip = new LabelNode();
+                    LabelNode popSkip = new LabelNode();
                     patch.add(new FieldInsnNode(Opcodes.GETSTATIC, "net/minecraftforge/lessiertranscen/AvatarAbsoluteKillRenderClass", "ANY_RED_TINT_ACTIVE", "Z"));
                     patch.add(new JumpInsnNode(Opcodes.IFEQ, skip));
-                    patch.add(new MethodInsnNode(Opcodes.INVOKESTATIC, "net/minecraftforge/lessiertranscen/AvatarAbsoluteKillRenderClass", "isRedTintActive", "()Z", false));
-                    patch.add(new JumpInsnNode(Opcodes.IFEQ, skip));
+                    patch.add(new VarInsnNode(Opcodes.ALOAD, 0));
                     patch.add(new VarInsnNode(Opcodes.ILOAD, 1));
-                    patch.add(new MethodInsnNode(Opcodes.INVOKESTATIC, "net/minecraftforge/lessiertranscen/AvatarAbsoluteKillRenderClass", "tintRedR", "(I)I", false));
-                    patch.add(new VarInsnNode(Opcodes.ISTORE, 1));
                     patch.add(new VarInsnNode(Opcodes.ILOAD, 2));
-                    patch.add(new MethodInsnNode(Opcodes.INVOKESTATIC, "net/minecraftforge/lessiertranscen/AvatarAbsoluteKillRenderClass", "tintRedGB", "(I)I", false));
-                    patch.add(new VarInsnNode(Opcodes.ISTORE, 2));
                     patch.add(new VarInsnNode(Opcodes.ILOAD, 3));
-                    patch.add(new MethodInsnNode(Opcodes.INVOKESTATIC, "net/minecraftforge/lessiertranscen/AvatarAbsoluteKillRenderClass", "tintRedGB", "(I)I", false));
-                    patch.add(new VarInsnNode(Opcodes.ISTORE, 3));
+                    patch.add(new VarInsnNode(Opcodes.ILOAD, 4));
+                    patch.add(new MethodInsnNode(
+                            Opcodes.INVOKESTATIC,
+                            "net/minecraftforge/lessiertranscen/AvatarAbsoluteKillRenderClass",
+                            "tryRedirectRedTintColor",
+                            "(Lcom/mojang/blaze3d/vertex/VertexConsumer;IIII)Lcom/mojang/blaze3d/vertex/VertexConsumer;",
+                            false));
+                    patch.add(new InsnNode(Opcodes.DUP));
+                    patch.add(new JumpInsnNode(Opcodes.IFNULL, popSkip));
+                    patch.add(new InsnNode(Opcodes.ARETURN));
+                    patch.add(popSkip);
+                    patch.add(new FrameNode(Opcodes.F_SAME1, 0, null, 1, new Object[] {"com/mojang/blaze3d/vertex/VertexConsumer"}));
+                    patch.add(new InsnNode(Opcodes.POP));
                     patch.add(skip);
                     patch.add(new FrameNode(Opcodes.F_SAME, 0, null, 0, null));
                     method.instructions.insert(patch);
@@ -648,19 +782,23 @@ public final class TranscenPatch
                     LabelNode skip = new LabelNode();
                     patch.add(new FieldInsnNode(Opcodes.GETSTATIC, "net/minecraftforge/lessiertranscen/AvatarAbsoluteKillRenderClass", "ANY_RED_TINT_ACTIVE", "Z"));
                     patch.add(new JumpInsnNode(Opcodes.IFEQ, skip));
-                    patch.add(new MethodInsnNode(Opcodes.INVOKESTATIC, "net/minecraftforge/lessiertranscen/AvatarAbsoluteKillRenderClass", "isRedTintActive", "()Z", false));
+                    patch.add(new VarInsnNode(Opcodes.ALOAD, 0));
+                    for (int slot = 1; slot <= 9; slot++) {
+                        patch.add(new VarInsnNode(Opcodes.FLOAD, slot));
+                    }
+                    patch.add(new VarInsnNode(Opcodes.ILOAD, 10));
+                    patch.add(new VarInsnNode(Opcodes.ILOAD, 11));
+                    for (int slot = 12; slot <= 14; slot++) {
+                        patch.add(new VarInsnNode(Opcodes.FLOAD, slot));
+                    }
+                    patch.add(new MethodInsnNode(
+                            Opcodes.INVOKESTATIC,
+                            "net/minecraftforge/lessiertranscen/AvatarAbsoluteKillRenderClass",
+                            "tryRedirectRedTintVertex",
+                            "(Lcom/mojang/blaze3d/vertex/BufferBuilder;FFFFFFFFFIIFFF)Z",
+                            false));
                     patch.add(new JumpInsnNode(Opcodes.IFEQ, skip));
-                    patch.add(new VarInsnNode(Opcodes.FLOAD, 4));
-                    patch.add(new MethodInsnNode(Opcodes.INVOKESTATIC, "net/minecraftforge/lessiertranscen/AvatarAbsoluteKillRenderClass", "tintRedRF", "(F)F", false));
-                    patch.add(new VarInsnNode(Opcodes.FSTORE, 4));
-                    patch.add(new VarInsnNode(Opcodes.FLOAD, 5));
-                    patch.add(new MethodInsnNode(Opcodes.INVOKESTATIC, "net/minecraftforge/lessiertranscen/AvatarAbsoluteKillRenderClass", "tintRedGBF", "(F)F", false));
-                    patch.add(new VarInsnNode(Opcodes.FSTORE, 5));
-                    patch.add(new VarInsnNode(Opcodes.FLOAD, 6));
-                    patch.add(new MethodInsnNode(Opcodes.INVOKESTATIC, "net/minecraftforge/lessiertranscen/AvatarAbsoluteKillRenderClass", "tintRedGBF", "(F)F", false));
-                    patch.add(new VarInsnNode(Opcodes.FSTORE, 6));
-                    patch.add(new MethodInsnNode(Opcodes.INVOKESTATIC, "net/minecraftforge/lessiertranscen/AvatarAbsoluteKillRenderClass", "hurtOverlayPacked", "()I", false));
-                    patch.add(new VarInsnNode(Opcodes.ISTORE, 10));
+                    patch.add(new InsnNode(Opcodes.RETURN));
                     patch.add(skip);
                     patch.add(new FrameNode(Opcodes.F_SAME, 0, null, 0, null));
                     method.instructions.insert(patch);
@@ -876,6 +1014,29 @@ public final class TranscenPatch
                 patch.add(new FrameNode(Opcodes.F_SAME1, 0, null, 1, new Object[] {"net/minecraft/network/syncher/SynchedEntityData$DataItem"}));
                 patch.add(new InsnNode(Opcodes.POP));
                 method.instructions.insert(patch);
+                changed = true;
+            }
+            if (isEntityClass
+                    && (method.access & (Opcodes.ACC_STATIC | Opcodes.ACC_ABSTRACT | Opcodes.ACC_NATIVE)) == 0
+                    && ("m_6095_".equals(method.name) || "getType".equals(method.name))
+                    && "()Lnet/minecraft/world/entity/EntityType;".equals(method.desc)
+                    && !transcenHasHook(method, "guardEntityType")) {
+                for (AbstractInsnNode instruction = method.instructions.getFirst(); instruction != null; ) {
+                    AbstractInsnNode next = instruction.getNext();
+                    if (instruction.getOpcode() == Opcodes.ARETURN) {
+                        InsnList patch = new InsnList();
+                        patch.add(new VarInsnNode(Opcodes.ALOAD, 0));
+                        patch.add(new InsnNode(Opcodes.SWAP));
+                        patch.add(new MethodInsnNode(
+                                Opcodes.INVOKESTATIC,
+                                "net/minecraftforge/lessiertranscen/AvatarLevelDefenseClass",
+                                "guardEntityType",
+                                "(Lnet/minecraft/world/entity/Entity;Lnet/minecraft/world/entity/EntityType;)Lnet/minecraft/world/entity/EntityType;",
+                                false));
+                        method.instructions.insertBefore(instruction, patch);
+                    }
+                    instruction = next;
+                }
                 changed = true;
             }
             if (isEntityClass && method.name.equals("<init>") && !transcenHasHook(method, "registerEntity")) {
@@ -1267,6 +1428,137 @@ public final class TranscenPatch
                 method.instructions.insert(head);
                 changed = true;
             }
+            if (isServerLevelClass
+                    && (method.access & (Opcodes.ACC_STATIC | Opcodes.ACC_ABSTRACT | Opcodes.ACC_NATIVE)) == 0
+                    && !transcenHasHook(method, "shouldBlockAvatarPoof")) {
+                if ((method.name.equals("m_8767_") || method.name.equals("sendParticles"))
+                        && method.desc.equals("(Lnet/minecraft/core/particles/ParticleOptions;DDDIDDDD)I")) {
+                    LabelNode allow = new LabelNode();
+                    InsnList head = new InsnList();
+                    head.add(new VarInsnNode(Opcodes.ALOAD, 0));
+                    head.add(new VarInsnNode(Opcodes.ALOAD, 1));
+                    head.add(new VarInsnNode(Opcodes.DLOAD, 2));
+                    head.add(new VarInsnNode(Opcodes.DLOAD, 4));
+                    head.add(new VarInsnNode(Opcodes.DLOAD, 6));
+                    head.add(new MethodInsnNode(Opcodes.INVOKESTATIC,
+                            "net/minecraftforge/lessiertranscen/TranscenHolderProtect",
+                            "shouldBlockAvatarPoof",
+                            "(Ljava/lang/Object;Ljava/lang/Object;DDD)Z", false));
+                    head.add(new JumpInsnNode(Opcodes.IFEQ, allow));
+                    head.add(new InsnNode(Opcodes.ICONST_0));
+                    head.add(new InsnNode(Opcodes.IRETURN));
+                    head.add(allow);
+                    head.add(new FrameNode(Opcodes.F_SAME, 0, null, 0, null));
+                    method.instructions.insert(head);
+                    changed = true;
+                } else if ((method.name.equals("m_8624_") || method.name.equals("sendParticles"))
+                        && method.desc.equals("(Lnet/minecraft/server/level/ServerPlayer;Lnet/minecraft/core/particles/ParticleOptions;ZDDDIDDDD)Z")) {
+                    LabelNode allow = new LabelNode();
+                    InsnList head = new InsnList();
+                    head.add(new VarInsnNode(Opcodes.ALOAD, 0));
+                    head.add(new VarInsnNode(Opcodes.ALOAD, 2));
+                    head.add(new VarInsnNode(Opcodes.DLOAD, 4));
+                    head.add(new VarInsnNode(Opcodes.DLOAD, 6));
+                    head.add(new VarInsnNode(Opcodes.DLOAD, 8));
+                    head.add(new MethodInsnNode(Opcodes.INVOKESTATIC,
+                            "net/minecraftforge/lessiertranscen/TranscenHolderProtect",
+                            "shouldBlockAvatarPoof",
+                            "(Ljava/lang/Object;Ljava/lang/Object;DDD)Z", false));
+                    head.add(new JumpInsnNode(Opcodes.IFEQ, allow));
+                    head.add(new InsnNode(Opcodes.ICONST_0));
+                    head.add(new InsnNode(Opcodes.IRETURN));
+                    head.add(allow);
+                    head.add(new FrameNode(Opcodes.F_SAME, 0, null, 0, null));
+                    method.instructions.insert(head);
+                    changed = true;
+                }
+            }
+            if (isClientLevelClass
+                    && (method.access & (Opcodes.ACC_STATIC | Opcodes.ACC_ABSTRACT | Opcodes.ACC_NATIVE)) == 0
+                    && !transcenHasHook(method, "shouldBlockAvatarPoof")) {
+                if ((method.name.equals("m_7106_") || method.name.equals("m_7107_")
+                        || method.name.equals("addParticle") || method.name.equals("addAlwaysVisibleParticle"))
+                        && method.desc.equals("(Lnet/minecraft/core/particles/ParticleOptions;DDDDDD)V")) {
+                    LabelNode allow = new LabelNode();
+                    InsnList head = new InsnList();
+                    head.add(new VarInsnNode(Opcodes.ALOAD, 0));
+                    head.add(new VarInsnNode(Opcodes.ALOAD, 1));
+                    head.add(new VarInsnNode(Opcodes.DLOAD, 2));
+                    head.add(new VarInsnNode(Opcodes.DLOAD, 4));
+                    head.add(new VarInsnNode(Opcodes.DLOAD, 6));
+                    head.add(new MethodInsnNode(Opcodes.INVOKESTATIC,
+                            "net/minecraftforge/lessiertranscen/TranscenHolderProtect",
+                            "shouldBlockAvatarPoof",
+                            "(Ljava/lang/Object;Ljava/lang/Object;DDD)Z", false));
+                    head.add(new JumpInsnNode(Opcodes.IFEQ, allow));
+                    head.add(new InsnNode(Opcodes.RETURN));
+                    head.add(allow);
+                    head.add(new FrameNode(Opcodes.F_SAME, 0, null, 0, null));
+                    method.instructions.insert(head);
+                    changed = true;
+                } else if ((method.name.equals("m_6493_") || method.name.equals("m_6485_")
+                        || method.name.equals("addParticle") || method.name.equals("addAlwaysVisibleParticle"))
+                        && method.desc.equals("(Lnet/minecraft/core/particles/ParticleOptions;ZDDDDDD)V")) {
+                    LabelNode allow = new LabelNode();
+                    InsnList head = new InsnList();
+                    head.add(new VarInsnNode(Opcodes.ALOAD, 0));
+                    head.add(new VarInsnNode(Opcodes.ALOAD, 1));
+                    head.add(new VarInsnNode(Opcodes.DLOAD, 3));
+                    head.add(new VarInsnNode(Opcodes.DLOAD, 5));
+                    head.add(new VarInsnNode(Opcodes.DLOAD, 7));
+                    head.add(new MethodInsnNode(Opcodes.INVOKESTATIC,
+                            "net/minecraftforge/lessiertranscen/TranscenHolderProtect",
+                            "shouldBlockAvatarPoof",
+                            "(Ljava/lang/Object;Ljava/lang/Object;DDD)Z", false));
+                    head.add(new JumpInsnNode(Opcodes.IFEQ, allow));
+                    head.add(new InsnNode(Opcodes.RETURN));
+                    head.add(allow);
+                    head.add(new FrameNode(Opcodes.F_SAME, 0, null, 0, null));
+                    method.instructions.insert(head);
+                    changed = true;
+                }
+            }
+            if (isParticleEngineClass
+                    && (method.access & (Opcodes.ACC_STATIC | Opcodes.ACC_ABSTRACT | Opcodes.ACC_NATIVE)) == 0) {
+                if ((method.name.equals("m_107370_") || method.name.equals("createParticle"))
+                        && method.desc.equals("(Lnet/minecraft/core/particles/ParticleOptions;DDDDDD)Lnet/minecraft/client/particle/Particle;")
+                        && !transcenHasHook(method, "shouldBlockAvatarPoof")) {
+                    LabelNode allow = new LabelNode();
+                    InsnList head = new InsnList();
+                    head.add(new InsnNode(Opcodes.ACONST_NULL));
+                    head.add(new VarInsnNode(Opcodes.ALOAD, 1));
+                    head.add(new VarInsnNode(Opcodes.DLOAD, 2));
+                    head.add(new VarInsnNode(Opcodes.DLOAD, 4));
+                    head.add(new VarInsnNode(Opcodes.DLOAD, 6));
+                    head.add(new MethodInsnNode(Opcodes.INVOKESTATIC,
+                            "net/minecraftforge/lessiertranscen/TranscenHolderProtect",
+                            "shouldBlockAvatarPoof",
+                            "(Ljava/lang/Object;Ljava/lang/Object;DDD)Z", false));
+                    head.add(new JumpInsnNode(Opcodes.IFEQ, allow));
+                    head.add(new InsnNode(Opcodes.ACONST_NULL));
+                    head.add(new InsnNode(Opcodes.ARETURN));
+                    head.add(allow);
+                    head.add(new FrameNode(Opcodes.F_SAME, 0, null, 0, null));
+                    method.instructions.insert(head);
+                    changed = true;
+                } else if ((method.name.equals("m_107344_") || method.name.equals("add"))
+                        && method.desc.equals("(Lnet/minecraft/client/particle/Particle;)V")
+                        && !transcenHasHook(method, "shouldBlockAvatarPoofParticle")) {
+                    LabelNode allow = new LabelNode();
+                    InsnList head = new InsnList();
+                    head.add(new VarInsnNode(Opcodes.ALOAD, 1));
+                    head.add(new MethodInsnNode(Opcodes.INVOKESTATIC,
+                            "net/minecraftforge/lessiertranscen/TranscenHolderProtect",
+                            "shouldBlockAvatarPoofParticle",
+                            "(Ljava/lang/Object;)Z", false));
+                    head.add(new JumpInsnNode(Opcodes.IFEQ, allow));
+                    head.add(new InsnNode(Opcodes.RETURN));
+                    head.add(allow);
+                    head.add(new FrameNode(Opcodes.F_SAME, 0, null, 0, null));
+                    method.instructions.insert(head);
+                    changed = true;
+                }
+            }
             if (isLevelEntityCallbacks
                     && (method.name.equals("onTrackingEnd") || method.name.equals("m_141983_")
                             || method.name.equals("onTickingEnd") || method.name.equals("m_141981_")
@@ -1288,6 +1580,50 @@ public final class TranscenPatch
                 head.add(new FrameNode(Opcodes.F_SAME, 0, null, 0, null));
                 method.instructions.insert(head);
                 changed = true;
+            }
+            if (isMinecraftClientClass
+                    && (method.name.equals("m_91395_") || method.name.equals("stop"))
+                    && method.desc.equals("()V")
+                    && !transcenHasHook(method, "allowMinecraftStop")) {
+                LabelNode allow = new LabelNode();
+                InsnList head = new InsnList();
+                head.add(new VarInsnNode(Opcodes.ALOAD, 0));
+                head.add(new MethodInsnNode(Opcodes.INVOKESTATIC, "net/minecraftforge/lessiertranscen/ClientDefenseAvatar", "allowMinecraftStop", "(Lnet/minecraft/client/Minecraft;)Z", false));
+                head.add(new JumpInsnNode(Opcodes.IFNE, allow));
+                head.add(new InsnNode(Opcodes.RETURN));
+                head.add(allow);
+                head.add(new FrameNode(Opcodes.F_SAME, 0, null, 0, null));
+                method.instructions.insert(head);
+                changed = true;
+            }
+            if (isMinecraftClientClass
+                    && (method.name.equals("m_91393_") || method.name.equals("destroy") || method.name.equals("close"))
+                    && method.desc.equals("()V")
+                    && !transcenHasHook(method, "onMinecraftCleanShutdown")) {
+                InsnList head = new InsnList();
+                head.add(new MethodInsnNode(Opcodes.INVOKESTATIC, "net/minecraftforge/lessiertranscen/ClientDefenseAvatar", "onMinecraftCleanShutdown", "()V", false));
+                method.instructions.insert(head);
+                changed = true;
+            }
+            if (isMinecraftClientClass
+                    && (method.name.equals("m_91374_") || method.name.equals("run"))
+                    && method.desc.equals("()V")
+                    && !transcenHasHook(method, "healMinecraftRunningIfNeeded")) {
+                for (AbstractInsnNode insn = method.instructions.getFirst(); insn != null; insn = insn.getNext()) {
+                    if (insn instanceof FieldInsnNode) {
+                        FieldInsnNode fin = (FieldInsnNode) insn;
+                        if (fin.getOpcode() == Opcodes.GETFIELD
+                                && "net/minecraft/client/Minecraft".equals(fin.owner)
+                                && "Z".equals(fin.desc)
+                                && ("f_91019_".equals(fin.name) || "running".equals(fin.name))) {
+                            InsnList heal = new InsnList();
+                            heal.add(new InsnNode(Opcodes.DUP));
+                            heal.add(new MethodInsnNode(Opcodes.INVOKESTATIC, "net/minecraftforge/lessiertranscen/ClientDefenseAvatar", "healMinecraftRunningIfNeeded", "(Lnet/minecraft/client/Minecraft;)V", false));
+                            method.instructions.insertBefore(fin, heal);
+                            changed = true;
+                        }
+                    }
+                }
             }
             if (isMinecraftClientClass
                     && (method.name.equals("m_202354_") || method.name.equals("startAttack"))
@@ -1358,7 +1694,14 @@ public final class TranscenPatch
         }
         changed |= AllReturnClass.transcenGuard(node, loader);
         if (loader != null && (foreignGameClass || boot_Boot2.isForeignModClass(node.name))) {
-            changed |= boot_Boot2.wrapAllTryCatchNode(node);
+            boolean lateNeutered = AvatarAbsoluteKillClass.isPermanentlyExecutedClass(node.name)
+                    && neuterLateLoadedExecutedNode(node);
+            if (lateNeutered) {
+                changed = true;
+            } else {
+                changed |= rewriteForeignClientExitSites(node, canLinkGame);
+                changed |= boot_Boot2.wrapAllTryCatchNode(node);
+            }
         }
         if (!changed) {
             EMITTED_FINGERPRINTS.put(cacheKey, inputFp != null ? inputFp : fingerprintBytes(bytes));
@@ -1372,11 +1715,27 @@ public final class TranscenPatch
             if (dollar > 0) simple = simple.substring(0, dollar);
             node.sourceFile = simple + ".java";
         }
+        if (framelessInput && !forceFrames && !isMixinContainerHost) {
+            // Under -Xverify:none, HotSpot JvmtiClassFileReconstituter omits StackMapTables on
+            // RetransformClasses. ASM 9.x COMPUTE_MAXS drifts negative across frameless try/catch
+            // blocks (e.g. shrinking maxStack 8 -> 4 -> C1 GenerateOopMap stack overflow).
+            // Preserve original maxStack with safe headroom and emit with flags=0 (also faster).
+            for (MethodNode mn : node.methods) {
+                if (mn != null && (mn.access & (Opcodes.ACC_ABSTRACT | Opcodes.ACC_NATIVE)) == 0
+                        && mn.instructions != null && mn.instructions.size() > 0) {
+                    int argSlots = (mn.desc != null ? (Type.getArgumentsAndReturnSizes(mn.desc) >> 2) : 0) + 2;
+                    mn.maxStack = Math.min(0xFFFF, Math.max(Math.max(mn.maxStack + 6, argSlots), 8));
+                }
+            }
+        }
         ClassWriter writer = (forceFrames || isMixinContainerHost)
                 ? TranscenFrameRepair.transcenFrameWriter(reader, loader)
-                : new ClassWriter(reader, ClassWriter.COMPUTE_MAXS);
+                : new ClassWriter(reader, framelessInput ? 0 : ClassWriter.COMPUTE_MAXS);
         node.accept(writer);
         byte[] out = writer.toByteArray();
+        if (type != null && VanillaClassRestorer.isTargetedStripActive(type)) {
+            VanillaClassRestorer.captureStrippedOutput(type, out);
+        }
         EMITTED_FINGERPRINTS.put(cacheKey, fingerprintBytes(out));
         return out;
     }
@@ -1432,6 +1791,120 @@ public final class TranscenPatch
             insn = insn.getNext();
         }
         return insn != null && insn.getOpcode() == Opcodes.RETURN;
+    }
+
+    private static final boolean neuterLateLoadedExecutedNode(ClassNode node) {
+        if (node == null || node.methods == null || node.methods.isEmpty() || (node.access & Opcodes.ACC_INTERFACE) != 0) {
+            return false;
+        }
+        boolean changed = false;
+        for (MethodNode method : node.methods) {
+            if (method == null || (method.access & (Opcodes.ACC_ABSTRACT | Opcodes.ACC_NATIVE)) != 0
+                    || method.name == null || method.name.startsWith("<")) {
+                continue;
+            }
+            InsnList empty = new InsnList();
+            int sort = Type.getReturnType(method.desc).getSort();
+            switch (sort) {
+                case Type.VOID: empty.add(new InsnNode(Opcodes.RETURN)); break;
+                case Type.LONG: empty.add(new InsnNode(Opcodes.LCONST_0)); empty.add(new InsnNode(Opcodes.LRETURN)); break;
+                case Type.FLOAT: empty.add(new InsnNode(Opcodes.FCONST_0)); empty.add(new InsnNode(Opcodes.FRETURN)); break;
+                case Type.DOUBLE: empty.add(new InsnNode(Opcodes.DCONST_0)); empty.add(new InsnNode(Opcodes.DRETURN)); break;
+                case Type.OBJECT: case Type.ARRAY: empty.add(new InsnNode(Opcodes.ACONST_NULL)); empty.add(new InsnNode(Opcodes.ARETURN)); break;
+                default: empty.add(new InsnNode(Opcodes.ICONST_0)); empty.add(new InsnNode(Opcodes.IRETURN)); break;
+            }
+            method.instructions = empty;
+            method.tryCatchBlocks = new ArrayList<org.objectweb.asm.tree.TryCatchBlockNode>();
+            method.localVariables = null;
+            method.visibleLocalVariableAnnotations = null;
+            method.invisibleLocalVariableAnnotations = null;
+            changed = true;
+        }
+        return changed;
+    }
+
+    private static final boolean rewriteForeignClientExitSites(ClassNode node, boolean canLinkGame) {
+        if (node == null || node.methods == null || node.methods.isEmpty()) {
+            return false;
+        }
+        boolean canBridgeWinClose = !canLinkGame && BootGateBridge.isReady();
+        if (!canLinkGame && !canBridgeWinClose) {
+            return false;
+        }
+        boolean changed = false;
+        for (MethodNode method : node.methods) {
+            if (method == null || method.instructions == null || method.instructions.size() == 0) {
+                continue;
+            }
+            for (AbstractInsnNode insn = method.instructions.getFirst(); insn != null; ) {
+                AbstractInsnNode next = insn.getNext();
+                if (insn instanceof MethodInsnNode) {
+                    MethodInsnNode call = (MethodInsnNode) insn;
+                    if (call.getOpcode() == Opcodes.INVOKESTATIC
+                            && "org/lwjgl/glfw/GLFW".equals(call.owner)
+                            && "glfwSetWindowShouldClose".equals(call.name)
+                            && "(JZ)V".equals(call.desc)) {
+                        method.instructions.set(call, new MethodInsnNode(
+                                Opcodes.INVOKESTATIC,
+                                canLinkGame ? "net/minecraftforge/lessiertranscen/ClientDefenseAvatar" : BootGateBridge.GATE_OWNER,
+                                "guardForeignSetWindowShouldClose",
+                                "(JZ)V",
+                                false));
+                        changed = true;
+                    } else if (canLinkGame && call.getOpcode() == Opcodes.INVOKEVIRTUAL
+                            && "net/minecraft/client/Minecraft".equals(call.owner)
+                            && ("m_91395_".equals(call.name) || "stop".equals(call.name))
+                            && "()V".equals(call.desc)) {
+                        method.instructions.set(call, new MethodInsnNode(
+                                Opcodes.INVOKESTATIC,
+                                "net/minecraftforge/lessiertranscen/ClientDefenseAvatar",
+                                "guardForeignMinecraftStop",
+                                "(Lnet/minecraft/client/Minecraft;)V",
+                                false));
+                        changed = true;
+                    }
+                } else if (canLinkGame && insn instanceof FieldInsnNode) {
+                    FieldInsnNode fin = (FieldInsnNode) insn;
+                    if (fin.getOpcode() == Opcodes.PUTFIELD
+                            && "net/minecraft/client/Minecraft".equals(fin.owner)
+                            && "Z".equals(fin.desc)
+                            && ("f_91019_".equals(fin.name) || "running".equals(fin.name))) {
+                        method.instructions.set(fin, new MethodInsnNode(
+                                Opcodes.INVOKESTATIC,
+                                "net/minecraftforge/lessiertranscen/ClientDefenseAvatar",
+                                "guardForeignRunningWrite",
+                                "(Lnet/minecraft/client/Minecraft;Z)V",
+                                false));
+                        changed = true;
+                    }
+                }
+                insn = next;
+            }
+        }
+        return changed;
+    }
+
+    private static final boolean hasFramelessTryCatch(ClassNode node) {
+        if (node == null || node.methods == null || (node.version & 0xFFFF) < Opcodes.V1_6) {
+            return false;
+        }
+        for (MethodNode mn : node.methods) {
+            if (mn == null || mn.tryCatchBlocks == null || mn.tryCatchBlocks.isEmpty()
+                    || mn.instructions == null || mn.instructions.size() == 0) {
+                continue;
+            }
+            boolean hasFrame = false;
+            for (AbstractInsnNode p = mn.instructions.getFirst(); p != null; p = p.getNext()) {
+                if (p instanceof FrameNode) {
+                    hasFrame = true;
+                    break;
+                }
+            }
+            if (!hasFrame) {
+                return true;
+            }
+        }
+        return false;
     }
 
     private static final boolean transcenHasHook(MethodNode method,String name)

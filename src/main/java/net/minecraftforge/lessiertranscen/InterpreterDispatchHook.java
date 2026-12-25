@@ -154,14 +154,14 @@ final class InterpreterDispatchHook
             long table = hashTableBase;
             if (table == 0L)
             {
-                long allocated = UNSAFE.allocateMemory(HASH_TABLE_BYTES);
+                long allocated = boot_DirectMemory.directAllocateMemory(HASH_TABLE_BYTES);
                 if (allocated == 0L)
                 {
                     initFailed = true;
                     return false;
                 }
-                UNSAFE.setMemory(allocated, HASH_TABLE_BYTES, (byte) 0);
-                UNSAFE.fullFence();
+                boot_DirectMemory.directSetMemory(allocated, HASH_TABLE_BYTES, (byte) 0);
+                boot_DirectMemory.directFullFence();
                 hashTableBase = allocated;
                 table = allocated;
             }
@@ -169,19 +169,19 @@ final class InterpreterDispatchHook
             for (int probe = 0; probe < MAX_PROBE; probe++)
             {
                 long slotAddr = table + (long) idx * HASH_SLOT_BYTES;
-                long cur = UNSAFE.getLong(slotAddr);
+                long cur = boot_DirectMemory.directGetLong(slotAddr);
                 if (cur == methodPtr)
                 {
-                    if ((int) UNSAFE.getLong(slotAddr + 8L) != retKind)
+                    if ((int) boot_DirectMemory.directGetLong(slotAddr + 8L) != retKind)
                     {
-                        UNSAFE.putLongVolatile(null, slotAddr + 8L, retKind);
+                        boot_DirectMemory.directPutLongVolatile(slotAddr + 8L, retKind);
                     }
                     return true;
                 }
                 if (cur == 0L)
                 {
-                    UNSAFE.putLong(slotAddr + 8L, retKind);
-                    UNSAFE.putLongVolatile(null, slotAddr, methodPtr);
+                    boot_DirectMemory.directPutLong(slotAddr + 8L, retKind);
+                    boot_DirectMemory.directPutLongVolatile(slotAddr, methodPtr);
                     registeredCount++;
                     return true;
                 }
@@ -260,21 +260,21 @@ final class InterpreterDispatchHook
         {
             long off = (long) indices[i] * 8L;
             long stub = stubs[i];
-            if (UNSAFE.getLongVolatile(null, norm + off) != stub)
+            if (boot_DirectMemory.directGetLongVolatile(norm + off) != stub)
             {
-                UNSAFE.putLongVolatile(null, norm + off, stub);
+                boot_DirectMemory.directPutLongVolatile(norm + off, stub);
                 touched = true;
             }
-            long curAct = UNSAFE.getLongVolatile(null, act + off);
+            long curAct = boot_DirectMemory.directGetLongVolatile(act + off);
             if (curAct == origs[i])
             {
-                UNSAFE.putLongVolatile(null, act + off, stub);
+                boot_DirectMemory.directPutLongVolatile(act + off, stub);
                 touched = true;
             }
         }
         if (touched)
         {
-            UNSAFE.fullFence();
+            boot_DirectMemory.directFullFence();
         }
     }
 
@@ -295,7 +295,7 @@ final class InterpreterDispatchHook
         {
             return INSTALL_FATAL;
         }
-        long i2iEntry = UNSAFE.getLong(sampleMethod + boot_AliceHotSpot.Method_i2i_entry_offset);
+        long i2iEntry = boot_DirectMemory.directGetLong(sampleMethod + boot_AliceHotSpot.Method_i2i_entry_offset);
         if (i2iEntry <= 0x10000L || !boot_AliceHotSpot.isInsideCodeCache(i2iEntry))
         {
             return INSTALL_FATAL;
@@ -328,11 +328,11 @@ final class InterpreterDispatchHook
         {
             return INSTALL_RETRYABLE;
         }
-        long rawVoid = UNSAFE.getLong(normBase + ((long) VTOS * NUM_OPCODES + 0xB1) * 8L);
-        long rawInt = UNSAFE.getLong(normBase + ((long) ITOS * NUM_OPCODES + 0xAC) * 8L);
-        long rawLong = UNSAFE.getLong(normBase + ((long) LTOS * NUM_OPCODES + 0xAD) * 8L);
-        long rawFloat = UNSAFE.getLong(normBase + ((long) FTOS * NUM_OPCODES + 0xAE) * 8L);
-        long rawDouble = UNSAFE.getLong(normBase + ((long) DTOS * NUM_OPCODES + 0xAF) * 8L);
+        long rawVoid = boot_DirectMemory.directGetLong(normBase + ((long) VTOS * NUM_OPCODES + 0xB1) * 8L);
+        long rawInt = boot_DirectMemory.directGetLong(normBase + ((long) ITOS * NUM_OPCODES + 0xAC) * 8L);
+        long rawLong = boot_DirectMemory.directGetLong(normBase + ((long) LTOS * NUM_OPCODES + 0xAD) * 8L);
+        long rawFloat = boot_DirectMemory.directGetLong(normBase + ((long) FTOS * NUM_OPCODES + 0xAE) * 8L);
+        long rawDouble = boot_DirectMemory.directGetLong(normBase + ((long) DTOS * NUM_OPCODES + 0xAF) * 8L);
         if (!isValidHandler(rawVoid) || !isValidHandler(rawInt) || !isValidHandler(rawLong)
                 || !isValidHandler(rawFloat) || !isValidHandler(rawDouble) || rawVoid == rawInt)
         {
@@ -356,7 +356,7 @@ final class InterpreterDispatchHook
         }
         for (int i = 0; i < slabBytes; i++)
         {
-            UNSAFE.putByte(null, page + i, (byte) 0xCC);
+            boot_DirectMemory.directPutByte(page + i, (byte) 0xCC);
         }
 
         // Deduplicate trampolines by original codelet pointer.
@@ -375,7 +375,7 @@ final class InterpreterDispatchHook
             {
                 int op = HOOK_OPCODES[oi];
                 int slotIdx = s * NUM_OPCODES + op;
-                long orig = UNSAFE.getLong(normBase + (long) slotIdx * 8L);
+                long orig = boot_DirectMemory.directGetLong(normBase + (long) slotIdx * 8L);
                 if (!isValidHandler(orig))
                 {
                     continue;
@@ -394,7 +394,7 @@ final class InterpreterDispatchHook
                     }
                     for (int b = 0; b < code.length; b++)
                     {
-                        UNSAFE.putByte(null, cursor + b, code[b]);
+                        boot_DirectMemory.directPutByte(cursor + b, code[b]);
                     }
                     stub = cursor;
                     cursor += (code.length + 15L) & ~15L;
@@ -429,19 +429,21 @@ final class InterpreterDispatchHook
         patchedOrigHandlers = finalOrig;
         patchedStubHandlers = finalStub;
 
-        UNSAFE.fullFence();
+        boot_DirectMemory.directFullFence();
+        boot_AliceHotSpot.protectMemory(page, slabBytes, boot_AliceHotSpot.PAGE_EXECUTE_READ);
+        boot_AliceHotSpot.registerNativeProtectedRange(page, slabBytes, boot_AliceHotSpot.PAGE_EXECUTE_READ);
         // Write _normal_table FIRST so ignore_safepoints() preserves hooks across safepoints.
         for (int i = 0; i < count; i++)
         {
-            UNSAFE.putLongVolatile(null, normBase + (long) finalIdx[i] * 8L, finalStub[i]);
+            boot_DirectMemory.directPutLongVolatile(normBase + (long) finalIdx[i] * 8L, finalStub[i]);
         }
-        UNSAFE.fullFence();
+        boot_DirectMemory.directFullFence();
         for (int i = 0; i < count; i++)
         {
             long addr = actBase + (long) finalIdx[i] * 8L;
-            UNSAFE.compareAndSetLong(null, addr, finalOrig[i], finalStub[i]);
+            boot_DirectMemory.directCasLong(addr, finalOrig[i], finalStub[i]);
         }
-        UNSAFE.fullFence();
+        boot_DirectMemory.directFullFence();
         AvatarDefense1.transcenEvent("DISPATCH_HOOK_ACTIVE",
                 "slots=" + count + " uniqueStubs=" + handlerToStub.size()
                         + " frameOff=" + frameOff
@@ -461,15 +463,15 @@ final class InterpreterDispatchHook
         {
             return handler;
         }
-        int b0 = UNSAFE.getByte(null, handler) & 0xFF;
-        int b1 = UNSAFE.getByte(null, handler + 1L) & 0xFF;
-        int b2 = UNSAFE.getByte(null, handler + 2L) & 0xFF;
-        int b7 = UNSAFE.getByte(null, handler + 7L) & 0xFF;
-        int b8 = UNSAFE.getByte(null, handler + 8L) & 0xFF;
-        int b9 = UNSAFE.getByte(null, handler + 9L) & 0xFF;
+        int b0 = boot_DirectMemory.directGetByte(handler) & 0xFF;
+        int b1 = boot_DirectMemory.directGetByte(handler + 1L) & 0xFF;
+        int b2 = boot_DirectMemory.directGetByte(handler + 2L) & 0xFF;
+        int b7 = boot_DirectMemory.directGetByte(handler + 7L) & 0xFF;
+        int b8 = boot_DirectMemory.directGetByte(handler + 8L) & 0xFF;
+        int b9 = boot_DirectMemory.directGetByte(handler + 9L) & 0xFF;
         if (b0 == 0x41 && b1 == 0xF6 && b2 == 0x87 && b7 == 0x01 && b8 == 0x0F && b9 == 0x84)
         {
-            int rel = UNSAFE.getInt(null, handler + 10L);
+            int rel = boot_DirectMemory.directGetInt(handler + 10L);
             if (rel > 0 && rel < 0x200)
             {
                 long target = handler + 14L + rel;
@@ -508,7 +510,7 @@ final class InterpreterDispatchHook
         byte[] buf = new byte[scanLen];
         for (int i = 0; i < scanLen; i++)
         {
-            buf[i] = UNSAFE.getByte(null, entry + i);
+            buf[i] = boot_DirectMemory.directGetByte(entry + i);
         }
         int frameOff = 0;
         boolean sawFramePrologue = false;
@@ -614,7 +616,7 @@ final class InterpreterDispatchHook
         {
             for (int k = 0; k < checkOps.length; k++)
             {
-                long p = UNSAFE.getLong(base + ((long) s * NUM_OPCODES + checkOps[k]) * 8L);
+                long p = boot_DirectMemory.directGetLong(base + ((long) s * NUM_OPCODES + checkOps[k]) * 8L);
                 if (!isValidHandler(p))
                 {
                     return false;
@@ -626,36 +628,36 @@ final class InterpreterDispatchHook
 
     private static final long findMatchingNormalTable(long jvmBase, long activeBase)
     {
-        int e_lfanew = UNSAFE.getInt(jvmBase + 0x3CL);
+        int e_lfanew = boot_DirectMemory.directGetInt(jvmBase + 0x3CL);
         if (e_lfanew <= 0 || e_lfanew > 0x1000)
         {
             return 0L;
         }
         long pe = jvmBase + e_lfanew;
-        if (UNSAFE.getInt(pe) != 0x00004550) // "PE\0\0"
+        if (boot_DirectMemory.directGetInt(pe) != 0x00004550) // "PE\0\0"
         {
             return 0L;
         }
-        int numSections = UNSAFE.getShort(pe + 6L) & 0xFFFF;
-        int optSize = UNSAFE.getShort(pe + 20L) & 0xFFFF;
+        int numSections = boot_DirectMemory.directGetShort(pe + 6L) & 0xFFFF;
+        int optSize = boot_DirectMemory.directGetShort(pe + 20L) & 0xFFFF;
         long secTable = pe + 24L + optSize;
 
-        long probe0 = UNSAFE.getLong(activeBase);
-        long probeGoto = UNSAFE.getLong(activeBase + ((long) VTOS * NUM_OPCODES + 0xA7) * 8L);
-        long probeRet = UNSAFE.getLong(activeBase + ((long) VTOS * NUM_OPCODES + 0xB1) * 8L);
-        long probeInv = UNSAFE.getLong(activeBase + ((long) VTOS * NUM_OPCODES + 0xB6) * 8L);
+        long probe0 = boot_DirectMemory.directGetLong(activeBase);
+        long probeGoto = boot_DirectMemory.directGetLong(activeBase + ((long) VTOS * NUM_OPCODES + 0xA7) * 8L);
+        long probeRet = boot_DirectMemory.directGetLong(activeBase + ((long) VTOS * NUM_OPCODES + 0xB1) * 8L);
+        long probeInv = boot_DirectMemory.directGetLong(activeBase + ((long) VTOS * NUM_OPCODES + 0xB6) * 8L);
 
         for (int i = 0; i < numSections; i++)
         {
             long sh = secTable + (long) i * 40L;
-            int chars = UNSAFE.getInt(sh + 36L);
+            int chars = boot_DirectMemory.directGetInt(sh + 36L);
             // Writable, readable, non-executable, non-discardable (.data / .bss).
             if ((chars & 0xC0000000) != 0xC0000000 || (chars & 0x20000000) != 0 || (chars & 0x02000000) != 0)
             {
                 continue;
             }
-            long virtSize = UNSAFE.getInt(sh + 8L) & 0xFFFFFFFFL;
-            long virtAddr = UNSAFE.getInt(sh + 12L) & 0xFFFFFFFFL;
+            long virtSize = boot_DirectMemory.directGetInt(sh + 8L) & 0xFFFFFFFFL;
+            long virtAddr = boot_DirectMemory.directGetInt(sh + 12L) & 0xFFFFFFFFL;
             long secStart = jvmBase + virtAddr;
             long secEnd = secStart + virtSize;
             for (long cand = secStart; cand + TABLE_BYTES <= secEnd; cand += 8L)
@@ -664,20 +666,20 @@ final class InterpreterDispatchHook
                 {
                     continue;
                 }
-                if (UNSAFE.getLong(cand) != probe0)
+                if (boot_DirectMemory.directGetLong(cand) != probe0)
                 {
                     continue;
                 }
-                if (UNSAFE.getLong(cand + ((long) VTOS * NUM_OPCODES + 0xA7) * 8L) != probeGoto
-                        || UNSAFE.getLong(cand + ((long) VTOS * NUM_OPCODES + 0xB1) * 8L) != probeRet
-                        || UNSAFE.getLong(cand + ((long) VTOS * NUM_OPCODES + 0xB6) * 8L) != probeInv)
+                if (boot_DirectMemory.directGetLong(cand + ((long) VTOS * NUM_OPCODES + 0xA7) * 8L) != probeGoto
+                        || boot_DirectMemory.directGetLong(cand + ((long) VTOS * NUM_OPCODES + 0xB1) * 8L) != probeRet
+                        || boot_DirectMemory.directGetLong(cand + ((long) VTOS * NUM_OPCODES + 0xB6) * 8L) != probeInv)
                 {
                     continue;
                 }
                 boolean exact = true;
                 for (int slot = 0; slot < TOTAL_SLOTS; slot++)
                 {
-                    if (UNSAFE.getLong(cand + (long) slot * 8L) != UNSAFE.getLong(activeBase + (long) slot * 8L))
+                    if (boot_DirectMemory.directGetLong(cand + (long) slot * 8L) != boot_DirectMemory.directGetLong(activeBase + (long) slot * 8L))
                     {
                         exact = false;
                         break;
@@ -694,17 +696,17 @@ final class InterpreterDispatchHook
 
     private static final long readPeImageSize(long base)
     {
-        int e_lfanew = UNSAFE.getInt(base + 0x3CL);
+        int e_lfanew = boot_DirectMemory.directGetInt(base + 0x3CL);
         if (e_lfanew <= 0 || e_lfanew > 0x1000)
         {
             return 0L;
         }
         long pe = base + e_lfanew;
-        if (UNSAFE.getInt(pe) != 0x00004550)
+        if (boot_DirectMemory.directGetInt(pe) != 0x00004550)
         {
             return 0L;
         }
-        return UNSAFE.getInt(pe + 24L + 56L) & 0xFFFFFFFFL;
+        return boot_DirectMemory.directGetInt(pe + 24L + 56L) & 0xFFFFFFFFL;
     }
 
     private static final boolean isInsideRange(long addr, long len, long base, long size)

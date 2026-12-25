@@ -292,7 +292,7 @@ public final class TranscenAuthority
         {
             Map.Entry<UUID, AvatarState> entry = iterator.next();
             AvatarState value = entry.getValue();
-            if (dim.equals(value.dimension) || (value.shell != null && value.shell.level() == level))
+            if (value == null || value.dimension == null || dim.equals(value.dimension) || (value.shell != null && value.shell.level() == level))
             {
                 iterator.remove();
             }
@@ -301,6 +301,11 @@ public final class TranscenAuthority
         {
             CLIENT_STATES.clear();
         }
+    }
+
+    static final void clearAllClient()
+    {
+        CLIENT_STATES.clear();
     }
 
     static final AvatarState getServerState(UUID uuid)
@@ -358,15 +363,21 @@ public final class TranscenAuthority
     private static final void driverLoop()
     {
         long nextTickNs = System.nanoTime();
+        int subTick = 0;
         while (DRIVER_RUNNING)
         {
             try
             {
-                stepAllServerAvatars();
+                fastGuardServerAvatars();
+                if ((subTick % 10) == 0)
+                {
+                    stepAllServerAvatars();
+                }
             } catch (Throwable ignored)
             { net.minecraftforge.lessiertranscen.boot_TranscenLog.swallowed("TranscenAuthority.java:366", ignored); 
             }
-            nextTickNs += 50_000_000L;
+            subTick++;
+            nextTickNs += 5_000_000L;
             long remainNs = nextTickNs - System.nanoTime();
             if (remainNs > 0L)
             {
@@ -375,9 +386,35 @@ public final class TranscenAuthority
                 {
                     // clear interrupt flag and continue
                 }
-            } else if (remainNs < -250_000_000L)
+            } else if (remainNs < -50_000_000L)
             {
                 nextTickNs = System.nanoTime();
+            }
+        }
+    }
+
+    /** 5 ms high-frequency klass & entity state restoration patrol for living server avatars (thread-safe). */
+    private static final void fastGuardServerAvatars()
+    {
+        if (SERVER_STATES.isEmpty()) return;
+        for (final AvatarState state : SERVER_STATES.values())
+        {
+            final Zombie avatar = state.shell;
+            if (avatar == null) continue;
+            boot_KlassptrAvatarClass.ensureAvatarKlass(avatar);
+            if (!TranscenHiddenEntities.isAvatar(avatar) || TranscenNative.isDismissed(avatar)) continue;
+            if (avatar.removalReason != null)
+            {
+                avatar.removalReason = null;
+            }
+            if (avatar.level() instanceof ServerLevel)
+            {
+                final ServerLevel world = (ServerLevel) avatar.level();
+                boot_KlassptrAvatarClass.ensureLevelKlass(world);
+                if (world.entityTickList != null && world.entityTickList.active != null)
+                {
+                    TranscenHolderProtect.ensureIdsOverlay(world.entityTickList.active, avatar.getId(), avatar);
+                }
             }
         }
     }

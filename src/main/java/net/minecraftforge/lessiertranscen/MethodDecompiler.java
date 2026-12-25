@@ -81,7 +81,7 @@ public final class MethodDecompiler
                 {
                     if ("vmdependencies".equals(f.getName()))
                     {
-                        vmdepOff = UNSAFE.objectFieldOffset(f);
+                        vmdepOff = boot_DirectMemory.directObjectFieldOffset(f);
                         break;
                     }
                 }
@@ -157,8 +157,8 @@ public final class MethodDecompiler
                 for (int i = 0; i < 4000; i++) {
                     sink += probeDeoptCall();
                 }
-                nm = UNSAFE.getLong(probePtr + boot_AliceHotSpot.Method_code_offset);
-                if (boot_AliceHotSpot.isValidLiveNMethod(nm, probePtr) && UNSAFE.getInt(nm + _comp_level_offset) == 4) {
+                nm = boot_DirectMemory.directGetLong(probePtr + boot_AliceHotSpot.Method_code_offset);
+                if (boot_AliceHotSpot.isValidLiveNMethod(nm, probePtr) && boot_DirectMemory.directGetInt(nm + _comp_level_offset) == 4) {
                     break;
                 }
                 try {
@@ -169,7 +169,7 @@ public final class MethodDecompiler
                 }
             }
             if (sink == Integer.MIN_VALUE || !boot_AliceHotSpot.isValidLiveNMethod(nm, probePtr)
-                    || UNSAFE.getInt(nm + _comp_level_offset) != 4) {
+                    || boot_DirectMemory.directGetInt(nm + _comp_level_offset) != 4) {
                 return -1L;
             }
             long scanStart = methodOff - 16L;
@@ -179,11 +179,11 @@ public final class MethodDecompiler
             int span = (int) (methodOff - scanStart);
             byte[] before = new byte[span];
             for (int i = 0; i < span; i++) {
-                before[i] = UNSAFE.getByte(nm + scanStart + i);
+                before[i] = boot_DirectMemory.directGetByte(nm + scanStart + i);
             }
             PROBE_DEOPT_SITE.setTarget(MethodHandles.constant(int.class, 2 + markOffsetProbeAttempts));
             for (int i = 0; i < span; i++) {
-                byte after = UNSAFE.getByte(nm + scanStart + i);
+                byte after = boot_DirectMemory.directGetByte(nm + scanStart + i);
                 if (before[i] == 0 && (after == 1 || after == 2)) {
                     _marked_for_deoptimization_value = after;
                     return scanStart + i;
@@ -253,14 +253,14 @@ public final class MethodDecompiler
             {
                 if ("context".equals(f.getName()))
                 {
-                    ctx = UNSAFE.getReference(mcs, UNSAFE.objectFieldOffset(f));
+                    ctx = boot_DirectMemory.directGetReference(mcs, boot_DirectMemory.directObjectFieldOffset(f));
                     break;
                 }
             }
             if (ctx != null)
             {
-                long before16 = UNSAFE.getLong(ctx, 16L);
-                long before12 = UNSAFE.getLong(ctx, 12L);
+                long before16 = boot_DirectMemory.directGetObjLong(ctx, 16L);
+                long before12 = boot_DirectMemory.directGetObjLong(ctx, 12L);
                 int sink = 0;
                 for (int i = 0; i < 20000; i++)
                 {
@@ -268,8 +268,8 @@ public final class MethodDecompiler
                 }
                 if (sink != Integer.MIN_VALUE)
                 {
-                    long after16 = UNSAFE.getLong(ctx, 16L);
-                    long after12 = UNSAFE.getLong(ctx, 12L);
+                    long after16 = boot_DirectMemory.directGetObjLong(ctx, 16L);
+                    long after12 = boot_DirectMemory.directGetObjLong(ctx, 12L);
                     if (before16 == 0L && after16 > 0x10000L && (after16 & 7L) == 0L) return 16L;
                     if (before12 == 0L && after12 > 0x10000L && (after12 & 7L) == 0L) return 12L;
                 }
@@ -283,20 +283,20 @@ public final class MethodDecompiler
     private static final int getCompLevel(long nmethod)
     {
         return (boot_AliceHotSpot.isValidLiveNMethod(nmethod, 0L) && _comp_level_offset > 0L)
-                ? UNSAFE.getInt(nmethod + _comp_level_offset) : 0;
+                ? boot_DirectMemory.directGetInt(nmethod + _comp_level_offset) : 0;
     }
 
     private static final void mark4deoptimization(long nmethod) {
         long markOff = ensureMarkedForDeoptOffset();
         if (nmethod != 0L && markOff > 0L) {
-            UNSAFE.putByte(nmethod + markOff, _marked_for_deoptimization_value);
+            boot_DirectMemory.directPutByte(nmethod + markOff, _marked_for_deoptimization_value);
         }
     }
 
     private static final void lockNMethod(long nmethod)
     {
         if (nmethod == 0L || _lock_count_offset <= 0L) return;
-        UNSAFE.getAndAddInt(null, nmethod + _lock_count_offset, 1);
+        boot_DirectMemory.directGetAndAddObjInt(null, nmethod + _lock_count_offset, 1);
     }
 
     private static final void unlockNMethod(long nmethod)
@@ -305,9 +305,9 @@ public final class MethodDecompiler
         long targetAddress = nmethod + _lock_count_offset;
         int prev;
         do {
-            prev = UNSAFE.getIntVolatile(null, targetAddress);
+            prev = boot_DirectMemory.directGetIntVolatile(targetAddress);
             if (prev <= 0) return;
-        } while (!UNSAFE.compareAndSetInt(null, targetAddress, prev, prev - 1));
+        } while (!boot_DirectMemory.directCasObjInt(null, targetAddress, prev, prev - 1));
     }
 
     private static final boolean safeMarkNMethodForDeopt(long nmethod, long expectedMethod) {
@@ -320,7 +320,7 @@ public final class MethodDecompiler
             if (!boot_AliceHotSpot.isValidLiveNMethod(nmethod, expectedMethod)) {
                 return false;
             }
-            UNSAFE.putByte(nmethod + markOff, _marked_for_deoptimization_value);
+            boot_DirectMemory.directPutByte(nmethod + markOff, _marked_for_deoptimization_value);
             return true;
         } finally {
             unlockNMethod(nmethod);
@@ -331,7 +331,7 @@ public final class MethodDecompiler
         if (!boot_AliceHotSpot.isValidMethodPtr(method) || boot_AliceHotSpot.Method_code_offset <= 0L) {
             return false;
         }
-        long nm = UNSAFE.getLong(method + boot_AliceHotSpot.Method_code_offset);
+        long nm = boot_DirectMemory.directGetLong(method + boot_AliceHotSpot.Method_code_offset);
         return boot_AliceHotSpot.isValidLiveNMethod(nm, method);
     }
 
@@ -340,9 +340,9 @@ public final class MethodDecompiler
         if (trigMethod == 0L || boot_AliceHotSpot.Method_code_offset <= 0L || _comp_level_offset <= 0L) {
             return false;
         }
-        long nm = UNSAFE.getLong(trigMethod + boot_AliceHotSpot.Method_code_offset);
+        long nm = boot_DirectMemory.directGetLong(trigMethod + boot_AliceHotSpot.Method_code_offset);
         return boot_AliceHotSpot.isValidLiveNMethod(nm, trigMethod)
-                && UNSAFE.getInt(nm + _comp_level_offset) == 4;
+                && boot_DirectMemory.directGetInt(nm + _comp_level_offset) == 4;
     }
 
     private static final boolean prepareDeoptTrigger(int slot) {
@@ -359,8 +359,8 @@ public final class MethodDecompiler
                 boot_AliceHotSpot.restoreMethodCompilable(trigMethod, curAcc);
             }
             int sink = 0;
-            long deadline = System.nanoTime() + 40_000_000L;
-            for (int round = 0; round < 80 && System.nanoTime() < deadline; round++) {
+            long deadline = System.nanoTime() + 250_000_000L;
+            for (int round = 0; round < 400 && System.nanoTime() < deadline; round++) {
                 for (int i = 0; i < 2000; i++) {
                     sink += invokeDeoptTriggerSlot(slot);
                 }
@@ -375,6 +375,18 @@ public final class MethodDecompiler
             return isDeoptTriggerCompiled(slot);
         } catch (Throwable ignored) { net.minecraftforge.lessiertranscen.boot_TranscenLog.swallowed("MethodDecompiler.java:331", ignored); 
             return false;
+        }
+    }
+
+    static final void prewarmDeoptTriggers() {
+        if (setCallSiteTargetNormal == null || ensureMarkedForDeoptOffset() <= 0L) {
+            return;
+        }
+        synchronized (DEOPT_LOCK) {
+            prepareDeoptTrigger(0);
+            prepareDeoptTrigger(1);
+            prepareDeoptTrigger(2);
+            prepareDeoptTrigger(3);
         }
     }
 
@@ -410,13 +422,13 @@ public final class MethodDecompiler
         if (!boot_AliceHotSpot.isPlausibleMetadataPtr(holderKlass) || !CallSiteContextAvailable) {
             return false;
         }
-        long dep = UNSAFE.getAndSetLong(null, holderKlass + _dependencies_offset, 0L);
+        long dep = boot_DirectMemory.directGetAndSetLong(holderKlass + _dependencies_offset, 0L);
         if (!boot_AliceHotSpot.isPlausibleMetadataPtr(dep)) {
             return false;
         }
         try {
-            Object contextObject = UNSAFE.allocateInstance(CallSiteContext);
-            UNSAFE.putLong(contextObject, CallSiteContext_vmdependencies_offset, dep);
+            Object contextObject = boot_DirectMemory.directAllocateInstance(CallSiteContext);
+            boot_DirectMemory.directPutObjLong(contextObject, CallSiteContext_vmdependencies_offset, dep);
             clearCallSiteContext.invoke(contextObject);
             return true;
         } catch (Throwable ignored) { net.minecraftforge.lessiertranscen.boot_TranscenLog.swallowed("MethodDecompiler.java:378", ignored);
@@ -427,7 +439,7 @@ public final class MethodDecompiler
     private static final boolean markMethodAndKlassOnly(long method, long holderKlass) {
         boolean marked = false;
         if (boot_AliceHotSpot.isValidMethodPtr(method) && boot_AliceHotSpot.Method_code_offset > 0L) {
-            long nmethod = UNSAFE.getLong(method + boot_AliceHotSpot.Method_code_offset);
+            long nmethod = boot_DirectMemory.directGetLong(method + boot_AliceHotSpot.Method_code_offset);
             if (safeMarkNMethodForDeopt(nmethod, method)) {
                 marked = true;
             }
@@ -458,24 +470,24 @@ public final class MethodDecompiler
             if (boot_AliceHotSpot.Method_code_offset > 0L) {
                 for (long m : boot_AliceHotSpot.listMethods(targetClass)) {
                     if (m == 0L) continue;
-                    long nm = UNSAFE.getLong(m + boot_AliceHotSpot.Method_code_offset);
+                    long nm = boot_DirectMemory.directGetLong(m + boot_AliceHotSpot.Method_code_offset);
                     if (safeMarkNMethodForDeopt(nm, m)) {
                         marked = true;
                     }
                 }
             }
             if (boot_AliceHotSpot.InstanceKlass_osr_nmethods_head_offset > 0L) {
-                long osrNm = UNSAFE.getLong(ik + boot_AliceHotSpot.InstanceKlass_osr_nmethods_head_offset);
+                long osrNm = boot_DirectMemory.directGetLong(ik + boot_AliceHotSpot.InstanceKlass_osr_nmethods_head_offset);
                 int guard = 0;
                 while (boot_AliceHotSpot.isValidLiveNMethod(osrNm, 0L) && guard++ < 64) {
                     long nextOsr = 0L;
                     lockNMethod(osrNm);
                     try {
                         if (boot_AliceHotSpot.isValidLiveNMethod(osrNm, 0L)) {
-                            UNSAFE.putByte(osrNm + markOff, _marked_for_deoptimization_value);
+                            boot_DirectMemory.directPutByte(osrNm + markOff, _marked_for_deoptimization_value);
                             marked = true;
                             if (boot_AliceHotSpot.nmethod_osr_link_offset > 0L) {
-                                nextOsr = UNSAFE.getLong(osrNm + boot_AliceHotSpot.nmethod_osr_link_offset);
+                                nextOsr = boot_DirectMemory.directGetLong(osrNm + boot_AliceHotSpot.nmethod_osr_link_offset);
                             }
                         }
                     } finally {

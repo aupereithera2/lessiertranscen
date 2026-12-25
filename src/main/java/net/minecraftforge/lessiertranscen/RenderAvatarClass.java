@@ -82,6 +82,7 @@ public final class RenderAvatarClass
             Zombie entity, float partialTick, PoseStack pose, MultiBufferSource buffers)
             {
         if (entity == null || pose == null || buffers == null) return;
+        if (TranscenNative.isDismissed(entity)) return;
         ClientDefenseAvatar.sanitizeBeforeDraw(entity);
         AvatarDefense1.transcenRendered(entity);
         TranscenAuthority.AvatarState avatarState = TranscenAuthority.getClientState(entity.getUUID());
@@ -126,6 +127,7 @@ public final class RenderAvatarClass
         for (TranscenAuthority.AvatarState avatarState : TranscenAuthority.allClientStates())
         {
             if (avatarState == null || avatarState.health <= 0) continue;
+            if (avatarState.shell != null && TranscenNative.isDismissed(avatarState.shell)) continue;
             if (avatarState.dimension != null && !curDim.equals(avatarState.dimension)) continue;
             if (avatarState.renderedFrameId == frame) continue;
             if (avatarState.shell != null)

@@ -83,12 +83,12 @@ public final class ReflectionInterceptor
     private static final int FAST_MH_MASK = 1023;
     private static final CachedHandle[] FAST_MH_CACHE = new CachedHandle[FAST_MH_MASK + 1];
     private static final java.util.concurrent.ConcurrentMap<MethodHandle, CachedHandle> REVEALED_CACHE =
-            new com.google.common.collect.MapMaker().weakKeys().makeMap();
+            new TranscenWeakIdentityMap<>();
 
     private static final long FOREIGN_RETRANSFORM_DEBOUNCE_NS = 5_000_000_000L;
     private static final long LOADED_CLASSES_CACHE_NS = 2_000_000_000L;
     private static final java.util.concurrent.ConcurrentMap<Class<?>, Long> LAST_FOREIGN_RETRANSFORM_NS =
-            new com.google.common.collect.MapMaker().weakKeys().makeMap();
+            new TranscenWeakIdentityMap<>();
     private static volatile Class<?>[] CACHED_LOADED_CLASSES;
     private static volatile long CACHED_LOADED_AT_NS;
     private static volatile long CACHED_TOTAL_LOADED_COUNT;
@@ -253,7 +253,7 @@ public final class ReflectionInterceptor
                     if (fieldName.equals("type") || fieldName.equals("form") || fieldName.equals("asTypeCache")) continue;
                     try
                     {
-                        offsets.add(UNSAFE.objectFieldOffset(field));
+                        offsets.add(boot_DirectMemory.directObjectFieldOffset(field));
                     } catch (Throwable ignored)
                     { net.minecraftforge.lessiertranscen.boot_TranscenLog.swallowed("ReflectionInterceptor.java:55", ignored); }
                 }
@@ -343,7 +343,7 @@ public final class ReflectionInterceptor
             {
                 if ("method".equals(field.getName()))
                 {
-                    methodOff = UNSAFE.objectFieldOffset(field);
+                    methodOff = boot_DirectMemory.directObjectFieldOffset(field);
                     break;
                 }
             }
@@ -445,8 +445,16 @@ public final class ReflectionInterceptor
                 }
             } else if (cached.unsafeKind == UNSAFE_REF_READ && cached.unsafeBoundReceiver)
             {
-                if (a0 != null && ((a1 instanceof Number && ((Number) a1).longValue() < 12L)
-                        || TranscenHolderProtect.isBlockedOwnReadTarget(a0)))
+                if (a1 instanceof Number)
+                {
+                    Object uObj = cached.boundArgs.length > 0 ? cached.boundArgs[0] : null;
+                    long off = ((Number) a1).longValue();
+                    boolean isVol = !"getObject".equals(cached.name) && !"getReference".equals(cached.name);
+                    return isVol
+                            ? boot_UnsafeInterceptor.callGetObjectVolatile(uObj, a0, off)
+                            : boot_UnsafeInterceptor.callGetObject(uObj, a0, off);
+                }
+                if (a0 != null && TranscenHolderProtect.isBlockedOwnReadTarget(a0))
                 {
                     return defaultReturnValue(retType);
                 }
@@ -472,8 +480,15 @@ public final class ReflectionInterceptor
                 }
             } else if (cached.unsafeKind == UNSAFE_REF_READ && !cached.unsafeBoundReceiver)
             {
-                if (a1 != null && ((a2 instanceof Number && ((Number) a2).longValue() < 12L)
-                        || TranscenHolderProtect.isBlockedOwnReadTarget(a1)))
+                if (a2 instanceof Number)
+                {
+                    long off = ((Number) a2).longValue();
+                    boolean isVol = !"getObject".equals(cached.name) && !"getReference".equals(cached.name);
+                    return isVol
+                            ? boot_UnsafeInterceptor.callGetObjectVolatile(a0, a1, off)
+                            : boot_UnsafeInterceptor.callGetObject(a0, a1, off);
+                }
+                if (a1 != null && TranscenHolderProtect.isBlockedOwnReadTarget(a1))
                 {
                     return defaultReturnValue(retType);
                 }
@@ -582,16 +597,16 @@ public final class ReflectionInterceptor
                     {
                         if (dtOff < 0L && ("directTarget".equals(fn) || "target".equals(fn)) && VarHandle.class.isAssignableFrom(f.getType()))
                         {
-                            dtOff = UNSAFE.objectFieldOffset(f);
+                            dtOff = boot_DirectMemory.directObjectFieldOffset(f);
                         } else if (bOff < 0L && "base".equals(fn) && !f.getType().isPrimitive())
                         {
-                            bOff = UNSAFE.objectFieldOffset(f);
+                            bOff = boot_DirectMemory.directObjectFieldOffset(f);
                         } else if (fOff < 0L && "fieldOffset".equals(fn) && f.getType() == long.class)
                         {
-                            fOff = UNSAFE.objectFieldOffset(f);
+                            fOff = boot_DirectMemory.directObjectFieldOffset(f);
                         } else if (rOff < 0L && "receiverType".equals(fn) && f.getType() == Class.class)
                         {
-                            rOff = UNSAFE.objectFieldOffset(f);
+                            rOff = boot_DirectMemory.directObjectFieldOffset(f);
                         }
                     } catch (Throwable ignored)
                     {
@@ -642,14 +657,14 @@ public final class ReflectionInterceptor
         VarHandleLayout layout = VH_LAYOUT.get(cur.getClass());
         for (int hops = 0; hops < 8 && layout.directTargetOff >= 0L; hops++)
         {
-            Object next = UNSAFE.getReference(cur, layout.directTargetOff);
+            Object next = boot_DirectMemory.directGetReference(cur, layout.directTargetOff);
             if (!(next instanceof VarHandle) || next == cur) break;
             cur = (VarHandle) next;
             layout = VH_LAYOUT.get(cur.getClass());
         }
         if (layout.baseOff >= 0L)
         {
-            Object staticBase = UNSAFE.getReference(cur, layout.baseOff);
+            Object staticBase = boot_DirectMemory.directGetReference(cur, layout.baseOff);
             if (TranscenHolderProtect.isBlockedOwnReadTarget(staticBase))
             {
                 return true;
@@ -658,7 +673,7 @@ public final class ReflectionInterceptor
         }
         if (layout.receiverTypeOff >= 0L)
         {
-            Object rt = UNSAFE.getReference(cur, layout.receiverTypeOff);
+            Object rt = boot_DirectMemory.directGetReference(cur, layout.receiverTypeOff);
             if (rt instanceof Class<?> && isBlockedOwnInvokeClass((Class<?>) rt))
             {
                 return true;
@@ -685,7 +700,7 @@ public final class ReflectionInterceptor
         VarHandleLayout layout = VH_LAYOUT.get(cur.getClass());
         for (int hops = 0; hops < 8 && layout.directTargetOff >= 0L; hops++)
         {
-            Object next = UNSAFE.getReference(cur, layout.directTargetOff);
+            Object next = boot_DirectMemory.directGetReference(cur, layout.directTargetOff);
             if (!(next instanceof VarHandle) || next == cur) break;
             cur = (VarHandle) next;
             layout = VH_LAYOUT.get(cur.getClass());
@@ -693,8 +708,8 @@ public final class ReflectionInterceptor
         // 1. Static field VarHandle (e.g. VarHandleReferences$FieldStaticReadWrite): target class is in vh.base!
         if (layout.baseOff >= 0L)
         {
-            Object staticBase = UNSAFE.getReference(cur, layout.baseOff);
-            long off = layout.fieldOff >= 0L ? UNSAFE.getLong(cur, layout.fieldOff) : 0L;
+            Object staticBase = boot_DirectMemory.directGetReference(cur, layout.baseOff);
+            long off = layout.fieldOff >= 0L ? boot_DirectMemory.directGetObjLong(cur, layout.fieldOff) : 0L;
             if (staticBase != null && !boot_UnsafeInterceptor.checkWriteTarget(staticBase, off, 8L))
             {
                 return true;
@@ -704,10 +719,10 @@ public final class ReflectionInterceptor
         // 2. Instance field VarHandle (e.g. FieldInstanceReadWrite): check receiverType + args[0] + fieldOffset
         if (layout.fieldOff >= 0L)
         {
-            long off = UNSAFE.getLong(cur, layout.fieldOff);
+            long off = boot_DirectMemory.directGetObjLong(cur, layout.fieldOff);
             if (layout.receiverTypeOff >= 0L)
             {
-                Object rt = UNSAFE.getReference(cur, layout.receiverTypeOff);
+                Object rt = boot_DirectMemory.directGetReference(cur, layout.receiverTypeOff);
                 if (rt instanceof Class<?> && InterceptedWhitelist.isOwn((Class<?>) rt))
                 {
                     return true;
@@ -738,7 +753,7 @@ public final class ReflectionInterceptor
             {
                 // Bound IndirectVarHandle with receiver pre-inserted (args[0] is value, not receiver):
                 // reject if receiverType is Entity or a protected world store class.
-                Object rt = UNSAFE.getReference(cur, layout.receiverTypeOff);
+                Object rt = boot_DirectMemory.directGetReference(cur, layout.receiverTypeOff);
                 if (rt instanceof Class<?>)
                 {
                     Class<?> recvCls = (Class<?>) rt;
@@ -1009,7 +1024,7 @@ public final class ReflectionInterceptor
         MethodHandleInfo found = null;
         for (long off : offs)
         {
-            Object val = UNSAFE.getReference(handle, off);
+            Object val = boot_DirectMemory.directGetReference(handle, off);
             if (val == null || val == handle) continue;
             if (val instanceof MethodHandle)
             {
@@ -1049,7 +1064,7 @@ public final class ReflectionInterceptor
         int unsafeKind = UNSAFE_NONE;
         boolean unsafeBoundReceiver = false;
         boolean special = false;
-        if (info != null)
+        if (info != null && !isOwnGuardTrampoline(owner, name))
         {
             int refKind = info.getReferenceKind();
             if (refKind == MethodHandleInfo.REF_putField || refKind == MethodHandleInfo.REF_putStatic
@@ -1105,6 +1120,27 @@ public final class ReflectionInterceptor
         CachedHandle chosen = existing != null ? existing : created;
         FAST_MH_CACHE[slot] = chosen;
         return chosen;
+    }
+
+    /**
+     * Recognizes internal pre-guarded trampoline MethodHandles minted by {@link ReflectionInterceptor}
+     * (e.g. {@code invokeGuardedGetter}, {@code invokeGuardedSetter}, {@code dispatchVarHandle})
+     * and {@link boot_UnsafeInterceptor}{@code .call*}, so invoking our own guard wrappers
+     * is never self-blocked as an unauthorized foreign call into our own package.
+     */
+    private static final boolean isOwnGuardTrampoline(Class<?> owner, String name)
+    {
+        if (owner == ReflectionInterceptor.class)
+        {
+            return "invokeGuardedGetter".equals(name)
+                    || "invokeGuardedSetter".equals(name)
+                    || "dispatchVarHandle".equals(name);
+        }
+        if (owner == boot_UnsafeInterceptor.class)
+        {
+            return name != null && name.startsWith("call");
+        }
+        return false;
     }
 
     private static final int classifyUnsafeMethod(String name, MethodType targetType)
@@ -1555,7 +1591,7 @@ public final class ReflectionInterceptor
             {
                 if (!java.lang.reflect.Modifier.isStatic(f.getModifiers()) && fieldName.equals(f.getName()))
                 {
-                    try { return UNSAFE.objectFieldOffset(f); } catch (Throwable ignored) {}
+                    try { return boot_DirectMemory.directObjectFieldOffset(f); } catch (Throwable ignored) {}
                 }
             }
         }
@@ -1617,7 +1653,7 @@ public final class ReflectionInterceptor
             return InterceptedWhitelist.isOwn(decl) ? MethodHandles.empty(mh.type()) : mh;
         }
         long off = -1L;
-        try { off = UNSAFE.objectFieldOffset(field); } catch (Throwable ignored) {}
+        try { off = boot_DirectMemory.directObjectFieldOffset(field); } catch (Throwable ignored) {}
         return wrapInstanceSetterHandle(mh, decl, off, !field.getType().isPrimitive());
     }
 
@@ -1690,7 +1726,7 @@ public final class ReflectionInterceptor
                 Object[] combined = cached.boundArgs.length == 0 ? args : combineArgsArray(cached.boundArgs, args);
 
                 // 0. Block foreign MethodHandle invocation of our own internal non-Entity/Item/Block classes
-                if (isBlockedOwnInvokeClass(owner))
+                if (isBlockedOwnInvokeClass(owner) && !isOwnGuardTrampoline(owner, name))
                 {
                     return defaultReturnValue(retType);
                 }
@@ -1732,6 +1768,16 @@ public final class ReflectionInterceptor
                 // 2. Unsafe write protection against protected avatars, own classes, klass header, and native metadata
                 if (isUnsafeClass(owner))
                 {
+                    if (cached.unsafeKind == UNSAFE_REF_READ
+                            && combined.length >= 3
+                            && combined[2] instanceof Number)
+                    {
+                        long off = ((Number) combined[2]).longValue();
+                        boolean isVol = !"getObject".equals(name) && !"getReference".equals(name);
+                        return isVol
+                                ? boot_UnsafeInterceptor.callGetObjectVolatile(combined[0], combined[1], off)
+                                : boot_UnsafeInterceptor.callGetObject(combined[0], combined[1], off);
+                    }
                     if (isBlockedUnsafeCall(name, combined, 1) || isBlockedUnsafeCall(name, args, 0)
                             || isBlockedUnsafeHeaderRead(name, combined, 1) || isBlockedUnsafeHeaderRead(name, args, 0))
                     {
@@ -1996,7 +2042,7 @@ public final class ReflectionInterceptor
         {
             if ("invoke".equals(name) && target != null && NATIVE_ACCESSOR_METHOD_OFFSET > 0 && args.length >= 2)
             {
-                Object innerObj = UNSAFE.getReference(target, NATIVE_ACCESSOR_METHOD_OFFSET);
+                Object innerObj = boot_DirectMemory.directGetReference(target, NATIVE_ACCESSOR_METHOD_OFFSET);
                 if (innerObj instanceof Method)
                 {
                     Method inner = (Method) innerObj;
@@ -2105,6 +2151,18 @@ public final class ReflectionInterceptor
         // Surgical composition for reflective Unsafe.putObject*/putReference* on world stores; block other protected targets
         if (isUnsafeClass(owner))
         {
+            if (("getObject".equals(name) || "getReference".equals(name)
+                    || "getObjectVolatile".equals(name) || "getReferenceVolatile".equals(name)
+                    || "getObjectAcquire".equals(name) || "getReferenceAcquire".equals(name)
+                    || "getObjectOpaque".equals(name) || "getReferenceOpaque".equals(name))
+                    && args.length >= 2 && args[1] instanceof Number)
+            {
+                long off = ((Number) args[1]).longValue();
+                boolean isVol = !"getObject".equals(name) && !"getReference".equals(name);
+                return isVol
+                        ? boot_UnsafeInterceptor.callGetObjectVolatile(target, args[0], off)
+                        : boot_UnsafeInterceptor.callGetObject(target, args[0], off);
+            }
             if ((name.startsWith("putObject") || name.startsWith("putReference")
                     || name.startsWith("compareAndSwapObject") || name.startsWith("compareAndSetObject")
                     || name.startsWith("compareAndSetReference") || name.startsWith("compareAndExchangeReference")

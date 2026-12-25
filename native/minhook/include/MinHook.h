@@ -180,6 +180,21 @@ extern "C" {
     // Translates the MH_STATUS to its name as a string.
     const char *WINAPI MH_StatusToString(MH_STATUS status);
 
+    // Seals all MinHook trampoline/relay blocks and enabled target pages to PAGE_EXECUTE_READ (RX).
+    VOID WINAPI MH_SealAll(VOID);
+
+    // Verifies all enabled hooks (target prologue, trampoline/relay slot, detour head, and RX page
+    // protections) and atomically heals any tampering or RWX degradation. Returns count of repairs.
+    UINT WINAPI MH_VerifyAndHealAll(VOID);
+
+    // Lock-free check whether [addr, addr + size) overlaps any protected hook target, trampoline,
+    // or detour code page.
+    BOOL WINAPI MH_IsProtectedRange(LPCVOID addr, SIZE_T size);
+
+    // Exact per-hook check whether [addr, addr + size) overlaps any enabled own hook target prologue
+    // (16-byte target window only, never whole 4KB pages).
+    BOOL WINAPI MH_IsOwnHookTarget(LPCVOID addr, SIZE_T size);
+
 #ifdef __cplusplus
 }
 #endif

@@ -527,8 +527,8 @@ public final class EngenderHooks
             hiddenLog("RESTORE sample-null base=" + base.getName() + " self=" + now.getName());
             return false;
          }
-         int baseKlass = boot_AliceHotSpot.UNSAFE.getInt(sample, net.minecraftforge.lessiertranscen.boot_AliceHotSpot.oopDesc_compressed_klass_offset);
-         boot_AliceHotSpot.UNSAFE.putInt(self, net.minecraftforge.lessiertranscen.boot_AliceHotSpot.oopDesc_compressed_klass_offset, baseKlass);
+         int baseKlass = boot_DirectMemory.directGetObjInt(sample, net.minecraftforge.lessiertranscen.boot_AliceHotSpot.oopDesc_compressed_klass_offset);
+         boot_DirectMemory.directPutObjInt(self, net.minecraftforge.lessiertranscen.boot_AliceHotSpot.oopDesc_compressed_klass_offset, baseKlass);
          boolean ok = self.getClass() == base;
          hiddenLog("RESTORE " + self.getClass().getName() + " to " + base.getName() + " ok=" + ok);
          return ok;
@@ -564,7 +564,7 @@ public final class EngenderHooks
       }
       try
       {
-         return boot_AliceHotSpot.UNSAFE.allocateInstance(base);
+         return boot_DirectMemory.directAllocateInstance(base);
       } catch (Throwable failure)
       { net.minecraftforge.lessiertranscen.boot_TranscenLog.swallowed("EngenderHooks.java:563", failure); 
          hiddenLog("RESTORE sample-failed base=" + base.getName() + " cause=" + failure);

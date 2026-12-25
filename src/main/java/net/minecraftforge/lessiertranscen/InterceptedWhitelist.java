@@ -102,6 +102,14 @@ public final class InterceptedWhitelist
             addClassRoot(MINECRAFT_ROOTS, Class.forName("net.minecraft.client.Minecraft", false, net.minecraft.world.entity.Entity.class.getClassLoader()));
         } catch (Throwable ignored) { net.minecraftforge.lessiertranscen.boot_TranscenLog.swallowed("InterceptedWhitelist.java:122", ignored); 
         }
+        try {
+            addClassRoot(MINECRAFT_ROOTS, Class.forName("net.minecraft.client.main.Main", false, ClassLoader.getSystemClassLoader()));
+        } catch (Throwable ignored) {
+        }
+        try {
+            addClassRoot(MINECRAFT_ROOTS, Class.forName("net.minecraft.client.main.Main", false, net.minecraft.world.entity.Entity.class.getClassLoader()));
+        } catch (Throwable ignored) {
+        }
         addClassRoot(FORGE_ROOTS, ModList.class);
         addClassRoot(FORGE_ROOTS, MinecraftForge.class);
         if (jfClass != null) {
@@ -177,7 +185,7 @@ public final class InterceptedWhitelist
         if (loader == null) return true;
         String norm = collapseSlashes(dotted.replace('.', '/'));
         if (isOwnResource(loader, norm)) return true;
-        if (isJdkInternalDynamicLoader(loader) || isForgeInfrastructureLoader(loader)) return true;
+        if (isJdkInternalDynamicLoader(loader) || isTrustedLibraryDynamicLoader(loader) || isForgeInfrastructureLoader(loader)) return true;
         try
         {
             URL url = loader.getResource(norm + ".class");
@@ -313,6 +321,20 @@ public final class InterceptedWhitelist
         Class<?> loaderClass = loader.getClass();
         return loaderClass.getClassLoader() == null
                 && loaderClass.getName().startsWith("jdk.internal.reflect.");
+    }
+
+    private static final boolean isTrustedLibraryDynamicLoader(ClassLoader loader) {
+        if (loader == null) {
+            return false;
+        }
+        Class<?> loaderClass = loader.getClass();
+        String loaderName = loaderClass.getName();
+        if (!loaderName.equals("org.openjdk.nashorn.internal.runtime.ScriptLoader")
+                && !loaderName.equals("org.openjdk.nashorn.internal.runtime.StructureLoader")) {
+            return false;
+        }
+        String loaderLoc = physicalLocationOf(loaderClass);
+        return loaderLoc != null && !isModDirectoryPath(loaderLoc) && isLibraryDirectoryPath(loaderLoc);
     }
 
     private static final boolean isForgeInfrastructureLoader(ClassLoader loader) {
@@ -541,7 +563,139 @@ public final class InterceptedWhitelist
         return null;
     }
 
+    static final byte[] readCleanLibraryBytes(Class<?> type, String internalName) {
+        if (type == null || internalName == null || internalName.isEmpty()) {
+            return null;
+        }
+        String resource = internalName + ".class";
+        try {
+            ProtectionDomain pd = type.getProtectionDomain();
+            CodeSource cs = pd == null ? null : pd.getCodeSource();
+            URL url = cs == null ? null : cs.getLocation();
+            String loc = normalizeLocation(url);
+            if (loc != null && loc.endsWith(".jar")
+                    && !isModDirectoryPath(loc)
+                    && (isLibraryDirectoryPath(loc) || matchesRoot(loc, FORGE_ROOTS))) {
+                Path jarPath = toPhysicalJarPath(loc);
+                if (jarPath != null && Files.isRegularFile(jarPath)) {
+                    try (java.util.zip.ZipFile zf = new java.util.zip.ZipFile(jarPath.toFile())) {
+                        java.util.zip.ZipEntry ze = zf.getEntry(resource);
+                        if (ze != null) {
+                            try (InputStream in = zf.getInputStream(ze)) {
+                                if (in != null) {
+                                    return in.readAllBytes();
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        } catch (Throwable ignored) {
+            net.minecraftforge.lessiertranscen.boot_TranscenLog.swallowed("InterceptedWhitelist.readCleanLibraryBytes", ignored);
+        }
+        return null;
+    }
+
+    private static final Path toPhysicalJarPath(String normalizedLoc) {
+        if (normalizedLoc == null || normalizedLoc.isEmpty()) {
+            return null;
+        }
+        try {
+            String raw = normalizedLoc;
+            if (raw.startsWith("file:///")) {
+                raw = raw.substring("file:///".length());
+            } else if (raw.startsWith("file:/")) {
+                raw = raw.substring("file:/".length());
+            }
+            if (raw.length() >= 3 && raw.charAt(0) == '/' && Character.isLetter(raw.charAt(1)) && raw.charAt(2) == ':') {
+                raw = raw.substring(1);
+            }
+            return Path.of(raw);
+        } catch (Throwable ignored) {
+            return null;
+        }
+    }
+
+    static final boolean isRestorableLibrary(Class<?> type) {
+        if (type == null || type.isPrimitive() || type.isArray() || type.isHidden()) {
+            return false;
+        }
+        int kind = kindOf(type);
+        if (kind != KIND_FORGE && kind != KIND_JDK_OR_LIB) {
+            return false;
+        }
+        try {
+            ProtectionDomain pd = type.getProtectionDomain();
+            CodeSource cs = pd == null ? null : pd.getCodeSource();
+            URL url = cs == null ? null : cs.getLocation();
+            String loc = normalizeLocation(url);
+            return loc != null && loc.endsWith(".jar")
+                    && !isModDirectoryPath(loc)
+                    && (isLibraryDirectoryPath(loc) || matchesRoot(loc, FORGE_ROOTS));
+        } catch (Throwable ignored) {
+            return false;
+        }
+    }
+
+    static final boolean isRestorableJdkClass(Class<?> type) {
+        if (type == null || type.isPrimitive() || type.isArray() || type.isHidden()) {
+            return false;
+        }
+        String cn = type.getName();
+        if (ClassLoader.class.isAssignableFrom(type)
+                || "jdk.internal.misc.LtGate".equals(cn)
+                || cn.startsWith("jdk.internal.reflect.Generated")) {
+            return false;
+        }
+        if (kindOf(type) != KIND_JDK_OR_LIB) {
+            return false;
+        }
+        Module mod = type.getModule();
+        if (mod == null || !mod.isNamed()) {
+            return false;
+        }
+        try {
+            String loc = resolveModuleLocation(mod);
+            if (loc != null) {
+                return loc.equals("jrt:") || loc.startsWith("jrt:");
+            }
+            return type.getClassLoader() == null;
+        } catch (Throwable ignored) {
+            return type.getClassLoader() == null;
+        }
+    }
+
+    static final byte[] readCleanJdkBytes(Class<?> type, String internalName) {
+        if (type == null || internalName == null || internalName.isEmpty()) {
+            return null;
+        }
+        Module mod = type.getModule();
+        if (mod == null || !mod.isNamed()) {
+            return null;
+        }
+        String modName = mod.getName();
+        if (modName == null || modName.isEmpty()) {
+            return null;
+        }
+        try {
+            java.nio.file.FileSystem jrt = java.nio.file.FileSystems.getFileSystem(java.net.URI.create("jrt:/"));
+            Path p = jrt.getPath("/modules/" + modName + "/" + internalName + ".class");
+            if (Files.isRegularFile(p)) {
+                return Files.readAllBytes(p);
+            }
+        } catch (Throwable ignored) {
+            net.minecraftforge.lessiertranscen.boot_TranscenLog.swallowed("InterceptedWhitelist.readCleanJdkBytes", ignored);
+        }
+        return null;
+    }
+
     static final byte[] readCleanWhitelistedBytes(Class<?> type, String internalName) {
+        if (type != null && isRestorableJdkClass(type)) {
+            byte[] jdk = readCleanJdkBytes(type, internalName);
+            if (jdk != null) {
+                return jdk;
+            }
+        }
         if ((type != null && isForge(type)) || (type == null && isForgeResource(null, internalName))) {
             byte[] forge = readCleanForgeBytes(internalName);
             if (forge != null) {
@@ -551,6 +705,12 @@ public final class InterceptedWhitelist
         byte[] mc = readCleanMinecraftBytes(internalName);
         if (mc != null) {
             return mc;
+        }
+        if (type != null && (isForge(type) || isRestorableLibrary(type))) {
+            byte[] lib = readCleanLibraryBytes(type, internalName);
+            if (lib != null) {
+                return lib;
+            }
         }
         if (type == null && forgeClasses.contains(internalName)) {
             return readCleanForgeBytes(internalName);
@@ -706,15 +866,15 @@ public final class InterceptedWhitelist
                         String rel = collapseSlashes(root.relativize(path).toString());
                         if (fileName.endsWith(".class")) {
                             targetSet.add(rel.substring(0, rel.length() - 6));
-                        } else if (bucket == KIND_OWN && rel.startsWith("assets/lessiertranscen/textures/atlas/h_") && fileName.endsWith(".png")) {
-                            String simple = fileName.substring(2, fileName.length() - 4);
-                            targetSet.add(ownPkgPrefix + simple);
-                        } else if (bucket == KIND_OWN && rel.startsWith("assets/lessiertranscen/textures/atlas/c_") && fileName.endsWith(".png")) {
-                            String simple = fileName.substring(2, fileName.length() - 4);
-                            targetSet.add(ownPkgPrefix + simple);
                         }
                     }
                 } catch (java.io.IOException ignored) { net.minecraftforge.lessiertranscen.boot_TranscenLog.swallowed("InterceptedWhitelist.java:649", ignored); 
+                }
+                if (bucket == KIND_OWN) {
+                    try {
+                        ownSet.addAll(boot_Boot2.copySealedOwnClassNames());
+                    } catch (Throwable ignored) {
+                    }
                 }
             }
         }
@@ -771,8 +931,9 @@ public final class InterceptedWhitelist
             // the bootstrap unnamed module with no JAVA_HOME/libraries location.
             return KIND_FOREIGN;
         }
-        if (isJdkInternalDynamicLoader(loader)) {
-            return loc == null ? KIND_JDK_OR_LIB : KIND_FOREIGN;
+        if (isJdkInternalDynamicLoader(loader) || isTrustedLibraryDynamicLoader(loader)) {
+            return (loc == null || isUnderJavaHome(loc) || isLibraryDirectoryPath(loc))
+                    ? KIND_JDK_OR_LIB : KIND_FOREIGN;
         }
         if (java.lang.reflect.Proxy.isProxyClass(type)) {
             return (loc == null || isUnderJavaHome(loc) || isLibraryDirectoryPath(loc))
@@ -884,7 +1045,7 @@ public final class InterceptedWhitelist
                     || norm.startsWith("sun/") || norm.startsWith("com/sun/") || norm.startsWith("org/ietf/")
                     || norm.startsWith("org/jcp/") || norm.startsWith("org/w3c/") || norm.startsWith("org/xml/");
         }
-        if (isJdkInternalDynamicLoader(loader) || isForgeInfrastructureLoader(loader)) {
+        if (isJdkInternalDynamicLoader(loader) || isTrustedLibraryDynamicLoader(loader) || isForgeInfrastructureLoader(loader)) {
             return true;
         }
         try {

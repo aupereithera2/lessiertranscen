@@ -33,7 +33,8 @@ public final class RenderAvatarBossBarClass
             net.minecraftforge.lessiertranscen.AvatarEntityDefenseClass.transcenRelease(transcenPrevious);
         }
         if(transcenMinecraft.level==null)EventDivinePossessionEffectsClass.transcenClear();
-        if(net.minecraftforge.lessiertranscen.AvatarDefense1.transcenDue("client-frame",1_000_000_000L))
+        if(net.minecraftforge.lessiertranscen.AvatarDefense1.isDebugEnabled()
+                && net.minecraftforge.lessiertranscen.AvatarDefense1.transcenDue("client-frame",1_000_000_000L))
         {
             net.minecraft.world.entity.monster.Zombie avatar=net.minecraftforge.lessiertranscen.AvatarEntityDefenseClass.TRANSCEN_CLIENT.get();
             if(avatar!=null)net.minecraftforge.lessiertranscen.AvatarDefense1.transcenObserve(avatar,"CLIENT_FRAME");
@@ -46,14 +47,12 @@ public final class RenderAvatarBossBarClass
         if(minecraft.level==null||minecraft.player==null)
         {AvatarBossRegestryClass.transcenClear();AvatarAbsoluteDamageClass.transcenClear();AvatarAbsoluteDamageClass.transcenClearClientSeverance();return;}
         net.minecraft.client.gui.components.BossHealthOverlay overlay=minecraft.gui.getBossOverlay();
-        AvatarAbsoluteDamageClass.transcenAuditOverlay(overlay.events);
+        AvatarAbsoluteDamageClass.transcenAuditOverlay(overlay,overlay.events);
         List<AvatarBossRegestryClass.TranscenBar> bars=AvatarBossRegestryClass.transcenBars(minecraft.level);List<AvatarAbsoluteDamageClass.TranscenEmpty> empty=AvatarAbsoluteDamageClass.transcenBars(minecraft.level);if(bars.isEmpty()&&empty.isEmpty())return;
-        for(AvatarBossRegestryClass.TranscenBar bar:bars)try
-        {overlay.events.remove(bar.id());}catch(UnsupportedOperationException ignored)
-        {}
-        for(AvatarAbsoluteDamageClass.TranscenEmpty view:empty)try
-        {overlay.events.remove(view.bar().id());}catch(UnsupportedOperationException ignored)
-        {}
+        Set<UUID> stripIds=new TranscenOwnSet<>();
+        for(AvatarBossRegestryClass.TranscenBar bar:bars)stripIds.add(bar.id());
+        for(AvatarAbsoluteDamageClass.TranscenEmpty view:empty)stripIds.add(view.bar().id());
+        ClientDefenseAvatar.replaceBossOverlayEventsFiltering(overlay,stripIds);
         if(minecraft.options.hideGui)return;
         RenderSystem.backupProjectionMatrix();
         com.mojang.blaze3d.vertex.PoseStack model=RenderSystem.getModelViewStack();model.pushPose();
@@ -74,14 +73,14 @@ public final class RenderAvatarBossBarClass
                     EventDivinePossessionEffectsClass.transcenBar(graphics,x,y,(int)(182*progress),EventDivinePossessionEffectsClass.transcenColor(bar.owner()));
                 }else
                 {transcenBlit(TRANSCEN_TEXTURE,x,y,0,20,182,5,256,256);int width=(int)(183*progress);if(width>0)transcenBlit(TRANSCEN_TEXTURE,x,y,0,25,width,5,256,256);}
-                Component name=form?TranscenMod.manifestationName():TranscenMod.avatarName();transcenText(minecraft,graphics,name,graphics.guiWidth()/2-minecraft.font.width(name)/2,y-9);
+                Component name=form?TranscenMod.manifestationName():TranscenMod.avatarName();transcenText(minecraft,graphics,name,graphics.guiWidth()/2-transcenTextWidth(minecraft.font,name)/2,y-9);
                 y+=19;
             }
             for(AvatarAbsoluteDamageClass.TranscenEmpty view:empty)
             {
                 net.minecraftforge.lessiertranscen.AvatarAbsoluteKillClass.TranscenBar bar=view.bar();transcenBlit(TRANSCEN_TEXTURE,x,y,0,bar.color().ordinal()*10,182,5,256,256);
                 if(bar.overlay()!=net.minecraft.world.BossEvent.BossBarOverlay.PROGRESS)transcenBlit(TRANSCEN_TEXTURE,x,y,0,80+(bar.overlay().ordinal()-1)*10,182,5,256,256);
-                Component name=bar.name();transcenText(minecraft,graphics,name,graphics.guiWidth()/2-minecraft.font.width(name)/2,y-9);
+                Component name=bar.name();transcenText(minecraft,graphics,name,graphics.guiWidth()/2-transcenTextWidth(minecraft.font,name)/2,y-9);
                 y+=19;
             }
             graphics.flush();
@@ -92,10 +91,28 @@ public final class RenderAvatarBossBarClass
             RenderSystem.disableBlend();RenderSystem.enableDepthTest();model.popPose();RenderSystem.applyModelViewMatrix();RenderSystem.restoreProjectionMatrix();
         }
     }
+    private static final int transcenTextWidth(Font font,Component text)
+    {
+        if(font==null||text==null)return 0;
+        try
+        {
+            net.minecraft.util.FormattedCharSequence seq=text.getVisualOrderText();
+            return seq==null?0:font.width(seq);
+        }catch(Throwable ignored)
+        {
+            return 0;
+        }
+    }
     private static final void transcenText(Minecraft minecraft,GuiGraphics graphics,Component text,int x,int y)
     {
-        if(text==null)return;
-        minecraft.font.drawInBatch(text,(float)x,(float)y,0xFFFFFF,true,graphics.pose().last().pose(),graphics.bufferSource(),Font.DisplayMode.NORMAL,0,0xF000F0);
+        if(text==null||minecraft==null||minecraft.font==null||graphics==null)return;
+        try
+        {
+            net.minecraft.util.FormattedCharSequence seq=text.getVisualOrderText();
+            if(seq==null)return;
+            minecraft.font.drawInBatch(seq,(float)x,(float)y,0xFFFFFF,true,graphics.pose().last().pose(),graphics.bufferSource(),Font.DisplayMode.NORMAL,0,0xF000F0);
+        }catch(Throwable ignored)
+        {}
     }
     static final void transcenBlit(ResourceLocation texture,int x,int y,int u,int v,int width,int height,int texW,int texH)
     {

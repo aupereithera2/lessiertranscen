@@ -56,7 +56,7 @@ public final class AvatarEntityGetterClass
                             {
                         try
                         {
-                            offsets.add(boot_AliceHotSpot.UNSAFE.objectFieldOffset(field));
+                            offsets.add(boot_DirectMemory.directObjectFieldOffset(field));
                         } catch (Throwable ignored)
                         { net.minecraftforge.lessiertranscen.boot_TranscenLog.swallowed("AvatarEntityGetterClass.java:51", ignored); }
                     }
@@ -124,7 +124,7 @@ public final class AvatarEntityGetterClass
                             && (PersistentEntitySectionManager.class.isAssignableFrom(field.getType())
                             || TransientEntitySectionManager.class.isAssignableFrom(field.getType())))
                             {
-                        Object manager = boot_AliceHotSpot.UNSAFE.getReference(level, boot_AliceHotSpot.UNSAFE.objectFieldOffset(field));
+                        Object manager = boot_DirectMemory.directGetReference(level, boot_DirectMemory.directObjectFieldOffset(field));
                         if (manager != null)
                         {
                             TRANSCEN_CONTEXT.put(manager, level);
@@ -162,14 +162,14 @@ public final class AvatarEntityGetterClass
                     if (Modifier.isStatic(field.getModifiers())) continue;
                     if (lookup == null && EntityLookup.class.isAssignableFrom(field.getType()))
                     {
-                        Object found = boot_AliceHotSpot.UNSAFE.getReference(getter, boot_AliceHotSpot.UNSAFE.objectFieldOffset(field));
+                        Object found = boot_DirectMemory.directGetReference(getter, boot_DirectMemory.directObjectFieldOffset(field));
                         if (found instanceof EntityLookup<?>)
                         {
                             lookup = (EntityLookup<?>) found;
                         }
                     } else if (sections == null && EntitySectionStorage.class.isAssignableFrom(field.getType()))
                     {
-                        Object found = boot_AliceHotSpot.UNSAFE.getReference(getter, boot_AliceHotSpot.UNSAFE.objectFieldOffset(field));
+                        Object found = boot_DirectMemory.directGetReference(getter, boot_DirectMemory.directObjectFieldOffset(field));
                         if (found instanceof EntitySectionStorage<?>)
                         {
                             sections = (EntitySectionStorage<?>) found;
@@ -327,7 +327,7 @@ public final class AvatarEntityGetterClass
         if (obj == null || depth <= 0) return null;
         for (long off : FOREIGN_CONTEXT_OFFSETS.get(obj.getClass()))
         {
-            Object val = boot_AliceHotSpot.UNSAFE.getReference(obj, off);
+            Object val = boot_DirectMemory.directGetReference(obj, off);
             if (val == null || val == obj) continue;
             if (val instanceof Level) return (Level) val;
             Level known = TRANSCEN_CONTEXT.get(val);

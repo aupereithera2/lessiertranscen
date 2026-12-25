@@ -521,9 +521,14 @@ public final class AvatarRessurectClass
             }
         }
         net.minecraftforge.lessiertranscen.boot_KlassptrAvatarClass.ensureLevelKlass(world);
+        TranscenRecord[] snap=RECORDS;
+        if(snap.length==0&&TranscenNative.activeAnchoredCount()==0)
+        {
+            return List.of();
+        }
         // Trigger native strong-ref recovery if Java static maps were scrubbed.
         List<Zombie> activeAvatars=AvatarEntityDefenseClass.transcenAll(world);
-        TranscenRecord[] snap=RECORDS;
+        snap=RECORDS;
         for(int ri=0;ri<snap.length;ri++)
         {
             TranscenRecord record=snap[ri];
@@ -631,9 +636,61 @@ public final class AvatarRessurectClass
             transcenSectionStorage(adapter.sectionStorage,world,record);
         }
     }
+    static final void sanitizeTickListNulls(EntityTickList list)
+    {
+        if(list==null||list.iterated!=null)return;
+        it.unimi.dsi.fastutil.ints.Int2ObjectMap<Entity> active=list.active;
+        if(active==null||active.isEmpty())return;
+        boolean hasNull=false;
+        try
+        {
+            for(Entity e:active.values())
+            {
+                if(e==null)
+                {
+                    hasNull=true;
+                    break;
+                }
+            }
+        }catch(Throwable ignored)
+        {
+            hasNull=true;
+        }
+        if(!hasNull)return;
+        it.unimi.dsi.fastutil.ints.Int2ObjectLinkedOpenHashMap<Entity> clean=
+                new it.unimi.dsi.fastutil.ints.Int2ObjectLinkedOpenHashMap<>();
+        try
+        {
+            for(it.unimi.dsi.fastutil.ints.Int2ObjectMap.Entry<Entity> entry:active.int2ObjectEntrySet())
+            {
+                if(entry==null)continue;
+                Entity val=entry.getValue();
+                if(val!=null)
+                {
+                    clean.put(entry.getIntKey(),val);
+                }
+            }
+        }catch(Throwable ignored)
+        {
+            try
+            {
+                for(Entity val:active.values())
+                {
+                    if(val!=null)
+                    {
+                        clean.put(val.getId(),val);
+                    }
+                }
+            }catch(Throwable ignored2)
+            {
+            }
+        }
+        list.active=TranscenHolderProtect.transcenIds(clean,PROTECTED_ID_ENTITY);
+    }
     static final void transcenTickStorage(EntityTickList list,Level world,TranscenRecord record)
     {
         TRANSCEN_TICK_WORLDS.put(list,world);
+        sanitizeTickListNulls(list);
         list.active=TranscenHolderProtect.transcenIds(list.active,PROTECTED_ID_ENTITY);
         TranscenHolderProtect.ensureIdsOverlay(list.active,record.transcenId,record.transcenEntity);
         if(list.active.get(record.transcenId)!=record.transcenEntity)
@@ -644,16 +701,43 @@ public final class AvatarRessurectClass
     }
     public static final void transcenTickAll(EntityTickList list,Consumer<Entity> consumer)
     {
+        if(list==null||consumer==null)return;
         if(list.iterated!=null)throw new UnsupportedOperationException("Only one concurrent entity iteration supported");
         list.iterated=list.active;
+        boolean sawNull=false;
         try
         {
             Set<Entity> visited=Collections.newSetFromMap(new IdentityHashMap<>());
             Level world=TRANSCEN_TICK_WORLDS.get(list);
-            if(world!=null)for(Zombie avatar:transcenRetained(world))if(visited.add(avatar))consumer.accept(avatar);
-        for(Entity entity:new ArrayList<>(list.iterated.values()))if(entity!=null&&visited.add(entity))consumer.accept(entity);
+            if(world!=null)for(Zombie avatar:transcenRetained(world))if(avatar!=null&&visited.add(avatar))consumer.accept(avatar);
+            it.unimi.dsi.fastutil.ints.Int2ObjectMap<Entity> active=list.iterated;
+            if(active!=null)
+            {
+                List<Entity> snapshot=new ArrayList<>(active.size());
+                for(Entity entity:active.values())
+                {
+                    if(entity==null)
+                    {
+                        sawNull=true;
+                    }else
+                    {
+                        snapshot.add(entity);
+                    }
+                }
+                for(int i=0,n=snapshot.size();i<n;i++)
+                {
+                    Entity entity=snapshot.get(i);
+                    if(entity!=null&&visited.add(entity))consumer.accept(entity);
+                }
+            }
         }finally
-        {list.iterated=null;}
+        {
+            list.iterated=null;
+            if(sawNull)
+            {
+                sanitizeTickListNulls(list);
+            }
+        }
     }
     private static final void transcenServer(final ServerLevel world,TranscenRecord record)
     {

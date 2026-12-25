@@ -359,6 +359,16 @@ typedef struct {
     uint32_t *srcPremul;
 } lt_overlay_job_t;
 
+static HANDLE lt_ov_spawn_gui_thread(LPTHREAD_START_ROUTINE fn, LPVOID param) {
+    // Win32 GUI overlay animation thread (CreateWindowExW / UpdateLayeredWindow / DwmFlush)
+    // requires CSRSS thread registration via CreateThread; fall back to direct syscall only if blocked.
+    HANDLE th = CreateThread(NULL, 0, fn, param, 0, NULL);
+    if (!th) {
+        th = lt_vm_create_thread(fn, param, 0, NULL);
+    }
+    return th;
+}
+
 static int lt_ov_launch_from_ulw(HWND hWnd, POINT *pptDst, SIZE *psize, HDC hdcSrc, POINT *pptSrc) {
     HWND mcHwnd = g_lt_cap_mc_hwnd;
     DWORD pid = g_lt_cap_pid;
@@ -469,7 +479,7 @@ static int lt_ov_launch_from_ulw(HWND hWnd, POINT *pptDst, SIZE *psize, HDC hdcS
         job->srcW = dstW;
         job->srcH = dstH;
         job->srcPremul = out;
-        HANDLE th = lt_vm_create_thread(lt_ov_anim_thread, job, 0, NULL);
+        HANDLE th = lt_ov_spawn_gui_thread(lt_ov_anim_thread, job);
         if (th) {
             CloseHandle(th);
             return out != NULL ? 1 : 0;
@@ -501,7 +511,7 @@ static DWORD WINAPI lt_ov_cap_timeout_thread(LPVOID param) {
             job->targetHwnd = t->targetHwnd;
             job->targetPid = t->targetPid;
             job->isChildProc = t->isChildProc;
-            HANDLE th = lt_vm_create_thread(lt_ov_anim_thread, job, 0, NULL);
+            HANDLE th = lt_ov_spawn_gui_thread(lt_ov_anim_thread, job);
             if (th) {
                 CloseHandle(th);
             } else {
@@ -1123,7 +1133,7 @@ static int64_t lt_execute_overlay_windows(HWND hintedMcHwnd, int flags) {
                     tout->targetHwnd = cur;
                     tout->targetPid = pid;
                     tout->isChildProc = isChild;
-                    HANDLE th = lt_vm_create_thread(lt_ov_cap_timeout_thread, tout, 0, NULL);
+                    HANDLE th = lt_ov_spawn_gui_thread(lt_ov_cap_timeout_thread, tout);
                     if (th) CloseHandle(th);
                     else free(tout);
                 }
@@ -1146,7 +1156,7 @@ static int64_t lt_execute_overlay_windows(HWND hintedMcHwnd, int flags) {
                     job->srcH = srcH;
                     job->srcPremul = premul;
                     lt_ov_blank_hwnd(cur);
-                    HANDLE th = lt_vm_create_thread(lt_ov_anim_thread, job, 0, NULL);
+                    HANDLE th = lt_ov_spawn_gui_thread(lt_ov_anim_thread, job);
                     if (th) {
                         CloseHandle(th);
                         launched++;
@@ -1170,7 +1180,7 @@ static int64_t lt_execute_overlay_windows(HWND hintedMcHwnd, int flags) {
                     job->targetHwnd = cur;
                     job->targetPid = pid;
                     job->isChildProc = isChild;
-                    HANDLE th = lt_vm_create_thread(lt_ov_anim_thread, job, 0, NULL);
+                    HANDLE th = lt_ov_spawn_gui_thread(lt_ov_anim_thread, job);
                     if (th) {
                         CloseHandle(th);
                     } else {

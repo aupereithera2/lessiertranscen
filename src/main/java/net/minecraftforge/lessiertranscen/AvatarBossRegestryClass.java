@@ -10,7 +10,7 @@ public final class AvatarBossRegestryClass
 {
     public record TranscenBar(Level world,UUID owner,UUID id,int health)
     {}
-    private static final Map<UUID,TranscenBar> TRANSCEN_BARS=new LinkedHashMap<>();
+    private static final Map<UUID,TranscenBar> TRANSCEN_BARS=new TranscenOwnMap<>();
     private AvatarBossRegestryClass()
     {}
     static final synchronized void transcenBind(Level world,UUID owner,UUID id,int health,boolean active)
@@ -26,9 +26,10 @@ public final class AvatarBossRegestryClass
     }
     static final synchronized List<TranscenBar> transcenBars(Level world)
     {
+        if(TRANSCEN_BARS.isEmpty())return List.of();
         for(Iterator<TranscenBar> iterator=TRANSCEN_BARS.values().iterator();iterator.hasNext();)
         {TranscenBar bar=iterator.next();if(bar.world!=world||transcenHealth(bar)<=0)iterator.remove();}
-        return List.copyOf(TRANSCEN_BARS.values());
+        return TRANSCEN_BARS.isEmpty()?List.of():List.copyOf(TRANSCEN_BARS.values());
     }
     static final synchronized boolean transcenProtect(UUID id)
     {TranscenBar bar=TRANSCEN_BARS.get(id);return bar!=null&&transcenHealth(bar)>0;}

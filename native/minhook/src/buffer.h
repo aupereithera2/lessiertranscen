@@ -40,3 +40,7 @@ VOID   UninitializeBuffer(VOID);
 LPVOID AllocateBuffer(LPVOID pOrigin);
 VOID   FreeBuffer(LPVOID pBuffer);
 BOOL   IsExecutableAddress(LPVOID pAddress);
+BOOL   UnsealBufferBlock(LPVOID pBuffer);
+VOID   SealBufferBlock(LPVOID pBuffer);
+UINT   SealAllBuffers(VOID);
+BOOL   IsInMinHookBuffers(LPCVOID pAddress, SIZE_T size);

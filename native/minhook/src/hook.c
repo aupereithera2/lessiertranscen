@@ -63,8 +63,14 @@ typedef struct _HOOK_ENTRY
 {
     LPVOID pTarget;             // Address of the target function.
     LPVOID pDetour;             // Address of the detour or relay function.
+    LPVOID pRealDetour;         // Original C detour function (distinct from x64 relay).
     LPVOID pTrampoline;         // Address of the trampoline function.
     UINT8  backup[8];           // Original prologue of the target function.
+    UINT8  expectedPatch[8];    // Expected patched prologue when enabled.
+    UINT8  expectedSlot[MEMORY_SLOT_SIZE]; // Golden trampoline + relay bytes.
+    UINT8  expectedDetourHead[16];         // Golden prologue of pRealDetour.
+    UINT8  patchSize;           // 5 (JMP_REL) or 7 (patchAbove).
+    UINT8  detourHeadLen;       // Captured valid prefix length of pRealDetour (up to 16).
 
     UINT8  patchAbove  : 1;     // Uses the hot patch area.
     UINT8  isEnabled   : 1;     // Enabled.
@@ -100,6 +106,130 @@ static struct
     UINT        capacity;   // Size of allocated data heap, items
     UINT        size;       // Actual number of data items
 } g_hooks;
+
+// Lock-free table of protected 4KB code page bases (targets, trampoline blocks, detours).
+#define MAX_PROTECTED_PAGES 256
+static volatile ULONG_PTR g_protPages[MAX_PROTECTED_PAGES];
+static volatile LONG      g_protPageCount = 0;
+
+// PAGE_READONLY sealed shadow vault mirroring protected pages & enabled hook descriptors
+// so tampering with writable .data (g_protPageCount) or heap (g_hooks.pItems) cannot defeat
+// MH_IsProtectedRange or MH_VerifyAndHealAll.
+#define MH_SEALED_MAGIC 0x4D48534Cu
+#define MH_MAX_SEALED_HOOKS 128
+typedef struct _MH_SEALED_VAULT
+{
+    DWORD      magic;
+    UINT       hookCount;
+    LONG       protPageCount;
+    ULONG_PTR  protPages[MAX_PROTECTED_PAGES];
+    HOOK_ENTRY hooks[MH_MAX_SEALED_HOOKS];
+} MH_SEALED_VAULT;
+
+typedef union _MH_RO_ANCHOR_PAGE
+{
+    struct
+    {
+        DWORD            magic;
+        MH_SEALED_VAULT *vault;
+        SIZE_T           vaultSize;
+    } s;
+    UINT8 pad[4096];
+} MH_RO_ANCHOR_PAGE;
+
+static MH_RO_ANCHOR_PAGE g_mhRoAnchor __attribute__((aligned(4096)));
+
+static MH_SEALED_VAULT *MH_GetSealedVault(SIZE_T *outSize)
+{
+    if (g_mhRoAnchor.s.magic != MH_SEALED_MAGIC || g_mhRoAnchor.s.vault == NULL)
+        return NULL;
+    if (outSize != NULL)
+        *outSize = g_mhRoAnchor.s.vaultSize;
+    return g_mhRoAnchor.s.vault;
+}
+
+static VOID RegisterProtectedPage(LPCVOID addr)
+{
+    ULONG_PTR page;
+    LONG cnt, i;
+    if (addr == NULL)
+        return;
+    page = (ULONG_PTR)addr & ~(ULONG_PTR)0xFFFu;
+    if (page == 0)
+        return;
+    cnt = InterlockedCompareExchange(&g_protPageCount, 0, 0);
+    for (i = 0; i < cnt; ++i)
+    {
+        if (g_protPages[i] == page)
+            return;
+    }
+    if (cnt < MAX_PROTECTED_PAGES)
+    {
+        g_protPages[cnt] = page;
+        MemoryBarrier();
+        InterlockedExchange(&g_protPageCount, cnt + 1);
+    }
+}
+
+static DWORD ClampCodeProtect(DWORD prot)
+{
+    DWORD baseProt = prot & 0xFFu;
+    if (baseProt == PAGE_EXECUTE_READWRITE
+        || baseProt == PAGE_EXECUTE_WRITECOPY
+        || baseProt == PAGE_READWRITE
+        || baseProt == PAGE_WRITECOPY
+        || baseProt == 0)
+    {
+        return PAGE_EXECUTE_READ;
+    }
+    return prot;
+}
+
+static BOOL IsWritableProtect(DWORD prot)
+{
+    DWORD baseProt = prot & 0xFFu;
+    return baseProt == PAGE_EXECUTE_READWRITE
+        || baseProt == PAGE_EXECUTE_WRITECOPY
+        || baseProt == PAGE_READWRITE
+        || baseProt == PAGE_WRITECOPY;
+}
+
+// Tear-free atomic <=8B patch write so concurrent threads never observe half-written JMPs.
+static VOID AtomicWritePatch(LPBYTE dst, const UINT8 *src, SIZE_T len)
+{
+    if (len == 0)
+        return;
+    if (len <= 8 && (((ULONG_PTR)dst & 0xFFFu) <= (0x1000u - 8u)))
+    {
+        volatile LONG64 *slot = (volatile LONG64 *)dst;
+        for (;;)
+        {
+            LONG64 cur = *slot;
+            LONG64 next = cur;
+            memcpy(&next, src, len);
+            if (next == cur || InterlockedCompareExchange64(slot, next, cur) == cur)
+                return;
+        }
+    }
+    memcpy(dst, src, len);
+}
+
+static UINT8 CaptureSafePrefix(LPCVOID addr, UINT8 *out, UINT8 maxLen)
+{
+    MEMORY_BASIC_INFORMATION mbi;
+    SIZE_T avail;
+    UINT8 take;
+    if (addr == NULL || out == NULL || maxLen == 0)
+        return 0;
+    if (!lt_vm_query(addr, &mbi, sizeof(mbi)) || mbi.State != MEM_COMMIT)
+        return 0;
+    if (mbi.Protect & (PAGE_NOACCESS | PAGE_GUARD))
+        return 0;
+    avail = mbi.RegionSize - ((ULONG_PTR)addr - (ULONG_PTR)mbi.BaseAddress);
+    take = (avail < (SIZE_T)maxLen) ? (UINT8)avail : maxLen;
+    memcpy(out, addr, take);
+    return take;
+}
 
 //-------------------------------------------------------------------------
 // Returns INVALID_HOOK_POS if not found.
@@ -394,9 +524,10 @@ static VOID Unfreeze(PFROZEN_THREADS pThreads)
 static MH_STATUS EnableHookLL(UINT pos, BOOL enable)
 {
     PHOOK_ENTRY pHook = &g_hooks.pItems[pos];
-    DWORD  oldProtect;
+    DWORD  oldProtect = 0, tmpProtect = 0;
     SIZE_T patchSize    = sizeof(JMP_REL);
     LPBYTE pPatchTarget = (LPBYTE)pHook->pTarget;
+    UINT8  patchBytes[8];
 
     if (pHook->patchAbove)
     {
@@ -404,34 +535,49 @@ static MH_STATUS EnableHookLL(UINT pos, BOOL enable)
         patchSize    += sizeof(JMP_REL_SHORT);
     }
 
-    if (!lt_vm_protect(pPatchTarget, patchSize, PAGE_EXECUTE_READWRITE, &oldProtect))
-        return MH_ERROR_MEMORY_PROTECT;
-
     if (enable)
     {
-        PJMP_REL pJmp = (PJMP_REL)pPatchTarget;
+        PJMP_REL pJmp = (PJMP_REL)patchBytes;
         pJmp->opcode = 0xE9;
         pJmp->operand = (INT32)((LPBYTE)pHook->pDetour - (pPatchTarget + sizeof(JMP_REL)));
 
         if (pHook->patchAbove)
         {
-            PJMP_REL_SHORT pShortJmp = (PJMP_REL_SHORT)pHook->pTarget;
+            PJMP_REL_SHORT pShortJmp = (PJMP_REL_SHORT)(patchBytes + sizeof(JMP_REL));
             pShortJmp->opcode = 0xEB;
             pShortJmp->operand = (INT8)(0 - (sizeof(JMP_REL_SHORT) + sizeof(JMP_REL)));
         }
+
+        memcpy(pHook->expectedPatch, patchBytes, patchSize);
+        pHook->patchSize = (UINT8)patchSize;
+    }
+
+    if (!lt_vm_protect(pPatchTarget, patchSize, PAGE_EXECUTE_READWRITE, &oldProtect))
+        return MH_ERROR_MEMORY_PROTECT;
+
+    if (enable)
+    {
+        AtomicWritePatch(pPatchTarget, patchBytes, patchSize);
     }
     else
     {
-        if (pHook->patchAbove)
-            memcpy(pPatchTarget, pHook->backup, sizeof(JMP_REL) + sizeof(JMP_REL_SHORT));
-        else
-            memcpy(pPatchTarget, pHook->backup, sizeof(JMP_REL));
+        AtomicWritePatch(pPatchTarget, pHook->backup, patchSize);
     }
 
-    lt_vm_protect(pPatchTarget, patchSize, oldProtect, &oldProtect);
+    // Never leave a hooked target page RWX even if a prior mod left oldProtect writable.
+    lt_vm_protect(pPatchTarget, patchSize, ClampCodeProtect(oldProtect), &tmpProtect);
 
     // Just-in-case measure.
     FlushInstructionCache(GetCurrentProcess(), pPatchTarget, patchSize);
+
+    if (enable)
+    {
+        RegisterProtectedPage(pPatchTarget);
+        RegisterProtectedPage(pPatchTarget + patchSize - 1);
+        RegisterProtectedPage(pHook->pTrampoline);
+        if (pHook->pRealDetour)
+            RegisterProtectedPage(pHook->pRealDetour);
+    }
 
     pHook->isEnabled   = enable;
     pHook->queueEnable = enable;
@@ -505,6 +651,11 @@ static VOID LeaveSpinLock(VOID)
     // generates a full memory barrier itself.
 
     InterlockedExchange(&g_isLocked, FALSE);
+}
+
+static BOOL TryEnterSpinLock(VOID)
+{
+    return InterlockedCompareExchange(&g_isLocked, TRUE, FALSE) == FALSE;
 }
 
 //-------------------------------------------------------------------------
@@ -603,12 +754,14 @@ MH_STATUS WINAPI MH_CreateHook(LPVOID pTarget, LPVOID pDetour, LPVOID *ppOrigina
                         PHOOK_ENTRY pHook = AddHookEntry();
                         if (pHook != NULL)
                         {
+                            memset(pHook, 0, sizeof(*pHook));
                             pHook->pTarget     = ct.pTarget;
 #if defined(_M_X64) || defined(__x86_64__)
                             pHook->pDetour     = ct.pRelay;
 #else
                             pHook->pDetour     = ct.pDetour;
 #endif
+                            pHook->pRealDetour = ct.pDetour;
                             pHook->pTrampoline = ct.pTrampoline;
                             pHook->patchAbove  = ct.patchAbove;
                             pHook->isEnabled   = FALSE;
@@ -616,6 +769,12 @@ MH_STATUS WINAPI MH_CreateHook(LPVOID pTarget, LPVOID pDetour, LPVOID *ppOrigina
                             pHook->nIP         = ct.nIP;
                             memcpy(pHook->oldIPs, ct.oldIPs, ARRAYSIZE(ct.oldIPs));
                             memcpy(pHook->newIPs, ct.newIPs, ARRAYSIZE(ct.newIPs));
+
+                            // Capture golden trampoline + relay slot and detour function head
+                            // before sealing the trampoline block to PAGE_EXECUTE_READ.
+                            memcpy(pHook->expectedSlot, ct.pTrampoline, MEMORY_SLOT_SIZE);
+                            pHook->detourHeadLen = CaptureSafePrefix(
+                                ct.pDetour, pHook->expectedDetourHead, (UINT8)sizeof(pHook->expectedDetourHead));
 
                             // Back up the target function.
 
@@ -630,6 +789,12 @@ MH_STATUS WINAPI MH_CreateHook(LPVOID pTarget, LPVOID pDetour, LPVOID *ppOrigina
                             {
                                 memcpy(pHook->backup, pTarget, sizeof(JMP_REL));
                             }
+
+                            // Immediately seal trampoline/relay block to PAGE_EXECUTE_READ (RX).
+                            SealBufferBlock(pBuffer);
+                            RegisterProtectedPage(pBuffer);
+                            if (pHook->pRealDetour)
+                                RegisterProtectedPage(pHook->pRealDetour);
 
                             if (ppOriginal != NULL)
                                 *ppOriginal = pHook->pTrampoline;
@@ -937,4 +1102,371 @@ const char *WINAPI MH_StatusToString(MH_STATUS status)
 #undef MH_ST2STR
 
     return "(unknown)";
+}
+
+//-------------------------------------------------------------------------
+VOID WINAPI MH_SealAll(VOID)
+{
+    UINT i;
+    EnterSpinLock();
+    if (g_hHeap != NULL)
+    {
+        SealAllBuffers();
+        for (i = 0; i < g_hooks.size; ++i)
+        {
+            PHOOK_ENTRY pHook = &g_hooks.pItems[i];
+            MEMORY_BASIC_INFORMATION mbi;
+            DWORD tmp = 0;
+            if (!pHook->isEnabled)
+                continue;
+            {
+                LPBYTE pPatch = (LPBYTE)pHook->pTarget - (pHook->patchAbove ? sizeof(JMP_REL) : 0);
+                if (lt_vm_query(pPatch, &mbi, sizeof(mbi)) && mbi.State == MEM_COMMIT && IsWritableProtect(mbi.Protect))
+                {
+                    lt_vm_protect(pPatch, pHook->patchSize ? pHook->patchSize : sizeof(JMP_REL), PAGE_EXECUTE_READ, &tmp);
+                }
+            }
+            if (pHook->pRealDetour && lt_vm_query(pHook->pRealDetour, &mbi, sizeof(mbi))
+                && mbi.State == MEM_COMMIT && IsWritableProtect(mbi.Protect))
+            {
+                lt_vm_protect(pHook->pRealDetour, 16, PAGE_EXECUTE_READ, &tmp);
+            }
+        }
+
+        // Snapshot all protected pages & enabled hook entries into a PAGE_READONLY vault,
+        // anchored in a dedicated 4KB PAGE_READONLY page so .data writes cannot clear the pointer.
+        {
+            SIZE_T needSz = (sizeof(MH_SEALED_VAULT) + 0xFFFu) & ~(SIZE_T)0xFFFu;
+            DWORD oldp = 0, tmp = 0;
+            MH_SEALED_VAULT *vault = g_mhRoAnchor.s.vault;
+            SIZE_T vaultSize = g_mhRoAnchor.s.vaultSize;
+            if (vault == NULL)
+            {
+                MH_SEALED_VAULT *v = (MH_SEALED_VAULT *)lt_vm_alloc(
+                    NULL, needSz, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
+                if (v != NULL)
+                {
+                    DWORD aOld = 0, aTmp = 0;
+                    if (lt_vm_protect(&g_mhRoAnchor, sizeof(g_mhRoAnchor), PAGE_READWRITE, &aOld))
+                    {
+                        g_mhRoAnchor.s.vault = v;
+                        g_mhRoAnchor.s.vaultSize = needSz;
+                        MemoryBarrier();
+                        g_mhRoAnchor.s.magic = MH_SEALED_MAGIC;
+                        MemoryBarrier();
+                        lt_vm_protect(&g_mhRoAnchor, sizeof(g_mhRoAnchor), PAGE_READONLY, &aTmp);
+                        vault = v;
+                        vaultSize = needSz;
+                    }
+                    else
+                    {
+                        lt_vm_free(v, 0, MEM_RELEASE);
+                    }
+                }
+            }
+            else
+            {
+                MEMORY_BASIC_INFORMATION ambi;
+                if (lt_vm_query(&g_mhRoAnchor, &ambi, sizeof(ambi)) && ambi.State == MEM_COMMIT
+                    && ((ambi.Protect & 0xFFu) != PAGE_READONLY || (ambi.Protect & (PAGE_NOACCESS | PAGE_GUARD)) != 0))
+                {
+                    DWORD aTmp = 0;
+                    lt_vm_protect(&g_mhRoAnchor, sizeof(g_mhRoAnchor), PAGE_READONLY, &aTmp);
+                }
+            }
+            if (vault != NULL && vaultSize >= sizeof(MH_SEALED_VAULT)
+                && lt_vm_protect(vault, vaultSize, PAGE_READWRITE, &oldp))
+            {
+                LONG pcnt = InterlockedCompareExchange(&g_protPageCount, 0, 0);
+                UINT hcnt = 0;
+                if (pcnt < 0) pcnt = 0;
+                if (pcnt > MAX_PROTECTED_PAGES) pcnt = MAX_PROTECTED_PAGES;
+                vault->magic = 0;
+                vault->protPageCount = pcnt;
+                for (LONG p = 0; p < pcnt; ++p)
+                {
+                    vault->protPages[p] = g_protPages[p];
+                }
+                for (i = 0; i < g_hooks.size && hcnt < MH_MAX_SEALED_HOOKS; ++i)
+                {
+                    if (g_hooks.pItems[i].isEnabled)
+                    {
+                        vault->hooks[hcnt++] = g_hooks.pItems[i];
+                    }
+                }
+                vault->hookCount = hcnt;
+                MemoryBarrier();
+                vault->magic = MH_SEALED_MAGIC;
+                lt_vm_protect(vault, vaultSize, PAGE_READONLY, &tmp);
+            }
+        }
+    }
+    LeaveSpinLock();
+}
+
+//-------------------------------------------------------------------------
+static UINT VerifyOneHookEntry(const HOOK_ENTRY *pHook)
+{
+    UINT healed = 0;
+    MEMORY_BASIC_INFORMATION mbi;
+    DWORD oldProt = 0, tmpProt = 0;
+    LPBYTE pPatchTarget;
+    SIZE_T pSize;
+
+    if (pHook == NULL || !pHook->isEnabled || pHook->pTarget == NULL)
+        return 0;
+
+    pPatchTarget = (LPBYTE)pHook->pTarget - (pHook->patchAbove ? sizeof(JMP_REL) : 0);
+    pSize = pHook->patchSize ? pHook->patchSize : sizeof(JMP_REL);
+
+    // (a) Target function prologue (detects direct-syscall unhooking or hostile re-hooking).
+    if (lt_vm_query(pPatchTarget, &mbi, sizeof(mbi)) && mbi.State == MEM_COMMIT
+        && !(mbi.Protect & (PAGE_NOACCESS | PAGE_GUARD)))
+    {
+        if (memcmp(pPatchTarget, pHook->expectedPatch, pSize) != 0)
+        {
+            if (lt_vm_protect(pPatchTarget, pSize, PAGE_EXECUTE_READWRITE, &oldProt))
+            {
+                AtomicWritePatch(pPatchTarget, pHook->expectedPatch, pSize);
+                lt_vm_protect(pPatchTarget, pSize, PAGE_EXECUTE_READ, &tmpProt);
+                FlushInstructionCache(GetCurrentProcess(), pPatchTarget, pSize);
+                healed++;
+            }
+        }
+        else if (IsWritableProtect(mbi.Protect))
+        {
+            if (lt_vm_protect(pPatchTarget, pSize, PAGE_EXECUTE_READ, &tmpProt))
+            {
+                healed++;
+            }
+        }
+    }
+
+    // (b) Trampoline + x64 relay slot (detects relay bypass / trampoline rewrite).
+    if (pHook->pTrampoline != NULL
+        && memcmp(pHook->pTrampoline, pHook->expectedSlot, MEMORY_SLOT_SIZE) != 0)
+    {
+        if (UnsealBufferBlock(pHook->pTrampoline))
+        {
+            memcpy(pHook->pTrampoline, pHook->expectedSlot, MEMORY_SLOT_SIZE);
+            SealBufferBlock(pHook->pTrampoline);
+            healed++;
+        }
+    }
+
+    // (c) Real C detour function prologue inside our manually-mapped .text.
+    if (pHook->pRealDetour != NULL && pHook->detourHeadLen > 0
+        && lt_vm_query(pHook->pRealDetour, &mbi, sizeof(mbi)) && mbi.State == MEM_COMMIT
+        && !(mbi.Protect & (PAGE_NOACCESS | PAGE_GUARD)))
+    {
+        if (memcmp(pHook->pRealDetour, pHook->expectedDetourHead, pHook->detourHeadLen) != 0)
+        {
+            if (lt_vm_protect(pHook->pRealDetour, pHook->detourHeadLen, PAGE_EXECUTE_READWRITE, &oldProt))
+            {
+                memcpy(pHook->pRealDetour, pHook->expectedDetourHead, pHook->detourHeadLen);
+                lt_vm_protect(pHook->pRealDetour, pHook->detourHeadLen, PAGE_EXECUTE_READ, &tmpProt);
+                FlushInstructionCache(GetCurrentProcess(), pHook->pRealDetour, pHook->detourHeadLen);
+                healed++;
+            }
+        }
+        else if (IsWritableProtect(mbi.Protect))
+        {
+            if (lt_vm_protect(pHook->pRealDetour, pHook->detourHeadLen, PAGE_EXECUTE_READ, &tmpProt))
+            {
+                healed++;
+            }
+        }
+    }
+    return healed;
+}
+
+//-------------------------------------------------------------------------
+UINT WINAPI MH_VerifyAndHealAll(VOID)
+{
+    UINT healed = 0;
+    UINT i;
+    if (!TryEnterSpinLock())
+        return 0;
+
+    // 1. Ensure every MinHook trampoline/relay block page remains RX (never RWX).
+    healed += SealAllBuffers();
+
+    // 2. Verify PAGE_READONLY anchor page + sealed vault & restore any tampered .data protPages / heap hooks.
+    {
+        SIZE_T vaultSize = 0;
+        MH_SEALED_VAULT *vault = MH_GetSealedVault(&vaultSize);
+        if (vault != NULL)
+        {
+            MEMORY_BASIC_INFORMATION ambi;
+            DWORD aTmp = 0;
+            if (lt_vm_query(&g_mhRoAnchor, &ambi, sizeof(ambi)) && ambi.State == MEM_COMMIT
+                && ((ambi.Protect & 0xFFu) != PAGE_READONLY || (ambi.Protect & (PAGE_NOACCESS | PAGE_GUARD)) != 0))
+            {
+                if (lt_vm_protect(&g_mhRoAnchor, sizeof(g_mhRoAnchor), PAGE_READONLY, &aTmp))
+                    healed++;
+            }
+        }
+        if (vault != NULL && vault->magic == MH_SEALED_MAGIC)
+        {
+            MEMORY_BASIC_INFORMATION vmbi;
+            DWORD tmpProt = 0;
+            if (lt_vm_query(vault, &vmbi, sizeof(vmbi)) && vmbi.State == MEM_COMMIT
+                && ((vmbi.Protect & 0xFFu) != PAGE_READONLY || (vmbi.Protect & (PAGE_NOACCESS | PAGE_GUARD)) != 0))
+            {
+                if (lt_vm_protect(vault, vaultSize, PAGE_READONLY, &tmpProt))
+                    healed++;
+            }
+
+            // Heal .data g_protPages if zeroed or altered.
+            {
+                LONG scnt = vault->protPageCount;
+                if (scnt > 0 && scnt <= MAX_PROTECTED_PAGES)
+                {
+                    LONG curCnt = InterlockedCompareExchange(&g_protPageCount, 0, 0);
+                    if (curCnt < scnt)
+                    {
+                        for (LONG p = 0; p < scnt; ++p)
+                            g_protPages[p] = vault->protPages[p];
+                        MemoryBarrier();
+                        InterlockedExchange(&g_protPageCount, scnt);
+                        healed++;
+                    }
+                    else
+                    {
+                        for (LONG p = 0; p < scnt; ++p)
+                        {
+                            if (g_protPages[p] != vault->protPages[p])
+                            {
+                                g_protPages[p] = vault->protPages[p];
+                                healed++;
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Verify all sealed hooks directly from PAGE_READONLY vault (immune to heap tampering).
+            for (i = 0; i < vault->hookCount && i < MH_MAX_SEALED_HOOKS; ++i)
+            {
+                healed += VerifyOneHookEntry(&vault->hooks[i]);
+            }
+        }
+    }
+
+    // 3. Also verify any hooks added after last MH_SealAll().
+    if (g_hHeap != NULL && g_hooks.pItems != NULL)
+    {
+        for (i = 0; i < g_hooks.size; ++i)
+        {
+            healed += VerifyOneHookEntry(&g_hooks.pItems[i]);
+        }
+    }
+    LeaveSpinLock();
+    return healed;
+}
+
+//-------------------------------------------------------------------------
+BOOL WINAPI MH_IsProtectedRange(LPCVOID addr, SIZE_T size)
+{
+    ULONG_PTR lo, hi;
+    LONG cnt, i;
+    if (addr == NULL)
+        return FALSE;
+    lo = (ULONG_PTR)addr;
+    hi = lo + (size > 0 ? size : 1);
+    if (hi < lo) hi = ~(ULONG_PTR)0;
+
+    {
+        ULONG_PTR aLo = (ULONG_PTR)&g_mhRoAnchor;
+        ULONG_PTR aHi = aLo + sizeof(g_mhRoAnchor);
+        if (lo < aHi && hi > aLo)
+            return TRUE;
+    }
+
+    {
+        SIZE_T vaultSize = 0;
+        MH_SEALED_VAULT *vault = MH_GetSealedVault(&vaultSize);
+        if (vault != NULL && vaultSize > 0)
+        {
+            ULONG_PTR vLo = (ULONG_PTR)vault;
+            ULONG_PTR vHi = vLo + vaultSize;
+            if (lo < vHi && hi > vLo)
+                return TRUE;
+            if (vault->magic == MH_SEALED_MAGIC)
+            {
+                LONG scnt = vault->protPageCount;
+                if (scnt > MAX_PROTECTED_PAGES) scnt = MAX_PROTECTED_PAGES;
+                for (i = 0; i < scnt; ++i)
+                {
+                    ULONG_PTR pLo = vault->protPages[i];
+                    ULONG_PTR pHi = pLo + 0x1000u;
+                    if (lo < pHi && hi > pLo)
+                        return TRUE;
+                }
+            }
+        }
+    }
+
+    cnt = InterlockedCompareExchange(&g_protPageCount, 0, 0);
+    if (cnt > MAX_PROTECTED_PAGES) cnt = MAX_PROTECTED_PAGES;
+    for (i = 0; i < cnt; ++i)
+    {
+        ULONG_PTR pLo = g_protPages[i];
+        ULONG_PTR pHi = pLo + 0x1000u;
+        if (lo < pHi && hi > pLo)
+            return TRUE;
+    }
+    return IsInMinHookBuffers(addr, size);
+}
+
+//-------------------------------------------------------------------------
+BOOL WINAPI MH_IsOwnHookTarget(LPCVOID addr, SIZE_T size)
+{
+    ULONG_PTR lo, hi;
+    UINT i;
+    BOOL hit = FALSE;
+    if (addr == NULL)
+        return FALSE;
+    lo = (ULONG_PTR)addr;
+    hi = lo + (size > 0 ? size : 1);
+    if (hi < lo) hi = ~(ULONG_PTR)0;
+
+    {
+        MH_SEALED_VAULT *vault = MH_GetSealedVault(NULL);
+        if (vault != NULL && vault->magic == MH_SEALED_MAGIC)
+        {
+            for (i = 0; i < vault->hookCount && i < MH_MAX_SEALED_HOOKS; ++i)
+            {
+                const HOOK_ENTRY *pHook = &vault->hooks[i];
+                ULONG_PTR hLo, hHi;
+                if (!pHook->isEnabled || pHook->pTarget == NULL)
+                    continue;
+                hLo = (ULONG_PTR)pHook->pTarget - (pHook->patchAbove ? sizeof(JMP_REL) : 0);
+                hHi = (ULONG_PTR)pHook->pTarget + (pHook->patchSize > 16 ? pHook->patchSize : 16);
+                if (lo < hHi && hi > hLo)
+                    return TRUE;
+            }
+        }
+    }
+
+    EnterSpinLock();
+    if (g_hHeap != NULL && g_hooks.pItems != NULL)
+    {
+        for (i = 0; i < g_hooks.size; ++i)
+        {
+            PHOOK_ENTRY pHook = &g_hooks.pItems[i];
+            ULONG_PTR hLo, hHi;
+            if (!pHook->isEnabled || pHook->pTarget == NULL)
+                continue;
+            hLo = (ULONG_PTR)pHook->pTarget - (pHook->patchAbove ? sizeof(JMP_REL) : 0);
+            hHi = (ULONG_PTR)pHook->pTarget + (pHook->patchSize > 16 ? pHook->patchSize : 16);
+            if (lo < hHi && hi > hLo)
+            {
+                hit = TRUE;
+                break;
+            }
+        }
+    }
+    LeaveSpinLock();
+    return hit;
 }

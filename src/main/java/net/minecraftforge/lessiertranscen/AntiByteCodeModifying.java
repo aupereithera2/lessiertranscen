@@ -52,6 +52,10 @@ public final class AntiByteCodeModifying
     private static final int NM_IN_USE = boot_AliceHotSpot.nmethod_in_use_state;
     private static final long CM_METHOD_OFF = boot_AliceHotSpot.CompiledMethod_method_offset;
     private static final long IK_METHODS_OFF = boot_AliceHotSpot.InstanceKlass_methods_offset;
+    // HotSpot 17 accessFlags.hpp: JVM_ACC_IS_OLD (0x10000) | JVM_ACC_IS_OBSOLETE (0x20000) | JVM_ACC_IS_DELETED (0x8000)
+    // Must be cleared BEFORE restoring InstanceKlass::_methods to original Method* pointers, otherwise
+    // SharedRuntime::resolve_static_call retries 100x on is_old() and aborts at sharedRuntime.cpp:1247.
+    private static final int JVM_ACC_REDEF_STALE_MASK = 0x00038000;
     private static final long IK_INIT_STATE_OFF = boot_AliceHotSpot.InstanceKlass_init_state_offset;
     private static final int IK_LINKED_STATE = boot_AliceHotSpot.InstanceKlass_linked_state;
 
@@ -107,6 +111,7 @@ public final class AntiByteCodeModifying
         final int origStdAccessFlags;
         final int origNoJitBits;
         final boolean isClinit;
+        final boolean keepDontInline;
         final long origI2iEntry;
         volatile long headWord;
         volatile boolean headSnapshotLinked;
@@ -131,6 +136,7 @@ public final class AntiByteCodeModifying
                 int origStdAccessFlags,
                 int origNoJitBits,
                 boolean isClinit,
+                boolean keepDontInline,
                 long origI2iEntry,
                 long knownC2iEntry,
                 long knownI2cEntry)
@@ -146,6 +152,7 @@ public final class AntiByteCodeModifying
             this.origStdAccessFlags = origStdAccessFlags;
             this.origNoJitBits = origNoJitBits;
             this.isClinit = isClinit;
+            this.keepDontInline = keepDontInline;
             this.origI2iEntry = origI2iEntry;
             this.knownC2iEntry = knownC2iEntry;
             this.knownI2cEntry = knownI2cEntry;
@@ -186,6 +193,27 @@ public final class AntiByteCodeModifying
     private static volatile ComplexGuardRecord[] CORE_COMPLEX_GUARDS = new ComplexGuardRecord[0];
     private static volatile ClassGuardRecord[] CORE_CLASS_GUARDS = new ClassGuardRecord[0];
 
+    private static final boolean isIntentionalDontInline(Class<?> cls, String methodName)
+    {
+        if (cls == null || methodName == null)
+        {
+            return false;
+        }
+        if ("net.minecraftforge.lessiertranscen.TranscenHolderProtect".equals(cls.getName()))
+        {
+            return "guardedArrayStore".equals(methodName)
+                    || "guardedArrayCopy".equals(methodName)
+                    || "guardedArraysFill".equals(methodName)
+                    || "guardedArraysFillRange".equals(methodName);
+        }
+        if ("net.minecraftforge.lessiertranscen.AvatarAbsoluteKillRenderClass".equals(cls.getName()))
+        {
+            return "tryRedirectRedTintColor".equals(methodName)
+                    || "tryRedirectRedTintVertex".equals(methodName);
+        }
+        return false;
+    }
+
     private static final boolean isCoreDefenseClass(Class<?> cls)
     {
         if (cls == null) return false;
@@ -204,6 +232,14 @@ public final class AntiByteCodeModifying
                 || base.equals("ClientDefenseAvatar")
                 || base.equals("boot_KlassptrAvatarClass")
                 || base.equals("boot_UnsafeInterceptor")
+                || base.equals("boot_Boot2")
+                || base.equals("boot_Stage0")
+                || base.equals("boot_VaultKey")
+                || base.equals("boot_DirectMemory")
+                || base.equals("boot_AliceHotSpot")
+                || base.equals("boot_TranscenLog")
+                || base.equals("TranscenMod")
+                || base.equals("AntiByteCodeModifying")
                 || base.equals("ReflectionInterceptor")
                 || base.equals("TranscenNative")
                 || base.equals("EngenderHooks")
@@ -234,26 +270,7 @@ public final class AntiByteCodeModifying
         {
             return true;
         }
-        if (name.contains("$$Lambda") || name.contains("$Proxy"))
-        {
-            return true;
-        }
-        // Exclude low-level bootstrap / stub-hosting / self-shield classes.
-        if (name.equals("net.minecraftforge.lessiertranscen.boot_AliceHotSpot")
-                || name.startsWith("net.minecraftforge.lessiertranscen.boot_AliceHotSpot$")
-                || name.equals("net.minecraftforge.lessiertranscen.boot_Boot2")
-                || name.startsWith("net.minecraftforge.lessiertranscen.boot_Boot2$")
-                || name.equals("net.minecraftforge.lessiertranscen.boot_TranscenEarlyWindowProvider_aafj")
-                || name.startsWith("net.minecraftforge.lessiertranscen.boot_TranscenEarlyWindowProvider_aafj$")
-                || name.equals("net.minecraftforge.lessiertranscen.boot_VaultKey")
-                || name.startsWith("net.minecraftforge.lessiertranscen.boot_VaultKey$")
-                || name.equals("net.minecraftforge.lessiertranscen.TranscenMod")
-                || name.startsWith("net.minecraftforge.lessiertranscen.TranscenMod$")
-                || name.equals("net.minecraftforge.lessiertranscen.boot_TranscenLog")
-                || name.equals("net.minecraftforge.lessiertranscen.boot_DirectMemory")
-                || name.startsWith("net.minecraftforge.lessiertranscen.boot_DirectMemory$")
-                || name.equals("net.minecraftforge.lessiertranscen.AntiByteCodeModifying")
-                || name.startsWith("net.minecraftforge.lessiertranscen.AntiByteCodeModifying$"))
+        if (name.contains("$$Lambda") || name.contains("$Lambda$") || name.contains("$Proxy"))
         {
             return true;
         }
@@ -278,7 +295,7 @@ public final class AntiByteCodeModifying
         {
             return null;
         }
-        int b0 = UNSAFE.getByte(bcAddr) & 0xFF;
+        int b0 = boot_DirectMemory.directGetByte(bcAddr) & 0xFF;
         if (codeSize == 1)
         {
             if (b0 == 0xB1 && retChar == 'V')
@@ -287,7 +304,7 @@ public final class AntiByteCodeModifying
             }
             return null;
         }
-        int b1 = UNSAFE.getByte(bcAddr + 1L) & 0xFF;
+        int b1 = boot_DirectMemory.directGetByte(bcAddr + 1L) & 0xFF;
         if (codeSize == 2)
         {
             if (b0 == 0x01 && b1 == 0xB0 && (retChar == 'L' || retChar == '['))
@@ -316,7 +333,7 @@ public final class AntiByteCodeModifying
             }
             return null;
         }
-        int b2 = UNSAFE.getByte(bcAddr + 2L) & 0xFF;
+        int b2 = boot_DirectMemory.directGetByte(bcAddr + 2L) & 0xFF;
         if (codeSize == 3)
         {
             if (b0 == 0x10 && b2 == 0xAC
@@ -331,7 +348,7 @@ public final class AntiByteCodeModifying
             }
             return null;
         }
-        int b3 = UNSAFE.getByte(bcAddr + 3L) & 0xFF;
+        int b3 = boot_DirectMemory.directGetByte(bcAddr + 3L) & 0xFF;
         if (codeSize == 4)
         {
             if (b0 == 0x11 && b3 == 0xAC
@@ -357,19 +374,19 @@ public final class AntiByteCodeModifying
         boolean wantFloat = (retOp == 0xAE) && (retChar == 'F');
         if (!wantInt && !wantFloat) return null;
 
-        long cp = UNSAFE.getLong(constMethod + CM_CONST_OFF);
+        long cp = boot_DirectMemory.directGetLong(constMethod + CM_CONST_OFF);
         if (!boot_AliceHotSpot.isPlausibleMetadataPtr(cp)) return null;
-        int cpLen = UNSAFE.getInt(cp + boot_AliceHotSpot.ConstantPool_length_offset);
+        int cpLen = boot_DirectMemory.directGetInt(cp + boot_AliceHotSpot.ConstantPool_length_offset);
         if (cpLen <= 0 || cpIdx >= cpLen) return null;
-        long tagsArr = UNSAFE.getLong(cp + boot_AliceHotSpot.ConstantPool_tags_offset);
+        long tagsArr = boot_DirectMemory.directGetLong(cp + boot_AliceHotSpot.ConstantPool_tags_offset);
         if (!boot_AliceHotSpot.isPlausibleMetadataPtr(tagsArr)) return null;
-        int tagsLen = UNSAFE.getInt(tagsArr);
+        int tagsLen = boot_DirectMemory.directGetInt(tagsArr);
         if (tagsLen != cpLen) return null;
-        int tag = UNSAFE.getByte(tagsArr + 4L + (long) cpIdx) & 0xFF;
+        int tag = boot_DirectMemory.directGetByte(tagsArr + 4L + (long) cpIdx) & 0xFF;
         if (wantInt && tag != CONST_TAG_INTEGER) return null;
         if (wantFloat && tag != CONST_TAG_FLOAT) return null;
 
-        int raw32 = UNSAFE.getInt(cp + boot_AliceHotSpot.ConstantPool_SIZE + (long) cpIdx * 8L);
+        int raw32 = boot_DirectMemory.directGetInt(cp + boot_AliceHotSpot.ConstantPool_SIZE + (long) cpIdx * 8L);
         return new long[]{ 1L, raw32 & 0xFFFFFFFFL };
     }
 
@@ -455,12 +472,12 @@ public final class AntiByteCodeModifying
             {
                 return;
             }
-            long methodsArr = UNSAFE.getLong(ik + IK_METHODS_OFF);
+            long methodsArr = boot_DirectMemory.directGetLong(ik + IK_METHODS_OFF);
             if (!boot_AliceHotSpot.isPlausibleMetadataPtr(methodsArr))
             {
                 return;
             }
-            int len = UNSAFE.getInt(methodsArr);
+            int len = boot_DirectMemory.directGetInt(methodsArr);
             if (len <= 0 || len > 65535)
             {
                 SHIELDED_CLASSES.add(cls);
@@ -473,7 +490,7 @@ public final class AntiByteCodeModifying
 
             for (int i = 0; i < len; i++)
             {
-                long m = UNSAFE.getLong(methodsArr + 8L + (long) i * 8L);
+                long m = boot_DirectMemory.directGetLong(methodsArr + 8L + (long) i * 8L);
                 methodPtrs[i] = m;
                 if (!boot_AliceHotSpot.isPlausibleMetadataPtr(m))
                 {
@@ -483,12 +500,12 @@ public final class AntiByteCodeModifying
                 {
                     continue;
                 }
-                int acc = UNSAFE.getInt(m + ACC_OFF);
+                int acc = boot_DirectMemory.directGetInt(m + ACC_OFF);
                 if ((acc & (ACC_NATIVE | ACC_ABSTRACT)) != 0)
                 {
                     continue;
                 }
-                long cm = UNSAFE.getLong(m + CM_OFF);
+                long cm = boot_DirectMemory.directGetLong(m + CM_OFF);
                 if (!boot_AliceHotSpot.isPlausibleMetadataPtr(cm))
                 {
                     continue;
@@ -504,6 +521,14 @@ public final class AntiByteCodeModifying
                 boolean isCtor = "<init>".equals(name) || "<clinit>".equals(name);
                 boolean isSync = (acc & ACC_SYNCHRONIZED) != 0;
 
+                long curI2i = boot_DirectMemory.directGetLong(m + I2I_OFF);
+                if (curI2i <= 0x10000L
+                        || boot_AliceHotSpot.isOwnStubAddress(curI2i)
+                        || boot_DirectMemory.isOwnStubAddress(curI2i))
+                {
+                    continue;
+                }
+
                 // Layer 1: Pure constant-return own methods -> permanent 3-entry x64 machine-code lock.
                 if (!isCtor && !isSync && codeSize <= 4)
                 {
@@ -517,10 +542,10 @@ public final class AntiByteCodeModifying
                         {
                             byte[] origBc = boot_AliceHotSpot.readBytes(bcAddr, codeSize);
                             boot_AliceHotSpot.antiOptimization(m);
-                            UNSAFE.putLong(m + I2I_OFF, stubs[0]);
-                            UNSAFE.putLong(m + INTERP_OFF, stubs[1]);
-                            UNSAFE.putLong(m + COMP_OFF, stubs[2]);
-                            UNSAFE.fullFence();
+                            boot_DirectMemory.directPutLong(m + I2I_OFF, stubs[0]);
+                            boot_DirectMemory.directPutLong(m + INTERP_OFF, stubs[1]);
+                            boot_DirectMemory.directPutLong(m + COMP_OFF, stubs[2]);
+                            boot_DirectMemory.directFullFence();
                             newConsts.add(new ConstantLockRecord(
                                     m, cm, bcAddr, codeSize, origBc, stubs[0], stubs[1], stubs[2]));
                             continue;
@@ -529,14 +554,9 @@ public final class AntiByteCodeModifying
                 }
 
                 // Layer 2: Complex-logic own methods -> 4-way combined integrity guard.
-                long curI2i = UNSAFE.getLong(m + I2I_OFF);
-                if (curI2i <= 0x10000L || boot_AliceHotSpot.isOwnStubAddress(curI2i))
-                {
-                    continue;
-                }
-                long curCode = UNSAFE.getLong(m + CODE_OFF);
-                long curInterp = UNSAFE.getLong(m + INTERP_OFF);
-                long curComp = UNSAFE.getLong(m + COMP_OFF);
+                long curCode = boot_DirectMemory.directGetLong(m + CODE_OFF);
+                long curInterp = boot_DirectMemory.directGetLong(m + INTERP_OFF);
+                long curComp = boot_DirectMemory.directGetLong(m + COMP_OFF);
 
                 long adapterC2i = boot_AliceHotSpot.getAdapterC2iEntry(cm);
                 long adapterI2c = boot_AliceHotSpot.getAdapterI2cEntry(cm);
@@ -557,14 +577,19 @@ public final class AntiByteCodeModifying
                 boolean linkedNow = isInstanceKlassLinked(ik);
                 long headWord = linkedNow ? packHeadBytes(bcAddr, headLen) : 0L;
                 boolean isClinit = "<clinit>".equals(name);
+                boolean keepDontInline = isIntentionalDontInline(cls, name);
+                if (keepDontInline)
+                {
+                    boot_AliceHotSpot.markMethodDontInline(m);
+                }
                 ComplexGuardRecord rec = new ComplexGuardRecord(
                         ik, m, cm, bcAddr, codeSize, headLen, headWord, linkedNow,
                         acc & STD_ACC_MASK, acc & boot_AliceHotSpot.JVM_ACC_NO_JIT_MASK,
-                        isClinit, curI2i, knownC2i, knownI2c);
+                        isClinit, keepDontInline, curI2i, knownC2i, knownI2c);
 
                 if (curCode != 0L && isNmethodLiveFor(curCode, m))
                 {
-                    long vep = UNSAFE.getLong(curCode + NM_VEP_OFF);
+                    long vep = boot_DirectMemory.directGetLong(curCode + NM_VEP_OFF);
                     if (vep > 0x10000L && boot_AliceHotSpot.isInsideCodeCache(vep))
                     {
                         rec.goodCodePtr = curCode;
@@ -640,7 +665,7 @@ public final class AntiByteCodeModifying
 
     private static final void captureVepSnapshot(ComplexGuardRecord rec, long vep)
     {
-        long w0 = UNSAFE.getLong(vep);
+        long w0 = boot_DirectMemory.directGetLong(vep);
         int first = (int) (w0 & 0xFFL);
         // Never snapshot an already-patched not_entrant jmp (0xE9) or external early-return stub.
         if (first == 0xE9 || isForeignRetPrologue(w0))
@@ -648,7 +673,7 @@ public final class AntiByteCodeModifying
             return;
         }
         rec.goodVepWord0 = w0;
-        rec.goodVepWord1 = UNSAFE.getLong(vep + 8L);
+        rec.goodVepWord1 = boot_DirectMemory.directGetLong(vep + 8L);
         rec.hasVepSnapshot = true;
     }
 
@@ -664,10 +689,6 @@ public final class AntiByteCodeModifying
         int beforeClasses = CLASS_GUARDS.length;
 
         Class<?>[] loaded = loadedHint;
-        if (loaded == null)
-        {
-            loaded = boot_AliceHotSpot.getLoadedClassesDirect();
-        }
         if (loaded == null)
         {
             try
@@ -789,7 +810,7 @@ public final class AntiByteCodeModifying
             ComplexGuardRecord[] complex, int mStart, int mEnd,
             boolean includeConstsAndDirect)
     {
-        int directHeals = includeConstsAndDirect ? boot_DirectMemory.verifyStubLocks() : 0;
+        int directHeals = includeConstsAndDirect ? (boot_DirectMemory.verifyStubLocks() + boot_AliceHotSpot.verifyNativeHooks()) : 0;
         int classHeals = 0;
         int constHeals = 0;
         int guardAHeals = 0;
@@ -803,22 +824,37 @@ public final class AntiByteCodeModifying
             if (cg == null) continue;
             long ik = cg.instanceKlass;
             long expectedArr = cg.origMethodsArr;
+            long[] expectedMethods = cg.origMethods;
+            boolean clearedStaleAcc = false;
+            if (expectedMethods != null)
+            {
+                for (int j = 0; j < expectedMethods.length; j++)
+                {
+                    long exp = expectedMethods[j];
+                    if (exp == 0L) continue;
+                    int acc = boot_DirectMemory.directGetInt(exp + ACC_OFF);
+                    if ((acc & JVM_ACC_REDEF_STALE_MASK) != 0)
+                    {
+                        boot_DirectMemory.directPutInt(exp + ACC_OFF, acc & ~JVM_ACC_REDEF_STALE_MASK);
+                        clearedStaleAcc = true;
+                        classHeals++;
+                    }
+                    long slot = expectedArr + 8L + (long) j * 8L;
+                    if (boot_DirectMemory.directGetLong(slot) != exp)
+                    {
+                        boot_DirectMemory.directPutLong(slot, exp);
+                        classHeals++;
+                    }
+                }
+            }
             if (boot_DirectMemory.directGetLong(ik + IK_METHODS_OFF) != expectedArr)
             {
+                if (clearedStaleAcc)
+                {
+                    boot_DirectMemory.directFullFence();
+                }
                 boot_DirectMemory.directPutLong(ik + IK_METHODS_OFF, expectedArr);
                 classHeals++;
-            }
-            long[] expectedMethods = cg.origMethods;
-            if (expectedMethods == null) continue;
-            for (int j = 0; j < expectedMethods.length; j++)
-            {
-                long slot = expectedArr + 8L + (long) j * 8L;
-                long exp = expectedMethods[j];
-                if (exp != 0L && boot_DirectMemory.directGetLong(slot) != exp)
-                {
-                    boot_DirectMemory.directPutLong(slot, exp);
-                    classHeals++;
-                }
             }
         }
 
@@ -924,14 +960,15 @@ public final class AntiByteCodeModifying
 
             // Guard B: Access flags + bounded anti-no-JIT restoration (skip <clinit> and respect C2 bailouts)
             int curAcc = boot_DirectMemory.directGetInt(m + ACC_OFF);
+            boolean redefStale = (curAcc & JVM_ACC_REDEF_STALE_MASK) != 0;
             boolean stdMismatch = (curAcc & STD_ACC_MASK) != r.origStdAccessFlags;
             int forbiddenNoJit = r.isClinit ? 0 : (boot_AliceHotSpot.JVM_ACC_NO_JIT_MASK & ~r.origNoJitBits);
             boolean noJitMismatch = forbiddenNoJit != 0
                     && (curAcc & forbiddenNoJit) != 0
                     && (r.noJitHealCount < 4 || dirtyA);
-            if (stdMismatch || noJitMismatch)
+            if (redefStale || stdMismatch || noJitMismatch)
             {
-                int healedAcc = (curAcc & ~STD_ACC_MASK) | r.origStdAccessFlags;
+                int healedAcc = ((curAcc & ~STD_ACC_MASK) | r.origStdAccessFlags) & ~JVM_ACC_REDEF_STALE_MASK;
                 if (noJitMismatch)
                 {
                     healedAcc &= ~forbiddenNoJit;
@@ -939,9 +976,13 @@ public final class AntiByteCodeModifying
                     if (FLAGS_OFF > 0L && boot_AliceHotSpot.Method_dont_inline != 0)
                     {
                         byte fl = boot_DirectMemory.directGetByte(m + FLAGS_OFF);
-                        if ((fl & boot_AliceHotSpot.Method_dont_inline) != 0)
+                        if (!r.keepDontInline && (fl & boot_AliceHotSpot.Method_dont_inline) != 0)
                         {
                             boot_DirectMemory.directPutByte(m + FLAGS_OFF, (byte) (fl & ~boot_AliceHotSpot.Method_dont_inline));
+                        }
+                        else if (r.keepDontInline && (fl & boot_AliceHotSpot.Method_dont_inline) == 0)
+                        {
+                            boot_AliceHotSpot.markMethodDontInline(m);
                         }
                     }
                 }
@@ -1000,27 +1041,30 @@ public final class AntiByteCodeModifying
 
             // Only heal _from_interpreted_entry / _from_compiled_entry when pointed OUTSIDE CodeCache (definite hijack).
             // Never fight HotSpot's lock-free transitions between valid CodeCache addresses (i2i<->i2c, c2i<->vep).
-            if (curInterp != r.origI2iEntry && !boot_AliceHotSpot.isInsideCodeCache(curInterp))
+            if (boot_AliceHotSpot.hasKnownCodeCacheRanges())
             {
-                boot_DirectMemory.directPutLong(m + INTERP_OFF, r.origI2iEntry);
-                dirtyC = true;
-            }
-            if (!boot_AliceHotSpot.isInsideCodeCache(curComp))
-            {
-                long restoreComp = r.knownC2iEntry;
-                if (curCode != 0L && isNmethodLiveFor(curCode, m))
+                if (curInterp != r.origI2iEntry && !boot_AliceHotSpot.isInsideCodeCache(curInterp))
                 {
-                    long vep = boot_DirectMemory.directGetLong(curCode + NM_VEP_OFF);
-                    if (vep > 0x10000L && boot_AliceHotSpot.isInsideCodeCache(vep)
-                            && boot_DirectMemory.directGetLong(m + CODE_OFF) == curCode)
-                    {
-                        restoreComp = vep;
-                    }
-                }
-                if (restoreComp != 0L)
-                {
-                    boot_DirectMemory.directPutLong(m + COMP_OFF, restoreComp);
+                    boot_DirectMemory.directPutLong(m + INTERP_OFF, r.origI2iEntry);
                     dirtyC = true;
+                }
+                if (!boot_AliceHotSpot.isInsideCodeCache(curComp))
+                {
+                    long restoreComp = r.knownC2iEntry;
+                    if (curCode != 0L && isNmethodLiveFor(curCode, m))
+                    {
+                        long vep = boot_DirectMemory.directGetLong(curCode + NM_VEP_OFF);
+                        if (vep > 0x10000L && boot_AliceHotSpot.isInsideCodeCache(vep)
+                                && boot_DirectMemory.directGetLong(m + CODE_OFF) == curCode)
+                        {
+                            restoreComp = vep;
+                        }
+                    }
+                    if (restoreComp != 0L && restoreComp != curComp)
+                    {
+                        boot_DirectMemory.directPutLong(m + COMP_OFF, restoreComp);
+                        dirtyC = true;
+                    }
                 }
             }
 

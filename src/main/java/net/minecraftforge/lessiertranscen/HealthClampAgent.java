@@ -49,6 +49,25 @@ public final class HealthClampAgent
 
    private static final String REFLECTION_INTERCEPTOR_OWNER = "net/minecraftforge/lessiertranscen/ReflectionInterceptor";
    private static final String HOLDER_PROTECT_OWNER = "net/minecraftforge/lessiertranscen/TranscenHolderProtect";
+   private static final String LT_GATE_OWNER = BootGateBridge.GATE_OWNER;
+   private static final Handle LT_GATE_MH_BOOTSTRAP = new Handle(
+         Opcodes.H_INVOKESTATIC,
+         LT_GATE_OWNER,
+         "mhBootstrap",
+         "(Ljava/lang/invoke/MethodHandles$Lookup;Ljava/lang/String;Ljava/lang/invoke/MethodType;)Ljava/lang/invoke/CallSite;",
+         false);
+   private static final Handle LT_GATE_VH_BOOTSTRAP = new Handle(
+         Opcodes.H_INVOKESTATIC,
+         LT_GATE_OWNER,
+         "vhBootstrap",
+         "(Ljava/lang/invoke/MethodHandles$Lookup;Ljava/lang/String;Ljava/lang/invoke/MethodType;)Ljava/lang/invoke/CallSite;",
+         false);
+   private static final Handle LT_GATE_BRIDGE_BOOTSTRAP = new Handle(
+         Opcodes.H_INVOKESTATIC,
+         LT_GATE_OWNER,
+         "bridgeBootstrap",
+         "(Ljava/lang/invoke/MethodHandles$Lookup;Ljava/lang/String;Ljava/lang/invoke/MethodType;)Ljava/lang/invoke/CallSite;",
+         false);
 
    private HealthClampAgent()
    {
@@ -132,6 +151,9 @@ public final class HealthClampAgent
          return;
       }
       lastSweepClassCount = loaded.length;
+      java.util.List<Class<?>> batchTypes = new java.util.ArrayList<Class<?>>();
+      java.util.List<byte[]> batchBytes = new java.util.ArrayList<byte[]>();
+      java.util.List<String> batchNames = new java.util.ArrayList<String>();
       for (Class<?> type : loaded)
       {
          try
@@ -144,17 +166,13 @@ public final class HealthClampAgent
             {
                continue;
             }
-            if (!TranscenNative.isModifiable(type))
-            {
-               continue;
-            }
-            String dotted = type.getName();
             if (InterceptedWhitelist.isOwn(type)
                   || InterceptedWhitelist.isJdkOrLibrary(type)
                   || InterceptedWhitelist.isForge(type))
             {
                continue;
             }
+            String dotted = type.getName();
             if (REDEFINED.contains(dotted))
             {
                continue;
@@ -169,14 +187,36 @@ public final class HealthClampAgent
             {
                continue;
             }
-            if (TranscenNative.redefine(type, patchedBytes))
+            batchTypes.add(type);
+            batchBytes.add(patchedBytes);
+            batchNames.add(dotted);
+         } catch (Throwable ignored)
+         { net.minecraftforge.lessiertranscen.boot_TranscenLog.swallowed("HealthClampAgent.java:181", ignored); 
+            // Skip unmodifiable or transient classes without disrupting game startup.
+         }
+      }
+      if (!batchTypes.isEmpty())
+      {
+         Class<?>[] typeArr = batchTypes.toArray(new Class<?>[0]);
+         byte[][] bytesArr = batchBytes.toArray(new byte[0][]);
+         if (TranscenNative.redefineBatch(typeArr, bytesArr))
+         {
+            for (String dotted : batchNames)
             {
                REDEFINED.add(dotted);
                AvatarDefense1.transcenDetail("JVMTI_REDEFINED_HIDDEN_LOADER", dotted);
             }
-         } catch (Throwable ignored)
-         { net.minecraftforge.lessiertranscen.boot_TranscenLog.swallowed("HealthClampAgent.java:181", ignored); 
-            // Skip unmodifiable or transient classes without disrupting game startup.
+         } else
+         {
+            for (int i = 0; i < typeArr.length; i++)
+            {
+               if (TranscenNative.redefine(typeArr[i], bytesArr[i]))
+               {
+                  String dotted = batchNames.get(i);
+                  REDEFINED.add(dotted);
+                  AvatarDefense1.transcenDetail("JVMTI_REDEFINED_HIDDEN_LOADER", dotted);
+               }
+            }
          }
       }
    }
@@ -509,9 +549,15 @@ public final class HealthClampAgent
                   ? new String[]{"die", "(Ljava/lang/Object;Lnet/minecraft/world/damagesource/DamageSource;)V"}
                   : null;
          case "(F)V":
-            return ("m_21153_".equals(name) || ("setHealth".equals(name) && entityOwner))
-                  ? new String[]{"setHealth", "(Ljava/lang/Object;F)V"}
-                  : null;
+            if ("m_21153_".equals(name) || ("setHealth".equals(name) && entityOwner))
+            {
+               return new String[]{"setHealth", "(Ljava/lang/Object;F)V"};
+            }
+            if ("m_5634_".equals(name) || ("heal".equals(name) && entityOwner))
+            {
+               return new String[]{"heal", "(Ljava/lang/Object;F)V"};
+            }
+            return null;
          default:
             return null;
       }
@@ -985,10 +1031,15 @@ public final class HealthClampAgent
             && ("m_188346_".equals(name) || "add".equals(name))) {
          return new String[]{"entitySectionAdd", "(Lnet/minecraft/world/level/entity/EntitySection;Lnet/minecraft/world/level/entity/EntityAccess;)V"};
       }
-      if ("net/minecraft/world/level/entity/EntityTickList".equals(owner)
-            && "(Lnet/minecraft/world/entity/Entity;)V".equals(desc)
-            && ("m_156908_".equals(name) || "add".equals(name))) {
-         return new String[]{"entityTickListAdd", "(Lnet/minecraft/world/level/entity/EntityTickList;Lnet/minecraft/world/entity/Entity;)V"};
+      if ("net/minecraft/world/level/entity/EntityTickList".equals(owner)) {
+         if ("(Lnet/minecraft/world/entity/Entity;)V".equals(desc)
+               && ("m_156908_".equals(name) || "add".equals(name))) {
+            return new String[]{"entityTickListAdd", "(Lnet/minecraft/world/level/entity/EntityTickList;Lnet/minecraft/world/entity/Entity;)V"};
+         }
+         if ("(Ljava/util/function/Consumer;)V".equals(desc)
+               && ("m_156910_".equals(name) || "forEach".equals(name))) {
+            return new String[]{"entityTickListForEach", "(Lnet/minecraft/world/level/entity/EntityTickList;Ljava/util/function/Consumer;)V"};
+         }
       }
       if ("net/minecraft/util/ClassInstanceMultiMap".equals(owner)
             && "(Ljava/lang/Object;)Z".equals(desc)
@@ -1052,6 +1103,11 @@ public final class HealthClampAgent
             return new String[]{"clientRemoveEntityCall", "(Lnet/minecraft/client/multiplayer/ClientLevel;ILnet/minecraft/world/entity/Entity$RemovalReason;)V"};
          }
          return null;
+      }
+      if ("net/minecraft/client/Minecraft".equals(owner)
+            && "(Lnet/minecraft/client/gui/screens/Screen;)V".equals(desc)
+            && ("m_91152_".equals(name) || "setScreen".equals(name))) {
+         return new String[]{"minecraftSetScreenCall", "(Lnet/minecraft/client/Minecraft;Lnet/minecraft/client/gui/screens/Screen;)V"};
       }
       if ("net/minecraft/client/renderer/GameRenderer".equals(owner)
             && "(FJZ)V".equals(desc)
@@ -1169,11 +1225,17 @@ public final class HealthClampAgent
       }
       final boolean isRealMc = InterceptedWhitelist.isMinecraftResource(loader, dotted);
       final boolean isRealForge = InterceptedWhitelist.isForgeResource(loader, dotted);
+      final boolean canLinkGame = AllReturnClass.canLinkGameLayer(loader);
+      final boolean canBridgeBoot = !canLinkGame && BootGateBridge.isReady();
+      if (!canLinkGame && !canBridgeBoot)
+      {
+         return null;
+      }
       final boolean canInterceptMh = majorVersion >= 51
             && !isRealMc
             && !dotted.contains("+0x")
             && !dotted.contains("/0x")
-            && AllReturnClass.transcenGameLoader(loader);
+            && (canLinkGame || canBridgeBoot);
       final byte[] originalRecordInput = classfileBuffer;
       ClassReader reader = new ClassReader(classfileBuffer);
       try
@@ -1188,21 +1250,21 @@ public final class HealthClampAgent
          reader = new ClassReader(classfileBuffer);
       }
       final boolean excluded = InterceptedWhitelist.isInfraExcluded(loader, dotted);
-      final boolean forgeCommand = isRealForge && dotted.startsWith("net.minecraftforge.server.command.");
-      final boolean forgeGuiOverlay = isRealForge && dotted.startsWith("net.minecraftforge.client.gui.overlay.");
-      final boolean brigadierNode = "com.mojang.brigadier.tree.CommandNode".equals(dotted);
-      final boolean vanillaCommands = "net.minecraft.commands.Commands".equals(dotted);
-      final boolean listenerListClass = "net.minecraftforge.eventbus.ListenerList".equals(dotted);
+      final boolean forgeCommand = canLinkGame && isRealForge && dotted.startsWith("net.minecraftforge.server.command.");
+      final boolean forgeGuiOverlay = canLinkGame && isRealForge && dotted.startsWith("net.minecraftforge.client.gui.overlay.");
+      final boolean brigadierNode = canLinkGame && "com.mojang.brigadier.tree.CommandNode".equals(dotted);
+      final boolean vanillaCommands = canLinkGame && "net.minecraft.commands.Commands".equals(dotted);
+      final boolean listenerListClass = canLinkGame && "net.minecraftforge.eventbus.ListenerList".equals(dotted);
       final boolean mixinOwned = MIXIN_OWNED.contains(dotted);
       if (excluded && !forgeCommand && !forgeGuiOverlay && !brigadierNode && !listenerListClass) {
          return classfileBuffer == originalRecordInput ? null : classfileBuffer;
       }
       final boolean hasTickHook = containsBytes(classfileBuffer, "onEntityTick");
       final boolean hasDeclHook = containsBytes(classfileBuffer, "enterRewritten");
-      final boolean isTargetWorld = "net.minecraft.server.level.ServerLevel".equals(dotted)
-            || "net.minecraft.client.multiplayer.ClientLevel".equals(dotted);
+      final boolean isTargetWorld = canLinkGame && ("net.minecraft.server.level.ServerLevel".equals(dotted)
+            || "net.minecraft.client.multiplayer.ClientLevel".equals(dotted));
       final boolean hasWorldInitHook = isTargetWorld && containsBytes(classfileBuffer, "onWorldConstructed");
-      ClassWriter writer = new ClassWriter(reader, ClassWriter.COMPUTE_MAXS);
+      ClassWriter writer = new ClassWriter(reader, 0);
       boolean[] changed = {false};
       reader.accept(new ClassVisitor(Opcodes.ASM9, writer)
       {
@@ -1230,6 +1292,12 @@ public final class HealthClampAgent
                      super.visitLabel(allow);
                      super.visitFrame(Opcodes.F_SAME, 0, null, 0, null);
                   }
+
+                  @Override
+                  public final void visitMaxs(int maxStack, int maxLocals)
+                  {
+                     super.visitMaxs(Math.min(0xFFFF, Math.max(maxStack, 2)), maxLocals);
+                  }
                };
             }
             if (brigadierNode && "getCommand".equals(name) && "()Lcom/mojang/brigadier/Command;".equals(descriptor))
@@ -1251,14 +1319,14 @@ public final class HealthClampAgent
                   }
                };
             }
-            final boolean tickMethod = !excluded && !mixinOwned && !hasTickHook && (access & Opcodes.ACC_STATIC) == 0
+            final boolean tickMethod = canLinkGame && !excluded && !mixinOwned && !hasTickHook && (access & Opcodes.ACC_STATIC) == 0
                   && "()V".equals(descriptor) && ("m_8119_".equals(name) || "tick".equals(name));
-            final boolean declaration = !excluded && !mixinOwned && !hasDeclHook && (access & Opcodes.ACC_STATIC) == 0
+            final boolean declaration = canLinkGame && !excluded && !mixinOwned && !hasDeclHook && (access & Opcodes.ACC_STATIC) == 0
                   && (("()F".equals(descriptor) && ("m_21223_".equals(name) || "getHealth".equals(name)))
                   || ("()Z".equals(descriptor) && ("m_21224_".equals(name) || "isDeadOrDying".equals(name))));
             final boolean worldCtor = isTargetWorld && !hasWorldInitHook && "<init>".equals(name);
             final boolean calls = !excluded || forgeGuiOverlay;
-            final boolean getterCalls = !excluded || forgeCommand || forgeGuiOverlay;
+            final boolean getterCalls = canLinkGame && (!excluded || forgeCommand || forgeGuiOverlay);
             if (!declaration && !calls && !tickMethod && !getterCalls && !worldCtor)
             {
                return inner;
@@ -1266,9 +1334,27 @@ public final class HealthClampAgent
             final boolean isFloat = "()F".equals(descriptor);
             return new MethodVisitor(Opcodes.ASM9, inner)
             {
+               // Tracks strictly linear, unescaped non-own ANEWARRAY literal initializers
+               // (anewarray T -> [dup, const_idx > lastIdx, simple ref load, aastore]+).
+               // Every target slot is mathematically guaranteed to be null and the array cannot
+               // be our own/internal protected array, so emitting raw AASTORE is 100% zero-weakening
+               // and avoids triggering HotSpot 17 C2 GraphKit::use_exception_state crash inside
+               // wrapAllTryCatchNode-wrapped foreign methods (e.g. annihilation GhostProbe::coords).
+               private int freshArrState = 0;
+               private int freshArrLastIdx = -1;
+               private int freshArrCurIdx = -1;
+
+               private void resetFreshArr()
+               {
+                  freshArrState = 0;
+                  freshArrLastIdx = -1;
+                  freshArrCurIdx = -1;
+               }
+
                @Override
                public final void visitCode()
                {
+                  resetFreshArr();
                   super.visitCode();
                   if (tickMethod)
                   {
@@ -1290,6 +1376,7 @@ public final class HealthClampAgent
                @Override
                public final void visitMethodInsn(int opcode, String owner, String callName, String callDesc, boolean itf)
                {
+                  resetFreshArr();
                   if (vanillaCommands && opcode == Opcodes.INVOKEVIRTUAL
                         && "com/mojang/brigadier/CommandDispatcher".equals(owner)
                         && "execute".equals(callName)
@@ -1329,7 +1416,7 @@ public final class HealthClampAgent
                         return;
                      }
                   }
-                  if (calls && opcode == Opcodes.INVOKEVIRTUAL) {
+                  if (canLinkGame && calls && opcode == Opcodes.INVOKEVIRTUAL) {
                      String[] worldHook = resolveWorldContainerHook(owner, callName, callDesc);
                      if (worldHook != null) {
                         super.visitMethodInsn(Opcodes.INVOKESTATIC, SIGHT_CALLS_OWNER, worldHook[0], worldHook[1], false);
@@ -1343,7 +1430,7 @@ public final class HealthClampAgent
                         return;
                      }
                   }
-                  if (calls && (opcode == Opcodes.INVOKEVIRTUAL || opcode == Opcodes.INVOKEINTERFACE))
+                  if (canLinkGame && calls && (opcode == Opcodes.INVOKEVIRTUAL || opcode == Opcodes.INVOKEINTERFACE))
                   {
                      String[] entityHook = resolveEntityCallHook(owner, callName, callDesc);
                      if (entityHook != null)
@@ -1367,10 +1454,11 @@ public final class HealthClampAgent
                   {
                      if (!isRealForge)
                      {
+                        String arrOwner = canLinkGame ? HOLDER_PROTECT_OWNER : LT_GATE_OWNER;
                         if ("java/lang/System".equals(owner) && "arraycopy".equals(callName)
                               && "(Ljava/lang/Object;ILjava/lang/Object;II)V".equals(callDesc))
                         {
-                           super.visitMethodInsn(Opcodes.INVOKESTATIC, HOLDER_PROTECT_OWNER,
+                           super.visitMethodInsn(Opcodes.INVOKESTATIC, arrOwner,
                                  "guardedArrayCopy", "(Ljava/lang/Object;ILjava/lang/Object;II)V", false);
                            changed[0] = true;
                            return;
@@ -1379,14 +1467,14 @@ public final class HealthClampAgent
                         {
                            if ("([Ljava/lang/Object;Ljava/lang/Object;)V".equals(callDesc))
                            {
-                              super.visitMethodInsn(Opcodes.INVOKESTATIC, HOLDER_PROTECT_OWNER,
+                              super.visitMethodInsn(Opcodes.INVOKESTATIC, arrOwner,
                                     "guardedArraysFill", "([Ljava/lang/Object;Ljava/lang/Object;)V", false);
                               changed[0] = true;
                               return;
                            }
                            if ("([Ljava/lang/Object;IILjava/lang/Object;)V".equals(callDesc))
                            {
-                              super.visitMethodInsn(Opcodes.INVOKESTATIC, HOLDER_PROTECT_OWNER,
+                              super.visitMethodInsn(Opcodes.INVOKESTATIC, arrOwner,
                                     "guardedArraysFillRange", "([Ljava/lang/Object;IILjava/lang/Object;)V", false);
                               changed[0] = true;
                               return;
@@ -1396,7 +1484,13 @@ public final class HealthClampAgent
                      String[] arrayHook = resolveArraySetHook(owner, callName, callDesc);
                      if (arrayHook != null)
                      {
-                        super.visitMethodInsn(Opcodes.INVOKESTATIC, REFLECTION_INTERCEPTOR_OWNER, arrayHook[0], arrayHook[1], false);
+                        if (canLinkGame)
+                        {
+                           super.visitMethodInsn(Opcodes.INVOKESTATIC, REFLECTION_INTERCEPTOR_OWNER, arrayHook[0], arrayHook[1], false);
+                        } else
+                        {
+                           super.visitInvokeDynamicInsn("R$" + arrayHook[0], arrayHook[1], LT_GATE_BRIDGE_BOOTSTRAP);
+                        }
                         changed[0] = true;
                         return;
                      }
@@ -1404,7 +1498,7 @@ public final class HealthClampAgent
                            && callDesc != null && callDesc.startsWith("(Ljava/lang/invoke/VarHandle;")
                            && ((Type.getArgumentsAndReturnSizes(callDesc) >> 2) < 254))
                      {
-                        super.visitInvokeDynamicInsn(callName, callDesc, VH_BOOTSTRAP);
+                        super.visitInvokeDynamicInsn(callName, callDesc, canLinkGame ? VH_BOOTSTRAP : LT_GATE_VH_BOOTSTRAP);
                         changed[0] = true;
                         return;
                      }
@@ -1414,14 +1508,26 @@ public final class HealthClampAgent
                      String[] unsafeHook = resolveUnsafeWriteHook(owner, callName, callDesc);
                      if (unsafeHook != null)
                      {
-                        super.visitMethodInsn(Opcodes.INVOKESTATIC, UNSAFE_INTERCEPTOR_OWNER, unsafeHook[0], unsafeHook[1], false);
+                        if (canLinkGame)
+                        {
+                           super.visitMethodInsn(Opcodes.INVOKESTATIC, UNSAFE_INTERCEPTOR_OWNER, unsafeHook[0], unsafeHook[1], false);
+                        } else
+                        {
+                           super.visitInvokeDynamicInsn("U$" + unsafeHook[0], unsafeHook[1], LT_GATE_BRIDGE_BOOTSTRAP);
+                        }
                         changed[0] = true;
                         return;
                      }
                      String[] fieldHook = resolveFieldSetHook(owner, callName, callDesc);
                      if (fieldHook != null)
                      {
-                        super.visitMethodInsn(Opcodes.INVOKESTATIC, REFLECTION_INTERCEPTOR_OWNER, fieldHook[0], fieldHook[1], false);
+                        if (canLinkGame)
+                        {
+                           super.visitMethodInsn(Opcodes.INVOKESTATIC, REFLECTION_INTERCEPTOR_OWNER, fieldHook[0], fieldHook[1], false);
+                        } else
+                        {
+                           super.visitInvokeDynamicInsn("R$" + fieldHook[0], fieldHook[1], LT_GATE_BRIDGE_BOOTSTRAP);
+                        }
                         changed[0] = true;
                         return;
                      }
@@ -1429,9 +1535,15 @@ public final class HealthClampAgent
                            && "toMethodHandle".equals(callName)
                            && "(Ljava/lang/invoke/VarHandle$AccessMode;)Ljava/lang/invoke/MethodHandle;".equals(callDesc))
                      {
-                        super.visitMethodInsn(Opcodes.INVOKESTATIC, REFLECTION_INTERCEPTOR_OWNER,
-                              "varHandleToMethodHandle",
-                              "(Ljava/lang/invoke/VarHandle;Ljava/lang/invoke/VarHandle$AccessMode;)Ljava/lang/invoke/MethodHandle;", false);
+                        String vhDesc = "(Ljava/lang/invoke/VarHandle;Ljava/lang/invoke/VarHandle$AccessMode;)Ljava/lang/invoke/MethodHandle;";
+                        if (canLinkGame)
+                        {
+                           super.visitMethodInsn(Opcodes.INVOKESTATIC, REFLECTION_INTERCEPTOR_OWNER,
+                                 "varHandleToMethodHandle", vhDesc, false);
+                        } else
+                        {
+                           super.visitInvokeDynamicInsn("R$varHandleToMethodHandle", vhDesc, LT_GATE_BRIDGE_BOOTSTRAP);
+                        }
                         changed[0] = true;
                         return;
                      }
@@ -1440,12 +1552,12 @@ public final class HealthClampAgent
                         super.visitInvokeDynamicInsn(
                               callName,
                               "(Ljava/lang/invoke/VarHandle;" + callDesc.substring(1),
-                              VH_BOOTSTRAP);
+                              canLinkGame ? VH_BOOTSTRAP : LT_GATE_VH_BOOTSTRAP);
                         changed[0] = true;
                         return;
                      }
                   }
-                  if (calls && opcode == Opcodes.INVOKEVIRTUAL && matchesRenderDispatcherCall(owner, callName, callDesc))
+                  if (canLinkGame && calls && opcode == Opcodes.INVOKEVIRTUAL && matchesRenderDispatcherCall(owner, callName, callDesc))
                   {
                      super.visitMethodInsn(Opcodes.INVOKESTATIC,
                            "net/minecraftforge/lessiertranscen/AvatarAbsoluteKillRenderClass",
@@ -1455,7 +1567,7 @@ public final class HealthClampAgent
                      changed[0] = true;
                      return;
                   }
-                  if (calls && opcode == Opcodes.INVOKEVIRTUAL && matchesShouldRenderCall(owner, callName, callDesc))
+                  if (canLinkGame && calls && opcode == Opcodes.INVOKEVIRTUAL && matchesShouldRenderCall(owner, callName, callDesc))
                   {
                      super.visitMethodInsn(Opcodes.INVOKESTATIC,
                            "net/minecraftforge/lessiertranscen/AvatarAbsoluteKillRenderClass",
@@ -1465,7 +1577,7 @@ public final class HealthClampAgent
                      changed[0] = true;
                      return;
                   }
-                  if (calls && opcode == Opcodes.INVOKEVIRTUAL
+                  if (canLinkGame && calls && opcode == Opcodes.INVOKEVIRTUAL
                         && !dotted.startsWith("net.minecraft.client.renderer.entity.")
                         && !"m_7392_".equals(name) && !"render".equals(name)
                         && matchesDirectEntityRendererCall(owner, callName, callDesc))
@@ -1478,7 +1590,7 @@ public final class HealthClampAgent
                      changed[0] = true;
                      return;
                   }
-                  if (calls && opcode == Opcodes.INVOKESTATIC && matchesOverlayCoordsCall(owner, callName, callDesc))
+                  if (canLinkGame && calls && opcode == Opcodes.INVOKESTATIC && matchesOverlayCoordsCall(owner, callName, callDesc))
                   {
                      super.visitMethodInsn(Opcodes.INVOKESTATIC,
                            "net/minecraftforge/lessiertranscen/AvatarAbsoluteKillRenderClass",
@@ -1488,7 +1600,7 @@ public final class HealthClampAgent
                      changed[0] = true;
                      return;
                   }
-                  if (calls && opcode == Opcodes.INVOKESTATIC && matchesOverlayVCall(owner, callName, callDesc))
+                  if (canLinkGame && calls && opcode == Opcodes.INVOKESTATIC && matchesOverlayVCall(owner, callName, callDesc))
                   {
                      super.visitMethodInsn(Opcodes.INVOKESTATIC,
                            "net/minecraftforge/lessiertranscen/AvatarAbsoluteKillRenderClass",
@@ -1504,7 +1616,8 @@ public final class HealthClampAgent
                         && "([BZ[Ljava/lang/invoke/MethodHandles$ClassOption;)Ljava/lang/invoke/MethodHandles$Lookup;".equals(callDesc))
                         {
                      super.visitMethodInsn(Opcodes.INVOKESTATIC,
-                           "net/minecraftforge/lessiertranscen/EngenderHooks", "defineHiddenLookupIntercepted",
+                           canLinkGame ? "net/minecraftforge/lessiertranscen/EngenderHooks" : LT_GATE_OWNER,
+                           "defineHiddenLookupIntercepted",
                            "(Ljava/lang/Object;[BZ[Ljava/lang/Object;)Ljava/lang/invoke/MethodHandles$Lookup;", false);
                      changed[0] = true;
                      return;
@@ -1512,93 +1625,68 @@ public final class HealthClampAgent
                   if (calls && canInterceptMh && opcode == Opcodes.INVOKEVIRTUAL
                         && "java/lang/invoke/MethodHandles$Lookup".equals(owner))
                         {
+                     String lookupHook = null;
+                     String lookupDesc = null;
                      if ("findStatic".equals(callName)
                            && "(Ljava/lang/Class;Ljava/lang/String;Ljava/lang/invoke/MethodType;)Ljava/lang/invoke/MethodHandle;".equals(callDesc))
                            {
-                        super.visitMethodInsn(Opcodes.INVOKESTATIC,
-                              REFLECTION_INTERCEPTOR_OWNER, "lookupFindStatic",
-                              "(Ljava/lang/invoke/MethodHandles$Lookup;Ljava/lang/Class;Ljava/lang/String;Ljava/lang/invoke/MethodType;)Ljava/lang/invoke/MethodHandle;", false);
-                        changed[0] = true;
-                        return;
-                     }
-                     if ("findVirtual".equals(callName)
+                        lookupHook = "lookupFindStatic";
+                        lookupDesc = "(Ljava/lang/invoke/MethodHandles$Lookup;Ljava/lang/Class;Ljava/lang/String;Ljava/lang/invoke/MethodType;)Ljava/lang/invoke/MethodHandle;";
+                     } else if ("findVirtual".equals(callName)
                            && "(Ljava/lang/Class;Ljava/lang/String;Ljava/lang/invoke/MethodType;)Ljava/lang/invoke/MethodHandle;".equals(callDesc))
                            {
-                        super.visitMethodInsn(Opcodes.INVOKESTATIC,
-                              REFLECTION_INTERCEPTOR_OWNER, "lookupFindVirtual",
-                              "(Ljava/lang/invoke/MethodHandles$Lookup;Ljava/lang/Class;Ljava/lang/String;Ljava/lang/invoke/MethodType;)Ljava/lang/invoke/MethodHandle;", false);
-                        changed[0] = true;
-                        return;
-                     }
-                     if ("findSpecial".equals(callName)
+                        lookupHook = "lookupFindVirtual";
+                        lookupDesc = "(Ljava/lang/invoke/MethodHandles$Lookup;Ljava/lang/Class;Ljava/lang/String;Ljava/lang/invoke/MethodType;)Ljava/lang/invoke/MethodHandle;";
+                     } else if ("findSpecial".equals(callName)
                            && "(Ljava/lang/Class;Ljava/lang/String;Ljava/lang/invoke/MethodType;Ljava/lang/Class;)Ljava/lang/invoke/MethodHandle;".equals(callDesc))
                            {
-                        super.visitMethodInsn(Opcodes.INVOKESTATIC,
-                              REFLECTION_INTERCEPTOR_OWNER, "lookupFindSpecial",
-                              "(Ljava/lang/invoke/MethodHandles$Lookup;Ljava/lang/Class;Ljava/lang/String;Ljava/lang/invoke/MethodType;Ljava/lang/Class;)Ljava/lang/invoke/MethodHandle;", false);
-                        changed[0] = true;
-                        return;
-                     }
-                     if ("unreflect".equals(callName)
+                        lookupHook = "lookupFindSpecial";
+                        lookupDesc = "(Ljava/lang/invoke/MethodHandles$Lookup;Ljava/lang/Class;Ljava/lang/String;Ljava/lang/invoke/MethodType;Ljava/lang/Class;)Ljava/lang/invoke/MethodHandle;";
+                     } else if ("unreflect".equals(callName)
                            && "(Ljava/lang/reflect/Method;)Ljava/lang/invoke/MethodHandle;".equals(callDesc))
                            {
-                        super.visitMethodInsn(Opcodes.INVOKESTATIC,
-                              REFLECTION_INTERCEPTOR_OWNER, "lookupUnreflect",
-                              "(Ljava/lang/invoke/MethodHandles$Lookup;Ljava/lang/reflect/Method;)Ljava/lang/invoke/MethodHandle;", false);
-                        changed[0] = true;
-                        return;
-                     }
-                     if ("findSetter".equals(callName)
+                        lookupHook = "lookupUnreflect";
+                        lookupDesc = "(Ljava/lang/invoke/MethodHandles$Lookup;Ljava/lang/reflect/Method;)Ljava/lang/invoke/MethodHandle;";
+                     } else if ("findSetter".equals(callName)
                            && "(Ljava/lang/Class;Ljava/lang/String;Ljava/lang/Class;)Ljava/lang/invoke/MethodHandle;".equals(callDesc))
                            {
-                        super.visitMethodInsn(Opcodes.INVOKESTATIC,
-                              REFLECTION_INTERCEPTOR_OWNER, "lookupFindSetter",
-                              "(Ljava/lang/invoke/MethodHandles$Lookup;Ljava/lang/Class;Ljava/lang/String;Ljava/lang/Class;)Ljava/lang/invoke/MethodHandle;", false);
-                        changed[0] = true;
-                        return;
-                     }
-                     if ("findStaticSetter".equals(callName)
+                        lookupHook = "lookupFindSetter";
+                        lookupDesc = "(Ljava/lang/invoke/MethodHandles$Lookup;Ljava/lang/Class;Ljava/lang/String;Ljava/lang/Class;)Ljava/lang/invoke/MethodHandle;";
+                     } else if ("findStaticSetter".equals(callName)
                            && "(Ljava/lang/Class;Ljava/lang/String;Ljava/lang/Class;)Ljava/lang/invoke/MethodHandle;".equals(callDesc))
                            {
-                        super.visitMethodInsn(Opcodes.INVOKESTATIC,
-                              REFLECTION_INTERCEPTOR_OWNER, "lookupFindStaticSetter",
-                              "(Ljava/lang/invoke/MethodHandles$Lookup;Ljava/lang/Class;Ljava/lang/String;Ljava/lang/Class;)Ljava/lang/invoke/MethodHandle;", false);
-                        changed[0] = true;
-                        return;
-                     }
-                     if ("unreflectSetter".equals(callName)
+                        lookupHook = "lookupFindStaticSetter";
+                        lookupDesc = "(Ljava/lang/invoke/MethodHandles$Lookup;Ljava/lang/Class;Ljava/lang/String;Ljava/lang/Class;)Ljava/lang/invoke/MethodHandle;";
+                     } else if ("unreflectSetter".equals(callName)
                            && "(Ljava/lang/reflect/Field;)Ljava/lang/invoke/MethodHandle;".equals(callDesc))
                            {
-                        super.visitMethodInsn(Opcodes.INVOKESTATIC,
-                              REFLECTION_INTERCEPTOR_OWNER, "lookupUnreflectSetter",
-                              "(Ljava/lang/invoke/MethodHandles$Lookup;Ljava/lang/reflect/Field;)Ljava/lang/invoke/MethodHandle;", false);
-                        changed[0] = true;
-                        return;
-                     }
-                     if ("findGetter".equals(callName)
+                        lookupHook = "lookupUnreflectSetter";
+                        lookupDesc = "(Ljava/lang/invoke/MethodHandles$Lookup;Ljava/lang/reflect/Field;)Ljava/lang/invoke/MethodHandle;";
+                     } else if ("findGetter".equals(callName)
                            && "(Ljava/lang/Class;Ljava/lang/String;Ljava/lang/Class;)Ljava/lang/invoke/MethodHandle;".equals(callDesc))
                            {
-                        super.visitMethodInsn(Opcodes.INVOKESTATIC,
-                              REFLECTION_INTERCEPTOR_OWNER, "lookupFindGetter",
-                              "(Ljava/lang/invoke/MethodHandles$Lookup;Ljava/lang/Class;Ljava/lang/String;Ljava/lang/Class;)Ljava/lang/invoke/MethodHandle;", false);
-                        changed[0] = true;
-                        return;
-                     }
-                     if ("findStaticGetter".equals(callName)
+                        lookupHook = "lookupFindGetter";
+                        lookupDesc = "(Ljava/lang/invoke/MethodHandles$Lookup;Ljava/lang/Class;Ljava/lang/String;Ljava/lang/Class;)Ljava/lang/invoke/MethodHandle;";
+                     } else if ("findStaticGetter".equals(callName)
                            && "(Ljava/lang/Class;Ljava/lang/String;Ljava/lang/Class;)Ljava/lang/invoke/MethodHandle;".equals(callDesc))
                            {
-                        super.visitMethodInsn(Opcodes.INVOKESTATIC,
-                              REFLECTION_INTERCEPTOR_OWNER, "lookupFindStaticGetter",
-                              "(Ljava/lang/invoke/MethodHandles$Lookup;Ljava/lang/Class;Ljava/lang/String;Ljava/lang/Class;)Ljava/lang/invoke/MethodHandle;", false);
-                        changed[0] = true;
-                        return;
-                     }
-                     if ("unreflectGetter".equals(callName)
+                        lookupHook = "lookupFindStaticGetter";
+                        lookupDesc = "(Ljava/lang/invoke/MethodHandles$Lookup;Ljava/lang/Class;Ljava/lang/String;Ljava/lang/Class;)Ljava/lang/invoke/MethodHandle;";
+                     } else if ("unreflectGetter".equals(callName)
                            && "(Ljava/lang/reflect/Field;)Ljava/lang/invoke/MethodHandle;".equals(callDesc))
                            {
-                        super.visitMethodInsn(Opcodes.INVOKESTATIC,
-                              REFLECTION_INTERCEPTOR_OWNER, "lookupUnreflectGetter",
-                              "(Ljava/lang/invoke/MethodHandles$Lookup;Ljava/lang/reflect/Field;)Ljava/lang/invoke/MethodHandle;", false);
+                        lookupHook = "lookupUnreflectGetter";
+                        lookupDesc = "(Ljava/lang/invoke/MethodHandles$Lookup;Ljava/lang/reflect/Field;)Ljava/lang/invoke/MethodHandle;";
+                     }
+                     if (lookupHook != null)
+                     {
+                        if (canLinkGame)
+                        {
+                           super.visitMethodInsn(Opcodes.INVOKESTATIC, REFLECTION_INTERCEPTOR_OWNER, lookupHook, lookupDesc, false);
+                        } else
+                        {
+                           super.visitInvokeDynamicInsn("R$" + lookupHook, lookupDesc, LT_GATE_BRIDGE_BOOTSTRAP);
+                        }
                         changed[0] = true;
                         return;
                      }
@@ -1609,24 +1697,30 @@ public final class HealthClampAgent
                      if ("retransformClasses".equals(callName) && "([Ljava/lang/Class;)V".equals(callDesc))
                      {
                         super.visitMethodInsn(Opcodes.INVOKESTATIC,
-                              REFLECTION_INTERCEPTOR_OWNER, "instRetransform",
-                              "(Ljava/lang/instrument/Instrumentation;[Ljava/lang/Class;)V", false);
+                              canLinkGame ? REFLECTION_INTERCEPTOR_OWNER : LT_GATE_OWNER,
+                              "instRetransform",
+                              canLinkGame ? "(Ljava/lang/instrument/Instrumentation;[Ljava/lang/Class;)V" : "(Ljava/lang/Object;[Ljava/lang/Class;)V",
+                              false);
                         changed[0] = true;
                         return;
                      }
                      if ("redefineClasses".equals(callName) && "([Ljava/lang/instrument/ClassDefinition;)V".equals(callDesc))
                      {
                         super.visitMethodInsn(Opcodes.INVOKESTATIC,
-                              REFLECTION_INTERCEPTOR_OWNER, "instRedefine",
-                              "(Ljava/lang/instrument/Instrumentation;[Ljava/lang/instrument/ClassDefinition;)V", false);
+                              canLinkGame ? REFLECTION_INTERCEPTOR_OWNER : LT_GATE_OWNER,
+                              "instRedefine",
+                              canLinkGame ? "(Ljava/lang/instrument/Instrumentation;[Ljava/lang/instrument/ClassDefinition;)V" : "(Ljava/lang/Object;[Ljava/lang/Object;)V",
+                              false);
                         changed[0] = true;
                         return;
                      }
                      if ("getAllLoadedClasses".equals(callName) && "()[Ljava/lang/Class;".equals(callDesc))
                      {
                         super.visitMethodInsn(Opcodes.INVOKESTATIC,
-                              REFLECTION_INTERCEPTOR_OWNER, "instGetAllLoadedClasses",
-                              "(Ljava/lang/instrument/Instrumentation;)[Ljava/lang/Class;", false);
+                              canLinkGame ? REFLECTION_INTERCEPTOR_OWNER : LT_GATE_OWNER,
+                              "instGetAllLoadedClasses",
+                              canLinkGame ? "(Ljava/lang/instrument/Instrumentation;)[Ljava/lang/Class;" : "(Ljava/lang/Object;)[Ljava/lang/Class;",
+                              false);
                         changed[0] = true;
                         return;
                      }
@@ -1637,7 +1731,8 @@ public final class HealthClampAgent
                         && "(I)V".equals(callDesc))
                   {
                      super.visitMethodInsn(Opcodes.INVOKESTATIC,
-                           REFLECTION_INTERCEPTOR_OWNER, "threadSetPriority",
+                           canLinkGame ? REFLECTION_INTERCEPTOR_OWNER : LT_GATE_OWNER,
+                           "threadSetPriority",
                            "(Ljava/lang/Thread;I)V", false);
                      changed[0] = true;
                      return;
@@ -1648,7 +1743,8 @@ public final class HealthClampAgent
                         && "(Ljava/lang/Object;[Ljava/lang/Object;)Ljava/lang/Object;".equals(callDesc))
                         {
                      super.visitMethodInsn(Opcodes.INVOKESTATIC,
-                           "net/minecraftforge/lessiertranscen/EngenderHooks", "invokeIntercepted",
+                           canLinkGame ? "net/minecraftforge/lessiertranscen/EngenderHooks" : LT_GATE_OWNER,
+                           "invokeIntercepted",
                            "(Ljava/lang/reflect/Method;Ljava/lang/Object;[Ljava/lang/Object;)Ljava/lang/Object;", false);
                      changed[0] = true;
                      return;
@@ -1662,7 +1758,7 @@ public final class HealthClampAgent
                         super.visitInvokeDynamicInsn(
                               callName,
                               "(Ljava/lang/invoke/MethodHandle;" + callDesc.substring(1),
-                              MH_BOOTSTRAP);
+                              canLinkGame ? MH_BOOTSTRAP : LT_GATE_MH_BOOTSTRAP);
                         changed[0] = true;
                         return;
                      }
@@ -1670,25 +1766,35 @@ public final class HealthClampAgent
                      {
                         if ("([Ljava/lang/Object;)Ljava/lang/Object;".equals(callDesc))
                         {
-                           super.visitMethodInsn(Opcodes.INVOKESTATIC,
-                                 "net/minecraftforge/lessiertranscen/ReflectionInterceptor",
-                                 "invokeWithArguments",
-                                 "(Ljava/lang/invoke/MethodHandle;[Ljava/lang/Object;)Ljava/lang/Object;", false);
+                           String d = "(Ljava/lang/invoke/MethodHandle;[Ljava/lang/Object;)Ljava/lang/Object;";
+                           if (canLinkGame)
+                           {
+                              super.visitMethodInsn(Opcodes.INVOKESTATIC, REFLECTION_INTERCEPTOR_OWNER,
+                                    "invokeWithArguments", d, false);
+                           } else
+                           {
+                              super.visitInvokeDynamicInsn("R$invokeWithArguments", d, LT_GATE_BRIDGE_BOOTSTRAP);
+                           }
                            changed[0] = true;
                            return;
                         }
                         if ("(Ljava/util/List;)Ljava/lang/Object;".equals(callDesc))
                         {
-                           super.visitMethodInsn(Opcodes.INVOKESTATIC,
-                                 "net/minecraftforge/lessiertranscen/ReflectionInterceptor",
-                                 "invokeWithArgumentsList",
-                                 "(Ljava/lang/invoke/MethodHandle;Ljava/util/List;)Ljava/lang/Object;", false);
+                           String d = "(Ljava/lang/invoke/MethodHandle;Ljava/util/List;)Ljava/lang/Object;";
+                           if (canLinkGame)
+                           {
+                              super.visitMethodInsn(Opcodes.INVOKESTATIC, REFLECTION_INTERCEPTOR_OWNER,
+                                    "invokeWithArgumentsList", d, false);
+                           } else
+                           {
+                              super.visitInvokeDynamicInsn("R$invokeWithArgumentsList", d, LT_GATE_BRIDGE_BOOTSTRAP);
+                           }
                            changed[0] = true;
                            return;
                         }
                      }
                   }
-                  if (calls && (opcode == Opcodes.INVOKEVIRTUAL || opcode == Opcodes.INVOKEINTERFACE || opcode == Opcodes.INVOKESTATIC))
+                  if (canLinkGame && calls && (opcode == Opcodes.INVOKEVIRTUAL || opcode == Opcodes.INVOKEINTERFACE || opcode == Opcodes.INVOKESTATIC))
                   {
                      if (HealthFieldAnalyser.isWatchedFloatGetter(owner, callName, callDesc))
                      {
@@ -1731,7 +1837,8 @@ public final class HealthClampAgent
                         hookDesc = "(Ljava/lang/Object;)Z";
                      }
                      super.visitMethodInsn(Opcodes.INVOKESTATIC,
-                           "net/minecraftforge/lessiertranscen/EngenderHooks", hook, hookDesc, false);
+                           canLinkGame ? "net/minecraftforge/lessiertranscen/EngenderHooks" : LT_GATE_OWNER,
+                           hook, hookDesc, false);
                      changed[0] = true;
                      return;
                   }
@@ -1741,6 +1848,7 @@ public final class HealthClampAgent
                @Override
                public final void visitInvokeDynamicInsn(String indyName, String indyDesc, Handle bsm, Object... bsmArgs)
                {
+                  resetFreshArr();
                   if ((calls || getterCalls)
                         && bsm != null
                         && "java/lang/invoke/LambdaMetafactory".equals(bsm.getOwner())
@@ -1765,7 +1873,7 @@ public final class HealthClampAgent
                               hookOwner = SIGHT_CALLS_OWNER;
                            }
                         }
-                        if (hook == null && calls)
+                        if (hook == null && canLinkGame && calls)
                         {
                            hook = resolveEntityCallHook(implOwner, implName, implDesc);
                            if (hook != null)
@@ -1781,7 +1889,7 @@ public final class HealthClampAgent
                               && !implOwner.startsWith("net/minecraftforge/lessiertranscen/")
                               && matchesHealthCall(implName, implDesc))
                         {
-                           hookOwner = "net/minecraftforge/lessiertranscen/EngenderHooks";
+                           hookOwner = canLinkGame ? "net/minecraftforge/lessiertranscen/EngenderHooks" : LT_GATE_OWNER;
                            if ("()F".equals(implDesc))
                            {
                               hook = new String[]{"custom_getHealth", "(Ljava/lang/Object;)F"};
@@ -1862,12 +1970,161 @@ public final class HealthClampAgent
                }
 
                @Override
+               public final void visitTypeInsn(int opcode, String type)
+               {
+                  if (opcode == Opcodes.ANEWARRAY && type != null
+                        && !type.startsWith("net/minecraftforge/lessiertranscen/")
+                        && !type.startsWith("[Lnet/minecraftforge/lessiertranscen/"))
+                  {
+                     freshArrState = 1;
+                     freshArrLastIdx = -1;
+                     freshArrCurIdx = -1;
+                  } else if (!(opcode == Opcodes.CHECKCAST && freshArrState == 4))
+                  {
+                     resetFreshArr();
+                  }
+                  super.visitTypeInsn(opcode, type);
+               }
+
+               @Override
+               public final void visitIntInsn(int opcode, int operand)
+               {
+                  if (freshArrState == 2 && (opcode == Opcodes.BIPUSH || opcode == Opcodes.SIPUSH)
+                        && operand > freshArrLastIdx)
+                  {
+                     freshArrCurIdx = operand;
+                     freshArrState = 3;
+                  } else
+                  {
+                     resetFreshArr();
+                  }
+                  super.visitIntInsn(opcode, operand);
+               }
+
+               @Override
+               public final void visitVarInsn(int opcode, int varIndex)
+               {
+                  if (freshArrState == 3 && opcode == Opcodes.ALOAD)
+                  {
+                     freshArrState = 4;
+                  } else
+                  {
+                     resetFreshArr();
+                  }
+                  super.visitVarInsn(opcode, varIndex);
+               }
+
+               @Override
+               public final void visitLdcInsn(Object value)
+               {
+                  if (freshArrState == 3)
+                  {
+                     freshArrState = 4;
+                  } else
+                  {
+                     resetFreshArr();
+                  }
+                  super.visitLdcInsn(value);
+               }
+
+               @Override
+               public final void visitFieldInsn(int opcode, String owner, String fieldName, String fieldDesc)
+               {
+                  if (freshArrState == 3 && opcode == Opcodes.GETSTATIC
+                        && fieldDesc != null && (fieldDesc.startsWith("L") || fieldDesc.startsWith("[")))
+                  {
+                     freshArrState = 4;
+                  } else
+                  {
+                     resetFreshArr();
+                  }
+                  super.visitFieldInsn(opcode, owner, fieldName, fieldDesc);
+               }
+
+               @Override
+               public final void visitJumpInsn(int opcode, org.objectweb.asm.Label label)
+               {
+                  resetFreshArr();
+                  super.visitJumpInsn(opcode, label);
+               }
+
+               @Override
+               public final void visitLabel(org.objectweb.asm.Label label)
+               {
+                  resetFreshArr();
+                  super.visitLabel(label);
+               }
+
+               @Override
+               public final void visitIincInsn(int varIndex, int increment)
+               {
+                  resetFreshArr();
+                  super.visitIincInsn(varIndex, increment);
+               }
+
+               @Override
+               public final void visitTableSwitchInsn(int min, int max, org.objectweb.asm.Label dflt, org.objectweb.asm.Label... labels)
+               {
+                  resetFreshArr();
+                  super.visitTableSwitchInsn(min, max, dflt, labels);
+               }
+
+               @Override
+               public final void visitLookupSwitchInsn(org.objectweb.asm.Label dflt, int[] keys, org.objectweb.asm.Label[] labels)
+               {
+                  resetFreshArr();
+                  super.visitLookupSwitchInsn(dflt, keys, labels);
+               }
+
+               @Override
+               public final void visitMultiANewArrayInsn(String descriptor, int numDimensions)
+               {
+                  resetFreshArr();
+                  super.visitMultiANewArrayInsn(descriptor, numDimensions);
+               }
+
+               @Override
                public final void visitInsn(int opcode)
                {
+                  if (opcode == Opcodes.DUP && freshArrState == 1)
+                  {
+                     freshArrState = 2;
+                     super.visitInsn(opcode);
+                     return;
+                  }
+                  if (freshArrState == 2 && opcode >= Opcodes.ICONST_0 && opcode <= Opcodes.ICONST_5)
+                  {
+                     int idx = opcode - Opcodes.ICONST_0;
+                     if (idx > freshArrLastIdx)
+                     {
+                        freshArrCurIdx = idx;
+                        freshArrState = 3;
+                     } else
+                     {
+                        resetFreshArr();
+                     }
+                     super.visitInsn(opcode);
+                     return;
+                  }
+                  if (freshArrState == 3 && opcode == Opcodes.ACONST_NULL)
+                  {
+                     freshArrState = 4;
+                     super.visitInsn(opcode);
+                     return;
+                  }
+                  if (opcode == Opcodes.AASTORE && freshArrState == 4)
+                  {
+                     freshArrLastIdx = freshArrCurIdx;
+                     freshArrState = 1;
+                     super.visitInsn(opcode);
+                     return;
+                  }
+                  resetFreshArr();
                   if (calls && canInterceptMh && !isRealMc && !isRealForge && opcode == Opcodes.AASTORE)
                   {
                      super.visitMethodInsn(Opcodes.INVOKESTATIC,
-                           HOLDER_PROTECT_OWNER, "guardedArrayStore", "([Ljava/lang/Object;ILjava/lang/Object;)V", false);
+                           canLinkGame ? HOLDER_PROTECT_OWNER : LT_GATE_OWNER,
+                           "guardedArrayStore", "([Ljava/lang/Object;ILjava/lang/Object;)V", false);
                      changed[0] = true;
                      return;
                   }
@@ -1889,6 +2146,12 @@ public final class HealthClampAgent
                      changed[0] = true;
                   }
                   super.visitInsn(opcode);
+               }
+
+               @Override
+               public final void visitMaxs(int maxStack, int maxLocals)
+               {
+                  super.visitMaxs(Math.min(0xFFFF, Math.max(maxStack + 2, 4)), maxLocals);
                }
             };
          }

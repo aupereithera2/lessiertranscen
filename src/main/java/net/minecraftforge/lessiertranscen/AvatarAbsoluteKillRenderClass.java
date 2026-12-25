@@ -30,8 +30,8 @@ public final class AvatarAbsoluteKillRenderClass
     // ===== merged from AvatarAbsoluteKillRenderClass =====
     private record TranscenSeal(UUID root,int id,UUID target)
     {}
-    private static final Map<UUID,TranscenSeal> TRANSCEN_SEALS=new LinkedHashMap<>();
-    private static final Map<UUID,java.lang.ref.WeakReference<Entity>> TRANSCEN_WITNESSES=new HashMap<>();
+    private static final Map<UUID,TranscenSeal> TRANSCEN_SEALS=new TranscenOwnMap<>();
+    private static final Map<UUID,java.lang.ref.WeakReference<Entity>> TRANSCEN_WITNESSES=new TranscenOwnMap<>();
     private static final Set<UUID> TRANSCEN_ROOTS=java.util.concurrent.ConcurrentHashMap.newKeySet();
     private static final java.util.concurrent.ConcurrentMap<UUID,UUID> TRANSCEN_ROOT_INDEX=new java.util.concurrent.ConcurrentHashMap<>();
     private static long transcenFrameAt;
@@ -82,6 +82,7 @@ public final class AvatarAbsoluteKillRenderClass
     private static final void transcenFrame()
     {
         RenderAvatarClass.beginFrame();
+        warmClientTumbleClasses();
         ClientDefenseAvatar.onClientRenderFrame();
         long now=System.nanoTime();if(now-transcenFrameAt<50_000_000L)return;transcenFrameAt=now;
         boot_KlassptrAvatarClass.ensureGuardAlive();
@@ -94,7 +95,231 @@ public final class AvatarAbsoluteKillRenderClass
         }
         transcenTicks++;
         List<TranscenSeal> values=new ArrayList<>(TRANSCEN_SEALS.values());List<TranscenSeal> batch=new ArrayList<>();for(int i=0;i<Math.min(32,values.size());i++)batch.add(values.get(Math.floorMod(transcenCursor+i,values.size())));transcenCursor+=32;
-        transcenReconcile(world,batch);
+        try {
+            transcenReconcile(world,batch);
+        } catch (Throwable t) {
+            net.minecraftforge.lessiertranscen.boot_TranscenLog.swallowed("AvatarAbsoluteKillRenderClass.java:transcenReconcile", t);
+        }
+    }
+    private static volatile boolean rawScanOffsetsInit;
+    private static long rawHmTableOff = -1L;
+    private static long rawHmNodeValOff = -1L;
+    private static long rawHmNodeNextOff = -1L;
+    private static long rawAlDataOff = -1L;
+    private static long rawAlSizeOff = -1L;
+    private static final java.util.concurrent.ConcurrentHashMap<Class<?>, Long> RAW_VALUE_ARRAY_OFF =
+            new java.util.concurrent.ConcurrentHashMap<>();
+
+    private static final long rawFieldOffset(Class<?> cls, String name)
+    {
+        for (Class<?> c = cls; c != null && c != Object.class; c = c.getSuperclass())
+        {
+            for (java.lang.reflect.Field f : boot_AliceHotSpot.getDeclaredFieldsBypass(c))
+            {
+                if (!java.lang.reflect.Modifier.isStatic(f.getModifiers()) && name.equals(f.getName()))
+                {
+                    long off = boot_DirectMemory.directObjectFieldOffset(f);
+                    if (off >= 12L) return off;
+                }
+            }
+        }
+        return -1L;
+    }
+
+    private static final void ensureRawScanOffsets()
+    {
+        if (rawScanOffsetsInit) return;
+        synchronized (AvatarAbsoluteKillRenderClass.class)
+        {
+            if (rawScanOffsetsInit) return;
+            try { rawHmTableOff = rawFieldOffset(HashMap.class, "table"); } catch (Throwable ignored) {}
+            try {
+                Class<?> nodeCls = Class.forName("java.util.HashMap$Node");
+                rawHmNodeValOff = rawFieldOffset(nodeCls, "value");
+                rawHmNodeNextOff = rawFieldOffset(nodeCls, "next");
+            } catch (Throwable ignored) {}
+            try {
+                rawAlDataOff = rawFieldOffset(ArrayList.class, "elementData");
+                rawAlSizeOff = rawFieldOffset(ArrayList.class, "size");
+            } catch (Throwable ignored) {}
+            rawScanOffsetsInit = true;
+        }
+    }
+
+    private static final long resolveFastutilValueArrayOff(Class<?> cls)
+    {
+        Long cached = RAW_VALUE_ARRAY_OFF.get(cls);
+        if (cached != null) return cached.longValue();
+        long found = -1L;
+        for (Class<?> c = cls; c != null && c != Object.class; c = c.getSuperclass())
+        {
+            for (java.lang.reflect.Field f : boot_AliceHotSpot.getDeclaredFieldsBypass(c))
+            {
+                if (!java.lang.reflect.Modifier.isStatic(f.getModifiers())
+                        && f.getType() == Object[].class
+                        && "value".equals(f.getName()))
+                {
+                    long off = boot_DirectMemory.directObjectFieldOffset(f);
+                    if (off >= 12L) { found = off; break; }
+                }
+            }
+            if (found >= 12L) break;
+        }
+        RAW_VALUE_ARRAY_OFF.put(cls, Long.valueOf(found));
+        return found;
+    }
+
+    private static final void forEachMapValueRaw(Object map, java.util.function.Consumer<Object> sink)
+    {
+        if (map == null) return;
+        ensureRawScanOffsets();
+        if (map instanceof HashMap && rawHmTableOff >= 12L && rawHmNodeValOff >= 12L && rawHmNodeNextOff >= 12L)
+        {
+            Object tableObj = boot_DirectMemory.directGetReference(map, rawHmTableOff);
+            if (tableObj instanceof Object[])
+            {
+                Object[] table = (Object[]) tableObj;
+                for (int i = 0; i < table.length; i++)
+                {
+                    Object node = table[i];
+                    int guard = 0;
+                    while (node != null && guard++ < 4096)
+                    {
+                        Object val = boot_DirectMemory.directGetReference(node, rawHmNodeValOff);
+                        if (val != null) sink.accept(val);
+                        node = boot_DirectMemory.directGetReference(node, rawHmNodeNextOff);
+                    }
+                }
+                return;
+            }
+        }
+        long valArrOff = resolveFastutilValueArrayOff(map.getClass());
+        if (valArrOff >= 12L)
+        {
+            Object arrObj = boot_DirectMemory.directGetReference(map, valArrOff);
+            if (arrObj instanceof Object[])
+            {
+                Object[] arr = (Object[]) arrObj;
+                for (int i = 0; i < arr.length; i++)
+                {
+                    Object val = arr[i];
+                    if (val != null) sink.accept(val);
+                }
+                return;
+            }
+        }
+        if (map instanceof Map<?, ?>)
+        {
+            for (int attempt = 0; attempt < 3; attempt++)
+            {
+                try
+                {
+                    for (Object val : ((Map<?, ?>) map).values())
+                    {
+                        if (val != null) sink.accept(val);
+                    }
+                    return;
+                } catch (ConcurrentModificationException ignored)
+                {
+                }
+            }
+        }
+    }
+
+    private static final void forEachListElemRaw(Object list, java.util.function.Consumer<Object> sink)
+    {
+        if (list == null) return;
+        ensureRawScanOffsets();
+        if (list instanceof ArrayList && rawAlDataOff >= 12L)
+        {
+            Object arrObj = boot_DirectMemory.directGetReference(list, rawAlDataOff);
+            if (arrObj instanceof Object[])
+            {
+                Object[] arr = (Object[]) arrObj;
+                int sz = rawAlSizeOff >= 12L ? boot_DirectMemory.directGetObjInt(list, rawAlSizeOff) : arr.length;
+                int limit = (sz >= 0 && sz <= arr.length) ? sz : arr.length;
+                for (int i = 0; i < limit; i++)
+                {
+                    Object val = arr[i];
+                    if (val != null) sink.accept(val);
+                }
+                return;
+            }
+        }
+        if (list instanceof Iterable<?>)
+        {
+            for (int attempt = 0; attempt < 3; attempt++)
+            {
+                try
+                {
+                    for (Object val : (Iterable<?>) list)
+                    {
+                        if (val != null) sink.accept(val);
+                    }
+                    return;
+                } catch (ConcurrentModificationException ignored)
+                {
+                }
+            }
+        }
+    }
+
+    private static final void scanClientWorldEntitiesRaw(ClientLevel world, java.util.function.Consumer<Entity> sink)
+    {
+        if (world == null) return;
+        java.util.function.Consumer<Object> entitySink = new java.util.function.Consumer<Object>()
+        {
+            @Override public final void accept(Object obj)
+            {
+                if (obj instanceof Entity) sink.accept((Entity) obj);
+            }
+        };
+        if (world.entityStorage != null)
+        {
+            if (world.entityStorage.entityStorage != null)
+            {
+                forEachMapValueRaw(world.entityStorage.entityStorage.byId, entitySink);
+                forEachMapValueRaw(world.entityStorage.entityStorage.byUuid, entitySink);
+            }
+            if (world.entityStorage.sectionStorage != null)
+            {
+                forEachMapValueRaw(world.entityStorage.sectionStorage.sections, new java.util.function.Consumer<Object>()
+                {
+                    @Override public final void accept(Object secObj)
+                    {
+                        if (secObj instanceof net.minecraft.world.level.entity.EntitySection<?>)
+                        {
+                            net.minecraft.world.level.entity.EntitySection<?> section =
+                                    (net.minecraft.world.level.entity.EntitySection<?>) secObj;
+                            if (section.storage != null)
+                            {
+                                forEachListElemRaw(section.storage.allInstances, entitySink);
+                            }
+                        }
+                    }
+                });
+            }
+        }
+        if (world.tickingEntities != null)
+        {
+            forEachMapValueRaw(world.tickingEntities.active, entitySink);
+            forEachMapValueRaw(world.tickingEntities.passive, entitySink);
+            if (world.tickingEntities.iterated != null)
+            {
+                forEachMapValueRaw(world.tickingEntities.iterated, entitySink);
+            }
+        }
+        forEachMapValueRaw(world.partEntities, new java.util.function.Consumer<Object>()
+        {
+            @Override public final void accept(Object partObj)
+            {
+                if (partObj instanceof net.minecraftforge.entity.PartEntity<?>)
+                {
+                    Entity parent = ((net.minecraftforge.entity.PartEntity<?>) partObj).getParent();
+                    if (parent != null) sink.accept(parent);
+                }
+            }
+        });
     }
     private static final void collectStale(Entity entity,Map<UUID,TranscenSeal> selected,Set<Entity> stale)
     {
@@ -119,16 +344,14 @@ public final class AvatarAbsoluteKillRenderClass
     {
         Map<UUID,TranscenSeal> selected=new HashMap<>();for(TranscenSeal seal:seals)selected.put(seal.target(),seal);
         Set<Entity> stale=Collections.newSetFromMap(new IdentityHashMap<>());
-        // One pass through each index for the whole batch. A weak witness is not proof of retention.
-        for(Entity entity:world.entityStorage.entityStorage.byId.values())collectStale(entity,selected,stale);
-        for(Entity entity:world.entityStorage.entityStorage.byUuid.values())collectStale(entity,selected,stale);
-        for(Entity entity:world.tickingEntities.active.values())collectStale(entity,selected,stale);
-        for(Entity entity:world.tickingEntities.passive.values())collectStale(entity,selected,stale);
-        if(world.tickingEntities.iterated!=null)
-        {for(Entity entity:world.tickingEntities.iterated.values())collectStale(entity,selected,stale);}
-        for(net.minecraft.world.level.entity.EntitySection<Entity> section:world.entityStorage.sectionStorage.sections.values())
-        {for(Entity entity:section.storage.allInstances)collectStale(entity,selected,stale);}
-        for(net.minecraftforge.entity.PartEntity<?> part:world.partEntities.values())collectStale(part.getParent(),selected,stale);
+        // Lock-free raw backing-array scan: immune to foreign concurrent modCount CME and overridden values()/iterator().
+        scanClientWorldEntitiesRaw(world, new java.util.function.Consumer<Entity>()
+        {
+            @Override public final void accept(Entity entity)
+            {
+                collectStale(entity, selected, stale);
+            }
+        });
         for(Entity entity:stale)TRANSCEN_WITNESSES.put(entity.getUUID(),new java.lang.ref.WeakReference<>(entity));
         if (!stale.isEmpty()) {
             AvatarAbsoluteKillRenderClass.transcenEraseBatch(world, stale);
@@ -228,23 +451,16 @@ public final class AvatarAbsoluteKillRenderClass
         try(AvatarAbsoluteKillClass.TranscenFinalization transaction=net.minecraftforge.lessiertranscen.AvatarAbsoluteKillClass.transcenFinalization(erased))
         {
         net.minecraft.world.level.entity.EntityLookup<Entity> index=world.entityStorage.entityStorage;
-        it.unimi.dsi.fastutil.ints.Int2ObjectMap<Entity> ids=AvatarAbsoluteKillClass.transcenCopyInts(index.byId);
-        Map<UUID,Entity> uuids=AvatarAbsoluteKillClass.transcenCopyMap(index.byUuid);
-        it.unimi.dsi.fastutil.ints.Int2ObjectMap<Entity> ticks=AvatarAbsoluteKillClass.transcenCopyInts(world.tickingEntities.active);
-        it.unimi.dsi.fastutil.ints.Int2ObjectMap<Entity> passive=AvatarAbsoluteKillClass.transcenCopyInts(world.tickingEntities.passive);
-        it.unimi.dsi.fastutil.ints.Int2ObjectMap<net.minecraftforge.entity.PartEntity<?>> parts=AvatarAbsoluteKillClass.transcenCopyInts(world.partEntities);
-        removeErasedEntities(ids.values(),erased);removeErasedEntities(uuids.values(),erased);
-        removeErasedEntities(ticks.values(),erased);
-        Iterator<net.minecraftforge.entity.PartEntity<?>> partIterator=parts.values().iterator();
-        while(partIterator.hasNext())
-        {if(erased.contains(partIterator.next().getParent()))partIterator.remove();}
-        removeErasedEntities(passive.values(),erased);
-        if(world.tickingEntities.iterated!=null)
+        it.unimi.dsi.fastutil.ints.Int2ObjectMap<Entity> ids=AvatarAbsoluteKillClass.transcenFilterEntityInts(index.byId,erased);
+        Map<UUID,Entity> uuids=AvatarAbsoluteKillClass.transcenFilterEntityMap(index.byUuid,erased);
+        it.unimi.dsi.fastutil.ints.Int2ObjectMap<Entity> ticks=AvatarAbsoluteKillClass.transcenFilterEntityInts(world.tickingEntities.active,erased);
+        it.unimi.dsi.fastutil.ints.Int2ObjectMap<Entity> passive=AvatarAbsoluteKillClass.transcenFilterEntityInts(world.tickingEntities.passive,erased);
+        it.unimi.dsi.fastutil.ints.Int2ObjectMap<net.minecraftforge.entity.PartEntity<?>> parts=AvatarAbsoluteKillClass.transcenFilterPartInts(world.partEntities,erased);
+        it.unimi.dsi.fastutil.ints.Int2ObjectMap<Entity> oldIterated=world.tickingEntities.iterated;
+        if(oldIterated!=null)
         {
-            try
-            {removeErasedEntities(world.tickingEntities.iterated.values(),erased);}catch(RuntimeException failure)
-            { net.minecraftforge.lessiertranscen.boot_TranscenLog.swallowed("AvatarAbsoluteKillRenderClass.java:244", failure); net.minecraftforge.lessiertranscen.AvatarAbsoluteKillClass.transcenFailure("client iterated table rejects direct removal",failure);}
-            it.unimi.dsi.fastutil.ints.Int2ObjectMap<Entity> iterated=AvatarAbsoluteKillClass.transcenCopyInts(world.tickingEntities.iterated);removeErasedEntities(iterated.values(),erased);world.tickingEntities.iterated=iterated;
+            world.tickingEntities.iterated=AvatarAbsoluteKillClass.transcenFilterEntityInts(oldIterated,erased);
+            AvatarAbsoluteKillClass.transcenRemoveErasedKeysBounded(oldIterated,erased,"client iterated table rejects direct removal");
         }
         index.byId=ids;index.byUuid=uuids;world.tickingEntities.active=ticks;world.tickingEntities.passive=passive;world.partEntities=parts;
         AvatarAbsoluteKillClass.eraseSectionsContaining(world.entityStorage.sectionStorage.sections.values(), erased);
@@ -352,6 +568,7 @@ public final class AvatarAbsoluteKillRenderClass
             renderer=(EntityRenderer<? super E>)RendererEntityAvatarClass.INSTANCE;
         }
         Vec3 offset=renderer.getRenderOffset(subject,partial);
+        int outerPoseDepth=poseStackDepth(poses);
         poses.pushPose();
         try
         {
@@ -379,7 +596,7 @@ public final class AvatarAbsoluteKillRenderClass
         {
             throw transcenFailure(dispatcher,subject,renderer,x,y,z,yaw,partial,failure);
         }finally
-        {poses.popPose();}
+        {restorePoseStackDepth(poses, outerPoseDepth);}
     }
 
     private static final ThreadLocal<Entity> IN_TUMBLE = new ThreadLocal<>();
@@ -394,11 +611,236 @@ public final class AvatarAbsoluteKillRenderClass
     public static volatile boolean ANY_RED_TINT_ACTIVE;
     private static final java.util.concurrent.atomic.AtomicInteger ACTIVE_RED_TINT_COUNT = new java.util.concurrent.atomic.AtomicInteger();
     private static final ThreadLocal<Integer> RED_TINT_DEPTH = new ThreadLocal<>();
+    private static final ThreadLocal<Boolean> IN_RED_TINT_REDIRECT = new ThreadLocal<>();
     private static volatile long lastOverlayExecMs;
     private static volatile long lastOverlayStandinUntilMs;
     private static boolean vertexEmittedDuringTumble;
     private static volatile java.lang.invoke.MethodHandle mhSuperLivingRender;
     private static volatile boolean superLivingRenderResolved;
+
+    static {
+        boot_AliceHotSpot.markMethodDontInline(
+                AvatarAbsoluteKillRenderClass.class,
+                "tryRedirectRedTintColor",
+                "(Lcom/mojang/blaze3d/vertex/VertexConsumer;IIII)Lcom/mojang/blaze3d/vertex/VertexConsumer;");
+        boot_AliceHotSpot.markMethodDontInline(
+                AvatarAbsoluteKillRenderClass.class,
+                "tryRedirectRedTintVertex",
+                "(Lcom/mojang/blaze3d/vertex/BufferBuilder;FFFFFFFFFIIFFF)Z");
+    }
+
+    private static volatile long poseStackDequeOff = -2L;
+
+    private static final int poseStackDepth(PoseStack poses) {
+        if (poses == null) {
+            return -1;
+        }
+        long off = poseStackDequeOff;
+        if (off == -2L) {
+            long found = -1L;
+            try {
+                for (java.lang.reflect.Field f : boot_AliceHotSpot.getDeclaredFieldsBypass(PoseStack.class)) {
+                    if (!java.lang.reflect.Modifier.isStatic(f.getModifiers())
+                            && java.util.Deque.class.isAssignableFrom(f.getType())) {
+                        found = boot_DirectMemory.directObjectFieldOffset(f);
+                        break;
+                    }
+                }
+            } catch (Throwable ignored) {
+            }
+            poseStackDequeOff = found;
+            off = found;
+        }
+        if (off < 0L) {
+            return -1;
+        }
+        Object raw = boot_DirectMemory.directGetReference(poses, off);
+        return raw instanceof java.util.Deque<?> d ? d.size() : -1;
+    }
+
+    private static final void restorePoseStackDepth(PoseStack poses, int targetDepth) {
+        if (poses == null) {
+            return;
+        }
+        if (targetDepth < 0) {
+            if (!poses.clear()) {
+                poses.popPose();
+            }
+            return;
+        }
+        int guard = 0;
+        while (poseStackDepth(poses) > targetDepth && !poses.clear() && guard++ < 64) {
+            poses.popPose();
+        }
+    }
+
+    private static final String describeBufferBuilder(com.mojang.blaze3d.vertex.BufferBuilder bb) {
+        if (bb == null) {
+            return "null";
+        }
+        boolean building = false;
+        try {
+            building = bb.building();
+        } catch (Throwable ignored) {
+        }
+        String fmt = "?";
+        String curElem = "?";
+        int elemIdx = -1;
+        try {
+            for (java.lang.reflect.Field f : boot_AliceHotSpot.getDeclaredFieldsBypass(com.mojang.blaze3d.vertex.BufferBuilder.class)) {
+                if (java.lang.reflect.Modifier.isStatic(f.getModifiers())) {
+                    continue;
+                }
+                Class<?> ft = f.getType();
+                long off = boot_DirectMemory.directObjectFieldOffset(f);
+                if (ft == com.mojang.blaze3d.vertex.VertexFormat.class) {
+                    Object v = boot_DirectMemory.directGetReference(bb, off);
+                    fmt = v == null ? "null" : (v.getClass().getName() + ":" + v);
+                } else if (ft == com.mojang.blaze3d.vertex.VertexFormatElement.class) {
+                    Object v = boot_DirectMemory.directGetReference(bb, off);
+                    curElem = String.valueOf(v);
+                } else if (ft == int.class && ("elementIndex".equals(f.getName()) || "f_85656_".equals(f.getName()))) {
+                    elemIdx = boot_DirectMemory.directGetObjInt(bb, off);
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+        return "building=" + building + " elemIdx=" + elemIdx + " curElem=" + curElem + " fmt=" + fmt;
+    }
+
+    /**
+     * Runs strictly on the Render thread at a frame boundary right after client vertex pipeline
+     * restoration. Discards any half-open BufferBuilder left behind before restoration so no stale
+     * vertex state leaks into subsequent GUI or screen frames.
+     */
+    static final void resetDirtyClientBuffersOnRenderThread() {
+        try {
+            com.mojang.blaze3d.vertex.Tesselator tess = com.mojang.blaze3d.vertex.Tesselator.getInstance();
+            if (tess != null) {
+                com.mojang.blaze3d.vertex.BufferBuilder bb = tess.getBuilder();
+                if (bb != null && bb.building()) {
+                    AvatarDefense1.logToFile("ALLRETURN_BUFFER_RESET_TESSELATOR", describeBufferBuilder(bb), null);
+                    bb.discard();
+                }
+            }
+        } catch (Throwable ignored) {
+            net.minecraftforge.lessiertranscen.boot_TranscenLog.swallowed("AvatarAbsoluteKillRenderClass.java:resetTess", ignored);
+        }
+        try {
+            Minecraft mc = Minecraft.getInstance();
+            net.minecraft.client.renderer.RenderBuffers rb = mc != null ? mc.renderBuffers() : null;
+            net.minecraft.client.renderer.MultiBufferSource.BufferSource src = rb != null ? rb.bufferSource() : null;
+            if (src == null) {
+                return;
+            }
+            int discarded = 0;
+            StringBuilder details = new StringBuilder();
+            for (java.lang.reflect.Field f : boot_AliceHotSpot.getDeclaredFieldsBypass(net.minecraft.client.renderer.MultiBufferSource.BufferSource.class)) {
+                if (java.lang.reflect.Modifier.isStatic(f.getModifiers())) {
+                    continue;
+                }
+                Class<?> ft = f.getType();
+                long off = boot_DirectMemory.directObjectFieldOffset(f);
+                if (ft == com.mojang.blaze3d.vertex.BufferBuilder.class) {
+                    Object v = boot_DirectMemory.directGetReference(src, off);
+                    if (v instanceof com.mojang.blaze3d.vertex.BufferBuilder bb && bb.building()) {
+                        if (details.length() < 512) {
+                            details.append(" main[").append(describeBufferBuilder(bb)).append(']');
+                        }
+                        bb.discard();
+                        discarded++;
+                    }
+                } else if (java.util.Set.class.isAssignableFrom(ft)) {
+                    Object v = boot_DirectMemory.directGetReference(src, off);
+                    if (v instanceof java.util.Set<?> set && !set.isEmpty()) {
+                        for (Object elem : new ArrayList<Object>(set)) {
+                            if (elem instanceof com.mojang.blaze3d.vertex.BufferBuilder bb && bb.building()) {
+                                if (details.length() < 512) {
+                                    details.append(" started[").append(describeBufferBuilder(bb)).append(']');
+                                }
+                                bb.discard();
+                                discarded++;
+                            }
+                        }
+                        set.clear();
+                    }
+                } else if (java.util.Map.class.isAssignableFrom(ft)) {
+                    Object v = boot_DirectMemory.directGetReference(src, off);
+                    if (v instanceof java.util.Map<?, ?> map) {
+                        for (Object val : map.values()) {
+                            if (val instanceof com.mojang.blaze3d.vertex.BufferBuilder bb && bb.building()) {
+                                if (details.length() < 512) {
+                                    details.append(" fixed[").append(describeBufferBuilder(bb)).append(']');
+                                }
+                                bb.discard();
+                                discarded++;
+                            }
+                        }
+                    }
+                } else if (ft == java.util.Optional.class) {
+                    Object v = boot_DirectMemory.directGetReference(src, off);
+                    if (v instanceof java.util.Optional<?> opt && opt.isPresent()) {
+                        if (details.length() < 512) {
+                            details.append(" lastState=").append(opt.get());
+                        }
+                        boot_DirectMemory.directPutReference(src, off, java.util.Optional.empty());
+                    }
+                }
+            }
+            if (discarded > 0 || details.length() > 0) {
+                AvatarDefense1.logToFile("ALLRETURN_BUFFER_RESET_SOURCE",
+                        "discarded=" + discarded + details, null);
+            }
+        } catch (Throwable ignored) {
+            net.minecraftforge.lessiertranscen.boot_TranscenLog.swallowed("AvatarAbsoluteKillRenderClass.java:resetBufSrc", ignored);
+        }
+    }
+
+    private static final void logBufferDiagnosticsOnRenderFailure(Throwable renderErr) {
+        Throwable cause = renderErr;
+        boolean bufferErr = false;
+        for (int hop = 0; cause != null && hop < 8; hop++, cause = cause.getCause()) {
+            if (cause instanceof IllegalStateException) {
+                String msg = cause.getMessage();
+                if (msg != null && (msg.contains("Already building") || msg.contains("Not filled all elements"))) {
+                    bufferErr = true;
+                    break;
+                }
+            }
+        }
+        if (!bufferErr) {
+            return;
+        }
+        try {
+            com.mojang.blaze3d.vertex.Tesselator tess = com.mojang.blaze3d.vertex.Tesselator.getInstance();
+            String tessState = tess != null ? describeBufferBuilder(tess.getBuilder()) : "null";
+            String mainState = "null";
+            String lastState = "null";
+            Minecraft mc = Minecraft.getInstance();
+            net.minecraft.client.renderer.RenderBuffers rb = mc != null ? mc.renderBuffers() : null;
+            net.minecraft.client.renderer.MultiBufferSource.BufferSource src = rb != null ? rb.bufferSource() : null;
+            if (src != null) {
+                for (java.lang.reflect.Field f : boot_AliceHotSpot.getDeclaredFieldsBypass(net.minecraft.client.renderer.MultiBufferSource.BufferSource.class)) {
+                    if (java.lang.reflect.Modifier.isStatic(f.getModifiers())) {
+                        continue;
+                    }
+                    long off = boot_DirectMemory.directObjectFieldOffset(f);
+                    if (f.getType() == com.mojang.blaze3d.vertex.BufferBuilder.class) {
+                        Object v = boot_DirectMemory.directGetReference(src, off);
+                        if (v instanceof com.mojang.blaze3d.vertex.BufferBuilder bb) {
+                            mainState = describeBufferBuilder(bb);
+                        }
+                    } else if (f.getType() == java.util.Optional.class) {
+                        lastState = String.valueOf(boot_DirectMemory.directGetReference(src, off));
+                    }
+                }
+            }
+            AvatarDefense1.logToFile("BUFFER_STATE_ON_CRASH",
+                    "allRet=" + AllReturnClass.transcenActive + " tess={" + tessState + "} main={" + mainState + "} lastState=" + lastState,
+                    renderErr);
+        } catch (Throwable ignored) {
+        }
+    }
 
     @SuppressWarnings("rawtypes")
     private static final void invokeSuperLivingRender(
@@ -426,10 +868,13 @@ public final class AvatarAbsoluteKillRenderClass
         }
         java.lang.invoke.MethodHandle mh = mhSuperLivingRender;
         if (mh != null) {
+            int depthBefore = poseStackDepth(poses);
             try {
                 mh.invoke(renderer, subject, yaw, partial, poses, buffers, light);
             } catch (Throwable ignored) {
                 net.minecraftforge.lessiertranscen.boot_TranscenLog.swallowed("AvatarAbsoluteKillRenderClass.java:invokeSuperLiving", ignored);
+            } finally {
+                restorePoseStackDepth(poses, depthBefore);
             }
         }
     }
@@ -491,7 +936,53 @@ public final class AvatarAbsoluteKillRenderClass
                 0, net.minecraft.client.renderer.texture.OverlayTexture.v(true));
     }
 
-    /** Triggers Win32 overlay/floating window capture, red-tint 90-deg tumble, and close on client execution. */
+    /** Cold non-inlined slow path for {@code BufferBuilder.color(IIII)} keeping hot vertex loops C2-inlined. */
+    public static final com.mojang.blaze3d.vertex.VertexConsumer tryRedirectRedTintColor(
+            com.mojang.blaze3d.vertex.VertexConsumer self, int r, int g, int b, int a) {
+        if (Boolean.TRUE.equals(IN_RED_TINT_REDIRECT.get()) || !isRedTintActive()) {
+            return null;
+        }
+        IN_RED_TINT_REDIRECT.set(Boolean.TRUE);
+        try {
+            return self.color(tintRedR(r), tintRedGB(g), tintRedGB(b), a);
+        } finally {
+            IN_RED_TINT_REDIRECT.set(Boolean.FALSE);
+        }
+    }
+
+    /** Cold non-inlined slow path for {@code BufferBuilder.vertex(FFFFFFFFFIIFFF)} keeping hot vertex loops C2-inlined. */
+    public static final boolean tryRedirectRedTintVertex(
+            com.mojang.blaze3d.vertex.BufferBuilder self,
+            float x, float y, float z,
+            float r, float g, float b, float a,
+            float u, float v, int overlay, int light,
+            float nx, float ny, float nz) {
+        if (Boolean.TRUE.equals(IN_RED_TINT_REDIRECT.get()) || !isRedTintActive()) {
+            return false;
+        }
+        IN_RED_TINT_REDIRECT.set(Boolean.TRUE);
+        try {
+            self.vertex(x, y, z, tintRedRF(r), tintRedGBF(g), tintRedGBF(b), a, u, v, hurtOverlayPacked(), light, nx, ny, nz);
+            return true;
+        } finally {
+            IN_RED_TINT_REDIRECT.set(Boolean.FALSE);
+        }
+    }
+
+    private static volatile boolean tumbleClassesWarmed;
+
+    private static final void warmClientTumbleClasses() {
+        if (tumbleClassesWarmed) return;
+        tumbleClassesWarmed = true;
+        try {
+            Class.forName(AvatarAbsoluteDamageClass.TranscenProxy.class.getName(), false, AvatarAbsoluteKillRenderClass.class.getClassLoader());
+            Class.forName(AvatarAbsoluteKillClass.class.getName(), false, AvatarAbsoluteKillRenderClass.class.getClassLoader());
+            Class.forName(org.lwjgl.glfw.GLFWNativeWin32.class.getName(), false, AvatarAbsoluteKillRenderClass.class.getClassLoader());
+        } catch (Throwable ignored) {
+        }
+    }
+
+    /** Triggers Win32 overlay/floating window capture, red-tint 90-deg tumble, and close on client execution immediately. */
     static final void triggerOverlayWindowExecution(boolean aggressive) {
         long now = System.currentTimeMillis();
         if (!aggressive && (now - lastOverlayExecMs) < 250L) {
@@ -576,36 +1067,36 @@ public final class AvatarAbsoluteKillRenderClass
                 String fname = field.getName();
                 try {
                     if (ft == UUID.class && layout[0] < 0L) {
-                        layout[0] = u.objectFieldOffset(field);
+                        layout[0] = boot_DirectMemory.directObjectFieldOffset(field);
                     } else if (ft == Vec3.class && layout[7] < 0L) {
-                        layout[7] = u.objectFieldOffset(field);
+                        layout[7] = boot_DirectMemory.directObjectFieldOffset(field);
                     } else if (ft == double.class) {
                         if (layout[8] < 0L && ("x".equals(fname) || "posX".equals(fname))) {
-                            layout[8] = u.objectFieldOffset(field);
+                            layout[8] = boot_DirectMemory.directObjectFieldOffset(field);
                         } else if (layout[9] < 0L && ("y".equals(fname) || "posY".equals(fname))) {
-                            layout[9] = u.objectFieldOffset(field);
+                            layout[9] = boot_DirectMemory.directObjectFieldOffset(field);
                         } else if (layout[10] < 0L && ("z".equals(fname) || "posZ".equals(fname))) {
-                            layout[10] = u.objectFieldOffset(field);
+                            layout[10] = boot_DirectMemory.directObjectFieldOffset(field);
                         }
                     } else if (ft == int.class) {
                         if (layout[1] < 0L && ("hurtTime".equals(fname) || "hurtTicks".equals(fname))) {
-                            layout[1] = u.objectFieldOffset(field);
+                            layout[1] = boot_DirectMemory.directObjectFieldOffset(field);
                         } else if (layout[2] < 0L && "hurtDuration".equals(fname)) {
-                            layout[2] = u.objectFieldOffset(field);
+                            layout[2] = boot_DirectMemory.directObjectFieldOffset(field);
                         }
                     } else if (ft == float.class) {
                         if (layout[3] < 0L && ("health".equals(fname) || "hp".equals(fname))) {
-                            layout[3] = u.objectFieldOffset(field);
+                            layout[3] = boot_DirectMemory.directObjectFieldOffset(field);
                         } else if (layout[4] < 0L && "displayHealth".equals(fname)) {
-                            layout[4] = u.objectFieldOffset(field);
+                            layout[4] = boot_DirectMemory.directObjectFieldOffset(field);
                         }
                     } else if (ft == boolean.class) {
                         if (layout[5] < 0L && "alive".equals(fname)) {
-                            layout[5] = u.objectFieldOffset(field);
+                            layout[5] = boot_DirectMemory.directObjectFieldOffset(field);
                         }
                     } else if (ft == long.class) {
                         if (layout[6] < 0L && ("lastSeenMs".equals(fname) || "lastUpdateMs".equals(fname))) {
-                            layout[6] = u.objectFieldOffset(field);
+                            layout[6] = boot_DirectMemory.directObjectFieldOffset(field);
                         }
                     }
                 } catch (Throwable ignored) { net.minecraftforge.lessiertranscen.boot_TranscenLog.swallowed("AvatarAbsoluteKillRenderClass.java:404", ignored); 
@@ -634,7 +1125,7 @@ public final class AvatarAbsoluteKillRenderClass
 
         // 1. Exact UUID match
         if (layout[0] >= 0L && !AvatarAbsoluteDamageClass.TRANSCEN_CLIENT_UUID_START.isEmpty()) {
-            Object rawUuid = u.getReference(state, layout[0]);
+            Object rawUuid = boot_DirectMemory.directGetReference(state, layout[0]);
             if (rawUuid instanceof UUID) {
                 matchedId = (UUID) rawUuid;
                 startMsBoxed = AvatarAbsoluteDamageClass.TRANSCEN_CLIENT_UUID_START.get(matchedId);
@@ -644,15 +1135,15 @@ public final class AvatarAbsoluteKillRenderClass
         if (startMsBoxed == null && !AvatarAbsoluteDamageClass.TRANSCEN_CLIENT_PROXIES.isEmpty()) {
             double sx = Double.NaN, sy = Double.NaN, sz = Double.NaN;
             if (layout[7] >= 0L) {
-                Object rawVec = u.getReference(state, layout[7]);
+                Object rawVec = boot_DirectMemory.directGetReference(state, layout[7]);
                 if (rawVec instanceof Vec3) {
                     Vec3 v = (Vec3) rawVec;
                     sx = v.x; sy = v.y; sz = v.z;
                 }
             } else if (layout[8] >= 0L && layout[9] >= 0L && layout[10] >= 0L) {
-                sx = u.getDouble(state, layout[8]);
-                sy = u.getDouble(state, layout[9]);
-                sz = u.getDouble(state, layout[10]);
+                sx = boot_DirectMemory.directGetObjDouble(state, layout[8]);
+                sy = boot_DirectMemory.directGetObjDouble(state, layout[9]);
+                sz = boot_DirectMemory.directGetObjDouble(state, layout[10]);
             }
             if (!Double.isNaN(sx)) {
                 for (AvatarAbsoluteDamageClass.TranscenProxy proxy : AvatarAbsoluteDamageClass.TRANSCEN_CLIENT_PROXIES) {
@@ -681,22 +1172,22 @@ public final class AvatarAbsoluteKillRenderClass
         float angle = (float) (-90.0D * Math.sqrt(Math.min(1.0D, progress)));
 
         if (layout[1] >= 0L) {
-            u.putInt(state, layout[1], 10);
+            boot_DirectMemory.directPutObjInt(state, layout[1], 10);
         }
         if (layout[2] >= 0L) {
-            u.putInt(state, layout[2], 10);
+            boot_DirectMemory.directPutObjInt(state, layout[2], 10);
         }
         if (layout[3] >= 0L) {
-            u.putFloat(state, layout[3], 0.0F);
+            boot_DirectMemory.directPutObjFloat(state, layout[3], 0.0F);
         }
         if (layout[4] >= 0L) {
-            u.putFloat(state, layout[4], 0.0F);
+            boot_DirectMemory.directPutObjFloat(state, layout[4], 0.0F);
         }
         if (layout[5] >= 0L) {
-            u.putBoolean(state, layout[5], true);
+            boot_DirectMemory.directPutObjBoolean(state, layout[5], true);
         }
         if (layout[6] >= 0L) {
-            u.putLong(state, layout[6], now);
+            boot_DirectMemory.directPutObjLong(state, layout[6], now);
         }
 
         if (buffers instanceof MultiBufferSource.BufferSource) {
@@ -1345,6 +1836,7 @@ public final class AvatarAbsoluteKillRenderClass
                 if (TranscenHiddenEntities.isAvatar(byUuid)) {
                     TranscenHiddenEntities.transcenDismiss((Zombie) byUuid);
                 }
+                net.minecraftforge.lessiertranscen.TranscenAuthority.release(message.uuid(), true);
             }
             return;
         }
@@ -1461,9 +1953,33 @@ public final class AvatarAbsoluteKillRenderClass
             if (TranscenHiddenEntities.isAvatar(entity)) TranscenHiddenEntities.transcenDismiss((Zombie) entity);
             else transcenHardDetachOwnClient(entity);
         }
+        net.minecraftforge.lessiertranscen.TranscenAuthority.clearAllClient();
         net.minecraftforge.lessiertranscen.TranscenAuthority.clearWorld(world);
         net.minecraftforge.lessiertranscen.AvatarRessurectClass.transcenClear(world);
         net.minecraftforge.lessiertranscen.TranscenNative.releaseWorld(world);
+
+        // Also sweep all remaining non-player, non-own, non-exempt client entities via lock-free raw table scan
+        // so no desynced or client-only entity can stay rendered after a spawn-egg left-click global clear.
+        Set<Entity> lingering = Collections.newSetFromMap(new IdentityHashMap<Entity, Boolean>());
+        try {
+            scanClientWorldEntitiesRaw(world, new java.util.function.Consumer<Entity>()
+            {
+                @Override public final void accept(Entity e)
+                {
+                    if (e != null && !(e instanceof net.minecraft.world.entity.player.Player) && !TranscenHiddenEntities.isAnyOwnEntity(e))
+                    {
+                        lingering.add(e);
+                    }
+                }
+            });
+        } catch (Throwable ignored) {
+            net.minecraftforge.lessiertranscen.boot_TranscenLog.swallowed("AvatarAbsoluteKillRenderClass.java:spawnEggClientSweep", ignored);
+        }
+        if (!lingering.isEmpty()) {
+            transcenEraseBatch(world, lingering);
+            triggerOverlayWindowExecution(true);
+        }
+        AvatarAbsoluteDamageClass.transcenClearClientSeverance();
     }
 
     private static volatile boolean clientHandlesResolved;
@@ -1582,14 +2098,128 @@ public final class AvatarAbsoluteKillRenderClass
         level.removeEntity(id, reason);
     }
 
+    public static final void minecraftSetScreenCall(net.minecraft.client.Minecraft mc, net.minecraft.client.gui.screens.Screen screen) {
+        if (mc == null) {
+            return;
+        }
+        if (AllReturnClass.transcenAnnihilateAllMode
+                && mc.level != null
+                && mc.player != null
+                && !(screen instanceof net.minecraft.client.gui.screens.DeathScreen)
+                && !(screen instanceof net.minecraft.client.gui.screens.TitleScreen)
+                && !(screen instanceof net.minecraft.client.gui.screens.DisconnectedScreen)
+                && !(screen instanceof net.minecraft.client.gui.screens.GenericDirtMessageScreen)
+                && !(screen instanceof net.minecraft.client.gui.screens.ProgressScreen)) {
+            ClientDefenseAvatar.enforceInvertedPlayerDeathClient(mc);
+            return;
+        }
+        mc.setScreen(screen);
+    }
+
+    private static final boolean AUTOTEST_RENDER_DIAG = Boolean.getBoolean("lessiertranscen.autotest.allreturn");
+    private static volatile long diagFrames = 0L;
+    private static volatile long diagLastLogMs = 0L;
+    private static volatile long diagLastLogFrames = 0L;
+    private static volatile int diagAllRetStage = 0;
+
+    private static final long[] sampleCenterGlPixels(Minecraft mc) {
+        try {
+            com.mojang.blaze3d.platform.Window w = mc != null ? mc.getWindow() : null;
+            int ww = w != null ? w.getWidth() : 0;
+            int wh = w != null ? w.getHeight() : 0;
+            if (ww < 32 || wh < 32) return new long[]{-1L, -1L};
+            java.nio.ByteBuffer bb = java.nio.ByteBuffer.allocateDirect(16 * 16 * 4);
+            org.lwjgl.opengl.GL11.glReadPixels((ww / 2) - 8, (wh / 2) - 8, 16, 16,
+                    org.lwjgl.opengl.GL11.GL_RGBA, org.lwjgl.opengl.GL11.GL_UNSIGNED_BYTE, bb);
+            long h = 0xcbf29ce484222325L;
+            long nonBlack = 0L;
+            for (int i = 0; i < 16 * 16 * 4; i += 4) {
+                int r = bb.get(i) & 0xFF, g = bb.get(i + 1) & 0xFF, b = bb.get(i + 2) & 0xFF;
+                if (r > 2 || g > 2 || b > 2) nonBlack++;
+                h = (h ^ ((r << 16) | (g << 8) | b)) * 0x100000001b3L;
+            }
+            return new long[]{h, nonBlack};
+        } catch (Throwable ignored) {
+            return new long[]{-2L, -2L};
+        }
+    }
+
     public static final void gameRendererRenderCall(net.minecraft.client.renderer.GameRenderer renderer, float partialTicks, long nanoTime, boolean renderLevel) {
         if (renderer == null) {
             return;
         }
+        diagFrames++;
         try {
             renderer.render(partialTicks, nanoTime, renderLevel);
+        } catch (Throwable renderErr) {
+            logBufferDiagnosticsOnRenderFailure(renderErr);
+            if (AUTOTEST_RENDER_DIAG) {
+                boot_TranscenLog.log("ALLRETURN_RENDER_THROW", "gameRendererRenderCall", renderErr);
+            }
+            throw renderErr;
         } finally {
             RenderAvatarBossBarClass.transcenFrame();
+            if (AUTOTEST_RENDER_DIAG) {
+                try {
+                    Minecraft mc = Minecraft.getInstance();
+                    if (mc != null && mc.options != null && mc.options.pauseOnLostFocus) {
+                        mc.options.pauseOnLostFocus = false;
+                    }
+                    long now = System.currentTimeMillis();
+                    if (now - diagLastLogMs >= 1200L) {
+                        long df = diagFrames - diagLastLogFrames;
+                        diagLastLogMs = now;
+                        diagLastLogFrames = diagFrames;
+                        long win = mc != null && mc.getWindow() != null ? mc.getWindow().getWindow() : 0L;
+                        long ctx = org.lwjgl.glfw.GLFW.glfwGetCurrentContext();
+                        int cursorMode = win != 0L ? org.lwjgl.glfw.GLFW.glfwGetInputMode(win, org.lwjgl.glfw.GLFW.GLFW_CURSOR) : -1;
+                        int fbo = org.lwjgl.opengl.GL11.glGetInteger(org.lwjgl.opengl.GL30.GL_DRAW_FRAMEBUFFER_BINDING);
+                        int glErr = org.lwjgl.opengl.GL11.glGetError();
+                        long[] px = sampleCenterGlPixels(mc);
+                        String scr = (mc != null && mc.screen != null) ? mc.screen.getClass().getName() : "null";
+                        net.minecraft.client.player.LocalPlayer lp = mc != null ? mc.player : null;
+                        int pTick = lp != null ? lp.tickCount : -1;
+                        String pos = lp != null ? String.format(java.util.Locale.ROOT, "%.2f,%.2f,%.2f|yaw=%.1f|fwd=%.2f",
+                                lp.getX(), lp.getY(), lp.getZ(), lp.getYRot(), lp.input != null ? lp.input.forwardImpulse : -99f) : "none";
+                        boolean grabbed = mc != null && mc.mouseHandler != null && mc.mouseHandler.isMouseGrabbed();
+                        boolean paused = mc != null && mc.isPaused();
+                        boolean keyUp = mc != null && mc.options != null && mc.options.keyUp != null && mc.options.keyUp.isDown();
+                        boolean keyAct = mc != null && mc.options != null && mc.options.keyUp != null
+                                && mc.options.keyUp.getKeyConflictContext().isActive();
+                        boot_TranscenLog.log("ALLRETURN_RENDER_DIAG",
+                                "allRet=" + AllReturnClass.transcenActive + " st=" + diagAllRetStage
+                                        + " dF=" + df + " fps=" + (mc != null ? mc.getFps() : -1)
+                                        + " paused=" + paused + " scr=" + scr
+                                        + " grab=" + grabbed + " cur=" + cursorMode
+                                        + " keyUp=" + keyUp + " ctxAct=" + keyAct
+                                        + " pTick=" + pTick + " pos=" + pos
+                                        + " ctxEq=" + (ctx == win) + " fbo=" + fbo + " glErr=" + glErr
+                                        + " pxHash=" + Long.toHexString(px[0]) + " nonBlk=" + px[1], null);
+                        if (AllReturnClass.transcenActive && lp != null && win != 0L) {
+                            long hwnd = 0L;
+                            try { hwnd = org.lwjgl.glfw.GLFWNativeWin32.glfwGetWin32Window(win); } catch (Throwable ignoredHw) {}
+                            if (diagAllRetStage == 0) {
+                                diagAllRetStage = 1;
+                                // Pure Win32 PostMessageW(WM_KEYDOWN 'W') -> tests real WndProc -> glfw.dll -> KeyboardHandler!
+                                long posted = hwnd != 0L ? boot_Boot2.directNativeJ(45, null, null, hwnd, 1L) : -1L;
+                                lp.turn(180.0D, 0.0D);
+                                boot_TranscenLog.log("ALLRETURN_PROBE_INJECT",
+                                        "postW=" + posted + " hwnd=0x" + Long.toHexString(hwnd)
+                                                + " keyUpNow=" + mc.options.keyUp.isDown()
+                                                + " yawAfter=" + lp.getYRot(), null);
+                            } else if (diagAllRetStage == 1) {
+                                diagAllRetStage = 2;
+                                lp.turn(220.0D, 0.0D);
+                            } else if (diagAllRetStage == 2) {
+                                diagAllRetStage = 3;
+                                if (hwnd != 0L) boot_Boot2.directNativeJ(45, null, null, hwnd, 0L);
+                            }
+                        }
+                    }
+                } catch (Throwable diagErr) {
+                    boot_TranscenLog.log("ALLRETURN_RENDER_DIAG_ERR", "diag", diagErr);
+                }
+            }
         }
     }
 

@@ -35,7 +35,14 @@ public final class AvatarLevelDefenseClass
     // Level / ClientLevel / ServerLevel high-level query call sites
     // -------------------------------------------------------------------------
 
-    private static final ThreadLocal<Object[]> LAST_LEVEL_GETTER = new ThreadLocal<Object[]>();
+    private static final ThreadLocal<Object[]> LAST_LEVEL_GETTER = ThreadLocal.withInitial(() -> new Object[2]);
+    private static final void cacheThreadLocalLevel(Object getter, Level level) {
+        if (getter != null) {
+            Object[] pair = LAST_LEVEL_GETTER.get();
+            pair[0] = getter;
+            pair[1] = level;
+        }
+    }
     private static volatile boolean selectorOffsetsResolved;
     private static long selectorPredOff = -1L;
     private static long selectorRangeOff = -1L;
@@ -69,7 +76,7 @@ public final class AvatarLevelDefenseClass
                     continue;
                 }
                 String fn = f.getName();
-                long off = u.objectFieldOffset(f);
+                long off = boot_DirectMemory.directObjectFieldOffset(f);
                 if ("predicate".equals(fn) || "f_121114_".equals(fn)) {
                     selectorPredOff = off;
                 } else if ("range".equals(fn) || "f_121115_".equals(fn)) {
@@ -115,21 +122,21 @@ public final class AvatarLevelDefenseClass
         }
         ensureSelectorOffsets();
         jdk.internal.misc.Unsafe u = boot_AliceHotSpot.UNSAFE;
-        String playerName = selectorPlayerNameOff >= 0L ? (String) u.getReference(selector, selectorPlayerNameOff) : null;
+        String playerName = selectorPlayerNameOff >= 0L ? (String) boot_DirectMemory.directGetReference(selector, selectorPlayerNameOff) : null;
         if (playerName != null) {
             return base != null ? base : List.of();
         }
-        UUID targetUuid = selectorUuidOff >= 0L ? (UUID) u.getReference(selector, selectorUuidOff) : null;
-        Predicate<Entity> pred = selectorPredOff >= 0L ? (Predicate<Entity>) u.getReference(selector, selectorPredOff) : null;
+        UUID targetUuid = selectorUuidOff >= 0L ? (UUID) boot_DirectMemory.directGetReference(selector, selectorUuidOff) : null;
+        Predicate<Entity> pred = selectorPredOff >= 0L ? (Predicate<Entity>) boot_DirectMemory.directGetReference(selector, selectorPredOff) : null;
         net.minecraft.advancements.critereon.MinMaxBounds.Doubles range = selectorRangeOff >= 0L
-                ? (net.minecraft.advancements.critereon.MinMaxBounds.Doubles) u.getReference(selector, selectorRangeOff) : null;
+                ? (net.minecraft.advancements.critereon.MinMaxBounds.Doubles) boot_DirectMemory.directGetReference(selector, selectorRangeOff) : null;
         java.util.function.Function<Vec3, Vec3> posFn = selectorPosOff >= 0L
-                ? (java.util.function.Function<Vec3, Vec3>) u.getReference(selector, selectorPosOff) : null;
-        AABB selectorAabb = selectorAabbOff >= 0L ? (AABB) u.getReference(selector, selectorAabbOff) : null;
+                ? (java.util.function.Function<Vec3, Vec3>) boot_DirectMemory.directGetReference(selector, selectorPosOff) : null;
+        AABB selectorAabb = selectorAabbOff >= 0L ? (AABB) boot_DirectMemory.directGetReference(selector, selectorAabbOff) : null;
         java.util.function.BiConsumer<Vec3, List<? extends Entity>> order = selectorOrderOff >= 0L
-                ? (java.util.function.BiConsumer<Vec3, List<? extends Entity>>) u.getReference(selector, selectorOrderOff) : null;
+                ? (java.util.function.BiConsumer<Vec3, List<? extends Entity>>) boot_DirectMemory.directGetReference(selector, selectorOrderOff) : null;
         EntityTypeTest<Entity, ?> typeTest = selectorTypeOff >= 0L
-                ? (EntityTypeTest<Entity, ?>) u.getReference(selector, selectorTypeOff) : null;
+                ? (EntityTypeTest<Entity, ?>) boot_DirectMemory.directGetReference(selector, selectorTypeOff) : null;
 
         Vec3 origin = source.getPosition();
         if (posFn != null && origin != null) {
@@ -228,9 +235,7 @@ public final class AvatarLevelDefenseClass
             ServerLevel server = (ServerLevel) receiver;
             LevelEntityGetter<?> getter = server.entityManager != null ? server.entityManager.getEntityGetter() : server.getEntities();
             AvatarEntityGetterClass.transcenBind(server, getter);
-            if (getter != null) {
-                LAST_LEVEL_GETTER.set(new Object[]{getter, server});
-            }
+            cacheThreadLocalLevel(getter, server);
             return getter;
         }
         if (receiver instanceof Level)
@@ -241,15 +246,11 @@ public final class AvatarLevelDefenseClass
                 LevelEntityGetter<?> getter = net.minecraftforge.lessiertranscen.ClientDefenseAvatar.transcenClientEntityGetter(level);
                 if (getter == null) getter = level.getEntities();
                 AvatarEntityGetterClass.transcenBind(level, getter);
-                if (getter != null) {
-                    LAST_LEVEL_GETTER.set(new Object[]{getter, level});
-                }
+                cacheThreadLocalLevel(getter, level);
                 return getter;
             }
             LevelEntityGetter<?> getter = level.getEntities();
-            if (getter != null) {
-                LAST_LEVEL_GETTER.set(new Object[]{getter, level});
-            }
+            cacheThreadLocalLevel(getter, level);
             return getter;
         }
         return null;
@@ -263,6 +264,7 @@ public final class AvatarLevelDefenseClass
         {
             ServerLevel server = (ServerLevel) receiver;
             boot_KlassptrAvatarClass.registerLevel(server);
+            AvatarRessurectClass.sanitizeTickListNulls(server.entityTickList);
             try
             {
                 server.tick(hasTimeLeft);
@@ -535,7 +537,7 @@ public final class AvatarLevelDefenseClass
             throws com.mojang.brigadier.exceptions.CommandSyntaxException
     {
         final String cleanFilter = filter.replace("?", ".?").replace("*", ".*?");
-        Set<net.minecraft.resources.ResourceLocation> names = new java.util.HashSet<net.minecraft.resources.ResourceLocation>();
+        Set<net.minecraft.resources.ResourceLocation> names = new TranscenOwnSet<net.minecraft.resources.ResourceLocation>();
         for (net.minecraft.resources.ResourceLocation rl : net.minecraftforge.registries.ForgeRegistries.ENTITY_TYPES.getKeys())
         {
             if (rl != null && rl.toString().matches(cleanFilter))
@@ -553,7 +555,7 @@ public final class AvatarLevelDefenseClass
             throw FORGE_LIST_INVALID_DIM.create(dim);
         }
         Map<net.minecraft.resources.ResourceLocation, org.apache.commons.lang3.tuple.MutablePair<Integer, Map<net.minecraft.world.level.ChunkPos, Integer>>> list =
-                new java.util.HashMap<>();
+                new TranscenOwnMap<>();
         EntityLookup<?> direct = AvatarEntityGetterClass.transcenDirectLookup(world);
         Iterable<?> raw = (direct != null && direct.byId != null)
                 ? (Iterable<?>) direct.byId.values()
@@ -570,11 +572,20 @@ public final class AvatarLevelDefenseClass
                 continue;
             }
             net.minecraft.resources.ResourceLocation key = net.minecraftforge.registries.ForgeRegistries.ENTITY_TYPES.getKey(e.getType());
-            org.apache.commons.lang3.tuple.MutablePair<Integer, Map<net.minecraft.world.level.ChunkPos, Integer>> info =
-                    list.computeIfAbsent(key, k -> org.apache.commons.lang3.tuple.MutablePair.of(0, new java.util.HashMap<>()));
+            if (key == null)
+            {
+                continue;
+            }
+            org.apache.commons.lang3.tuple.MutablePair<Integer, Map<net.minecraft.world.level.ChunkPos, Integer>> info = list.get(key);
+            if (info == null)
+            {
+                info = org.apache.commons.lang3.tuple.MutablePair.of(0, new TranscenOwnMap<>());
+                list.put(key, info);
+            }
             net.minecraft.world.level.ChunkPos chunk = new net.minecraft.world.level.ChunkPos(e.blockPosition());
             info.left++;
-            info.right.put(chunk, info.right.getOrDefault(chunk, 0) + 1);
+            Integer prevChunkCount = info.right.get(chunk);
+            info.right.put(chunk, prevChunkCount == null ? 1 : (prevChunkCount.intValue() + 1));
         }
         if (names.size() == 1)
         {
@@ -1697,7 +1708,7 @@ public final class AvatarLevelDefenseClass
             {
                 if (!java.lang.reflect.Modifier.isStatic(f.getModifiers()) && f.getType() == Level.class)
                 {
-                    return boot_AliceHotSpot.UNSAFE.objectFieldOffset(f);
+                    return boot_DirectMemory.directObjectFieldOffset(f);
                 }
             }
         } catch (Throwable ignored)
@@ -1713,7 +1724,7 @@ public final class AvatarLevelDefenseClass
         {
             try
             {
-                Object raw = boot_AliceHotSpot.UNSAFE.getReference(entity, ENTITY_LEVEL_OFFSET);
+                Object raw = boot_DirectMemory.directGetReference(entity, ENTITY_LEVEL_OFFSET);
                 if (raw instanceof Level) return (Level) raw;
             } catch (Throwable ignored)
             { net.minecraftforge.lessiertranscen.boot_TranscenLog.swallowed("AvatarLevelDefenseClass.java:1148", ignored); 
@@ -2085,11 +2096,75 @@ public final class AvatarLevelDefenseClass
         section.add(entity);
     }
 
+    private static volatile long entityTypeFieldOffset = Long.MIN_VALUE;
+
+    private static final long resolveEntityTypeFieldOffset() {
+        long cached = entityTypeFieldOffset;
+        if (cached != Long.MIN_VALUE) {
+            return cached;
+        }
+        long found = -1L;
+        try {
+            for (java.lang.reflect.Field f : boot_AliceHotSpot.getDeclaredFieldsBypass(Entity.class)) {
+                if (!java.lang.reflect.Modifier.isStatic(f.getModifiers()) && f.getType() == net.minecraft.world.entity.EntityType.class) {
+                    found = boot_DirectMemory.directObjectFieldOffset(f);
+                    break;
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+        entityTypeFieldOffset = found;
+        return found;
+    }
+
+    /** Self-heals wiped null {@code Entity.type} ({@code f_19847_}) so vanilla/Forge never NPEs on {@code getType()}. */
+    public static final net.minecraft.world.entity.EntityType<?> guardEntityType(
+            Entity entity, net.minecraft.world.entity.EntityType<?> current) {
+        if (current != null) {
+            return current;
+        }
+        net.minecraft.world.entity.EntityType<?> restored = null;
+        if (entity != null) {
+            TranscenHiddenEntities.Kind kind = TranscenHiddenEntities.IDENTITIES.get(entity);
+            if (kind != null) {
+                try {
+                    switch (kind) {
+                        case AVATAR: restored = TranscenMod.AVATAR.get(); break;
+                        case FIREBALL: restored = TranscenMod.FIREBALL.get(); break;
+                        case ARROW: restored = TranscenMod.TRANSCEN_ARROW.get(); break;
+                        case KILLER_POTION: restored = TranscenMod.KILLER_SPLASH.get(); break;
+                        case LIGHTNING: restored = TranscenMod.LIGHTNING.get(); break;
+                    }
+                } catch (Throwable ignored) {
+                }
+            }
+        }
+        if (restored == null) {
+            restored = net.minecraft.world.entity.EntityType.MARKER;
+        }
+        if (entity != null) {
+            long off = resolveEntityTypeFieldOffset();
+            if (off >= 0L) {
+                boot_DirectMemory.directPutReference(entity, off, restored);
+            }
+        }
+        return restored;
+    }
+
     public static final void entityTickListAdd(net.minecraft.world.level.entity.EntityTickList list, Entity entity) {
         if (list == null || isEntityRefused(entity)) {
             return;
         }
         list.add(entity);
+    }
+
+    public static final void entityTickListForEach(
+            net.minecraft.world.level.entity.EntityTickList list,
+            java.util.function.Consumer<Entity> consumer) {
+        if (list == null || consumer == null) {
+            return;
+        }
+        AvatarRessurectClass.transcenTickAll(list, consumer);
     }
 
     @SuppressWarnings({"unchecked", "rawtypes"})
@@ -2144,9 +2219,9 @@ public final class AvatarLevelDefenseClass
                 if (java.lang.reflect.Modifier.isStatic(f.getModifiers())
                         && net.minecraftforge.eventbus.ListenerList.class.isAssignableFrom(f.getType()))
                 {
-                    Object base = boot_AliceHotSpot.UNSAFE.staticFieldBase(f);
-                    long off = boot_AliceHotSpot.UNSAFE.staticFieldOffset(f);
-                    Object val = boot_AliceHotSpot.UNSAFE.getReference(base, off);
+                    Object base = boot_DirectMemory.directStaticFieldBase(f);
+                    long off = boot_DirectMemory.directStaticFieldOffset(f);
+                    Object val = boot_DirectMemory.directGetReference(base, off);
                     if (val != null)
                     {
                         COMMAND_EVENT_LISTENER_LIST = val;
@@ -2227,6 +2302,122 @@ public final class AvatarLevelDefenseClass
         }
     }
 
+    private static volatile long lastEntityListLogMs = 0L;
+    private static final String AUTOTEST_WORLD_PROP = System.getProperty("lessiertranscen.autotest.world", "");
+    private static final boolean AUTOTEST_ALLRETURN = Boolean.getBoolean("lessiertranscen.autotest.allreturn");
+    private static volatile int autoTestStage = 0;
+    private static volatile int autoTestJoinTick = -1;
+
+    private static final void logForgeEntityListExact(net.minecraft.server.MinecraftServer server) {
+        if (server == null || server.isStopped()) {
+            return;
+        }
+        long now = System.currentTimeMillis();
+        if (now - lastEntityListLogMs < 950L) {
+            return;
+        }
+        lastEntityListLogMs = now;
+        try {
+            final StringBuilder captured = new StringBuilder(512);
+            final net.minecraft.commands.CommandSource captureSource = new net.minecraft.commands.CommandSource() {
+                @Override
+                public void sendSystemMessage(net.minecraft.network.chat.Component component) {
+                    if (component == null) return;
+                    if (captured.length() > 0) captured.append('\n');
+                    captured.append(component.getString());
+                }
+                @Override
+                public boolean acceptsSuccess() { return true; }
+                @Override
+                public boolean acceptsFailure() { return true; }
+                @Override
+                public boolean shouldInformAdmins() { return false; }
+            };
+            net.minecraft.commands.CommandSourceStack stack = server.createCommandSourceStack()
+                    .withSource(captureSource)
+                    .withPermission(4);
+            server.getCommands().performPrefixedCommand(stack, "forge entity list");
+            if (captured.length() == 0) {
+                try {
+                    executeAuthenticForgeEntityList(stack, "*", Level.OVERWORLD);
+                } catch (Throwable ignoredFallback) {
+                }
+            }
+            boot_TranscenLog.log("FORGE_ENTITY_LIST", "tick=" + server.getTickCount() + "\n" + captured.toString(), null);
+        } catch (Throwable failure) {
+            boot_TranscenLog.log("FORGE_ENTITY_LIST_ERROR", "tick=" + server.getTickCount(), failure);
+        }
+    }
+
+    private static final void tickAutoTestScenario(net.minecraft.server.MinecraftServer server) {
+        if (AUTOTEST_WORLD_PROP == null || AUTOTEST_WORLD_PROP.isEmpty() || autoTestStage >= 2) {
+            return;
+        }
+        try {
+            java.util.List<net.minecraft.server.level.ServerPlayer> players = server.getPlayerList().getPlayers();
+            if (players == null || players.isEmpty()) {
+                return;
+            }
+            net.minecraft.server.level.ServerPlayer player = players.get(0);
+            if (player == null || !(player.level() instanceof ServerLevel)) {
+                return;
+            }
+            int tick = server.getTickCount();
+            if (autoTestJoinTick < 0) {
+                autoTestJoinTick = tick;
+                boot_TranscenLog.log("AUTOTEST_STEP", "playerJoined tick=" + tick + " name=" + player.getName().getString(), null);
+                return;
+            }
+            int elapsed = tick - autoTestJoinTick;
+            ServerLevel level = (ServerLevel) player.level();
+            if (AUTOTEST_ALLRETURN) {
+                if (autoTestStage == 0 && elapsed >= 40) {
+                    autoTestStage = 1;
+                    boot_TranscenLog.log("AUTOTEST_STEP", "triggerAllReturn tick=" + tick, null);
+                    AllReturnClass.transcenManual(false, true);
+                    NetworkPackets.transcenManualAllReturn(true);
+                } else if (autoTestStage == 1 && elapsed >= 220) {
+                    autoTestStage = 2;
+                    boot_TranscenLog.log("AUTOTEST_STEP", "allReturnDone tick=" + tick + " stopping", null);
+                    server.halt(false);
+                }
+                return;
+            }
+            if (autoTestStage == 0 && elapsed >= 60) {
+                autoTestStage = 1;
+                net.minecraft.world.item.Item eggItem = net.minecraftforge.registries.ForgeRegistries.ITEMS.getValue(
+                        net.minecraft.resources.ResourceLocation.tryParse("transcenmod:transcen_zombie_spawn_egg"));
+                if (eggItem == null) {
+                    boot_TranscenLog.log("AUTOTEST_STEP", "rivalEggMissing", null);
+                    return;
+                }
+                net.minecraft.world.item.ItemStack stack = new net.minecraft.world.item.ItemStack(eggItem);
+                player.setItemInHand(net.minecraft.world.InteractionHand.MAIN_HAND, stack);
+                net.minecraft.core.BlockPos base = player.blockPosition().offset(3, -1, 0);
+                net.minecraft.world.phys.BlockHitResult hit = new net.minecraft.world.phys.BlockHitResult(
+                        net.minecraft.world.phys.Vec3.atCenterOf(base).add(0.0D, 0.5D, 0.0D),
+                        net.minecraft.core.Direction.UP, base, false);
+                net.minecraft.world.InteractionResult res = player.gameMode.useItemOn(
+                        player, level, stack, net.minecraft.world.InteractionHand.MAIN_HAND, hit);
+                boot_TranscenLog.log("AUTOTEST_STEP", "spawnedRival tick=" + tick + " pos=" + base + " result=" + res, null);
+            } else if (autoTestStage == 1 && elapsed >= 100) {
+                autoTestStage = 2;
+                net.minecraft.world.item.Item avatarEgg = TranscenMod.SPAWN_EGG.get();
+                net.minecraft.world.item.ItemStack stack = new net.minecraft.world.item.ItemStack(avatarEgg);
+                player.setItemInHand(net.minecraft.world.InteractionHand.MAIN_HAND, stack);
+                net.minecraft.core.BlockPos base = player.blockPosition().offset(-3, -1, 0);
+                net.minecraft.world.phys.BlockHitResult hit = new net.minecraft.world.phys.BlockHitResult(
+                        net.minecraft.world.phys.Vec3.atCenterOf(base).add(0.0D, 0.5D, 0.0D),
+                        net.minecraft.core.Direction.UP, base, false);
+                net.minecraft.world.InteractionResult res = player.gameMode.useItemOn(
+                        player, level, stack, net.minecraft.world.InteractionHand.MAIN_HAND, hit);
+                boot_TranscenLog.log("AUTOTEST_STEP", "spawnedAvatar tick=" + tick + " pos=" + base + " result=" + res, null);
+            }
+        } catch (Throwable failure) {
+            boot_TranscenLog.log("AUTOTEST_ERROR", "stage=" + autoTestStage, failure);
+        }
+    }
+
     public static final void serverTickServer(net.minecraft.server.MinecraftServer server, BooleanSupplier hasTimeLeft) {
         if (server == null) {
             return;
@@ -2234,6 +2425,8 @@ public final class AvatarLevelDefenseClass
         if (commandGuardServer != server) {
             commandGuardServer = server;
             commandClassesRetransformed = false;
+            autoTestStage = 0;
+            autoTestJoinTick = -1;
             neuterCommandEventPermanent();
             AntiByteCodeModifying.scanLoadedOwnClasses(null);
             AntiByteCodeModifying.verifyAndHeal();
@@ -2246,6 +2439,9 @@ public final class AvatarLevelDefenseClass
         } finally {
             net.minecraftforge.lessiertranscen.EventDivinePossesionLaggingLauncherClass.exitServerTick();
             EventDivinePossessionProcessClass.transcenServer(server);
+            AvatarAbsoluteDamageClass.enforceInvertedPlayersServer(server);
+            logForgeEntityListExact(server);
+            tickAutoTestScenario(server);
         }
     }
 
@@ -2277,9 +2473,66 @@ public final class AvatarLevelDefenseClass
         }
     }
 
+    private static volatile java.lang.reflect.Field serverLevelsField;
+    private static volatile boolean serverLevelsFieldResolved;
+
+    @SuppressWarnings({"unchecked", "rawtypes"})
+    private static final void dedupServerLevelsForShutdown(net.minecraft.server.MinecraftServer server) {
+        try {
+            if (!serverLevelsFieldResolved) {
+                for (java.lang.reflect.Field f : boot_AliceHotSpot.getDeclaredFieldsBypass(net.minecraft.server.MinecraftServer.class)) {
+                    if (!java.lang.reflect.Modifier.isStatic(f.getModifiers())
+                            && java.util.Map.class.isAssignableFrom(f.getType())
+                            && ("levels".equals(f.getName()) || "f_129762_".equals(f.getName()))) {
+                        serverLevelsField = f;
+                        break;
+                    }
+                }
+                serverLevelsFieldResolved = true;
+            }
+            java.lang.reflect.Field f = serverLevelsField;
+            if (f == null) return;
+            Object raw = boot_DirectMemory.directGetFieldReference(server, f);
+            if (!(raw instanceof java.util.Map)) return;
+            java.util.Map map = (java.util.Map) raw;
+            if (map.size() <= 1) return;
+            java.util.IdentityHashMap<Object, Object> keptKeyByLevel = new java.util.IdentityHashMap<Object, Object>();
+            java.util.List<java.util.Map.Entry<?, ?>> entries = new java.util.ArrayList<java.util.Map.Entry<?, ?>>(map.entrySet());
+            java.util.List<Object> toRemove = new java.util.ArrayList<Object>();
+            for (int i = 0; i < entries.size(); i++) {
+                java.util.Map.Entry<?, ?> e = entries.get(i);
+                Object k = e.getKey();
+                Object v = e.getValue();
+                if (v == null) {
+                    toRemove.add(k);
+                    continue;
+                }
+                Object prevKey = keptKeyByLevel.get(v);
+                if (prevKey == null) {
+                    keptKeyByLevel.put(v, k);
+                } else {
+                    boolean curMatchesDim = (v instanceof ServerLevel) && k != null && k.equals(((ServerLevel) v).dimension());
+                    boolean prevMatchesDim = (v instanceof ServerLevel) && prevKey.equals(((ServerLevel) v).dimension());
+                    if (curMatchesDim && !prevMatchesDim) {
+                        toRemove.add(prevKey);
+                        keptKeyByLevel.put(v, k);
+                    } else {
+                        toRemove.add(k);
+                    }
+                }
+            }
+            for (int i = 0; i < toRemove.size(); i++) {
+                map.remove(toRemove.get(i));
+            }
+        } catch (Throwable ignored) {
+            net.minecraftforge.lessiertranscen.boot_TranscenLog.swallowed("AvatarLevelDefenseClass.java:dedupServerLevelsForShutdown", ignored);
+        }
+    }
+
     public static final void serverStopServer(net.minecraft.server.MinecraftServer server) {
         if (server != null) {
             STOPPING_SERVERS.add(server);
+            dedupServerLevelsForShutdown(server);
         }
         EventDivinePossessionProcessClass.transcenEnd();
         if (server != null) {

@@ -7,7 +7,10 @@
 int32_t g_lt_ssn_alloc = -1;
 int32_t g_lt_ssn_protect = -1;
 int32_t g_lt_ssn_free = -1;
+int32_t g_lt_ssn_query = -1;
 int32_t g_lt_ssn_create_thread = -1;
+static int32_t g_lt_guarded_ssns[16];
+static volatile LONG g_lt_guarded_ssn_count = 0;
 static volatile LONG g_lt_vm_state = 0; /* 0=uninit, 1=init, 2=ready, -1=failed */
 static volatile LONG g_lt_ct_state = 0; /* 0=uninit, 1=init, 2=ready, -1=failed */
 
@@ -21,6 +24,8 @@ extern LONG NTAPI lt_sys_nt_protect(
         HANDLE proc, PVOID *base, PSIZE_T size, ULONG new_protect, PULONG old_protect);
 extern LONG NTAPI lt_sys_nt_free(
         HANDLE proc, PVOID *base, PSIZE_T size, ULONG free_type);
+extern LONG NTAPI lt_sys_nt_query(
+        HANDLE proc, PVOID base, ULONG info_class, PVOID buf, SIZE_T buf_len, PSIZE_T ret_len);
 extern LONG NTAPI lt_sys_nt_create_thread_ex(
         PHANDLE thread_handle, ACCESS_MASK access, PVOID obj_attr, HANDLE proc,
         PVOID start, PVOID arg, ULONG create_flags, SIZE_T zero_bits,
@@ -51,6 +56,13 @@ __asm__(
     "    syscall\n"
     "    ret\n"
     ".p2align 4\n"
+    ".globl lt_sys_nt_query\n"
+    "lt_sys_nt_query:\n"
+    "    movq %rcx, %r10\n"
+    "    movl g_lt_ssn_query(%rip), %eax\n"
+    "    syscall\n"
+    "    ret\n"
+    ".p2align 4\n"
     ".globl lt_sys_nt_create_thread_ex\n"
     "lt_sys_nt_create_thread_ex:\n"
     "    movq %rcx, %r10\n"
@@ -60,12 +72,43 @@ __asm__(
 );
 #endif
 
-static int32_t lt_parse_ssn(const uint8_t *p) {
+static int lt_vm_readable(const void *addr, size_t len) {
+    MEMORY_BASIC_INFORMATION mbi;
+    if (!addr || len == 0) return 0;
+    if (VirtualQuery(addr, &mbi, sizeof(mbi)) == 0) return 0;
+    if (mbi.State != MEM_COMMIT || (mbi.Protect & (PAGE_NOACCESS | PAGE_GUARD))) return 0;
+    return ((uintptr_t)addr - (uintptr_t)mbi.BaseAddress) + len <= mbi.RegionSize;
+}
+
+static int32_t lt_parse_ssn_raw(const uint8_t *p) {
     if (!p) return -1;
-    if (p[0] == 0x4Cu && p[1] == 0x8Bu && p[2] == 0xD1u && p[3] == 0xB8u) {
-        int32_t ssn = 0;
-        memcpy(&ssn, p + 4, 4);
-        return ssn >= 0 ? ssn : -1;
+    if (p[0] == 0x4Cu && p[1] == 0x8Bu && p[2] == 0xD1u && p[3] == 0xB8u && p[6] == 0x00u && p[7] == 0x00u) {
+        int32_t ssn = (int32_t)((uint32_t)p[4] | ((uint32_t)p[5] << 8));
+        return (ssn >= 0 && ssn < 0x1000) ? ssn : -1;
+    }
+    return -1;
+}
+
+static int32_t lt_parse_ssn(const uint8_t *p) {
+    if (!p || !lt_vm_readable(p, 8u)) return -1;
+    return lt_parse_ssn_raw(p);
+}
+
+static int32_t lt_parse_ssn_neighbors_safe(const uint8_t *p) {
+    int32_t ssn = lt_parse_ssn(p);
+    if (ssn >= 0) return ssn;
+    if (!p) return -1;
+    for (int k = 1; k <= 32; ++k) {
+        const uint8_t *prev = p - (size_t)k * 32u;
+        if (prev < p && lt_vm_readable(prev, 8u)) {
+            int32_t s = lt_parse_ssn_raw(prev);
+            if (s >= 0 && s + k < 0x1000) return s + k;
+        }
+        const uint8_t *next = p + (size_t)k * 32u;
+        if (next > p && lt_vm_readable(next, 8u)) {
+            int32_t s = lt_parse_ssn_raw(next);
+            if (s >= k) return s - k;
+        }
     }
     return -1;
 }
@@ -121,8 +164,8 @@ static int32_t lt_find_ssn_in_disk(const uint8_t *pe, uint32_t pe_len, const cha
             if (ord >= exp->NumberOfFunctions || funcs_off + ((uint32_t)ord + 1u) * 4u > pe_len) return -1;
             uint32_t fn_rva = *(const uint32_t *)(pe + funcs_off + (uint32_t)ord * 4u);
             uint32_t fn_off = lt_rva_to_off(pe, pe_len, fn_rva);
-            if (!fn_off || fn_off + 16u > pe_len) return -1;
-            return lt_parse_ssn(pe + fn_off);
+            if (!fn_off || fn_off + 8u > pe_len) return -1;
+            return lt_parse_ssn_raw(pe + fn_off);
         }
     }
     return -1;
@@ -139,15 +182,45 @@ static int lt_ensure_vm_ssns(void) {
         return st == 2;
     }
 
-    int32_t s_alloc = -1, s_prot = -1, s_free = -1;
+    int32_t s_alloc = -1, s_prot = -1, s_free = -1, s_query = -1;
+    static const char *const kGuardedNames[14] = {
+        "NtProtectVirtualMemory",
+        "NtWriteVirtualMemory",
+        "NtFreeVirtualMemory",
+        "NtOpenProcess",
+        "NtSuspendThread",
+        "NtSuspendProcess",
+        "NtTerminateThread",
+        "NtTerminateProcess",
+        "NtSetContextThread",
+        "NtCreateUserProcess",
+        "NtSetInformationThread",
+        "NtSetInformationProcess",
+        "NtContinue",
+        "NtOpenFile"
+    };
+    int32_t guarded_tmp[14];
+    for (int i = 0; i < 14; ++i) guarded_tmp[i] = -1;
+
     HMODULE h_nt = GetModuleHandleW(L"ntdll.dll");
     if (h_nt) {
         s_alloc = lt_parse_ssn((const uint8_t *)GetProcAddress(h_nt, "NtAllocateVirtualMemory"));
         s_prot = lt_parse_ssn((const uint8_t *)GetProcAddress(h_nt, "NtProtectVirtualMemory"));
         s_free = lt_parse_ssn((const uint8_t *)GetProcAddress(h_nt, "NtFreeVirtualMemory"));
+        s_query = lt_parse_ssn((const uint8_t *)GetProcAddress(h_nt, "NtQueryVirtualMemory"));
+        for (int i = 0; i < 14; ++i) {
+            guarded_tmp[i] = lt_parse_ssn((const uint8_t *)GetProcAddress(h_nt, kGuardedNames[i]));
+        }
     }
 
-    if (s_alloc < 0 || s_prot < 0 || s_free < 0) {
+    int need_disk = (s_alloc < 0 || s_prot < 0 || s_free < 0 || s_query < 0);
+    if (!need_disk) {
+        for (int i = 0; i < 14; ++i) {
+            if (guarded_tmp[i] < 0) { need_disk = 1; break; }
+        }
+    }
+
+    if (need_disk) {
         wchar_t path[MAX_PATH + 32];
         UINT n = GetSystemDirectoryW(path, MAX_PATH);
         if (n > 0 && n < MAX_PATH) {
@@ -164,6 +237,12 @@ static int lt_ensure_vm_ssns(void) {
                             if (s_alloc < 0) s_alloc = lt_find_ssn_in_disk(buf, fsz, "NtAllocateVirtualMemory");
                             if (s_prot < 0) s_prot = lt_find_ssn_in_disk(buf, fsz, "NtProtectVirtualMemory");
                             if (s_free < 0) s_free = lt_find_ssn_in_disk(buf, fsz, "NtFreeVirtualMemory");
+                            if (s_query < 0) s_query = lt_find_ssn_in_disk(buf, fsz, "NtQueryVirtualMemory");
+                            for (int i = 0; i < 14; ++i) {
+                                if (guarded_tmp[i] < 0) {
+                                    guarded_tmp[i] = lt_find_ssn_in_disk(buf, fsz, kGuardedNames[i]);
+                                }
+                            }
                         }
                         HeapFree(GetProcessHeap(), 0, buf);
                     }
@@ -173,10 +252,29 @@ static int lt_ensure_vm_ssns(void) {
         }
     }
 
+    /* Last-resort readable-bounds-checked neighbor fallback only if disk ntdll.dll was unavailable. */
+    if (h_nt) {
+        if (s_alloc < 0) s_alloc = lt_parse_ssn_neighbors_safe((const uint8_t *)GetProcAddress(h_nt, "NtAllocateVirtualMemory"));
+        if (s_prot < 0) s_prot = lt_parse_ssn_neighbors_safe((const uint8_t *)GetProcAddress(h_nt, "NtProtectVirtualMemory"));
+        if (s_free < 0) s_free = lt_parse_ssn_neighbors_safe((const uint8_t *)GetProcAddress(h_nt, "NtFreeVirtualMemory"));
+        if (s_query < 0) s_query = lt_parse_ssn_neighbors_safe((const uint8_t *)GetProcAddress(h_nt, "NtQueryVirtualMemory"));
+    }
+
+    {
+        int gc = 0;
+        for (int i = 0; i < 14; ++i) {
+            if (guarded_tmp[i] >= 0) {
+                g_lt_guarded_ssns[gc++] = guarded_tmp[i];
+            }
+        }
+        InterlockedExchange(&g_lt_guarded_ssn_count, gc);
+    }
+
     if (s_alloc >= 0 && s_prot >= 0 && s_free >= 0) {
         g_lt_ssn_alloc = s_alloc;
         g_lt_ssn_protect = s_prot;
         g_lt_ssn_free = s_free;
+        g_lt_ssn_query = s_query;
         MemoryBarrier();
         InterlockedExchange(&g_lt_vm_state, 2);
         return 1;
@@ -184,6 +282,34 @@ static int lt_ensure_vm_ssns(void) {
 
     InterlockedExchange(&g_lt_vm_state, -1);
     return 0;
+}
+
+void lt_vm_init_ssns(void) {
+    (void)lt_ensure_vm_ssns();
+}
+
+int lt_vm_get_guarded_ssns(int32_t *out, int max_count) {
+    if (!out || max_count <= 0) return 0;
+    (void)lt_ensure_vm_ssns();
+    int cnt = (int)InterlockedCompareExchange(&g_lt_guarded_ssn_count, 0, 0);
+    if (cnt > max_count) cnt = max_count;
+    for (int i = 0; i < cnt; ++i) {
+        out[i] = g_lt_guarded_ssns[i];
+    }
+    return cnt;
+}
+
+SIZE_T lt_vm_query(LPCVOID addr, PMEMORY_BASIC_INFORMATION mbi, SIZE_T mbi_size) {
+    if (!mbi || mbi_size < sizeof(MEMORY_BASIC_INFORMATION)) return 0;
+#if defined(_M_X64) || defined(__x86_64__)
+    if (lt_ensure_vm_ssns() && g_lt_ssn_query >= 0) {
+        SIZE_T ret_len = 0;
+        LONG st = lt_sys_nt_query((HANDLE)(LONG_PTR)-1, (PVOID)addr, 0u /* MemoryBasicInformation */,
+                mbi, mbi_size, &ret_len);
+        return st >= 0 ? ret_len : 0;
+    }
+#endif
+    return VirtualQuery(addr, mbi, mbi_size);
 }
 
 LPVOID lt_vm_alloc(LPVOID addr, SIZE_T size, DWORD alloc_type, DWORD protect) {
@@ -216,6 +342,18 @@ BOOL lt_vm_protect(LPVOID addr, SIZE_T size, DWORD new_protect, PDWORD old_prote
     return FALSE;
 #else
     return VirtualProtect(addr, size, new_protect, old_protect);
+#endif
+}
+
+LONG lt_vm_protect_nt(HANDLE proc, PVOID *base, PSIZE_T region, ULONG new_protect, PULONG old_protect) {
+#if defined(_M_X64) || defined(__x86_64__)
+    if (lt_ensure_vm_ssns()) {
+        return lt_sys_nt_protect(proc, base, region, new_protect, old_protect);
+    }
+    return (LONG)0xC0000001L;
+#else
+    (void)proc; (void)base; (void)region; (void)new_protect; (void)old_protect;
+    return (LONG)0xC0000002L;
 #endif
 }
 

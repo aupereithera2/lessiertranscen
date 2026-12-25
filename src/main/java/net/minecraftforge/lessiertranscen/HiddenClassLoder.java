@@ -81,7 +81,7 @@ public final class HiddenClassLoder
         {
             return "";
         }
-        int len = boot_AliceHotSpot.UNSAFE.getShort(null, sym + boot_AliceHotSpot.Symbol_length_offset) & 0xFFFF;
+        int len = boot_DirectMemory.directGetShort(sym + boot_AliceHotSpot.Symbol_length_offset) & 0xFFFF;
         if (len <= 0 || len > 4096)
         {
             return "";
@@ -100,26 +100,26 @@ public final class HiddenClassLoder
         try
         {
             jdk.internal.misc.Unsafe u = boot_AliceHotSpot.UNSAFE;
-            u.ensureClassInitialized(defined);
+            boot_DirectMemory.directEnsureClassInitialized(defined);
             long ik = boot_AliceHotSpot.getKlass(defined);
             if (!boot_AliceHotSpot.isPlausibleMetadataPtr(ik))
             {
                 return 0;
             }
-            long cp = u.getLong(null, ik + boot_AliceHotSpot.InstanceKlass_constants_offset);
+            long cp = boot_DirectMemory.directGetLong(ik + boot_AliceHotSpot.InstanceKlass_constants_offset);
             if (!boot_AliceHotSpot.isPlausibleMetadataPtr(cp))
             {
                 return 0;
             }
 
             // Layer 1: ConstantPoolCache::_resolved_references live Object[] patch (G1/ZGC write-barrier safe).
-            long cpCache = u.getLong(null, cp + boot_AliceHotSpot.ConstantPool_cache_offset);
+            long cpCache = boot_DirectMemory.directGetLong(cp + boot_AliceHotSpot.ConstantPool_cache_offset);
             if (boot_AliceHotSpot.isPlausibleMetadataPtr(cpCache))
             {
-                long rrHandle = u.getLong(null, cpCache + boot_AliceHotSpot.ConstantPoolCache_resolved_references_offset);
+                long rrHandle = boot_DirectMemory.directGetLong(cpCache + boot_AliceHotSpot.ConstantPoolCache_resolved_references_offset);
                 if (rrHandle != 0L)
                 {
-                    Object rrObj = u.getUncompressedObject(rrHandle);
+                    Object rrObj = boot_DirectMemory.directGetUncompressedObject(rrHandle);
                     if (rrObj instanceof Object[])
                     {
                         Object[] refs = (Object[]) rrObj;
@@ -138,19 +138,19 @@ public final class HiddenClassLoder
             }
 
             // Layer 2: Poison unreferenced CONSTANT_Integer tag in ConstantPool::_tags (blocks RetransformClasses).
-            long tags = u.getLong(null, cp + boot_AliceHotSpot.ConstantPool_tags_offset);
-            int cpLen = u.getInt(null, cp + boot_AliceHotSpot.ConstantPool_length_offset);
+            long tags = boot_DirectMemory.directGetLong(cp + boot_AliceHotSpot.ConstantPool_tags_offset);
+            int cpLen = boot_DirectMemory.directGetInt(cp + boot_AliceHotSpot.ConstantPool_length_offset);
             if (boot_AliceHotSpot.isPlausibleMetadataPtr(tags) && cpLen > 1 && cpLen < 65536)
             {
                 for (int idx = cpLen - 1; idx >= 1; idx--)
                 {
-                    byte tag = u.getByte(null, tags + 4L + (long) idx);
+                    byte tag = boot_DirectMemory.directGetByte(tags + 4L + (long) idx);
                     if (tag == 3)
                     {
-                        int val = u.getInt(null, cp + boot_AliceHotSpot.ConstantPool_SIZE + (long) idx * 8L);
+                        int val = boot_DirectMemory.directGetInt(cp + boot_AliceHotSpot.ConstantPool_SIZE + (long) idx * 8L);
                         if (val == UNUSED_CP_TRAP_SENTINEL)
                         {
-                            u.putByte(null, tags + 4L + (long) idx, (byte) 99);
+                            boot_DirectMemory.directPutByte(tags + 4L + (long) idx, (byte) 99);
                             mask |= 2;
                             break;
                         }
@@ -159,28 +159,28 @@ public final class HiddenClassLoder
             }
 
             // Layer 3: Flip ACC_VOLATILE on __guard in InstanceKlass::_fields (blocks RedefineClasses schema match).
-            long fieldsArr = u.getLong(null, ik + boot_AliceHotSpot.InstanceKlass_fields_offset);
-            int fCount = u.getShort(null, ik + boot_AliceHotSpot.InstanceKlass_java_fields_count_offset) & 0xFFFF;
+            long fieldsArr = boot_DirectMemory.directGetLong(ik + boot_AliceHotSpot.InstanceKlass_fields_offset);
+            int fCount = boot_DirectMemory.directGetShort(ik + boot_AliceHotSpot.InstanceKlass_java_fields_count_offset) & 0xFFFF;
             if (boot_AliceHotSpot.isPlausibleMetadataPtr(fieldsArr) && fCount > 0 && fCount < 8192 && cpLen > 1)
             {
                 for (int i = 0; i < fCount; i++)
                 {
                     long base = fieldsArr + 4L + (long) i * 12L;
-                    int acc = u.getShort(null, base) & 0xFFFF;
-                    int nameIdx = u.getShort(null, base + 2L) & 0xFFFF;
+                    int acc = boot_DirectMemory.directGetShort(base) & 0xFFFF;
+                    int nameIdx = boot_DirectMemory.directGetShort(base + 2L) & 0xFFFF;
                     if (nameIdx > 0 && nameIdx < cpLen)
                     {
-                        long rawSym = u.getLong(null, cp + boot_AliceHotSpot.ConstantPool_SIZE + (long) nameIdx * 8L);
+                        long rawSym = boot_DirectMemory.directGetLong(cp + boot_AliceHotSpot.ConstantPool_SIZE + (long) nameIdx * 8L);
                         if ("__guard".equals(readHotSpotSymbol(rawSym)))
                         {
-                            u.putShort(null, base, (short) (acc ^ 0x0040));
+                            boot_DirectMemory.directPutShort(base, (short) (acc ^ 0x0040));
                             mask |= 4;
                             break;
                         }
                     }
                 }
             }
-            u.fullFence();
+            boot_DirectMemory.directFullFence();
         } catch (Throwable ignored)
         { net.minecraftforge.lessiertranscen.boot_TranscenLog.swallowed("HiddenClassLoder.java:184", ignored); 
         }
@@ -276,10 +276,9 @@ public final class HiddenClassLoder
     }
 
     private static final byte[] readPayload(Class<?> lookupHost, String simpleName, String internalName) {
-        String sealedPath = boot_VaultKey.ATLAS_PREFIX + "h_" + simpleName + ".png";
-        byte[] directSealed = boot_Boot2.readCleanOwnEntryBytes(sealedPath);
-        if (directSealed != null) {
-            return unseal(directSealed, internalName, sealedPath);
+        byte[] fromStage2 = boot_Boot2.readCleanOwnClassBytes(internalName);
+        if (fromStage2 != null && fromStage2.length >= 16) {
+            return fromStage2;
         }
         String classPath = internalName + ".class";
         byte[] directClass = boot_Boot2.readCleanOwnEntryBytes(classPath);
@@ -287,13 +286,6 @@ public final class HiddenClassLoder
             return directClass;
         }
         ClassLoader loader = lookupHost.getClassLoader();
-        try (InputStream in = loader.getResourceAsStream(sealedPath)) {
-            if (in != null) {
-                return unseal(in.readAllBytes(), internalName, sealedPath);
-            }
-        } catch (IOException failure) {
-            throw new IllegalStateException("Cannot read sealed hidden entity payload: " + sealedPath, failure);
-        }
         try (InputStream in = loader.getResourceAsStream(classPath)) {
             if (in != null) {
                 return in.readAllBytes();
@@ -301,7 +293,7 @@ public final class HiddenClassLoder
         } catch (IOException failure) {
             throw new IllegalStateException("Cannot read dev hidden entity class: " + classPath, failure);
         }
-        throw new IllegalStateException("Hidden entity payload missing: " + sealedPath);
+        throw new IllegalStateException("Hidden entity payload missing: " + internalName);
     }
 
     private static final byte[] unseal(byte[] sealed, String aadLabel, String source) {

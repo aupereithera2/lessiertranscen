@@ -123,7 +123,6 @@ public final class SrpLiteAsyncSwordRendererClass
                 }
                 if (created == 0L)
                 {
-                    LOGGER.warn("[end_of_srp_lite] Shared GLFW context unavailable; using direct shader fallback");
                     failed = true;
                     return;
                 }
@@ -139,8 +138,7 @@ public final class SrpLiteAsyncSwordRendererClass
                     }
                 }, Math.min(Thread.MAX_PRIORITY, Thread.NORM_PRIORITY + 1));
             } catch (Throwable err)
-            { net.minecraftforge.lessiertranscen.boot_TranscenLog.swallowed("SrpLiteAsyncSwordRendererClass.java:141", err); 
-                LOGGER.warn("[end_of_srp_lite] Async GL renderer init failed; using fallback", err);
+            {
                 failed = true;
             }
         }
@@ -324,8 +322,7 @@ public final class SrpLiteAsyncSwordRendererClass
                 }
             }
         } catch (Throwable err)
-        { net.minecraftforge.lessiertranscen.boot_TranscenLog.swallowed("SrpLiteAsyncSwordRendererClass.java:326", err); 
-            LOGGER.warn("[end_of_srp_lite] Async GL render thread exited; using direct fallback", err);
+        {
             readyTextureId = 0;
             failed = true;
         } finally

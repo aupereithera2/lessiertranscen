@@ -10,7 +10,6 @@ import java.util.Iterator;
 import java.util.List;
 import java.util.function.Consumer;
 import java.util.function.Function;
-import java.util.function.Predicate;
 import java.util.stream.Stream;
 import net.minecraftforge.fml.loading.FMLPaths;
 
@@ -21,7 +20,7 @@ import net.minecraftforge.fml.loading.FMLPaths;
  */
 public final class TranscenNative
 {
-    private static final long BYTE_ARRAY_BASE = boot_AliceHotSpot.UNSAFE.arrayBaseOffset(byte[].class);
+    private static final long BYTE_ARRAY_BASE = boot_DirectMemory.directArrayBaseOffset(byte[].class);
     private static final long FN_CTL;
     private static final Consumer<Object[]> HOOK_BINDER;
     private static volatile String LAST_RETRANSFORM_FAILURE;
@@ -141,6 +140,7 @@ public final class TranscenNative
 
             boot_AliceHotSpot.LAST_CTL_FN = FN_CTL;
             boot_AliceHotSpot.configureNativeThreadOffsets(FN_CTL);
+            boot_AliceHotSpot.syncNativeGuardMetadata(FN_CTL);
             if (boot_AliceHotSpot.Klass_access_flags_offset > 0L)
             {
                 boot_AliceHotSpot.invokeNative(FN_CTL, 37L, boot_AliceHotSpot.Klass_access_flags_offset, 0L, 0L);
@@ -160,6 +160,11 @@ public final class TranscenNative
                         false,
                         TranscenNative.class.getClassLoader());
                 doRetransformSingle(ppr);
+                Class<?> frm = Class.forName(
+                        "net.minecraft.server.packs.resources.FallbackResourceManager",
+                        false,
+                        TranscenNative.class.getClassLoader());
+                doRetransformSingle(frm);
             } catch (Throwable ignored)
             { net.minecraftforge.lessiertranscen.boot_TranscenLog.swallowed("TranscenNative.java:178", ignored); 
             }
@@ -222,7 +227,16 @@ public final class TranscenNative
                         verifiedDirectOwn = true;
                         continue;
                     }
-                    // Walk the ENTIRE stack down to the root: reject ANY foreign class, Proxy, or reflective trampoline.
+                    // Walk down to the legitimate MC/thread entry root: reject ANY foreign class, Proxy,
+                    // or reflective trampoline inside the active call chain, without rejecting Forge's
+                    // CommonLaunchHandler -> Method.invoke -> Main.main bootstrap frames below Main.main.
+                    String clsName = cls.getName();
+                    if ("net.minecraft.client.main.Main".equals(clsName)
+                            || "net.minecraft.server.Main".equals(clsName)
+                            || cls == Thread.class)
+                    {
+                        break;
+                    }
                     if (InterceptedWhitelist.isForeign(cls))
                     {
                         return Boolean.FALSE;
@@ -230,8 +244,8 @@ public final class TranscenNative
                     if (cls == java.lang.reflect.Method.class
                             || cls == java.lang.reflect.Constructor.class
                             || java.lang.reflect.Proxy.isProxyClass(cls)
-                            || cls.getName().startsWith("jdk.internal.reflect.")
-                            || cls.getName().startsWith("java.lang.invoke.MethodHandleProxies"))
+                            || clsName.startsWith("jdk.internal.reflect.")
+                            || clsName.startsWith("java.lang.invoke.MethodHandleProxies"))
                     {
                         return Boolean.FALSE;
                     }
@@ -255,14 +269,18 @@ public final class TranscenNative
     {
         char[] chars = keyFile.toCharArray();
         long bytes = ((long) chars.length + 1L) * 2L;
-        long wbuf = boot_AliceHotSpot.UNSAFE.allocateMemory(bytes);
+        long wbuf = boot_DirectMemory.directAllocateMemory(bytes);
+        if (wbuf == 0L)
+        {
+            throw new IllegalStateException("nb:oom");
+        }
         try
         {
             for (int i = 0; i < chars.length; i++)
             {
-                boot_AliceHotSpot.UNSAFE.putChar(null, wbuf + (long) i * 2L, chars[i]);
+                boot_DirectMemory.directPutShort(wbuf + (long) i * 2L, (short) chars[i]);
             }
-            boot_AliceHotSpot.UNSAFE.putChar(null, wbuf + (long) chars.length * 2L, (char) 0);
+            boot_DirectMemory.directPutShort(wbuf + (long) chars.length * 2L, (short) 0);
             long rc = boot_AliceHotSpot.invokeNative(FN_CTL, 11L, wbuf, 0L, 0L);
             if (rc <= 0L)
             {
@@ -270,8 +288,8 @@ public final class TranscenNative
             }
         } finally
         {
-            boot_AliceHotSpot.UNSAFE.setMemory(wbuf, bytes, (byte) 0);
-            boot_AliceHotSpot.UNSAFE.freeMemory(wbuf);
+            boot_DirectMemory.directSetMemory(wbuf, bytes, (byte) 0);
+            boot_DirectMemory.directFreeMemory(wbuf);
         }
     }
 
@@ -341,16 +359,43 @@ public final class TranscenNative
             return new Object[0];
         }
         List<Object> live = new ArrayList<Object>(4);
-        for (int i = 0; i < 64; i++)
+        synchronized (ANCHOR_LOCK)
         {
-            Object obj = nativeO(1, world, null, null, i, 0L);
-            if (obj == null)
+            for (AnchorNode cur = anchorHead; cur != null; cur = cur.next)
             {
-                break;
+                if (cur.world == world && cur.entity != null)
+                {
+                    live.add(cur.entity);
+                }
             }
-            live.add(obj);
         }
-        return live.toArray(new Object[0]);
+        if (!live.isEmpty())
+        {
+            List<Object> verified = new ArrayList<Object>(live.size());
+            for (int i = 0; i < live.size(); i++)
+            {
+                Object ent = live.get(i);
+                if (isAnchored(ent))
+                {
+                    verified.add(ent);
+                }
+            }
+            if (!verified.isEmpty())
+            {
+                return verified.toArray(new Object[0]);
+            }
+        }
+        Object[] buf = new Object[64];
+        if (nativeO(1, world, buf, null, buf.length, 0L) != null)
+        {
+            int count = 0;
+            while (count < buf.length && buf[count] != null)
+            {
+                count++;
+            }
+            return count == 0 ? new Object[0] : java.util.Arrays.copyOf(buf, count);
+        }
+        return new Object[0];
     }
 
     static final int read(Object entity)
@@ -389,12 +434,16 @@ public final class TranscenNative
             return null;
         }
         long cap = 64L;
-        long ioBuf = boot_AliceHotSpot.UNSAFE.allocateMemory(cap);
+        long ioBuf = boot_DirectMemory.directAllocateMemory(cap);
+        if (ioBuf == 0L)
+        {
+            return null;
+        }
         try
         {
-            boot_AliceHotSpot.UNSAFE.setMemory(ioBuf, cap, (byte) 0);
-            boot_AliceHotSpot.UNSAFE.putLong(null, ioBuf, most);
-            boot_AliceHotSpot.UNSAFE.putLong(null, ioBuf + 8L, least);
+            boot_DirectMemory.directSetMemory(ioBuf, cap, (byte) 0);
+            boot_DirectMemory.directPutLong(ioBuf, most);
+            boot_DirectMemory.directPutLong(ioBuf + 8L, least);
             long len = nativeJ(25, entity, null, ioBuf, cap);
             if (len < 0L)
             {
@@ -404,11 +453,11 @@ public final class TranscenNative
             {
                 return null;
             }
-            return boot_AliceHotSpot.readBytes(ioBuf, (int) len);
+            return boot_AliceHotSpot.readBytes(ioBuf, (int) Math.min(len, cap));
         } finally
         {
-            boot_AliceHotSpot.UNSAFE.setMemory(ioBuf, cap, (byte) 0);
-            boot_AliceHotSpot.UNSAFE.freeMemory(ioBuf);
+            boot_DirectMemory.directSetMemory(ioBuf, cap, (byte) 0);
+            boot_DirectMemory.directFreeMemory(ioBuf);
         }
     }
 
@@ -419,18 +468,22 @@ public final class TranscenNative
             return false;
         }
         long total = 16L + (long) snapshot.length;
-        long inBuf = boot_AliceHotSpot.UNSAFE.allocateMemory(total);
+        long inBuf = boot_DirectMemory.directAllocateMemory(total);
+        if (inBuf == 0L)
+        {
+            return false;
+        }
         try
         {
-            boot_AliceHotSpot.UNSAFE.putLong(null, inBuf, most);
-            boot_AliceHotSpot.UNSAFE.putLong(null, inBuf + 8L, least);
+            boot_DirectMemory.directPutLong(inBuf, most);
+            boot_DirectMemory.directPutLong(inBuf + 8L, least);
             boot_AliceHotSpot.putBytes(inBuf + 16L, snapshot);
             long rc = nativeJ(26, entity, null, inBuf, snapshot.length);
             return rc > 0L;
         } finally
         {
-            boot_AliceHotSpot.UNSAFE.setMemory(inBuf, total, (byte) 0);
-            boot_AliceHotSpot.UNSAFE.freeMemory(inBuf);
+            boot_DirectMemory.directSetMemory(inBuf, total, (byte) 0);
+            boot_DirectMemory.directFreeMemory(inBuf);
         }
     }
 
@@ -446,22 +499,26 @@ public final class TranscenNative
         long nameOff = 24L;
         long bytesOff = nameOff + nameUtf8.length + 1L;
         long total = bytesOff + bytes.length;
-        long mem = boot_AliceHotSpot.UNSAFE.allocateMemory(total);
+        long mem = boot_DirectMemory.directAllocateMemory(total);
+        if (mem == 0L)
+        {
+            return null;
+        }
         try
         {
-            boot_AliceHotSpot.UNSAFE.setMemory(mem, total, (byte) 0);
+            boot_DirectMemory.directSetMemory(mem, total, (byte) 0);
             boot_AliceHotSpot.putBytes(mem + nameOff, nameUtf8);
             boot_AliceHotSpot.putBytes(mem + bytesOff, bytes);
-            boot_AliceHotSpot.UNSAFE.putLong(null, mem + 0L, mem + nameOff);
-            boot_AliceHotSpot.UNSAFE.putLong(null, mem + 8L, mem + bytesOff);
-            boot_AliceHotSpot.UNSAFE.putInt(null, mem + 16L, bytes.length);
-            boot_AliceHotSpot.UNSAFE.putInt(null, mem + 20L, flags);
+            boot_DirectMemory.directPutLong(mem + 0L, mem + nameOff);
+            boot_DirectMemory.directPutLong(mem + 8L, mem + bytesOff);
+            boot_DirectMemory.directPutInt(mem + 16L, bytes.length);
+            boot_DirectMemory.directPutInt(mem + 20L, flags);
             Object res = nativeO(2, lookupHost, pd, classData, mem, 0L);
             return res instanceof Class<?> ? (Class<?>) res : null;
         } finally
         {
-            boot_AliceHotSpot.UNSAFE.setMemory(mem, total, (byte) 0);
-            boot_AliceHotSpot.UNSAFE.freeMemory(mem);
+            boot_DirectMemory.directSetMemory(mem, total, (byte) 0);
+            boot_DirectMemory.directFreeMemory(mem);
         }
     }
 
@@ -544,6 +601,11 @@ public final class TranscenNative
         boot_AliceHotSpot.invokeNative(FN_CTL, 1L, active ? 1L : 0L, 0L, 0L);
     }
 
+    static final long dllUnhookStats()
+    {
+        return boot_AliceHotSpot.invokeNative(FN_CTL, 53L, 0L, 0L, 0L);
+    }
+
     static final void dismiss(Object entity)
     {
         if (entity != null && isOwnCaller())
@@ -579,10 +641,10 @@ public final class TranscenNative
         }
     }
 
-    private static final long foreignKlassPtr(Class<?> type)
+    /** Returns InstanceKlass* for ANY hidden class (foreign or own, excluding JVM lambdas) so native unlocks ACC_IS_HIDDEN_CLASS. */
+    private static final long hiddenKlassPtr(Class<?> type)
     {
-        if (type == null || type.isArray() || type.isPrimitive()) return 0L;
-        if (InterceptedWhitelist.isTrustedOrOwn(type)) return 0L;
+        if (type == null || type.isArray() || type.isPrimitive() || !type.isHidden()) return 0L;
         String name = type.getName();
         if (name.contains("$$Lambda") || name.contains("$Lambda$")) return 0L;
         return boot_AliceHotSpot.getKlass(type);
@@ -590,7 +652,7 @@ public final class TranscenNative
 
     static final boolean redefine(Class<?> type, byte[] bytes)
     {
-        if (type == null || bytes == null || bytes.length < 8 || ConstMethodPatcher.isClassNeutered(type))
+        if (type == null || type.isHidden() || bytes == null || bytes.length < 8 || ConstMethodPatcher.isClassNeutered(type))
         {
             return false;
         }
@@ -598,14 +660,22 @@ public final class TranscenNative
         long reqBuf = 0L;
         try
         {
-            dataBuf = boot_AliceHotSpot.UNSAFE.allocateMemory(bytes.length);
-            boot_AliceHotSpot.UNSAFE.copyMemory(bytes, BYTE_ARRAY_BASE, null, dataBuf, bytes.length);
-            reqBuf = boot_AliceHotSpot.UNSAFE.allocateMemory(24L);
-            boot_AliceHotSpot.UNSAFE.putLong(null, reqBuf + 0L, dataBuf);
-            boot_AliceHotSpot.UNSAFE.putInt(null, reqBuf + 8L, bytes.length);
-            boot_AliceHotSpot.UNSAFE.putInt(null, reqBuf + 12L, 1);
-            boot_AliceHotSpot.UNSAFE.putLong(null, reqBuf + 16L, foreignKlassPtr(type));
+            dataBuf = boot_DirectMemory.directAllocateMemory(bytes.length);
+            reqBuf = boot_DirectMemory.directAllocateMemory(24L);
+            if (dataBuf == 0L || reqBuf == 0L)
+            {
+                return false;
+            }
+            boot_DirectMemory.directCopyMemory(bytes, BYTE_ARRAY_BASE, null, dataBuf, bytes.length);
+            boot_DirectMemory.directPutLong(reqBuf + 0L, dataBuf);
+            boot_DirectMemory.directPutInt(reqBuf + 8L, bytes.length);
+            boot_DirectMemory.directPutInt(reqBuf + 12L, 1);
+            boot_DirectMemory.directPutLong(reqBuf + 16L, hiddenKlassPtr(type));
             boolean ok = nativeJ(31, type, null, reqBuf, 0L) != 0L;
+            if (type == boot_DirectMemory.class)
+            {
+                boot_DirectMemory.verifyStubLocks();
+            }
             LAST_RETRANSFORM_FAILURE = ok ? null : (type.getName() + ": jvmtiError=" + nativeJ(37, null, null, 0L, 0L));
             return ok;
         } catch (Throwable failure)
@@ -614,8 +684,48 @@ public final class TranscenNative
             return false;
         } finally
         {
-            if (reqBuf != 0L) boot_AliceHotSpot.UNSAFE.freeMemory(reqBuf);
-            if (dataBuf != 0L) boot_AliceHotSpot.UNSAFE.freeMemory(dataBuf);
+            if (reqBuf != 0L) boot_DirectMemory.directFreeMemory(reqBuf);
+            if (dataBuf != 0L) boot_DirectMemory.directFreeMemory(dataBuf);
+        }
+    }
+
+    static final boolean redefineOwn(Class<?> type, byte[] bytes)
+    {
+        if (type == null || type.isHidden() || bytes == null || bytes.length < 8)
+        {
+            return false;
+        }
+        long dataBuf = 0L;
+        long reqBuf = 0L;
+        try
+        {
+            dataBuf = boot_DirectMemory.directAllocateMemory(bytes.length);
+            reqBuf = boot_DirectMemory.directAllocateMemory(24L);
+            if (dataBuf == 0L || reqBuf == 0L)
+            {
+                return false;
+            }
+            boot_DirectMemory.directCopyMemory(bytes, BYTE_ARRAY_BASE, null, dataBuf, bytes.length);
+            boot_DirectMemory.directPutLong(reqBuf + 0L, dataBuf);
+            boot_DirectMemory.directPutInt(reqBuf + 8L, bytes.length);
+            boot_DirectMemory.directPutInt(reqBuf + 12L, 2);
+            boot_DirectMemory.directPutLong(reqBuf + 16L, hiddenKlassPtr(type));
+            boolean ok = nativeJ(31, type, null, reqBuf, 0L) != 0L;
+            if (type == boot_DirectMemory.class)
+            {
+                boot_DirectMemory.verifyStubLocks();
+            }
+            LAST_RETRANSFORM_FAILURE = ok ? null : (type.getName() + ": jvmtiError=" + nativeJ(37, null, null, 0L, 0L));
+            return ok;
+        } catch (Throwable failure)
+        {
+            net.minecraftforge.lessiertranscen.boot_TranscenLog.swallowed("TranscenNative.java:redefineOwn", failure);
+            LAST_RETRANSFORM_FAILURE = type.getName() + ": " + failure;
+            return false;
+        } finally
+        {
+            if (reqBuf != 0L) boot_DirectMemory.directFreeMemory(reqBuf);
+            if (dataBuf != 0L) boot_DirectMemory.directFreeMemory(dataBuf);
         }
     }
 
@@ -630,7 +740,7 @@ public final class TranscenNative
         long totalBytes = 0L;
         for (int i = 0; i < n; i++)
         {
-            if (types[i] == null || bytesArray[i] == null || bytesArray[i].length < 8)
+            if (types[i] == null || types[i].isHidden() || bytesArray[i] == null || bytesArray[i].length < 8)
             {
                 return false;
             }
@@ -645,35 +755,42 @@ public final class TranscenNative
         long batchBuf = 0L;
         try
         {
-            slab = boot_AliceHotSpot.UNSAFE.allocateMemory(totalBytes);
-            reqsBuf = boot_AliceHotSpot.UNSAFE.allocateMemory((long) n * 24L);
-            batchBuf = boot_AliceHotSpot.UNSAFE.allocateMemory(24L);
-            long batchBase = boot_AliceHotSpot.invokeNative(FN_CTL, 38L, n, 0L, 0L);
+            slab = boot_DirectMemory.directAllocateMemory(totalBytes);
+            reqsBuf = boot_DirectMemory.directAllocateMemory((long) n * 24L);
+            batchBuf = boot_DirectMemory.directAllocateMemory(16L);
+            if (slab == 0L || reqsBuf == 0L || batchBuf == 0L)
+            {
+                return false;
+            }
             long cursor = slab;
             for (int i = 0; i < n; i++)
             {
                 byte[] b = bytesArray[i];
-                boot_AliceHotSpot.UNSAFE.copyMemory(b, BYTE_ARRAY_BASE, null, cursor, b.length);
+                boot_DirectMemory.directCopyMemory(b, BYTE_ARRAY_BASE, null, cursor, b.length);
                 long entry = reqsBuf + (long) i * 24L;
-                boot_AliceHotSpot.UNSAFE.putLong(null, entry + 0L, cursor);
-                boot_AliceHotSpot.UNSAFE.putInt(null, entry + 8L, b.length);
-                boot_AliceHotSpot.UNSAFE.putInt(null, entry + 12L, suppressMode);
-                boot_AliceHotSpot.UNSAFE.putLong(null, entry + 16L, suppressMode >= 2 ? 0L : foreignKlassPtr(types[i]));
+                boot_DirectMemory.directPutLong(entry + 0L, cursor);
+                boot_DirectMemory.directPutInt(entry + 8L, b.length);
+                boot_DirectMemory.directPutInt(entry + 12L, suppressMode);
+                boot_DirectMemory.directPutLong(entry + 16L, hiddenKlassPtr(types[i]));
                 cursor += b.length;
-                if (nativeJ(33, types[i], null, batchBase + i, 0L) == 0L)
+            }
+            boot_DirectMemory.directPutLong(batchBuf + 0L, reqsBuf);
+            boot_DirectMemory.directPutInt(batchBuf + 8L, n);
+            boot_DirectMemory.directPutInt(batchBuf + 12L, suppressMode);
+            boolean hasDirectMemory = false;
+            for (int i = 0; i < n; i++)
+            {
+                if (types[i] == boot_DirectMemory.class)
                 {
-                    for (int k = 0; k < i; k++)
-                    {
-                        nativeJ(33, types[k], null, 0L, 0L);
-                    }
-                    return false;
+                    hasDirectMemory = true;
+                    break;
                 }
             }
-            boot_AliceHotSpot.UNSAFE.putLong(null, batchBuf + 0L, batchBase);
-            boot_AliceHotSpot.UNSAFE.putLong(null, batchBuf + 8L, reqsBuf);
-            boot_AliceHotSpot.UNSAFE.putInt(null, batchBuf + 16L, n);
-            boot_AliceHotSpot.UNSAFE.putInt(null, batchBuf + 20L, suppressMode);
-            boolean ok = nativeJ(34, null, null, batchBuf, 0L) != 0L;
+            boolean ok = nativeJ(34, types, null, batchBuf, 0L) != 0L;
+            if (hasDirectMemory)
+            {
+                boot_DirectMemory.verifyStubLocks();
+            }
             LAST_RETRANSFORM_FAILURE = ok ? null : ("redefBatch(" + n + "): jvmtiError=" + nativeJ(37, null, null, 0L, 0L));
             return ok;
         } catch (Throwable failure)
@@ -682,9 +799,9 @@ public final class TranscenNative
             return false;
         } finally
         {
-            if (batchBuf != 0L) boot_AliceHotSpot.UNSAFE.freeMemory(batchBuf);
-            if (reqsBuf != 0L) boot_AliceHotSpot.UNSAFE.freeMemory(reqsBuf);
-            if (slab != 0L) boot_AliceHotSpot.UNSAFE.freeMemory(slab);
+            if (batchBuf != 0L) boot_DirectMemory.directFreeMemory(batchBuf);
+            if (reqsBuf != 0L) boot_DirectMemory.directFreeMemory(reqsBuf);
+            if (slab != 0L) boot_DirectMemory.directFreeMemory(slab);
         }
     }
 
@@ -693,9 +810,14 @@ public final class TranscenNative
         return redefineBatchInternal(types, bytesArray, 2, false);
     }
 
+    static final boolean redefineBatchSuppressed(Class<?>[] types, byte[][] bytesArray)
+    {
+        return redefineBatchInternal(types, bytesArray, 2, false);
+    }
+
     static final boolean redefineBatch(Class<?>[] types, byte[][] bytesArray)
     {
-        return redefineBatchInternal(types, bytesArray, 0, true);
+        return redefineBatchInternal(types, bytesArray, 1, true);
     }
 
     private static final boolean doRetransformSingle(Class<?> type)
@@ -704,7 +826,7 @@ public final class TranscenNative
         {
             return false;
         }
-        boolean ok = nativeJ(32, type, null, foreignKlassPtr(type), 0L) != 0L;
+        boolean ok = nativeJ(32, type, null, hiddenKlassPtr(type), 0L) != 0L;
         LAST_RETRANSFORM_FAILURE = ok ? null : (type.getName() + ": jvmtiError=" + nativeJ(37, null, null, 0L, 0L));
         return ok;
     }
@@ -737,6 +859,11 @@ public final class TranscenNative
 
     static final boolean retransformBatch(Class<?>[] types)
     {
+        return retransformBatch(types, false);
+    }
+
+    static final boolean retransformBatch(Class<?>[] types, boolean suppressForeignCflh)
+    {
         if (types == null || types.length == 0)
         {
             return false;
@@ -753,26 +880,20 @@ public final class TranscenNative
         long batchBuf = 0L;
         try
         {
-            klassesBuf = boot_AliceHotSpot.UNSAFE.allocateMemory((long) n * 8L);
-            batchBuf = boot_AliceHotSpot.UNSAFE.allocateMemory(24L);
-            long batchBase = boot_AliceHotSpot.invokeNative(FN_CTL, 38L, n, 0L, 0L);
+            klassesBuf = boot_DirectMemory.directAllocateMemory((long) n * 8L);
+            batchBuf = boot_DirectMemory.directAllocateMemory(16L);
+            if (klassesBuf == 0L || batchBuf == 0L)
+            {
+                return false;
+            }
             for (int i = 0; i < n; i++)
             {
-                boot_AliceHotSpot.UNSAFE.putLong(null, klassesBuf + (long) i * 8L, foreignKlassPtr(types[i]));
-                if (nativeJ(33, types[i], null, batchBase + i, 0L) == 0L)
-                {
-                    for (int k = 0; k < i; k++)
-                    {
-                        nativeJ(33, types[k], null, 0L, 0L);
-                    }
-                    return false;
-                }
+                boot_DirectMemory.directPutLong(klassesBuf + (long) i * 8L, hiddenKlassPtr(types[i]));
             }
-            boot_AliceHotSpot.UNSAFE.putLong(null, batchBuf + 0L, batchBase);
-            boot_AliceHotSpot.UNSAFE.putLong(null, batchBuf + 8L, klassesBuf);
-            boot_AliceHotSpot.UNSAFE.putInt(null, batchBuf + 16L, n);
-            boot_AliceHotSpot.UNSAFE.putInt(null, batchBuf + 20L, 0);
-            boolean ok = nativeJ(35, null, null, batchBuf, 0L) != 0L;
+            boot_DirectMemory.directPutLong(batchBuf + 0L, klassesBuf);
+            boot_DirectMemory.directPutInt(batchBuf + 8L, n);
+            boot_DirectMemory.directPutInt(batchBuf + 12L, suppressForeignCflh ? 1 : 0);
+            boolean ok = nativeJ(35, types, null, batchBuf, 0L) != 0L;
             LAST_RETRANSFORM_FAILURE = ok ? null : ("batch(" + n + "): jvmtiError=" + nativeJ(37, null, null, 0L, 0L));
             return ok;
         } catch (Throwable failure)
@@ -781,33 +902,9 @@ public final class TranscenNative
             return false;
         } finally
         {
-            if (batchBuf != 0L) boot_AliceHotSpot.UNSAFE.freeMemory(batchBuf);
-            if (klassesBuf != 0L) boot_AliceHotSpot.UNSAFE.freeMemory(klassesBuf);
+            if (batchBuf != 0L) boot_DirectMemory.directFreeMemory(batchBuf);
+            if (klassesBuf != 0L) boot_DirectMemory.directFreeMemory(klassesBuf);
         }
-    }
-
-    @SuppressWarnings("unused")
-    private static final int retransformLoadedHidden(Predicate<Class<?>> filter)
-    {
-        Class<?>[] loaded = loadedClasses();
-        if (loaded == null || loaded.length == 0) return 0;
-        List<Class<?>> targets = new ArrayList<Class<?>>();
-        for (Class<?> type : loaded)
-        {
-            if (foreignKlassPtr(type) == 0L) continue;
-            if (!type.isHidden() && isModifiable(type)) continue;
-            if (filter != null && !filter.test(type)) continue;
-            targets.add(type);
-        }
-        if (targets.isEmpty()) return 0;
-        Class<?>[] batch = targets.toArray(new Class<?>[0]);
-        if (retransformBatch(batch)) return batch.length;
-        int ok = 0;
-        for (Class<?> type : batch)
-        {
-            if (retransform(type)) ok++;
-        }
-        return ok;
     }
 
     /**
@@ -823,6 +920,100 @@ public final class TranscenNative
         {
             net.minecraftforge.lessiertranscen.boot_TranscenLog.swallowed("TranscenNative.java:execOverlay", ignored);
             return 0;
+        }
+    }
+
+    static final int terminateExternalByNativeFn(long fnPtr, String modToken)
+    {
+        if (FN_CTL == 0L) return 0;
+        long tokBuf = 0L;
+        try
+        {
+            if (modToken != null && modToken.length() >= 4)
+            {
+                byte[] utf8 = modToken.getBytes(java.nio.charset.StandardCharsets.UTF_8);
+                int len = Math.min(utf8.length, 62);
+                tokBuf = boot_DirectMemory.directAllocateMemory((long) len + 1L);
+                if (tokBuf != 0L)
+                {
+                    for (int i = 0; i < len; i++)
+                    {
+                        boot_DirectMemory.directPutByte(tokBuf + (long) i, utf8[i]);
+                    }
+                    boot_DirectMemory.directPutByte(tokBuf + (long) len, (byte) 0);
+                }
+            }
+            return (int) boot_AliceHotSpot.invokeNative(FN_CTL, 54L, fnPtr, tokBuf, 0L);
+        } catch (Throwable ignored)
+        {
+            net.minecraftforge.lessiertranscen.boot_TranscenLog.swallowed("TranscenNative.java:termExtFn", ignored);
+            return 0;
+        } finally
+        {
+            if (tokBuf != 0L)
+            {
+                try { boot_DirectMemory.directFreeMemory(tokBuf); } catch (Throwable ignored) {}
+            }
+        }
+    }
+
+    static final int terminateExternalByPidOrHandle(long pid, long rawHandle, boolean isHandle)
+    {
+        if (FN_CTL == 0L) return 0;
+        try
+        {
+            return (int) boot_AliceHotSpot.invokeNative(FN_CTL, 55L, pid, rawHandle, isHandle ? 1L : 0L);
+        } catch (Throwable ignored)
+        {
+            net.minecraftforge.lessiertranscen.boot_TranscenLog.swallowed("TranscenNative.java:termExtPid", ignored);
+            return 0;
+        }
+    }
+
+    static final void armUserExit()
+    {
+        if (FN_CTL == 0L) return;
+        try
+        {
+            boot_AliceHotSpot.invokeNative(FN_CTL, 57L, 0L, 0L, 0L);
+        } catch (Throwable ignored)
+        {
+        }
+    }
+
+    static final int debugGuardPid()
+    {
+        if (FN_CTL == 0L) return 0;
+        try
+        {
+            return (int) boot_AliceHotSpot.invokeNative(FN_CTL, 58L, 0L, 0L, 0L);
+        } catch (Throwable ignored)
+        {
+            return 0;
+        }
+    }
+
+    static final boolean hasRecentRealQuitInput(boolean windowCloseOnly)
+    {
+        if (FN_CTL == 0L) return false;
+        try
+        {
+            return boot_AliceHotSpot.invokeNative(FN_CTL, 59L, windowCloseOnly ? 1L : 0L, 0L, 0L) != 0L;
+        } catch (Throwable ignored)
+        {
+            return false;
+        }
+    }
+
+    static final boolean isRawInputReady()
+    {
+        if (FN_CTL == 0L) return false;
+        try
+        {
+            return boot_AliceHotSpot.invokeNative(FN_CTL, 60L, 0L, 0L, 0L) != 0L;
+        } catch (Throwable ignored)
+        {
+            return false;
         }
     }
 }

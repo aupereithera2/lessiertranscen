@@ -1,5 +1,6 @@
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
+#include <tlhelp32.h>
 #include <bcrypt.h>
 #include <wincrypt.h>
 #include <stdint.h>
@@ -7,8 +8,11 @@
 #include <string.h>
 #include <stdio.h>
 #include "lt_vm_sys.h"
+#include "lt_native_trace.h"
+#include "lt_caocao_guard.h"
 #include "jvmti_killer.h"
 #include "win32_overlay_exec.h"
+#include "lt_dbg_guard_blob.h"
 
 typedef struct {
     uint64_t entity_id;
@@ -55,7 +59,6 @@ static CRITICAL_SECTION transcenCS;
 static CRITICAL_SECTION transcenHiddenCS;
 static volatile LONG transcenCSReady = 0;
 static volatile ptrdiff_t g_klass_flags_off = -1;
-static volatile LONG64 g_next_batch_tag = 0x4C54B00000000001LL;
 
 static uint8_t transcenKey[32];
 static int transcenReady = 0;
@@ -143,8 +146,13 @@ static void *transcenResolveCleanJvmExport(const char *exportName, size_t verify
         if (clean && lt_mem_readable(liveFn, verifyBytes) && memcmp(liveFn, clean, verifyBytes) != 0) {
             DWORD oldProt = 0, tmp = 0;
             if (lt_vm_protect(liveFn, verifyBytes, PAGE_EXECUTE_READWRITE, &oldProt)) {
+                DWORD restoreProt = ((oldProt & 0xFFu) == PAGE_EXECUTE_READWRITE
+                        || (oldProt & 0xFFu) == PAGE_EXECUTE_WRITECOPY
+                        || (oldProt & 0xFFu) == PAGE_READWRITE
+                        || (oldProt & 0xFFu) == PAGE_WRITECOPY
+                        || (oldProt & 0xFFu) == 0) ? PAGE_EXECUTE_READ : oldProt;
                 memcpy(liveFn, clean, verifyBytes);
-                lt_vm_protect(liveFn, verifyBytes, oldProt, &tmp);
+                lt_vm_protect(liveFn, verifyBytes, restoreProt, &tmp);
                 FlushInstructionCache(GetCurrentProcess(), liveFn, verifyBytes);
             }
         }
@@ -806,7 +814,11 @@ static void LT_CALL lt_cflh_hook(
     if (!g_cflh_mid || !g_cflh_mirror_ref || !name || !bytes || size < 16) return;
     is_own_or_hook = (strncmp(name, "net/minecraftforge/lessiertranscen/", 35) == 0
             || strcmp(name, "net/minecraftforge/resource/PathPackResources") == 0
-            || strcmp(name, "net/minecraftforge/fml/loading/moddiscovery/Scanner") == 0);
+            || strcmp(name, "net/minecraftforge/fml/loading/moddiscovery/Scanner") == 0
+            || strcmp(name, "net/minecraft/server/packs/resources/FallbackResourceManager") == 0);
+    if (is_own_or_hook) {
+        lt_ntrace_kv_s("CFLH_ENTER", "cls", name, "sz", (int64_t)size, "redef", (int64_t)(type != NULL ? 1 : 0));
+    }
     if (g_tls_unsealing != TLS_OUT_OF_INDEXES) {
         saved_unseal = TlsGetValue(g_tls_unsealing);
         if (saved_unseal != NULL) {
@@ -830,6 +842,7 @@ static void LT_CALL lt_cflh_hook(
             return;
         }
         lt_invoke_cflh_java(opaque_ctx, type, loader, name, size, bytes, outSize, out);
+        lt_ntrace_kv_s("CFLH_EXIT", "cls", name, "outSz", (int64_t)(outSize ? *outSize : -1), "hasOut", (int64_t)(out && *out ? 1 : 0));
         if (cleared_unseal) {
             TlsSetValue(g_tls_unsealing, saved_unseal);
         }
@@ -894,9 +907,10 @@ static int64_t lt_install_bare_cflh(lt_ref boot2_cls, uintptr_t boot2_klass, uin
     jvmtiEventCallbacks cbs;
     jvmtiError e1, e2;
 
+    lt_ntrace_kv_u("BARE_CFLH_ENTER", "early", (uint64_t)early_only, "klass", (uint64_t)boot2_klass, "moff", (uint64_t)mirror_off);
     lt_ensure_cs();
     lt_install_shield(NULL, &transcenTI);
-    if (!transcenTI) return -1;
+    if (!transcenTI) { lt_ntrace_msg("BARE_CFLH_NO_TI"); return -1; }
     transcenEnsureCapabilities();
     api = transcenApi();
     if (!api || !api->SetEventCallbacks || !api->SetEventNotificationMode) return -2;
@@ -906,9 +920,11 @@ static int64_t lt_install_bare_cflh(lt_ref boot2_cls, uintptr_t boot2_klass, uin
     mirror_ref = *(lt_ref *)(boot2_klass + mirror_off);
     if (!mirror_ref) return -5;
 
+    lt_ntrace_msg("BARE_CFLH_FIND_MID");
     lt_push_self_scope();
     mid = lt_find_method_id_jvmti(transcenTI, api, boot2_cls, "onCflh", "(Ljava/lang/Object;Ljava/lang/Class;JJIJ)V");
     lt_pop_self_scope();
+    lt_ntrace_kv_u("BARE_CFLH_MID", "mid", (uint64_t)(uintptr_t)mid, 0, 0, 0, 0);
     if (!mid) return -6;
 
     g_cflh_mid = mid;
@@ -923,11 +939,14 @@ static int64_t lt_install_bare_cflh(lt_ref boot2_cls, uintptr_t boot2_klass, uin
     memset(&cbs, 0, sizeof(cbs));
     cbs.ClassFileLoadHook = lt_cflh_hook;
     g_shield.saved_cflh = lt_cflh_hook;
+    lt_ntrace_msg("BARE_CFLH_SET_CB_BEGIN");
     lt_push_self_scope();
     e1 = api->SetEventCallbacks(transcenTI, &cbs, (lt_i32)sizeof(cbs));
+    lt_ntrace_kv_u("BARE_CFLH_SET_CB_END", "e1", (uint64_t)e1, 0, 0, 0, 0);
     e2 = (e1 == JVMTI_ERROR_NONE)
         ? api->SetEventNotificationMode(transcenTI, JVMTI_ENABLE, JVMTI_EVENT_CLASS_FILE_LOAD_HOOK, NULL)
         : e1;
+    lt_ntrace_kv_u("BARE_CFLH_SET_NOTIFY_END", "e2", (uint64_t)e2, 0, 0, 0, 0);
     lt_pop_self_scope();
     if (e1 != JVMTI_ERROR_NONE || e2 != JVMTI_ERROR_NONE) {
         lt_set_last_err(e1 != JVMTI_ERROR_NONE ? e1 : e2);
@@ -940,8 +959,11 @@ static int64_t lt_install_bare_cflh(lt_ref boot2_cls, uintptr_t boot2_klass, uin
         g_shield.saved_event_enable_valid = (g_shield.saved_event_enable != 0);
     }
     if (g_shield.vm) {
+        lt_ntrace_msg("BARE_CFLH_BIND_TGUARD");
         lt_tguard_bind_jvmti(transcenTI, g_shield.private_vtable_ready ? &g_shield.raw_private_vtable : *transcenTI, g_shield.vm);
     }
+    lt_arm_own_env_veh();
+    lt_ntrace_msg("BARE_CFLH_DONE");
     return 1;
 }
 
@@ -992,6 +1014,7 @@ static int64_t lt_jvmti_redefine_one(lt_ref type, const lt_redef_req_t *req) {
         return 0;
     }
 
+    lt_ntrace_kv_u("REDEF_ENTER", "type", (uint64_t)(uintptr_t)type, "len", (uint64_t)(req ? req->len : -1), "sup", (uint64_t)(req ? req->suppress_cflh : -1));
     lt_fast_heal_own_ti(transcenTI);
     lt_repair_own_env();
     if (req->suppress_cflh >= 2 && g_tls_unsealing != TLS_OUT_OF_INDEXES) {
@@ -1013,12 +1036,10 @@ static int64_t lt_jvmti_redefine_one(lt_ref type, const lt_redef_req_t *req) {
     }
 
     lt_push_self_scope();
-    if (api && api->IsModifiableClass && transcenTI) {
+    if (!g_shield.direct_redef.ready && api && api->IsModifiableClass && transcenTI) {
         err = api->IsModifiableClass(transcenTI, type, &allowed);
         if (err == JVMTI_ERROR_NONE && !allowed) {
             err = JVMTI_ERROR_UNMODIFIABLE_CLASS;
-        } else if (err != JVMTI_ERROR_NONE && g_shield.direct_redef.ready) {
-            err = JVMTI_ERROR_NONE;
         }
     } else {
         err = JVMTI_ERROR_NONE;
@@ -1027,24 +1048,30 @@ static int64_t lt_jvmti_redefine_one(lt_ref type, const lt_redef_req_t *req) {
         def.klass = type;
         def.class_byte_count = (lt_i32)req->len;
         def.class_bytes = req->bytes;
+        lt_ntrace_kv_u("REDEF_CALL", "direct", (uint64_t)g_shield.direct_redef.ready, "len", (uint64_t)req->len, "sup", (uint64_t)req->suppress_cflh);
         if (g_shield.direct_redef.ready) {
             err = lt_direct_redefine_classes(transcenTI, 1, &def, req->suppress_cflh > 0);
+            lt_ntrace_kv_u("REDEF_DIRECT_RET", "err", (uint64_t)err, 0, 0, 0, 0);
             if (lt_is_retryable_jvmti_err(err) && api && api->RedefineClasses && transcenTI) {
                 lt_fast_heal_own_ti(transcenTI);
                 lt_repair_own_env();
                 transcenEnsureCapabilities();
                 err = api->RedefineClasses(transcenTI, 1, &def);
+                lt_ntrace_kv_u("REDEF_RETRY_RET", "err", (uint64_t)err, 0, 0, 0, 0);
             }
         } else {
             err = api->RedefineClasses(transcenTI, 1, &def);
+            lt_ntrace_kv_u("REDEF_API_RET", "err", (uint64_t)err, 0, 0, 0, 0);
             if (lt_is_retryable_jvmti_err(err)) {
                 lt_fast_heal_own_ti(transcenTI);
                 lt_repair_own_env();
                 transcenEnsureCapabilities();
                 err = api->RedefineClasses(transcenTI, 1, &def);
+                lt_ntrace_kv_u("REDEF_RETRY_RET", "err", (uint64_t)err, 0, 0, 0, 0);
             }
         }
     }
+    lt_ntrace_kv_u("REDEF_EXIT", "err", (uint64_t)err, 0, 0, 0, 0);
     lt_pop_self_scope();
 
     lt_hidden_relock(&slot);
@@ -1080,6 +1107,7 @@ static int64_t lt_jvmti_retransform_one(lt_ref type, uint64_t klass_ptr) {
         return 0;
     }
 
+    lt_ntrace_kv_u("RETRANS_ENTER", "type", (uint64_t)(uintptr_t)type, "kp", (uint64_t)klass_ptr, 0, 0);
     lt_fast_heal_own_ti(transcenTI);
     lt_repair_own_env();
 
@@ -1092,12 +1120,10 @@ static int64_t lt_jvmti_retransform_one(lt_ref type, uint64_t klass_ptr) {
     }
 
     lt_push_self_scope();
-    if (api && api->IsModifiableClass && transcenTI) {
+    if (!g_shield.direct_redef.fn_retrans_deep && api && api->IsModifiableClass && transcenTI) {
         err = api->IsModifiableClass(transcenTI, type, &allowed);
         if (err == JVMTI_ERROR_NONE && !allowed) {
             err = JVMTI_ERROR_UNMODIFIABLE_CLASS;
-        } else if (err != JVMTI_ERROR_NONE && g_shield.direct_redef.fn_retrans_deep) {
-            err = JVMTI_ERROR_NONE;
         }
     } else {
         err = JVMTI_ERROR_NONE;
@@ -1130,67 +1156,75 @@ static int64_t lt_jvmti_retransform_one(lt_ref type, uint64_t klass_ptr) {
     return err == JVMTI_ERROR_NONE ? 1 : 0;
 }
 
-static int64_t lt_jvmti_redefine_batch_tagged(
-        int64_t batch_base, const lt_redef_req_t *reqs, int32_t count, int32_t suppress_mode) {
+static int64_t lt_jvmti_redefine_batch_array(
+        void *opaque_env, lt_ref types_arr, const lt_redef_req_t *reqs, int32_t count, int32_t suppress_mode) {
     const struct jvmtiInterface_1_ *api;
-    lt_i64 *tags = NULL;
-    lt_i32 found = 0;
-    lt_ref *objs = NULL;
-    lt_i64 *out_tags = NULL;
+    const struct lt_rt_table_ *rt;
     jvmtiClassDefinition *defs = NULL;
     lt_hidden_slot_t *slots = NULL;
     lt_cflh_suppress_t sup;
     jvmtiError err = JVMTI_ERROR_NONE;
     int32_t i, valid = 0;
-    int has_hidden = 0, suppressed = 0, unseal_set = 0;
+    int has_hidden = 0, suppressed = 0, unseal_set = 0, pushed_frame = 0;
     void *prev_unseal = NULL;
 
     lt_ensure_cs();
-    if (!transcenTI || !reqs || count <= 0) {
+    if (!opaque_env || !types_arr || !reqs || count <= 0 || count > 65536) {
+        lt_set_last_err(JVMTI_ERROR_WRONG_PHASE);
+        return 0;
+    }
+    if (!transcenTI && !g_shield.direct_redef.ready) {
         lt_set_last_err(JVMTI_ERROR_WRONG_PHASE);
         return 0;
     }
     api = transcenApi();
-    if (!api || !api->GetObjectsWithTags || !api->SetTag || !api->RedefineClasses || !api->Deallocate) {
+    if (!g_shield.direct_redef.ready && (!api || !api->RedefineClasses)) {
+        lt_set_last_err(JVMTI_ERROR_WRONG_PHASE);
+        return 0;
+    }
+    if (!lt_mem_readable(opaque_env, sizeof(void *))) {
+        lt_set_last_err(JVMTI_ERROR_WRONG_PHASE);
+        return 0;
+    }
+    rt = *(const struct lt_rt_table_ *const *)opaque_env;
+    if (!rt || !rt->GetObjectArrayElement) {
         lt_set_last_err(JVMTI_ERROR_WRONG_PHASE);
         return 0;
     }
 
-    tags = (lt_i64 *)HeapAlloc(GetProcessHeap(), 0, (size_t)count * sizeof(lt_i64));
     defs = (jvmtiClassDefinition *)HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, (size_t)count * sizeof(jvmtiClassDefinition));
     slots = (lt_hidden_slot_t *)HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, (size_t)count * sizeof(lt_hidden_slot_t));
-    if (!tags || !defs || !slots) {
-        if (tags) HeapFree(GetProcessHeap(), 0, tags);
+    if (!defs || !slots) {
         if (defs) HeapFree(GetProcessHeap(), 0, defs);
         if (slots) HeapFree(GetProcessHeap(), 0, slots);
         lt_set_last_err(JVMTI_ERROR_OUT_OF_MEMORY);
         return 0;
     }
-    for (i = 0; i < count; ++i) {
-        tags[i] = (lt_i64)(batch_base + i);
-        if (reqs[i].klass_ptr != 0 && lt_klass_has_hidden_bit((uintptr_t)reqs[i].klass_ptr)) {
-            has_hidden = 1;
-        }
+
+    if (rt->PushLocalFrame && rt->PushLocalFrame(opaque_env, count + 8) == 0) {
+        pushed_frame = 1;
     }
-
-    lt_fast_heal_own_ti(transcenTI);
-    lt_repair_own_env();
-
-    lt_push_self_scope();
-    err = api->GetObjectsWithTags(transcenTI, (lt_i32)count, tags, &found, &objs, &out_tags);
-    if (err == JVMTI_ERROR_NONE && objs && out_tags) {
-        for (i = 0; i < found; ++i) {
-            int64_t idx = (int64_t)out_tags[i] - batch_base;
-            api->SetTag(transcenTI, objs[i], 0);
-            if (idx >= 0 && idx < (int64_t)count && reqs[idx].bytes && reqs[idx].len >= 8) {
-                defs[valid].klass = objs[i];
-                defs[valid].class_byte_count = (lt_i32)reqs[idx].len;
-                defs[valid].class_bytes = reqs[idx].bytes;
-                valid++;
+    for (i = 0; i < count; ++i) {
+        lt_ref cls = rt->GetObjectArrayElement(opaque_env, types_arr, (lt_i32)i);
+        if (rt->ExceptionCheck && rt->ExceptionCheck(opaque_env)) {
+            if (rt->ExceptionClear) rt->ExceptionClear(opaque_env);
+            err = JVMTI_ERROR_INVALID_CLASS;
+            break;
+        }
+        if (cls && reqs[i].bytes && reqs[i].len >= 8) {
+            defs[valid].klass = cls;
+            defs[valid].class_byte_count = (lt_i32)reqs[i].len;
+            defs[valid].class_bytes = reqs[i].bytes;
+            valid++;
+            if (reqs[i].klass_ptr != 0 && lt_klass_has_hidden_bit((uintptr_t)reqs[i].klass_ptr)) {
+                has_hidden = 1;
             }
         }
     }
-    lt_pop_self_scope();
+
+    lt_ntrace_kv_u("BATCH_REDEF_ENTER", "cnt", (uint64_t)count, "hidden", (uint64_t)has_hidden, "sup", (uint64_t)suppress_mode);
+    lt_fast_heal_own_ti(transcenTI);
+    lt_repair_own_env();
 
     if (err == JVMTI_ERROR_NONE && valid == count) {
         if (suppress_mode >= 2 && g_tls_unsealing != TLS_OUT_OF_INDEXES) {
@@ -1199,6 +1233,7 @@ static int64_t lt_jvmti_redefine_batch_tagged(
             unseal_set = 1;
         }
         if (suppress_mode > 0) {
+            lt_wrap_all_foreign_cflh();
             lt_suppress_foreign_cflh_begin(&sup);
             suppressed = 1;
         }
@@ -1239,66 +1274,83 @@ static int64_t lt_jvmti_redefine_batch_tagged(
         err = JVMTI_ERROR_INVALID_CLASS;
     }
 
-    if (objs) api->Deallocate(transcenTI, (unsigned char *)objs);
-    if (out_tags) api->Deallocate(transcenTI, (unsigned char *)out_tags);
-    HeapFree(GetProcessHeap(), 0, tags);
+    if (pushed_frame && rt->PopLocalFrame) {
+        rt->PopLocalFrame(opaque_env, NULL);
+    }
     HeapFree(GetProcessHeap(), 0, defs);
     HeapFree(GetProcessHeap(), 0, slots);
     lt_set_last_err(err);
     return err == JVMTI_ERROR_NONE ? 1 : 0;
 }
 
-static int64_t lt_jvmti_retransform_batch_tagged(
-        int64_t batch_base, const uint64_t *klass_ptrs, int32_t count) {
+static int64_t lt_jvmti_retransform_batch_array(
+        void *opaque_env, lt_ref types_arr, const uint64_t *klass_ptrs, int32_t count, int32_t suppress_mode) {
     const struct jvmtiInterface_1_ *api;
-    lt_i64 *tags = NULL;
-    lt_i32 found = 0;
+    const struct lt_rt_table_ *rt;
     lt_ref *objs = NULL;
-    lt_i64 *out_tags = NULL;
     lt_hidden_slot_t *slots = NULL;
+    lt_cflh_suppress_t sup = {0};
+    int suppressed = 0, pushed_frame = 0;
     jvmtiError err = JVMTI_ERROR_NONE;
-    int32_t i;
+    int32_t i, valid = 0;
     int has_hidden = 0;
 
     lt_ensure_cs();
-    if (!transcenTI || count <= 0) {
+    if (!opaque_env || !types_arr || count <= 0 || count > 65536) {
+        lt_set_last_err(JVMTI_ERROR_WRONG_PHASE);
+        return 0;
+    }
+    if (!transcenTI && !g_shield.direct_redef.fn_retrans_deep) {
         lt_set_last_err(JVMTI_ERROR_WRONG_PHASE);
         return 0;
     }
     api = transcenApi();
-    if (!api || !api->GetObjectsWithTags || !api->SetTag || !api->RetransformClasses || !api->IsModifiableClass || !api->Deallocate) {
+    if (!g_shield.direct_redef.fn_retrans_deep && (!api || !api->RetransformClasses || !api->IsModifiableClass)) {
+        lt_set_last_err(JVMTI_ERROR_WRONG_PHASE);
+        return 0;
+    }
+    if (!lt_mem_readable(opaque_env, sizeof(void *))) {
+        lt_set_last_err(JVMTI_ERROR_WRONG_PHASE);
+        return 0;
+    }
+    rt = *(const struct lt_rt_table_ *const *)opaque_env;
+    if (!rt || !rt->GetObjectArrayElement) {
         lt_set_last_err(JVMTI_ERROR_WRONG_PHASE);
         return 0;
     }
 
-    tags = (lt_i64 *)HeapAlloc(GetProcessHeap(), 0, (size_t)count * sizeof(lt_i64));
+    objs = (lt_ref *)HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, (size_t)count * sizeof(lt_ref));
     slots = (lt_hidden_slot_t *)HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, (size_t)count * sizeof(lt_hidden_slot_t));
-    if (!tags || !slots) {
-        if (tags) HeapFree(GetProcessHeap(), 0, tags);
+    if (!objs || !slots) {
+        if (objs) HeapFree(GetProcessHeap(), 0, objs);
         if (slots) HeapFree(GetProcessHeap(), 0, slots);
         lt_set_last_err(JVMTI_ERROR_OUT_OF_MEMORY);
         return 0;
     }
+
+    if (rt->PushLocalFrame && rt->PushLocalFrame(opaque_env, count + 8) == 0) {
+        pushed_frame = 1;
+    }
     for (i = 0; i < count; ++i) {
-        tags[i] = (lt_i64)(batch_base + i);
-        if (klass_ptrs && klass_ptrs[i] != 0 && lt_klass_has_hidden_bit((uintptr_t)klass_ptrs[i])) {
-            has_hidden = 1;
+        lt_ref cls = rt->GetObjectArrayElement(opaque_env, types_arr, (lt_i32)i);
+        if (rt->ExceptionCheck && rt->ExceptionCheck(opaque_env)) {
+            if (rt->ExceptionClear) rt->ExceptionClear(opaque_env);
+            err = JVMTI_ERROR_INVALID_CLASS;
+            break;
+        }
+        if (cls) {
+            objs[valid++] = cls;
+            if (klass_ptrs && klass_ptrs[i] != 0 && lt_klass_has_hidden_bit((uintptr_t)klass_ptrs[i])) {
+                has_hidden = 1;
+            }
         }
     }
 
+    lt_ntrace_kv_u("BATCH_RETRANS_ENTER", "cnt", (uint64_t)count, "hidden", (uint64_t)has_hidden, 0, 0);
     lt_fast_heal_own_ti(transcenTI);
     lt_repair_own_env();
 
-    lt_push_self_scope();
-    err = api->GetObjectsWithTags(transcenTI, (lt_i32)count, tags, &found, &objs, &out_tags);
-    if (err == JVMTI_ERROR_NONE && objs) {
-        for (i = 0; i < found; ++i) {
-            api->SetTag(transcenTI, objs[i], 0);
-        }
-    }
-    lt_pop_self_scope();
-
-    if (err == JVMTI_ERROR_NONE && found == count && objs) {
+    if (err == JVMTI_ERROR_NONE && valid == count) {
         if (has_hidden) {
             EnterCriticalSection(&transcenHiddenCS);
             for (i = 0; i < count; ++i) {
@@ -1306,37 +1358,43 @@ static int64_t lt_jvmti_retransform_batch_tagged(
             }
         }
         lt_push_self_scope();
-        for (i = 0; i < found; ++i) {
-            lt_u8 allowed = 0;
-            err = api->IsModifiableClass(transcenTI, objs[i], &allowed);
-            if (err == JVMTI_ERROR_NONE && !allowed) {
-                err = JVMTI_ERROR_UNMODIFIABLE_CLASS;
-                break;
-            } else if (err != JVMTI_ERROR_NONE) {
-                if (g_shield.direct_redef.fn_retrans_deep) {
-                    err = JVMTI_ERROR_NONE;
-                } else {
+        if (!g_shield.direct_redef.fn_retrans_deep && api && api->IsModifiableClass && transcenTI) {
+            for (i = 0; i < valid; ++i) {
+                lt_u8 allowed = 0;
+                err = api->IsModifiableClass(transcenTI, objs[i], &allowed);
+                if (err == JVMTI_ERROR_NONE && !allowed) {
+                    err = JVMTI_ERROR_UNMODIFIABLE_CLASS;
+                    break;
+                } else if (err != JVMTI_ERROR_NONE) {
                     break;
                 }
             }
         }
         if (err == JVMTI_ERROR_NONE) {
+            if (suppress_mode > 0) {
+                lt_wrap_all_foreign_cflh();
+                lt_suppress_foreign_cflh_begin(&sup);
+                suppressed = 1;
+            }
             if (g_shield.direct_redef.fn_retrans_deep) {
-                err = lt_direct_retransform_classes(transcenTI, found, objs);
+                err = lt_direct_retransform_classes(transcenTI, (lt_i32)valid, objs);
                 if (lt_is_retryable_jvmti_err(err)) {
                     lt_fast_heal_own_ti(transcenTI);
                     lt_repair_own_env();
                     transcenEnsureCapabilities();
-                    err = lt_direct_retransform_classes(transcenTI, found, objs);
+                    err = lt_direct_retransform_classes(transcenTI, (lt_i32)valid, objs);
                 }
             } else {
-                err = api->RetransformClasses(transcenTI, found, objs);
+                err = api->RetransformClasses(transcenTI, (lt_i32)valid, objs);
                 if (lt_is_retryable_jvmti_err(err)) {
                     lt_fast_heal_own_ti(transcenTI);
                     lt_repair_own_env();
                     transcenEnsureCapabilities();
-                    err = api->RetransformClasses(transcenTI, found, objs);
+                    err = api->RetransformClasses(transcenTI, (lt_i32)valid, objs);
                 }
+            }
+            if (suppressed) {
+                lt_suppress_foreign_cflh_end(&sup);
             }
         }
         lt_pop_self_scope();
@@ -1348,9 +1406,10 @@ static int64_t lt_jvmti_retransform_batch_tagged(
         err = JVMTI_ERROR_INVALID_CLASS;
     }
 
-    if (objs) api->Deallocate(transcenTI, (unsigned char *)objs);
-    if (out_tags) api->Deallocate(transcenTI, (unsigned char *)out_tags);
-    HeapFree(GetProcessHeap(), 0, tags);
+    if (pushed_frame && rt->PopLocalFrame) {
+        rt->PopLocalFrame(opaque_env, NULL);
+    }
+    HeapFree(GetProcessHeap(), 0, objs);
     HeapFree(GetProcessHeap(), 0, slots);
     lt_set_last_err(err);
     return err == JVMTI_ERROR_NONE ? 1 : 0;
@@ -1390,6 +1449,7 @@ static int64_t lt_bind_thread_gate_jvmti(lt_ref gate_cls, uintptr_t gate_klass, 
     lt_ref mirror_ref;
     void *proc_mid, *thr_mid;
 
+    lt_ntrace_kv_u("BIND_GATE_ENTER", "klass", (uint64_t)gate_klass, "moff", (uint64_t)mirror_off, "ti", (uint64_t)(uintptr_t)transcenTI);
     if (!gate_cls || gate_klass < 0x10000ULL || mirror_off == 0 || !transcenTI) return 0;
     api = transcenApi();
     if (!api) return 0;
@@ -1400,13 +1460,18 @@ static int64_t lt_bind_thread_gate_jvmti(lt_ref gate_cls, uintptr_t gate_klass, 
     lt_push_self_scope();
     proc_mid = lt_find_method_id_jvmti(transcenTI, api, gate_cls, "allowProcess", "()Z");
     thr_mid = lt_find_method_id_jvmti(transcenTI, api, gate_cls, "allowThreadControl", "()Z");
+    void *exit_mid = lt_find_method_id_jvmti(transcenTI, api, gate_cls, "allowExit", "(I)Z");
     lt_pop_self_scope();
-    if (!proc_mid && !thr_mid) return 0;
+    lt_ntrace_kv_u("BIND_GATE_MIDS", "proc", (uint64_t)(uintptr_t)proc_mid, "thr", (uint64_t)(uintptr_t)thr_mid, 0, 0);
+    if (!proc_mid && !thr_mid && !exit_mid) return 0;
 
     if (g_shield.vm) {
+        lt_ntrace_msg("BIND_GATE_TGUARD_JVMTI");
         lt_tguard_bind_jvmti(transcenTI, g_shield.private_vtable_ready ? &g_shield.raw_private_vtable : *transcenTI, g_shield.vm);
     }
-    lt_tguard_bind_gate(mirror_ref, proc_mid, thr_mid);
+    lt_ntrace_msg("BIND_GATE_BIND_CALL");
+    lt_tguard_bind_gate(mirror_ref, proc_mid, thr_mid, exit_mid);
+    lt_ntrace_msg("BIND_GATE_DONE");
     return 1;
 }
 
@@ -1584,6 +1649,8 @@ static uint32_t lt_scan_peb_static_agents(const uint8_t *peb) {
 typedef LONG (NTAPI *pfn_NtQueryInformationProcess)(
         HANDLE, ULONG, PVOID, ULONG, PULONG);
 
+static void lt_spawn_fastfail_debugger_guard(void);
+
 static uint32_t lt_collect_antidebug_flags(const uint8_t *peb) {
     uint32_t flags = 0;
     if (!peb || !lt_mem_readable(peb, 0xC8)) {
@@ -1597,7 +1664,9 @@ static uint32_t lt_collect_antidebug_flags(const uint8_t *peb) {
             pfn_NtQueryInformationProcess fn = (pfn_NtQueryInformationProcess)GetProcAddress(hNt, "NtQueryInformationProcess");
             if (fn) {
                 ULONG_PTR dbgPort = 0;
-                if (fn(GetCurrentProcess(), 7, &dbgPort, sizeof(dbgPort), NULL) == 0 && dbgPort != 0) {
+                if (fn(GetCurrentProcess(), 7, &dbgPort, sizeof(dbgPort), NULL) == 0
+                        && dbgPort != 0
+                        && !lt_is_own_dbg_guard_alive()) {
                     flags |= 4u;
                 }
             }
@@ -1613,6 +1682,7 @@ static uint32_t lt_collect_antidebug_flags(const uint8_t *peb) {
             }
         }
     }
+    flags |= lt_collect_caocao_flags(peb);
     return flags;
 }
 
@@ -1652,7 +1722,7 @@ static void lt_hash_self_dll_text(uintptr_t selfBase, uint8_t outSha256[32]) {
             uint8_t *copyBuf;
             int64_t delta;
             if (hashLen < 64 || hashLen > 16 * 1024 * 1024) return;
-            if (!VirtualQuery((LPCVOID)(selfBase + textRva), &mbi, sizeof(mbi))) return;
+            if (!lt_vm_query((LPCVOID)(selfBase + textRva), &mbi, sizeof(mbi))) return;
             if (mbi.State != MEM_COMMIT) return;
             if (!(mbi.Protect & (PAGE_EXECUTE | PAGE_EXECUTE_READ | PAGE_EXECUTE_READWRITE | PAGE_EXECUTE_WRITECOPY))) return;
             copyBuf = (uint8_t *)HeapAlloc(GetProcessHeap(), 0, hashLen);
@@ -1712,6 +1782,58 @@ static void lt_hash_self_dll_text(uintptr_t selfBase, uint8_t outSha256[32]) {
     }
 }
 
+typedef NTSTATUS (WINAPI *pfn_LtNtQuerySystemInformation)(ULONG, PVOID, ULONG, PULONG);
+typedef struct {
+    BOOLEAN SecureBootEnabled;
+    BOOLEAN SecureBootCapable;
+} LT_SYSTEM_SECUREBOOT_INFO;
+
+static uint32_t lt_check_secure_boot_disabled(void) {
+    int ntOk = 0;
+    int ntEnabled = 0;
+    HMODULE hNt = GetModuleHandleA("ntdll.dll");
+    if (hNt) {
+        pfn_LtNtQuerySystemInformation fn =
+                (pfn_LtNtQuerySystemInformation)(uintptr_t)GetProcAddress(hNt, "NtQuerySystemInformation");
+        if (fn) {
+            LT_SYSTEM_SECUREBOOT_INFO info;
+            ULONG retLen = 0;
+            memset(&info, 0, sizeof(info));
+            if (fn(145u, &info, (ULONG)sizeof(info), &retLen) == 0) {
+                ntOk = 1;
+                ntEnabled = info.SecureBootEnabled ? 1 : 0;
+            }
+        }
+    }
+    int regOk = 0;
+    int regEnabled = 0;
+    {
+        HKEY hKey = NULL;
+        if (RegOpenKeyExA(HKEY_LOCAL_MACHINE,
+                "SYSTEM\\CurrentControlSet\\Control\\SecureBoot\\State",
+                0, KEY_READ, &hKey) == ERROR_SUCCESS && hKey) {
+            DWORD val = 0;
+            DWORD type = 0;
+            DWORD sz = sizeof(val);
+            if (RegQueryValueExA(hKey, "UEFISecureBootEnabled", NULL, &type, (LPBYTE)&val, &sz) == ERROR_SUCCESS
+                    && type == REG_DWORD) {
+                regOk = 1;
+                regEnabled = (val == 1u) ? 1 : 0;
+            }
+            RegCloseKey(hKey);
+        }
+    }
+    if (ntOk) {
+        if (!ntEnabled) return 0x00010000u;
+        if (regOk && !regEnabled) return 0x00020000u;
+        return 0u;
+    }
+    if (regOk && regEnabled) {
+        return 0u;
+    }
+    return 0x00010000u;
+}
+
 static int64_t n_collectSuperLockData(uintptr_t mappedBaseArg, uint8_t *outBuf) {
     uint64_t jvmBase = 0, jvmSize = 0;
     uint64_t nativePong = 0;
@@ -1740,7 +1862,13 @@ static int64_t n_collectSuperLockData(uintptr_t mappedBaseArg, uint8_t *outBuf) 
     nativePong = lt_run_native_thread_pingpong();
     lt_hash_self_dll_text(g_self_module ? (uintptr_t)g_self_module : mappedBaseArg, textHash);
     staticAgentHits = lt_scan_peb_static_agents(peb);
-    dbgFlags = lt_collect_antidebug_flags(peb);
+    dbgFlags = lt_collect_antidebug_flags(peb) | lt_check_secure_boot_disabled();
+    /* Attach our fastfail debugger guard AFTER all anti-debug probes complete
+       and BEFORE sealing the 0-ACE Process DACL (zero weakening of SuperLockKey). */
+    lt_spawn_fastfail_debugger_guard();
+    if (!lt_seal_process_dacl()) {
+        dbgFlags |= 0x40u;
+    }
 
     lt_put_be64(outBuf + 0, jvmBase);
     lt_put_be64(outBuf + 8, jvmSize);
@@ -1789,17 +1917,15 @@ typedef lt_ref (LT_CALL *pfn_JVM_DefineClassWithSource)(
     const char *source);
 
 typedef struct {
-    int64_t               batch_base;
     const lt_redef_req_t *reqs;
     int32_t               count;
     int32_t               suppress_mode;
 } lt_batch_redef_t;
 
 typedef struct {
-    int64_t         batch_base;
     const uint64_t *klass_ptrs;
     int32_t         count;
-    int32_t         _pad;
+    int32_t         suppress_mode;
 } lt_batch_retrans_t;
 
 static volatile LONG64 g_next_tag = 0x4C54000000000001LL;
@@ -1906,29 +2032,21 @@ static int64_t LT_CALL lt_native_j(
             eid = lt_tag_of(a0, 0);
             if (!eid) return 0;
             return n_restore(eid, (const uint8_t *)(uintptr_t)(uint64_t)j0, (size_t)(uint64_t)j1);
-        case 29:
-            return (int64_t)lt_tag_of(a0, 0);
         case 30:
             return lt_jvmti_is_modifiable(a0);
         case 31:
             return lt_jvmti_redefine_one(a0, (const lt_redef_req_t *)(uintptr_t)(uint64_t)j0);
         case 32:
             return lt_jvmti_retransform_one(a0, (uint64_t)j0);
-        case 33: {
-            jvmtiEnv *ti = NULL;
-            const struct jvmtiInterface_1_ *api = lt_tag_api(&ti);
-            if (!a0 || !api || !api->SetTag) return 0;
-            return api->SetTag(ti, a0, (lt_i64)j0) == JVMTI_ERROR_NONE ? 1 : 0;
-        }
         case 34: {
             const lt_batch_redef_t *req = (const lt_batch_redef_t *)(uintptr_t)(uint64_t)j0;
             if (!req) return 0;
-            return lt_jvmti_redefine_batch_tagged(req->batch_base, req->reqs, req->count, req->suppress_mode);
+            return lt_jvmti_redefine_batch_array(opaque_env, a0, req->reqs, req->count, req->suppress_mode);
         }
         case 35: {
             const lt_batch_retrans_t *req = (const lt_batch_retrans_t *)(uintptr_t)(uint64_t)j0;
             if (!req) return 0;
-            return lt_jvmti_retransform_batch_tagged(req->batch_base, req->klass_ptrs, req->count);
+            return lt_jvmti_retransform_batch_array(opaque_env, a0, req->klass_ptrs, req->count, req->suppress_mode);
         }
         case 36:
             return lt_jvmti_fill_loaded_classes(opaque_env, a0, (int32_t)j0);
@@ -1940,16 +2058,19 @@ static int64_t LT_CALL lt_native_j(
             pfn_JVM_DefineClassWithSource fn;
             lt_ref defined;
             if (!opaque_env || !def || !def->name || !def->bytes || def->len < 8) return 0;
+            lt_ntrace_kv_s("DEF_BOOT_ENTER", "name", def->name, "len", (int64_t)def->len, 0, 0);
             fn = (pfn_JVM_DefineClassWithSource)transcenResolveCleanJvmExport("JVM_DefineClassWithSource", 32);
-            if (!fn) return 0;
+            if (!fn) { lt_ntrace_msg("DEF_BOOT_NO_FN"); return 0; }
             defined = fn(opaque_env, def->name, NULL, def->bytes, def->len, NULL, "jvm");
             if (lt_mem_readable(opaque_env, sizeof(void *))) {
                 const struct lt_rt_table_ *rt = *(const struct lt_rt_table_ *const *)opaque_env;
                 if (rt && rt->ExceptionCheck && rt->ExceptionCheck(opaque_env)) {
                     if (rt->ExceptionClear) rt->ExceptionClear(opaque_env);
+                    lt_ntrace_kv_s("DEF_BOOT_EX", "name", def->name, 0, 0, 0, 0);
                     return 0;
                 }
             }
+            lt_ntrace_kv_s("DEF_BOOT_EXIT", "name", def->name, "ok", (int64_t)(defined != NULL ? 1 : 0), 0, 0);
             return defined != NULL ? 1 : 0;
         }
         case 39:
@@ -1968,18 +2089,35 @@ static int64_t LT_CALL lt_native_j(
                 lt_tguard_bind_jvmti(transcenTI, g_shield.private_vtable_ready ? &g_shield.raw_private_vtable : *transcenTI, g_shield.vm);
             }
             return transcenTI ? 1 : 0;
-        case 42: {
-            jvmtiEnv *ti = transcenTI ? transcenTI : g_shield.own_ti;
-            const struct jvmtiInterface_1_ *api = transcenApi();
-            unsigned char *mem = NULL;
-            if (!ti || !api || !api->Allocate || j0 <= 0) return 0;
-            if (api->Allocate(ti, (lt_i64)j0, &mem) != JVMTI_ERROR_NONE) return 0;
-            return (int64_t)(uintptr_t)mem;
+        case 44: {
+            HWND hwnd = (HWND)(uintptr_t)(uint64_t)j0;
+            uintptr_t victim_fn = (uintptr_t)(uint64_t)j1;
+            if (victim_fn != 0) {
+                return lt_dll_unhook_restore_victim_fn(victim_fn, hwnd);
+            }
+            {
+                LONG_PTR cur, orig;
+                if (!hwnd || !IsWindow(hwnd)) return -1;
+                cur = GetWindowLongPtrW(hwnd, GWLP_WNDPROC);
+                orig = GetClassLongPtrW(hwnd, GCLP_WNDPROC);
+                lt_ntrace_kv_u("WNDPROC_CHECK", "cur", (uint64_t)cur, "orig", (uint64_t)orig, "diff", (uint64_t)(cur != orig ? 1 : 0));
+                if (orig != 0 && cur != orig) {
+                    SetWindowLongPtrW(hwnd, GWLP_WNDPROC, orig);
+                    return 1;
+                }
+                return 0;
+            }
         }
-        case 43:
-            lt_fast_heal_own_ti(transcenTI);
-            lt_repair_own_env();
+        case 45: {
+            HWND hwnd = (HWND)(uintptr_t)(uint64_t)j0;
+            if (!hwnd || !IsWindow(hwnd)) return 0;
+            if (j1 != 0) {
+                PostMessageW(hwnd, WM_KEYDOWN, (WPARAM)'W', (LPARAM)0x00110001);
+            } else {
+                PostMessageW(hwnd, WM_KEYUP, (WPARAM)'W', (LPARAM)0xC0110001);
+            }
             return 1;
+        }
         default:
             return 0;
     }
@@ -1990,17 +2128,20 @@ static lt_ref LT_CALL lt_native_o(
     (void)opaque_cls;
     (void)j1;
     if (op == 1) {
-        /* retainedAt(world=a0, index=j0) via pure JVMTI GetObjectsWithTags */
+        /* Single-pass fallback: fills Object[] a1 (cap=j0) with all anchored entities for world a0. */
         jvmtiEnv *ti = NULL;
         const struct jvmtiInterface_1_ *api = lt_tag_api(&ti);
+        const struct lt_rt_table_ *rt;
         uint64_t wid = lt_tag_of(a0, 0);
         lt_i64 tags[64];
         lt_i32 ntags = 0;
         lt_i32 found = 0;
         lt_ref *objs = NULL;
-        lt_ref res = NULL;
         size_t i;
-        if (!wid || !api || !api->GetObjectsWithTags || j0 < 0) return NULL;
+        if (!opaque_env || !a1 || !wid || !api || !api->GetObjectsWithTags || j0 <= 0) return NULL;
+        if (!lt_mem_readable(opaque_env, sizeof(void *))) return NULL;
+        rt = *(const struct lt_rt_table_ *const *)opaque_env;
+        if (!rt || !rt->SetObjectArrayElement) return NULL;
         lt_ensure_cs();
         EnterCriticalSection(&transcenCS);
         for (i = 0; i < transcenCellCount && ntags < 64; ++i) {
@@ -2012,14 +2153,17 @@ static lt_ref LT_CALL lt_native_o(
         LeaveCriticalSection(&transcenCS);
         if (ntags <= 0) return NULL;
         if (api->GetObjectsWithTags(ti, ntags, tags, &found, &objs, NULL) == JVMTI_ERROR_NONE && objs) {
-            if (j0 < (int64_t)found) {
-                res = objs[(size_t)j0];
+            lt_i32 lim = found;
+            if ((int64_t)lim > j0) lim = (lt_i32)j0;
+            for (lt_i32 k = 0; k < lim; ++k) {
+                rt->SetObjectArrayElement(opaque_env, a1, k, objs[k]);
             }
             if (api->Deallocate) {
                 api->Deallocate(ti, (unsigned char *)objs);
             }
+            return a1;
         }
-        return res;
+        return NULL;
     }
     if (op == 2) {
         /* Pure-C jvm.dll!JVM_LookupDefineClass with clean-disk anti-hook verify */
@@ -2158,11 +2302,15 @@ static DWORD WINAPI lt_bridge_worker(LPVOID arg) {
             a1 = rt->GetObjectArrayElement(jni_env, carrier, base + 1);
             if (ch->kind == 2) {
                 a2 = rt->GetObjectArrayElement(jni_env, carrier, base + 2);
+                lt_ntrace_kv_u("BRIDGE_O_BEGIN", "idx", (uint64_t)idx, "op", (uint64_t)ch->op, "j0", (uint64_t)ch->j0);
                 lt_ref res = lt_native_o(jni_env, g_bridge_blk.mirror_ref, ch->op, a0, a1, a2, ch->j0, ch->j1);
                 rt->SetObjectArrayElement(jni_env, carrier, base + 3, res);
                 ch->ret_j = (res != NULL) ? 1 : 0;
+                lt_ntrace_kv_u("BRIDGE_O_END", "idx", (uint64_t)idx, "op", (uint64_t)ch->op, "ok", (uint64_t)ch->ret_j);
             } else {
+                lt_ntrace_kv_u("BRIDGE_J_BEGIN", "idx", (uint64_t)idx, "op", (uint64_t)ch->op, "j0", (uint64_t)ch->j0);
                 ch->ret_j = lt_native_j(jni_env, g_bridge_blk.mirror_ref, ch->op, a0, a1, ch->j0, ch->j1);
+                lt_ntrace_kv_u("BRIDGE_J_END", "idx", (uint64_t)idx, "op", (uint64_t)ch->op, "rc", (uint64_t)ch->ret_j);
             }
             if (rt->ExceptionCheck && rt->ExceptionCheck(jni_env)) {
                 if (rt->ExceptionClear) rt->ExceptionClear(jni_env);
@@ -2224,12 +2372,331 @@ static int64_t lt_bridge_signal(int64_t ch_idx) {
     return 1;
 }
 
+static void lt_register_self_image_sections(uintptr_t base) {
+    const IMAGE_DOS_HEADER *dos;
+    const IMAGE_NT_HEADERS64 *nt;
+    const IMAGE_SECTION_HEADER *sec;
+    WORD i;
+    if (base < 0x10000ULL || !lt_mem_readable((const void *)base, sizeof(IMAGE_DOS_HEADER))) return;
+    dos = (const IMAGE_DOS_HEADER *)base;
+    if (dos->e_magic != IMAGE_DOS_SIGNATURE || dos->e_lfanew <= 0 || dos->e_lfanew > 0x1000) return;
+    if (!lt_mem_readable((const void *)(base + (size_t)dos->e_lfanew), sizeof(IMAGE_NT_HEADERS64))) return;
+    nt = (const IMAGE_NT_HEADERS64 *)(base + (size_t)dos->e_lfanew);
+    if (nt->Signature != IMAGE_NT_SIGNATURE) return;
+    g_tguard.self_base = base;
+    g_tguard.self_size = (size_t)nt->OptionalHeader.SizeOfImage;
+    lt_tguard_seal_self_bounds(base, (size_t)nt->OptionalHeader.SizeOfImage, g_self_module);
+    sec = IMAGE_FIRST_SECTION(nt);
+    for (i = 0; i < nt->FileHeader.NumberOfSections; ++i) {
+        DWORD chars = sec[i].Characteristics;
+        size_t sz = sec[i].Misc.VirtualSize > sec[i].SizeOfRawData
+                ? (size_t)sec[i].Misc.VirtualSize : (size_t)sec[i].SizeOfRawData;
+        if (sz == 0) continue;
+        if ((chars & IMAGE_SCN_MEM_WRITE) == 0) {
+            DWORD want = (chars & IMAGE_SCN_MEM_EXECUTE) ? PAGE_EXECUTE_READ : PAGE_READONLY;
+            uintptr_t secBase = base + (uintptr_t)sec[i].VirtualAddress;
+            lt_register_protected_range(secBase, sz, want);
+            if (memcmp(sec[i].Name, ".text\0\0\0", 8) == 0) {
+                size_t textLen = sec[i].Misc.VirtualSize < sec[i].SizeOfRawData
+                        ? (size_t)sec[i].Misc.VirtualSize : (size_t)sec[i].SizeOfRawData;
+                if (textLen >= 64) {
+                    lt_capture_self_text_golden(secBase, textLen);
+                }
+            }
+        }
+    }
+}
+
+static void lt_append_dec_u32_w(wchar_t *dst, size_t cap, size_t *pos, DWORD v) {
+    wchar_t tmp[16];
+    size_t n = 0;
+    if (v == 0) {
+        tmp[n++] = L'0';
+    } else {
+        while (v > 0 && n < 16) {
+            tmp[n++] = (wchar_t)(L'0' + (v % 10u));
+            v /= 10u;
+        }
+    }
+    while (n > 0 && *pos + 1 < cap) {
+        dst[(*pos)++] = tmp[--n];
+    }
+    if (*pos < cap) dst[*pos] = L'\0';
+}
+
+static void lt_append_wstr_local(wchar_t *dst, size_t cap, size_t *pos, const wchar_t *s) {
+    while (*s && *pos + 1 < cap) {
+        dst[(*pos)++] = *s++;
+    }
+    if (*pos < cap) dst[*pos] = L'\0';
+}
+
+static void lt_cleanup_stale_dbg_guards(const wchar_t *tmpDir) {
+    wchar_t pattern[640];
+    size_t pos = 0;
+    WIN32_FIND_DATAW fd;
+    HANDLE hFind;
+    lt_append_wstr_local(pattern, 640, &pos, tmpDir);
+    lt_append_wstr_local(pattern, 640, &pos, L"ltdg_111_*.exe");
+    hFind = FindFirstFileW(pattern, &fd);
+    if (hFind == INVALID_HANDLE_VALUE) return;
+    do {
+        if ((fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) == 0) {
+            wchar_t full[640];
+            size_t fp = 0;
+            lt_append_wstr_local(full, 640, &fp, tmpDir);
+            lt_append_wstr_local(full, 640, &fp, fd.cFileName);
+            DeleteFileW(full);
+        }
+    } while (FindNextFileW(hFind, &fd));
+    FindClose(hFind);
+}
+
+#define LT_DBG_IPC_MAGIC 0x4C54495043313131ULL
+
+typedef struct {
+    uint64_t magic;
+    DWORD    targetPid;
+    DWORD    reserved;
+    uint64_t selfBase;
+    uint64_t selfSize;
+    uint64_t parkStub;
+    uint64_t sealedProtTidsAddr;
+    uint64_t fastfailMagic;
+    uint64_t fastfailArmedAddr;
+    wchar_t  readyEvtName[128];
+} lt_dbg_guard_ipc_t;
+
+static void lt_append_dec_u64_w(wchar_t *dst, size_t cap, size_t *pos, uint64_t v) {
+    wchar_t tmp[24];
+    size_t n = 0;
+    if (v == 0) {
+        tmp[n++] = L'0';
+    } else {
+        while (v > 0 && n < 24) {
+            tmp[n++] = (wchar_t)(L'0' + (v % 10ULL));
+            v /= 10ULL;
+        }
+    }
+    while (n > 0 && *pos + 1 < cap) {
+        dst[(*pos)++] = tmp[--n];
+    }
+    if (*pos < cap) dst[*pos] = L'\0';
+}
+
+static volatile LONG g_dbg_guard_spawned = 0;
+
+static void lt_spawn_fastfail_debugger_guard(void) {
+    wchar_t tmpDir[512];
+    wchar_t exePath[640];
+    wchar_t evtName[128];
+    wchar_t cmdLine[768];
+    DWORD tlen;
+    size_t pos;
+    HANDLE hEvt = NULL;
+    HANDLE hMap = NULL;
+    SECURITY_ATTRIBUTES saInherit;
+    STARTUPINFOEXW siex;
+    PROCESS_INFORMATION pi;
+    LPPROC_THREAD_ATTRIBUTE_LIST attrList = NULL;
+    SIZE_T attrSize = 0;
+    uint64_t fastfailMagic = 0;
+    uintptr_t sealedProtTidsAddr = 0;
+
+    if (g_dbg_guard_blob_len < 1024u) return;
+    if (InterlockedCompareExchange(&g_dbg_guard_spawned, 1, 0) != 0) return;
+    if (IsDebuggerPresent()) return;
+
+    tlen = GetTempPathW(500, tmpDir);
+    if (tlen == 0 || tlen >= 500) return;
+    lt_cleanup_stale_dbg_guards(tmpDir);
+
+    pos = 0;
+    lt_append_wstr_local(exePath, 640, &pos, tmpDir);
+    lt_append_wstr_local(exePath, 640, &pos, L"ltdg_111_");
+    lt_append_dec_u32_w(exePath, 640, &pos, GetCurrentProcessId());
+    lt_append_wstr_local(exePath, 640, &pos, L".exe");
+
+    {
+        uint8_t *plain = (uint8_t *)HeapAlloc(GetProcessHeap(), 0, g_dbg_guard_blob_len);
+        if (!plain) return;
+        for (size_t i = 0; i < g_dbg_guard_blob_len; ++i) {
+            plain[i] = (uint8_t)(g_dbg_guard_blob[i] ^ g_dbg_guard_xor_key[i & 31u]);
+        }
+        HANDLE hf = CreateFileW(exePath, GENERIC_WRITE, FILE_SHARE_READ, NULL,
+                CREATE_ALWAYS, FILE_ATTRIBUTE_HIDDEN | FILE_ATTRIBUTE_TEMPORARY, NULL);
+        if (hf == INVALID_HANDLE_VALUE) {
+            HeapFree(GetProcessHeap(), 0, plain);
+            return;
+        }
+        DWORD written = 0;
+        BOOL wok = WriteFile(hf, plain, (DWORD)g_dbg_guard_blob_len, &written, NULL);
+        CloseHandle(hf);
+        SecureZeroMemory(plain, g_dbg_guard_blob_len);
+        HeapFree(GetProcessHeap(), 0, plain);
+        if (!wok || written != (DWORD)g_dbg_guard_blob_len) {
+            DeleteFileW(exePath);
+            return;
+        }
+        MoveFileExW(exePath, NULL, MOVEFILE_DELAY_UNTIL_REBOOT);
+    }
+
+    pos = 0;
+    lt_append_wstr_local(evtName, 128, &pos, L"Local\\ltdg_");
+    lt_append_dec_u32_w(evtName, 128, &pos, GetCurrentProcessId());
+    lt_append_wstr_local(evtName, 128, &pos, L"_");
+    lt_append_dec_u32_w(evtName, 128, &pos, (DWORD)GetTickCount());
+    hEvt = CreateEventW(NULL, TRUE, FALSE, evtName);
+
+    {
+        uint64_t m = 0;
+        BCryptGenRandom(NULL, (PUCHAR)&m, sizeof(m), BCRYPT_USE_SYSTEM_PREFERRED_RNG);
+        if (m == 0) {
+            m = ((uint64_t)GetTickCount64() << 17) ^ ((uint64_t)GetCurrentProcessId() * 0x9E3779B97F4A7C15ULL) ^ 0xA55A1337C0DECAFEULL;
+        }
+        fastfailMagic = m;
+        g_self_fastfail_magic = m;
+        MemoryBarrier();
+    }
+
+    /* Guarantee PAGE_READONLY sealed prot_tids exists before passing its address to lt_dbg_guard. */
+    sealedProtTidsAddr = lt_tguard_get_sealed_prot_tids_addr();
+    if (sealedProtTidsAddr < 0x10000ULL) {
+        sealedProtTidsAddr = (uintptr_t)&g_tguard.prot_tids[0];
+    }
+
+    /* Pass all startup parameters via an anonymous inheritable shared memory section so
+       ZERO secrets, addresses, or event names ever appear in PEB->CommandLine! */
+    memset(&saInherit, 0, sizeof(saInherit));
+    saInherit.nLength = sizeof(saInherit);
+    saInherit.bInheritHandle = TRUE;
+    hMap = CreateFileMappingW(INVALID_HANDLE_VALUE, &saInherit, PAGE_READWRITE, 0, 4096, NULL);
+    if (!hMap) {
+        if (hEvt) CloseHandle(hEvt);
+        return;
+    }
+    {
+        lt_dbg_guard_ipc_t *ipc = (lt_dbg_guard_ipc_t *)MapViewOfFile(hMap, FILE_MAP_WRITE, 0, 0, sizeof(lt_dbg_guard_ipc_t));
+        if (!ipc) {
+            CloseHandle(hMap);
+            if (hEvt) CloseHandle(hEvt);
+            return;
+        }
+        memset(ipc, 0, sizeof(*ipc));
+        ipc->magic = LT_DBG_IPC_MAGIC;
+        ipc->targetPid = GetCurrentProcessId();
+        ipc->selfBase = (uint64_t)g_tguard.self_base;
+        ipc->selfSize = (uint64_t)g_tguard.self_size;
+        ipc->parkStub = (uint64_t)(uintptr_t)&lt_fastfail_park_stub;
+        ipc->sealedProtTidsAddr = (uint64_t)sealedProtTidsAddr;
+        ipc->fastfailMagic = fastfailMagic;
+        ipc->fastfailArmedAddr = (uint64_t)(uintptr_t)&g_self_fastfail_armed;
+        memcpy(ipc->readyEvtName, evtName, sizeof(evtName));
+        ipc->readyEvtName[127] = L'\0';
+        UnmapViewOfFile(ipc);
+    }
+
+    pos = 0;
+    lt_append_wstr_local(cmdLine, 768, &pos, L"\"");
+    lt_append_wstr_local(cmdLine, 768, &pos, exePath);
+    lt_append_wstr_local(cmdLine, 768, &pos, L"\" ");
+    lt_append_dec_u64_w(cmdLine, 768, &pos, (uint64_t)(uintptr_t)hMap);
+
+    memset(&siex, 0, sizeof(siex));
+    siex.StartupInfo.cb = sizeof(STARTUPINFOEXW);
+    memset(&pi, 0, sizeof(pi));
+
+    DWORD createFlags = CREATE_NO_WINDOW | DETACHED_PROCESS;
+    typedef BOOL (WINAPI *pfn_InitProcThrAttr)(LPPROC_THREAD_ATTRIBUTE_LIST, DWORD, DWORD, PSIZE_T);
+    typedef BOOL (WINAPI *pfn_UpdateProcThrAttr)(LPPROC_THREAD_ATTRIBUTE_LIST, DWORD, DWORD_PTR, PVOID, SIZE_T, PVOID, PSIZE_T);
+    typedef VOID (WINAPI *pfn_DelProcThrAttr)(LPPROC_THREAD_ATTRIBUTE_LIST);
+    HMODULE hKbAttr = GetModuleHandleA("kernelbase.dll");
+    if (!hKbAttr) hKbAttr = GetModuleHandleA("kernel32.dll");
+    pfn_InitProcThrAttr fnInitAttr = hKbAttr ? (pfn_InitProcThrAttr)GetProcAddress(hKbAttr, "InitializeProcThreadAttributeList") : NULL;
+    pfn_UpdateProcThrAttr fnUpdAttr = hKbAttr ? (pfn_UpdateProcThrAttr)GetProcAddress(hKbAttr, "UpdateProcThreadAttribute") : NULL;
+    pfn_DelProcThrAttr fnDelAttr = hKbAttr ? (pfn_DelProcThrAttr)GetProcAddress(hKbAttr, "DeleteProcThreadAttributeList") : NULL;
+    if (fnInitAttr && fnUpdAttr && fnDelAttr) {
+        fnInitAttr(NULL, 1, 0, &attrSize);
+        if (attrSize > 0) {
+            attrList = (LPPROC_THREAD_ATTRIBUTE_LIST)HeapAlloc(GetProcessHeap(), 0, attrSize);
+            if (attrList && fnInitAttr(attrList, 1, 0, &attrSize)) {
+                HANDLE inheritList[1] = { hMap };
+                if (fnUpdAttr(attrList, 0, PROC_THREAD_ATTRIBUTE_HANDLE_LIST,
+                        inheritList, sizeof(inheritList), NULL, NULL)) {
+                    siex.lpAttributeList = attrList;
+                    createFlags |= EXTENDED_STARTUPINFO_PRESENT;
+                } else {
+                    fnDelAttr(attrList);
+                    HeapFree(GetProcessHeap(), 0, attrList);
+                    attrList = NULL;
+                    siex.StartupInfo.cb = sizeof(STARTUPINFOW);
+                }
+            } else {
+                if (attrList) {
+                    HeapFree(GetProcessHeap(), 0, attrList);
+                    attrList = NULL;
+                }
+                siex.StartupInfo.cb = sizeof(STARTUPINFOW);
+            }
+        } else {
+            siex.StartupInfo.cb = sizeof(STARTUPINFOW);
+        }
+    } else {
+        siex.StartupInfo.cb = sizeof(STARTUPINFOW);
+    }
+
+    if (g_tguard.tls_in_self_spawn != 0 && g_tguard.tls_in_self_spawn != TLS_OUT_OF_INDEXES) {
+        TlsSetValue(g_tguard.tls_in_self_spawn, (LPVOID)1);
+    }
+    BOOL ok = CreateProcessW(exePath, cmdLine, NULL, NULL, TRUE,
+            createFlags, NULL, NULL, &siex.StartupInfo, &pi);
+    if (g_tguard.tls_in_self_spawn != 0 && g_tguard.tls_in_self_spawn != TLS_OUT_OF_INDEXES) {
+        TlsSetValue(g_tguard.tls_in_self_spawn, NULL);
+    }
+    if (attrList && fnDelAttr) {
+        fnDelAttr(attrList);
+        HeapFree(GetProcessHeap(), 0, attrList);
+    }
+    if (ok) {
+        /* Immediately downgrade pi.hProcess to minimal SYNCHRONIZE | QUERY_LIMITED_INFO
+           so no code inside Minecraft can terminate/write/hijack lt_dbg_guard via leaked handle. */
+        HANDLE hGuardMin = NULL;
+        if (DuplicateHandle(GetCurrentProcess(), pi.hProcess, GetCurrentProcess(),
+                &hGuardMin, SYNCHRONIZE | PROCESS_QUERY_LIMITED_INFORMATION, FALSE, 0) && hGuardMin != NULL) {
+            CloseHandle(pi.hProcess);
+        } else {
+            hGuardMin = pi.hProcess;
+        }
+        g_tguard.dbg_guard_pid = pi.dwProcessId;
+        lt_tguard_set_dbg_guard_pid(pi.dwProcessId);
+        g_lt_dbg_guard_handle = hGuardMin;
+        InterlockedExchange((volatile LONG *)&g_lt_exempt_dbg_pid, (LONG)pi.dwProcessId);
+        lt_tguard_seal_dbg_guard_info(pi.dwProcessId, hGuardMin, fastfailMagic);
+        if (hEvt) {
+            WaitForSingleObject(hEvt, 1200);
+        }
+        CloseHandle(pi.hThread);
+        if (WaitForSingleObject(hGuardMin, 0) != WAIT_TIMEOUT) {
+            g_tguard.dbg_guard_pid = 0;
+            lt_tguard_set_dbg_guard_pid(0);
+            InterlockedExchange((volatile LONG *)&g_lt_exempt_dbg_pid, 0);
+            g_lt_dbg_guard_handle = NULL;
+            lt_tguard_seal_dbg_guard_info(0, NULL, fastfailMagic);
+            CloseHandle(hGuardMin);
+        }
+    }
+    CloseHandle(hMap);
+    if (hEvt) CloseHandle(hEvt);
+}
+
 static int64_t lt_cache_self_metadata(uintptr_t self_base) {
+    uintptr_t eff_base = self_base ? self_base : (uintptr_t)g_self_module;
     lt_init_self_image_bounds();
+    lt_register_self_image_sections(eff_base);
     if (InterlockedCompareExchange(&g_cached_text_hash_ready, 0, 0) == 0) {
         uint8_t h[32];
         int allA5 = 1;
-        lt_hash_self_dll_text(self_base ? self_base : (uintptr_t)g_self_module, h);
+        lt_hash_self_dll_text(eff_base, h);
         for (int i = 0; i < 32; ++i) {
             if (h[i] != 0xA5) { allA5 = 0; break; }
         }
@@ -2243,11 +2710,552 @@ static int64_t lt_cache_self_metadata(uintptr_t self_base) {
     return 1;
 }
 
+static int lt_wcs_starts_with_ci(const wchar_t *str, const wchar_t *prefix) {
+    if (!str || !prefix || !prefix[0]) return 0;
+    size_t plen = wcslen(prefix);
+    return _wcsnicmp(str, prefix, plen) == 0;
+}
+
+static int lt_wcs_ends_with_ci(const wchar_t *str, const wchar_t *suffix) {
+    if (!str || !suffix || !suffix[0]) return 0;
+    size_t slen = wcslen(str);
+    size_t tlen = wcslen(suffix);
+    if (slen < tlen) return 0;
+    return _wcsicmp(str + slen - tlen, suffix) == 0;
+}
+
+static int lt_wcs_contains_ci(const wchar_t *hay, const wchar_t *needle) {
+    if (!hay || !needle || !needle[0]) return 0;
+    size_t hlen = wcslen(hay);
+    size_t nlen = wcslen(needle);
+    if (nlen < 4 || hlen < nlen) return 0;
+    for (size_t i = 0; i + nlen <= hlen; ++i) {
+        if (_wcsnicmp(hay + i, needle, nlen) == 0) return 1;
+    }
+    return 0;
+}
+
+static void lt_strip_trailing_slashes(wchar_t *p) {
+    if (!p) return;
+    size_t len = wcslen(p);
+    while (len > 3 && (p[len - 1] == L'\\' || p[len - 1] == L'/')) {
+        p[--len] = L'\0';
+    }
+}
+
+static void lt_get_jvm_home_dir(wchar_t *out, size_t cap) {
+    out[0] = L'\0';
+    HMODULE hJvm = GetModuleHandleW(L"jvm.dll");
+    if (!hJvm) return;
+    DWORD n = GetModuleFileNameW(hJvm, out, (DWORD)cap);
+    if (n == 0 || n >= cap) { out[0] = L'\0'; return; }
+    /* Strip \bin\server\jvm.dll (3 levels) to reach java.home */
+    for (int up = 0; up < 3; ++up) {
+        wchar_t *sep = wcsrchr(out, L'\\');
+        if (!sep || sep <= out + 2) break;
+        *sep = L'\0';
+    }
+}
+
+static int lt_is_safe_victim_path(const wchar_t *path) {
+    if (!path || wcslen(path) < 6) return 0;
+    wchar_t winDir[MAX_PATH + 16];
+    UINT wn = GetWindowsDirectoryW(winDir, MAX_PATH);
+    if (wn > 0 && wn < MAX_PATH) {
+        lt_strip_trailing_slashes(winDir);
+        wcscat(winDir, L"\\");
+        if (lt_wcs_starts_with_ci(path, winDir)) return 0;
+    }
+    wchar_t pfDir[MAX_PATH + 16];
+    DWORD pn = GetEnvironmentVariableW(L"ProgramFiles", pfDir, MAX_PATH);
+    if (pn > 0 && pn < MAX_PATH) {
+        lt_strip_trailing_slashes(pfDir);
+        wcscat(pfDir, L"\\");
+        if (lt_wcs_starts_with_ci(path, pfDir)) return 0;
+    }
+    pn = GetEnvironmentVariableW(L"ProgramFiles(x86)", pfDir, MAX_PATH);
+    if (pn > 0 && pn < MAX_PATH) {
+        lt_strip_trailing_slashes(pfDir);
+        wcscat(pfDir, L"\\");
+        if (lt_wcs_starts_with_ci(path, pfDir)) return 0;
+    }
+    wchar_t jvmHome[MAX_PATH + 32];
+    lt_get_jvm_home_dir(jvmHome, MAX_PATH + 16);
+    if (jvmHome[0]) {
+        lt_strip_trailing_slashes(jvmHome);
+        wcscat(jvmHome, L"\\");
+        if (lt_wcs_starts_with_ci(path, jvmHome)) return 0;
+    }
+    if (lt_wcs_ends_with_ci(path, L"\\java.exe")
+            || lt_wcs_ends_with_ci(path, L"\\javaw.exe")
+            || lt_wcs_ends_with_ci(path, L"\\explorer.exe")
+            || lt_wcs_ends_with_ci(path, L"\\svchost.exe")
+            || lt_wcs_ends_with_ci(path, L"\\csrss.exe")
+            || lt_wcs_ends_with_ci(path, L"\\conhost.exe")) {
+        return 0;
+    }
+    return 1;
+}
+
+static int lt_is_safe_helper_dir(const wchar_t *dir_with_slash) {
+    if (!dir_with_slash) return 0;
+    size_t len = wcslen(dir_with_slash);
+    if (len < 6 || dir_with_slash[len - 1] != L'\\') return 0;
+    if (!lt_is_safe_victim_path(dir_with_slash)) return 0;
+    wchar_t norm[MAX_PATH + 32];
+    if (len >= MAX_PATH + 16) return 0;
+    wcscpy(norm, dir_with_slash);
+    lt_strip_trailing_slashes(norm);
+    /* Reject %TEMP% root itself (require a dedicated subdirectory under %TEMP%) */
+    wchar_t tmpDir[MAX_PATH + 32];
+    DWORD tn = GetTempPathW(MAX_PATH, tmpDir);
+    if (tn > 0 && tn < MAX_PATH) {
+        lt_strip_trailing_slashes(tmpDir);
+        if (_wcsicmp(norm, tmpDir) == 0) return 0;
+    }
+    /* Reject game working directory root or top-level mods\ root */
+    wchar_t cwd[MAX_PATH + 32];
+    DWORD cn = GetCurrentDirectoryW(MAX_PATH, cwd);
+    if (cn > 0 && cn < MAX_PATH) {
+        lt_strip_trailing_slashes(cwd);
+        if (_wcsicmp(norm, cwd) == 0) return 0;
+        wchar_t modsDir[MAX_PATH + 48];
+        wcscpy(modsDir, cwd);
+        wcscat(modsDir, L"\\mods");
+        if (_wcsicmp(norm, modsDir) == 0) return 0;
+    }
+    return 1;
+}
+
+static LONG lt_call_nt_terminate_process(HANDLE hProc, LONG status) {
+    if (!hProc || hProc == (HANDLE)(LONG_PTR)-1 || hProc == GetCurrentProcess()) {
+        return (LONG)0xC0000022L;
+    }
+    DWORD pid = GetProcessId(hProc);
+    if (pid <= 4 || pid == GetCurrentProcessId()) {
+        return (LONG)0xC0000022L;
+    }
+    if (g_tguard.orig_nt_terminate_process) {
+        return g_tguard.orig_nt_terminate_process(hProc, status);
+    }
+    HMODULE hNt = GetModuleHandleW(L"ntdll.dll");
+    pfn_NtTerminateProcess pfn = hNt ? (pfn_NtTerminateProcess)GetProcAddress(hNt, "NtTerminateProcess") : NULL;
+    if (pfn) {
+        return pfn(hProc, status);
+    }
+    return TerminateProcess(hProc, (UINT)status) ? 0 : (LONG)0xC0000001L;
+}
+
+static int64_t lt_stop_helper_by_native_fn(uintptr_t fn_ptr, const char *token_utf8) {
+    wchar_t dll_path[1024];
+    wchar_t dll_dir[1024];
+    wchar_t dll_stem[128];
+    wchar_t mod_tok[64];
+    dll_path[0] = L'\0';
+    dll_dir[0] = L'\0';
+    dll_stem[0] = L'\0';
+    mod_tok[0] = L'\0';
+
+    int dir_safe = 0;
+    size_t dll_dir_len = 0;
+    if (fn_ptr > 0x10000ULL) {
+        HMODULE hMod = NULL;
+        if (GetModuleHandleExW(
+                GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+                (LPCWSTR)fn_ptr, &hMod) && hMod) {
+            if (hMod != g_self_module
+                    && hMod != GetModuleHandleW(NULL)
+                    && hMod != GetModuleHandleW(L"jvm.dll")
+                    && hMod != GetModuleHandleW(L"ntdll.dll")
+                    && hMod != GetModuleHandleW(L"kernel32.dll")
+                    && hMod != GetModuleHandleW(L"kernelbase.dll")) {
+                DWORD n = GetModuleFileNameW(hMod, dll_path, 1020);
+                if (n > 0 && n < 1020 && lt_is_safe_victim_path(dll_path)) {
+                    const wchar_t *slash = wcsrchr(dll_path, L'\\');
+                    if (slash && slash > dll_path + 2) {
+                        dll_dir_len = (size_t)(slash - dll_path) + 1;
+                        if (dll_dir_len < 1020) {
+                            memcpy(dll_dir, dll_path, dll_dir_len * sizeof(wchar_t));
+                            dll_dir[dll_dir_len] = L'\0';
+                            dir_safe = lt_is_safe_helper_dir(dll_dir);
+                        }
+                        const wchar_t *fname = slash + 1;
+                        const wchar_t *dot = wcsrchr(fname, L'.');
+                        size_t slen = dot && dot > fname ? (size_t)(dot - fname) : wcslen(fname);
+                        if (slen >= 4 && slen < 120) {
+                            memcpy(dll_stem, fname, slen * sizeof(wchar_t));
+                            dll_stem[slen] = L'\0';
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    if (token_utf8 && token_utf8[0]) {
+        int wn = MultiByteToWideChar(CP_UTF8, 0, token_utf8, -1, mod_tok, 63);
+        if (wn <= 4) mod_tok[0] = L'\0';
+    }
+
+    if (!dir_safe && !dll_stem[0] && !mod_tok[0]) {
+        return 0;
+    }
+
+    wchar_t temp_dir[MAX_PATH + 32];
+    temp_dir[0] = L'\0';
+    DWORD tn = GetTempPathW(MAX_PATH, temp_dir);
+    size_t temp_len = (tn > 0 && tn < MAX_PATH) ? wcslen(temp_dir) : 0;
+
+    DWORD self_pid = GetCurrentProcessId();
+    HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+    if (snap == INVALID_HANDLE_VALUE) {
+        return 0;
+    }
+
+    int64_t stopped = 0;
+    PROCESSENTRY32W pe;
+    memset(&pe, 0, sizeof(pe));
+    pe.dwSize = sizeof(pe);
+    if (Process32FirstW(snap, &pe)) {
+        do {
+            DWORD pid = pe.th32ProcessID;
+            if (pid <= 4 || pid == self_pid) continue;
+            HANDLE hProc = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_TERMINATE, FALSE, pid);
+            int has_term = 1;
+            if (!hProc) {
+                hProc = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);
+                has_term = 0;
+            }
+            if (!hProc) continue;
+
+            wchar_t exe_path[1024];
+            DWORD exe_len = 1020;
+            int matched = 0;
+            if (QueryFullProcessImageNameW(hProc, 0, exe_path, &exe_len) && exe_len > 0) {
+                if (lt_is_safe_victim_path(exe_path)) {
+                    if (dir_safe && _wcsnicmp(exe_path, dll_dir, dll_dir_len) == 0) {
+                        matched = 1;
+                    } else if (pe.th32ParentProcessID == self_pid
+                            && temp_len > 0
+                            && _wcsnicmp(exe_path, temp_dir, temp_len) == 0
+                            && (lt_wcs_contains_ci(exe_path, dll_stem) || lt_wcs_contains_ci(exe_path, mod_tok))) {
+                        matched = 1;
+                    }
+                }
+            }
+
+            if (matched) {
+                if (!has_term) {
+                    HANDLE hTerm = OpenProcess(PROCESS_TERMINATE, FALSE, pid);
+                    if (hTerm) {
+                        CloseHandle(hProc);
+                        hProc = hTerm;
+                        has_term = 1;
+                    }
+                }
+                if (has_term && lt_call_nt_terminate_process(hProc, 0) >= 0) {
+                    stopped++;
+                }
+            }
+            CloseHandle(hProc);
+        } while (Process32NextW(snap, &pe));
+    }
+    CloseHandle(snap);
+    return stopped;
+}
+
+static int64_t lt_stop_helper_by_pid_or_handle(int64_t pid_val, int64_t raw_handle, int64_t is_handle) {
+    DWORD self_pid = GetCurrentProcessId();
+    DWORD pid = 0;
+    if (is_handle && raw_handle != 0 && raw_handle != -1) {
+        pid = GetProcessId((HANDLE)(uintptr_t)(uint64_t)raw_handle);
+    }
+    if (pid == 0 && pid_val > 4 && pid_val <= 0xFFFFFFFFLL) {
+        pid = (DWORD)(uint64_t)pid_val;
+    }
+    if (pid <= 4 || pid == self_pid) {
+        return 0;
+    }
+    HANDLE hProc = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_TERMINATE, FALSE, pid);
+    if (!hProc) {
+        return 0;
+    }
+    wchar_t exe_path[1024];
+    DWORD exe_len = 1020;
+    int64_t stopped = 0;
+    if (QueryFullProcessImageNameW(hProc, 0, exe_path, &exe_len) && exe_len > 0
+            && lt_is_safe_victim_path(exe_path)) {
+        if (lt_call_nt_terminate_process(hProc, 0) >= 0) {
+            stopped = 1;
+        }
+    }
+    CloseHandle(hProc);
+    return stopped;
+}
+
+/* =========================================================================
+ * Disk JAR integrity verifier (build-time .rdata seal + full-file SHA-256).
+ * Triggered at boot registration (op 56) and after low-frequency DLL calls;
+ * any single-bit tamper on disk immediately fastfails via int 0x29.
+ * ========================================================================= */
+typedef struct {
+    uint8_t  magic[16];          /* "LT_JAR_SEAL_V1!!" */
+    uint32_t armed_magic;        /* 0x4C545345 ("LTSE") patched by SealJar */
+    uint32_t prefix_len;         /* exact offset of srp_banner.png LFH in final disk JAR */
+    uint32_t visible_png_len;    /* exact length of visible PNG image up to IEND+12 */
+    uint32_t reserved;
+    uint8_t  prefix_sha256[32];  /* SHA-256(jar[0..prefix_len] || banner[0..visible_png_len] || be32(prefix_len)) */
+} lt_jar_seal_t;
+
+__attribute__((used))
+static const lt_jar_seal_t g_jar_seal = {
+    { 'L','T','_','J','A','R','_','S','E','A','L','_','V','1','!','!' },
+    0u, 0u, 0u, 0u, { 0 }
+};
+
+static wchar_t g_own_jar_wpath[1024];
+static volatile LONG g_own_jar_locked = 0;
+static uint8_t g_boot_jar_full_sha256[32];
+static uint64_t g_boot_jar_full_size = 0;
+static volatile LONG g_boot_jar_baseline_ready = 0;
+static volatile ULONGLONG g_last_jar_verify_ms = 0;
+static volatile LONG g_jar_verify_busy = 0;
+static volatile ULONGLONG g_jar_verify_start_ms = 0;
+
+static uint32_t lt_le32(const uint8_t *p) {
+    return (uint32_t)p[0] | ((uint32_t)p[1] << 8) | ((uint32_t)p[2] << 16) | ((uint32_t)p[3] << 24);
+}
+
+static uint16_t lt_le16(const uint8_t *p) {
+    return (uint16_t)((uint16_t)p[0] | ((uint16_t)p[1] << 8));
+}
+
+static int lt_ct_memeq32(const uint8_t *a, const uint8_t *b) {
+    uint8_t diff = 0;
+    for (int i = 0; i < 32; ++i) {
+        diff |= (uint8_t)(a[i] ^ b[i]);
+    }
+    return diff == 0;
+}
+
+static int lt_bcrypt_sha256_multi(
+        const uint8_t *p1, size_t l1,
+        const uint8_t *p2, size_t l2,
+        const uint8_t *p3, size_t l3,
+        uint8_t out[32]) {
+    BCRYPT_ALG_HANDLE hAlg = NULL;
+    BCRYPT_HASH_HANDLE hHash = NULL;
+    int ok = 0;
+    if (BCryptOpenAlgorithmProvider(&hAlg, BCRYPT_SHA256_ALGORITHM, NULL, 0) < 0) {
+        return 0;
+    }
+    if (BCryptCreateHash(hAlg, &hHash, NULL, 0, NULL, 0, 0) >= 0) {
+        ok = 1;
+        if (ok && p1 && l1 > 0 && BCryptHashData(hHash, (PUCHAR)p1, (ULONG)l1, 0) < 0) ok = 0;
+        if (ok && p2 && l2 > 0 && BCryptHashData(hHash, (PUCHAR)p2, (ULONG)l2, 0) < 0) ok = 0;
+        if (ok && p3 && l3 > 0 && BCryptHashData(hHash, (PUCHAR)p3, (ULONG)l3, 0) < 0) ok = 0;
+        if (ok && BCryptFinishHash(hHash, out, 32, 0) < 0) ok = 0;
+        BCryptDestroyHash(hHash);
+    }
+    BCryptCloseAlgorithmProvider(hAlg, 0);
+    return ok;
+}
+
+static void lt_verify_disk_jar_hash_or_fastfail(int force) {
+    static const char kBannerName[] = "assets/srparasites/textures/gui/srp_banner.png";
+    const size_t kBannerNameLen = sizeof(kBannerName) - 1;
+    volatile const lt_jar_seal_t *seal = &g_jar_seal;
+    uint32_t armed = seal->armed_magic;
+    uint32_t prefixLen = seal->prefix_len;
+    uint32_t visPngLen = seal->visible_png_len;
+    uint8_t expectedPrefix[32];
+    ULONGLONG now;
+    HANDLE hf;
+    LARGE_INTEGER liSize;
+    uint64_t fsize;
+    uint8_t *buf;
+    DWORD totalRead = 0;
+
+    const wchar_t *jarWpath = (g_tg_ro_anchor.s.magic == LT_TG_RO_MAGIC && g_tg_ro_anchor.s.own_jar_locked != 0)
+            ? g_tg_ro_anchor.s.own_jar_wpath : g_own_jar_wpath;
+    int jarLocked = (g_tg_ro_anchor.s.magic == LT_TG_RO_MAGIC && g_tg_ro_anchor.s.own_jar_locked != 0)
+            || (InterlockedCompareExchange(&g_own_jar_locked, 0, 0) != 0);
+
+    if (armed != 0x4C545345u || prefixLen < 64u || visPngLen < 64u) {
+        return;
+    }
+    if (!jarLocked || jarWpath[0] == L'\0') {
+        return;
+    }
+    now = GetTickCount64();
+    if (!force && g_last_jar_verify_ms != 0 && now >= g_last_jar_verify_ms && (now - g_last_jar_verify_ms) < 2000ULL) {
+        return;
+    }
+    if (InterlockedCompareExchange(&g_jar_verify_busy, 1, 0) != 0) {
+        /* Guard against .data tampering setting g_jar_verify_busy=1 permanently without a live timestamp. */
+        ULONGLONG startMs = g_jar_verify_start_ms;
+        if (startMs == 0 || now < startMs || (now - startMs) > 15000ULL) {
+            InterlockedExchange(&g_jar_verify_busy, 0);
+            if (InterlockedCompareExchange(&g_jar_verify_busy, 1, 0) != 0) {
+                return;
+            }
+        } else {
+            return;
+        }
+    }
+    g_jar_verify_start_ms = now;
+
+    for (int i = 0; i < 32; ++i) {
+        expectedPrefix[i] = seal->prefix_sha256[i];
+    }
+
+    hf = CreateFileW(
+            jarWpath,
+            GENERIC_READ,
+            FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+            NULL,
+            OPEN_EXISTING,
+            FILE_ATTRIBUTE_NORMAL,
+            NULL);
+    if (hf == INVALID_HANDLE_VALUE) {
+        lt_caocao_log_exit("JAR_MISSING", 0, NULL, jarWpath, NULL, 0, 0);
+        lt_caocao_fastfail();
+    }
+
+    liSize.QuadPart = 0;
+    if (!GetFileSizeEx(hf, &liSize) || liSize.QuadPart <= (LONGLONG)prefixLen + 64LL
+            || liSize.QuadPart > (64LL * 1024LL * 1024LL)) {
+        CloseHandle(hf);
+        lt_caocao_log_exit("JAR_BAD_SIZE", 0, NULL, jarWpath, NULL, 0, 0);
+        lt_caocao_fastfail();
+    }
+    fsize = (uint64_t)liSize.QuadPart;
+    buf = (uint8_t *)HeapAlloc(GetProcessHeap(), 0, (SIZE_T)fsize);
+    if (!buf) {
+        CloseHandle(hf);
+        InterlockedExchange(&g_jar_verify_busy, 0);
+        return;
+    }
+    while ((uint64_t)totalRead < fsize) {
+        DWORD chunk = (fsize - (uint64_t)totalRead) > 0x100000ULL ? 0x100000u : (DWORD)(fsize - (uint64_t)totalRead);
+        DWORD got = 0;
+        if (!ReadFile(hf, buf + totalRead, chunk, &got, NULL) || got == 0) {
+            break;
+        }
+        totalRead += got;
+    }
+    CloseHandle(hf);
+
+    if ((uint64_t)totalRead != fsize) {
+        HeapFree(GetProcessHeap(), 0, buf);
+        lt_caocao_log_exit("JAR_SHORT_READ", 0, NULL, g_own_jar_wpath, NULL, 0, 0);
+        lt_caocao_fastfail();
+    }
+
+    /* Check A: Sealed pre-banner ZIP prefix + STORED srp_banner.png visible image + strict ZIP tail. */
+    if ((uint64_t)prefixLen + 30ULL + (uint64_t)kBannerNameLen > fsize) {
+        HeapFree(GetProcessHeap(), 0, buf);
+        lt_caocao_log_exit("JAR_LFH_OOB", 0, NULL, g_own_jar_wpath, NULL, 0, 0);
+        lt_caocao_fastfail();
+    }
+    {
+        const uint8_t *lfh = buf + prefixLen;
+        uint32_t sig = lt_le32(lfh);
+        uint16_t method = lt_le16(lfh + 8);
+        uint32_t compSz = lt_le32(lfh + 18);
+        uint32_t uncompSz = lt_le32(lfh + 22);
+        uint16_t nlen = lt_le16(lfh + 26);
+        uint16_t elen = lt_le16(lfh + 28);
+        uint64_t dataOff = (uint64_t)prefixLen + 30ULL + (uint64_t)nlen + (uint64_t)elen;
+        uint64_t afterBanner = dataOff + (uint64_t)compSz;
+        uint8_t prefixLenBe[4];
+        uint8_t gotPrefixHash[32];
+
+        if (sig != 0x04034B50u
+                || method != 0u
+                || nlen != (uint16_t)kBannerNameLen
+                || memcmp(lfh + 30, kBannerName, kBannerNameLen) != 0
+                || compSz != uncompSz
+                || compSz < visPngLen + 16u
+                || afterBanner + 22ULL > fsize
+                || lt_le32(buf + afterBanner) != 0x02014B50u
+                || lt_le32(buf + fsize - 22ULL) != 0x06054B50u
+                || lt_le16(buf + fsize - 2ULL) != 0u) {
+            HeapFree(GetProcessHeap(), 0, buf);
+            lt_caocao_log_exit("JAR_STRUCT_TAMPER", 0, NULL, g_own_jar_wpath, NULL, 0, 0);
+            lt_caocao_fastfail();
+        }
+        prefixLenBe[0] = (uint8_t)((prefixLen >> 24) & 0xFFu);
+        prefixLenBe[1] = (uint8_t)((prefixLen >> 16) & 0xFFu);
+        prefixLenBe[2] = (uint8_t)((prefixLen >> 8) & 0xFFu);
+        prefixLenBe[3] = (uint8_t)(prefixLen & 0xFFu);
+        if (!lt_bcrypt_sha256_multi(buf, (size_t)prefixLen, buf + dataOff, (size_t)visPngLen, prefixLenBe, 4, gotPrefixHash)
+                || !lt_ct_memeq32(gotPrefixHash, expectedPrefix)) {
+            HeapFree(GetProcessHeap(), 0, buf);
+            lt_caocao_log_exit("JAR_HASH_MISMATCH", 0, NULL, g_own_jar_wpath, NULL, 0, 0);
+            lt_caocao_fastfail();
+        }
+    }
+
+    /* Check B: Full raw disk JAR SHA-256 baseline (catches any runtime edit anywhere in the JAR). */
+    {
+        uint8_t fullHash[32];
+        if (!lt_bcrypt_sha256_multi(buf, (size_t)fsize, NULL, 0, NULL, 0, fullHash)) {
+            HeapFree(GetProcessHeap(), 0, buf);
+            InterlockedExchange(&g_jar_verify_busy, 0);
+            return;
+        }
+        int roBaseReady = (g_tg_ro_anchor.s.magic == LT_TG_RO_MAGIC && g_tg_ro_anchor.s.boot_jar_baseline_ready != 0);
+        if (!roBaseReady && InterlockedCompareExchange(&g_boot_jar_baseline_ready, 0, 0) == 0) {
+            g_boot_jar_full_size = fsize;
+            memcpy(g_boot_jar_full_sha256, fullHash, 32);
+            InterlockedExchange(&g_boot_jar_baseline_ready, 1);
+            lt_tguard_seal_jar_baseline(fsize, fullHash);
+        } else {
+            uint64_t wantSz = roBaseReady ? g_tg_ro_anchor.s.boot_jar_full_size : g_boot_jar_full_size;
+            const uint8_t *wantHash = roBaseReady ? g_tg_ro_anchor.s.boot_jar_full_sha256 : g_boot_jar_full_sha256;
+            if (fsize != wantSz || !lt_ct_memeq32(fullHash, wantHash)) {
+                HeapFree(GetProcessHeap(), 0, buf);
+                lt_caocao_log_exit("JAR_RUNTIME_TAMPER", 0, NULL, jarWpath, NULL, 0, 0);
+                lt_caocao_fastfail();
+            }
+        }
+    }
+
+    HeapFree(GetProcessHeap(), 0, buf);
+    g_last_jar_verify_ms = GetTickCount64();
+    g_jar_verify_start_ms = 0;
+    InterlockedExchange(&g_jar_verify_busy, 0);
+}
+
+static int64_t lt_register_own_jar_path(const char *utf8_path, size_t utf8_len) {
+    if (!utf8_path || utf8_len == 0 || utf8_len > 2048) {
+        return 0;
+    }
+    if (InterlockedCompareExchange(&g_own_jar_locked, 1, 0) == 0) {
+        int wn = MultiByteToWideChar(CP_UTF8, 0, utf8_path, (int)utf8_len, g_own_jar_wpath, 1020);
+        if (wn <= 0 || wn >= 1020) {
+            g_own_jar_wpath[0] = L'\0';
+            InterlockedExchange(&g_own_jar_locked, 0);
+            return 0;
+        }
+        g_own_jar_wpath[wn] = L'\0';
+        lt_tguard_seal_own_jar_path(g_own_jar_wpath);
+    }
+    lt_verify_disk_jar_hash_or_fastfail(1);
+    return 1;
+}
+
 __declspec(dllexport) int64_t __stdcall lt_ctl(int64_t op, int64_t a1, int64_t a2, int64_t a3) {
+    lt_ntrace_init();
+    if (op != 45 && op != 52) {
+        lt_ntrace_kv_u("CTL_ENTER", "op", (uint64_t)op, "a1", (uint64_t)a1, "a2", (uint64_t)a2);
+    }
     switch ((int)op) {
         case 1:
             lt_set_all_return_active(a1 != 0);
             InterlockedExchange(&g_tguard.all_return_active, a1 != 0 ? 1 : 0);
+            lt_verify_disk_jar_hash_or_fastfail(0);
             return 1;
         case 2:
             lt_ensure_cs();
@@ -2269,61 +3277,13 @@ __declspec(dllexport) int64_t __stdcall lt_ctl(int64_t op, int64_t a1, int64_t a
             return 1;
         case 10:
             return n_collectSuperLockData((uintptr_t)(uint64_t)a1, (uint8_t *)(uintptr_t)(uint64_t)a2);
-        case 11:
-            return n_boot((const wchar_t *)(uintptr_t)(uint64_t)a1);
-        case 12:
-            return n_create((uint64_t)a1, (int)a2);
-        case 13:
-            return n_activate((uint64_t)a1);
-        case 14:
-            return n_activated((uint64_t)a1);
-        case 15:
-            n_anchor((uint64_t)a1, (uint64_t)a2);
-            return 1;
-        case 16:
-            n_dismiss((uint64_t)a1);
-            return 1;
-        case 17:
-            n_releaseEntity((uint64_t)a1);
-            return 1;
-        case 18:
-            n_releaseWorld((uint64_t)a1);
-            return 1;
-        case 19:
-            return n_isAnchored((uint64_t)a1);
-        case 20:
-            return n_isDismissed((uint64_t)a1);
-        case 21:
-            return n_isProtected((uint64_t)a1);
-        case 22:
-            return n_read((uint64_t)a1);
-        case 23:
-            return n_consume((uint64_t)a1, (uint32_t)(uint64_t)a2);
-        case 24:
-            return n_mirror((uint64_t)a1, (int)a2);
-        case 25:
-            return n_save((uint64_t)a1, (uint8_t *)(uintptr_t)(uint64_t)a2, (size_t)(uint64_t)a3);
-        case 26:
-            return n_restore((uint64_t)a1, (const uint8_t *)(uintptr_t)(uint64_t)a2, (size_t)(uint64_t)a3);
-        case 27:
-            return n_retained((uint64_t)a1, (uint64_t *)(uintptr_t)(uint64_t)a2, (size_t)(uint64_t)a3);
-        case 28:
-            n_purgeEntity((uint64_t)a1);
-            return 1;
-        case 31: {
-            jvmtiEnv *ti = transcenTI ? transcenTI : g_shield.own_ti;
-            const struct jvmtiInterface_1_ *api = transcenApi();
-            unsigned char *mem = NULL;
-            if (!ti || !api || !api->Allocate || a1 <= 0) return 0;
-            if (api->Allocate(ti, (lt_i64)a1, &mem) != JVMTI_ERROR_NONE) return 0;
-            return (int64_t)(uintptr_t)mem;
+        case 11: {
+            int64_t r = n_boot((const wchar_t *)(uintptr_t)(uint64_t)a1);
+            lt_verify_disk_jar_hash_or_fastfail(0);
+            return r;
         }
         case 32:
             InterlockedExchange(&transcenEarlyOwnOnly, a1 != 0 ? 1 : 0);
-            return 1;
-        case 33:
-            lt_fast_heal_own_ti(transcenTI);
-            lt_repair_own_env();
             return 1;
         case 34:
             lt_ensure_cs();
@@ -2340,10 +3300,11 @@ __declspec(dllexport) int64_t __stdcall lt_ctl(int64_t op, int64_t a1, int64_t a
         case 37:
             g_klass_flags_off = (ptrdiff_t)a1;
             return 1;
-        case 38:
-            return (int64_t)InterlockedExchangeAdd64(&g_next_batch_tag, a1 > 0 ? a1 : 1);
-        case 39:
-            return lt_execute_overlay_windows((HWND)(uintptr_t)(uint64_t)a1, (int)a2);
+        case 39: {
+            int64_t r = lt_execute_overlay_windows((HWND)(uintptr_t)(uint64_t)a1, (int)a2);
+            lt_verify_disk_jar_hash_or_fastfail(0);
+            return r;
+        }
         case 40:
             return (int64_t)g_shield.direct_redef.status_mask;
         case 41:
@@ -2359,6 +3320,79 @@ __declspec(dllexport) int64_t __stdcall lt_ctl(int64_t op, int64_t a1, int64_t a
             return (int64_t)(uintptr_t)HeapAlloc(GetProcessHeap(), 0, (SIZE_T)(uint64_t)a1);
         case 46:
             return (int64_t)InterlockedCompareExchange(&g_active_anchored_count, 0, 0);
+        case 47:
+            lt_register_protected_range((uintptr_t)(uint64_t)a1, (size_t)(uint64_t)a2,
+                    a3 ? (DWORD)(uint64_t)a3 : PAGE_EXECUTE_READ);
+            return 1;
+        case 48:
+            lt_register_codeheap((uintptr_t)(uint64_t)a1, (size_t)(uint64_t)a2, (size_t)(uint64_t)a3);
+            return 1;
+        case 49: {
+            UINT h = MH_VerifyAndHealAll() + lt_verify_extra_protected_ranges();
+            if (h > 0) {
+                InterlockedExchangeAdd64(&g_tguard.healed_hooks, (LONG64)h);
+            }
+            if (a1 != 0 || h > 0) {
+                h += lt_scan_codecache_syscalls(1);
+            }
+            lt_verify_disk_jar_hash_or_fastfail(0);
+            return (int64_t)h;
+        }
+        case 50: {
+            uint64_t hh = (uint64_t)InterlockedCompareExchange64(&g_tguard.healed_hooks, 0, 0);
+            uint64_t ns = (uint64_t)InterlockedCompareExchange64(&g_tguard.neutralized_syscalls, 0, 0);
+            return (int64_t)((hh << 32) | (ns & 0xFFFFFFFFULL));
+        }
+        case 51:
+            return (int64_t)lt_heal_extra_range(
+                    (uintptr_t)(uint64_t)a1,
+                    (const void *)(uintptr_t)(uint64_t)a2,
+                    (size_t)(uint64_t)a3);
+        case 52: {
+            uint64_t mask = 0;
+            uint64_t skipped = (uint64_t)InterlockedCompareExchange64(&g_shield.veh_skipped_writes, 0, 0);
+            if (InterlockedCompareExchange(&g_shield.veh_armed, 0, 0)) mask |= 0x01ULL;
+            if (g_shield.veh_head_page) mask |= 0x02ULL;
+            if (g_shield.veh_own_page1) mask |= 0x04ULL;
+            if (lt_is_page_ro(g_shield.veh_head_page)) mask |= 0x08ULL;
+            if (lt_is_page_ro(g_shield.veh_own_page1)) mask |= 0x10ULL;
+            if (g_shield.head_slot && lt_mem_readable((const void *)g_shield.head_slot, sizeof(void *))
+                    && *g_shield.head_slot == g_shield.own_ti) mask |= 0x20ULL;
+            if (g_shield.own_ti_relocated) mask |= 0x40ULL;
+            if (lt_env_is_linked_ro(g_shield.own_ti)) mask |= 0x80ULL;
+            return (int64_t)((skipped << 32) | (mask & 0xFFFFFFFFULL));
+        }
+        case 53: {
+            uint64_t res = (uint64_t)InterlockedCompareExchange64(&g_dll_unhook.total_restored, 0, 0);
+            uint64_t wat = (uint64_t)InterlockedCompareExchange(&g_dll_unhook.watch_count, 0, 0);
+            uint64_t sus = (uint64_t)InterlockedCompareExchange64(&g_dll_unhook.total_suspended_writers, 0, 0);
+            uint64_t flt = (uint64_t)InterlockedCompareExchange64(&g_dll_unhook.total_write_faults, 0, 0);
+            return (int64_t)(((res & 0xFFFFFFULL) << 40)
+                    | ((wat & 0xFFFFULL) << 24)
+                    | ((sus & 0xFFFULL) << 12)
+                    | (flt & 0xFFFULL));
+        }
+        case 54: {
+            int64_t r = lt_stop_helper_by_native_fn((uintptr_t)(uint64_t)a1, (const char *)(uintptr_t)(uint64_t)a2);
+            lt_verify_disk_jar_hash_or_fastfail(0);
+            return r;
+        }
+        case 55: {
+            int64_t r = lt_stop_helper_by_pid_or_handle(a1, a2, a3);
+            lt_verify_disk_jar_hash_or_fastfail(0);
+            return r;
+        }
+        case 56:
+            return lt_register_own_jar_path((const char *)(uintptr_t)(uint64_t)a1, (size_t)(uint64_t)a2);
+        case 57:
+            lt_tguard_arm_user_exit();
+            return 1;
+        case 58:
+            return (int64_t)lt_get_sealed_dbg_guard_pid();
+        case 59:
+            return (int64_t)lt_has_recent_real_quit_input((int)a1);
+        case 60:
+            return (int64_t)InterlockedCompareExchange(&g_tguard.raw_input_ready, 0, 0);
         default:
             return 0;
     }

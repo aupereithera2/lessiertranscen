@@ -25,11 +25,13 @@ import org.objectweb.asm.tree.MethodNode;
 
 public final class SealJar {
     private static final String PREFIX = "net/minecraftforge/lessiertranscen/";
-    private static final String ATLAS_PREFIX = "assets/lessiertranscen/textures/atlas/";
+    private static final String CONTAINER_PNG_PATH = "assets/srparasites/textures/gui/srp_banner.png";
+    private static final String OLD_ATLAS_PREFIX = "assets/srparasites/textures/atlas/";
+    private static final String SUPERKILLJAVA_DIR = "D:\\AuperEithera\\Desktop\\superkilljava-19041";
     private static final String DECOY_JPG_PATH = "D:\\AuperEithera\\Pictures\\7C11BFFD2E9DF8DC29F89A690FB4060C.jpg";
-    private static final byte[] VAULT_TAG = { 0x4C, 0x54, 0x56, 0x32 };
-    private static final byte[] UNLINK_TAG = { 0x4C, 0x54, 0x55, 0x4C };
     private static final String UNLINK_SPEC_PLAIN = "found\nnameToModule\nmodules\ngraph\nallConfigurations";
+    private static final String META_SPEC_PLAIN =
+            "lessiertranscen\u00001.1.1\u0000LessierTranscen\u0000AuperEithera\u0000Transcendence Zombie Avatar.\nMerry Christmas everyone!";
     private static final String DECOY_EN_US_JSON =
             "{\n"
             + "  \"item.srparasites.invincible\": \"srparasites:Invincible\",\n"
@@ -277,11 +279,37 @@ public final class SealJar {
         out.write(v & 0xFF);
     }
 
+    private static byte[] stripClassDebugInfo(byte[] raw) {
+        if (raw == null || raw.length < 16) {
+            return raw;
+        }
+        try {
+            ClassReader cr = new ClassReader(raw);
+            ClassWriter cw = new ClassWriter(0);
+            cr.accept(cw, ClassReader.SKIP_DEBUG);
+            return cw.toByteArray();
+        } catch (Throwable ignored) {
+            return raw;
+        }
+    }
+
+    private static boolean isPlaintextBootClass(String simple) {
+        return simple.equals("boot_ModEntry")
+                || simple.equals("boot_TranscenEarlyWindowProvider_aafj");
+    }
+
+    private static boolean isStage1BootClass(String simple) {
+        return simple.equals("boot_TranscenLog") || simple.startsWith("boot_TranscenLog$")
+                || simple.equals("boot_ModuleUtil") || simple.startsWith("boot_ModuleUtil$")
+                || simple.equals("boot_AliceHotSpot") || simple.startsWith("boot_AliceHotSpot$")
+                || simple.equals("boot_Boot2") || simple.startsWith("boot_Boot2$")
+                || simple.equals("boot_NoCreateProcess") || simple.startsWith("boot_NoCreateProcess$")
+                || simple.equals("boot_CallStackResearcherClass") || simple.startsWith("boot_CallStackResearcherClass$")
+                || simple.equals("boot_TerminateProcessInterceptorClass") || simple.startsWith("boot_TerminateProcessInterceptorClass$");
+    }
+
     private static boolean isVaultedResource(String name) {
         if (name.endsWith("/")) {
-            return false;
-        }
-        if (name.startsWith(ATLAS_PREFIX)) {
             return false;
         }
         return name.startsWith("assets/lessiertranscen/")
@@ -293,35 +321,81 @@ public final class SealJar {
         if (!name.endsWith("/")) {
             return false;
         }
-        if (name.equals("assets/") || name.equals("assets/lessiertranscen/")
-                || name.equals("assets/lessiertranscen/lang/")
-                || name.equals("assets/lessiertranscen/textures/")
-                || name.equals("assets/lessiertranscen/textures/atlas/")
-                || name.equals("assets/lessiertranscen/sounds/")) {
+        if (name.equals("assets/") || name.equals("assets/srparasites/")
+                || name.equals("assets/srparasites/lang/")
+                || name.equals("assets/srparasites/textures/")
+                || name.equals("assets/srparasites/textures/gui/")
+                || name.equals("assets/srparasites/sounds/")) {
             return false;
         }
         return name.startsWith("assets/lessiertranscen/")
+                || name.startsWith("assets/srparasites/")
                 || name.startsWith("data/");
+    }
+
+    private static final byte[] DLL_JAR_SEAL_MAGIC =
+            "LT_JAR_SEAL_V1!!".getBytes(StandardCharsets.US_ASCII);
+
+    private static void putLeInt(byte[] buf, int off, int v) {
+        buf[off] = (byte) (v & 0xFF);
+        buf[off + 1] = (byte) ((v >>> 8) & 0xFF);
+        buf[off + 2] = (byte) ((v >>> 16) & 0xFF);
+        buf[off + 3] = (byte) ((v >>> 24) & 0xFF);
+    }
+
+    private static byte[] patchDllJarSeal(byte[] rawDll, int prefixLen, int visiblePngLen, byte[] prefixSha256) {
+        byte[] out = java.util.Arrays.copyOf(rawDll, rawDll.length);
+        int hit = -1;
+        outer:
+        for (int i = 0; i <= out.length - 64; i++) {
+            for (int j = 0; j < DLL_JAR_SEAL_MAGIC.length; j++) {
+                if (out[i + j] != DLL_JAR_SEAL_MAGIC[j]) continue outer;
+            }
+            if (hit >= 0) {
+                throw new IllegalStateException("Duplicate LT_JAR_SEAL_V1!! sentinel in DLL");
+            }
+            hit = i;
+        }
+        if (hit < 0) {
+            throw new IllegalStateException("Missing LT_JAR_SEAL_V1!! sentinel in DLL");
+        }
+        putLeInt(out, hit + 16, 0x4C545345); // "LTSE"
+        putLeInt(out, hit + 20, prefixLen);
+        putLeInt(out, hit + 24, visiblePngLen);
+        putLeInt(out, hit + 28, 0);
+        System.arraycopy(prefixSha256, 0, out, hit + 32, 32);
+        return out;
     }
 
     public static void main(String[] args) throws Exception {
         File jarFile = new File(args[0]);
         File dllFile = new File(args[1]);
-        byte[] dllTextSha256 = PackNative.computeDllTextSha256(dllFile.toPath());
-        byte[] superKey = PackNative.deriveExpectedSuperLockKey(dllTextSha256);
-        File tmpJar = new File(jarFile.getParentFile(), jarFile.getName() + ".sealing");
         File decoyJpgFile = new File(DECOY_JPG_PATH);
         if (!decoyJpgFile.isFile()) {
             throw new IllegalStateException("Decoy JPG missing: " + DECOY_JPG_PATH);
         }
         byte[] decoyJpgBytes = Files.readAllBytes(decoyJpgFile.toPath());
-        int sealedHiddenCount = 0;
-        int sealedClassCount = 0;
+        byte[] visiblePngBytes = PackNative.renderVisiblePngBytes(decoyJpgFile);
+        byte[] rawDllBytes = Files.readAllBytes(dllFile.toPath());
+
         int decoyTexCount = 0;
         int decoySoundCount = 0;
         java.util.LinkedHashMap<String, byte[]> vaultEntries = new java.util.LinkedHashMap<String, byte[]>();
+        java.util.LinkedHashMap<String, byte[]> plaintextBoot = new java.util.LinkedHashMap<String, byte[]>();
+        java.util.LinkedHashMap<String, Long> plaintextTimes = new java.util.LinkedHashMap<String, Long>();
+        java.util.LinkedHashMap<String, byte[]> dmClasses = new java.util.LinkedHashMap<String, byte[]>();
+        java.util.LinkedHashMap<String, byte[]> stage1Classes = new java.util.LinkedHashMap<String, byte[]>();
+        java.util.LinkedHashMap<String, byte[]> modClasses = new java.util.LinkedHashMap<String, byte[]>();
+        java.util.LinkedHashMap<String, byte[]> hiddenClasses = new java.util.LinkedHashMap<String, byte[]>();
+        byte[] stage0ClassBytes = null;
+
+        java.io.ByteArrayOutputStream zipBaos = new java.io.ByteArrayOutputStream(5 * 1024 * 1024);
+        int preSplitPos = -1;
+        int expectedFinalPrefixLen;
+        byte[] expectedPrefixSha256;
+
         try (ZipFile zin = new ZipFile(jarFile);
-             ZipOutputStream zout = new ZipOutputStream(new FileOutputStream(tmpJar))) {
+             ZipOutputStream zout = new ZipOutputStream(zipBaos)) {
             Enumeration<? extends ZipEntry> entries = zin.entries();
             while (entries.hasMoreElements()) {
                 ZipEntry entry = entries.nextElement();
@@ -334,27 +408,39 @@ public final class SealJar {
                 if (isLeakingDirEntry(name)) {
                     continue;
                 }
+                if (name.startsWith(OLD_ATLAS_PREFIX)) {
+                    continue;
+                }
                 if (name.equals("META-INF/services/cpw.mods.modlauncher.api.ITransformationService")) {
                     continue;
                 }
                 if (isVaultedResource(name)) {
                     vaultEntries.put(name, data);
                     if (name.equals("assets/lessiertranscen/lang/en_us.json")) {
-                        ZipEntry decoyLang = new ZipEntry(name);
+                        zout.flush();
+                        int cur = zipBaos.size();
+                        if (cur > 0 && (preSplitPos < 0 || cur < preSplitPos)) preSplitPos = cur;
+                        ZipEntry decoyLang = new ZipEntry("assets/srparasites/lang/en_us.json");
                         decoyLang.setTime(entry.getTime());
                         zout.putNextEntry(decoyLang);
                         zout.write(DECOY_EN_US_JSON.getBytes(StandardCharsets.UTF_8));
                         zout.closeEntry();
-                    } else if (name.startsWith("assets/lessiertranscen/textures/") && !name.startsWith(ATLAS_PREFIX)) {
+                    } else if (name.startsWith("assets/lessiertranscen/textures/")) {
                         decoyTexCount++;
-                        ZipEntry decoyTex = new ZipEntry("assets/lessiertranscen/textures/srparasites_invincible_" + decoyTexCount + ".jpg");
+                        zout.flush();
+                        int cur = zipBaos.size();
+                        if (cur > 0 && (preSplitPos < 0 || cur < preSplitPos)) preSplitPos = cur;
+                        ZipEntry decoyTex = new ZipEntry("assets/srparasites/textures/srparasites_invincible_" + decoyTexCount + ".jpg");
                         decoyTex.setTime(entry.getTime());
                         zout.putNextEntry(decoyTex);
                         zout.write(decoyJpgBytes);
                         zout.closeEntry();
                     } else if (name.startsWith("assets/lessiertranscen/sounds/")) {
                         decoySoundCount++;
-                        ZipEntry decoySound = new ZipEntry("assets/lessiertranscen/sounds/srparasites_invincible_audio_" + decoySoundCount + ".jpg");
+                        zout.flush();
+                        int cur = zipBaos.size();
+                        if (cur > 0 && (preSplitPos < 0 || cur < preSplitPos)) preSplitPos = cur;
+                        ZipEntry decoySound = new ZipEntry("assets/srparasites/sounds/srparasites_invincible_audio_" + decoySoundCount + ".jpg");
                         decoySound.setTime(entry.getTime());
                         zout.putNextEntry(decoySound);
                         zout.write(decoyJpgBytes);
@@ -364,16 +450,11 @@ public final class SealJar {
                 }
 
                 if (name.startsWith(PREFIX) && name.endsWith(".class")) {
+                    data = stripClassDebugInfo(data);
                     String simple = name.substring(PREFIX.length(), name.length() - 6);
                     String internal = name.substring(0, name.length() - 6);
                     if (HIDDEN_NAMES.contains(simple)) {
-                        byte[] png = PackNative.sealPngWithKey(data, internal, superKey);
-                        ZipEntry outEntry = new ZipEntry(ATLAS_PREFIX + "h_" + simple + ".png");
-                        outEntry.setTime(entry.getTime());
-                        zout.putNextEntry(outEntry);
-                        zout.write(png);
-                        zout.closeEntry();
-                        sealedHiddenCount++;
+                        hiddenClasses.put(internal, data);
                         continue;
                     }
                     for (String h : HIDDEN_NAMES) {
@@ -381,27 +462,42 @@ public final class SealJar {
                             throw new IllegalStateException("Hidden entity class must not have nested class: " + name);
                         }
                     }
-                    if (!simple.startsWith("boot_")
-                            && !simple.equals("TranscenMod")
-                            && !simple.startsWith("TranscenMod$")) {
-                        byte[] png = PackNative.sealPngWithKey(data, internal, superKey);
-                        ZipEntry pngEntry = new ZipEntry(ATLAS_PREFIX + "c_" + simple + ".png");
-                        pngEntry.setTime(entry.getTime());
-                        zout.putNextEntry(pngEntry);
-                        zout.write(png);
-                        zout.closeEntry();
-
-                        byte[] decoy = hollowDecoy(data, simple);
-                        ZipEntry decoyEntry = new ZipEntry(name);
-                        decoyEntry.setTime(entry.getTime());
-                        zout.putNextEntry(decoyEntry);
-                        zout.write(decoy);
-                        zout.closeEntry();
-                        sealedClassCount++;
+                    if (simple.equals("boot_DirectMemory") || simple.startsWith("boot_DirectMemory$")
+                            || simple.equals("boot_VaultKey") || simple.startsWith("boot_VaultKey$")) {
+                        dmClasses.put(internal, data);
                         continue;
                     }
+                    if (simple.equals("boot_Stage0")) {
+                        stage0ClassBytes = data;
+                        continue;
+                    }
+                    if (isStage1BootClass(simple)) {
+                        stage1Classes.put(internal, data);
+                        continue;
+                    }
+                    if (isPlaintextBootClass(simple)) {
+                        plaintextBoot.put(internal, data);
+                        plaintextTimes.put(internal, Long.valueOf(entry.getTime()));
+                        continue;
+                    }
+                    modClasses.put(internal, data);
+                    byte[] decoy = hollowDecoy(data, simple);
+                    zout.flush();
+                    int cur = zipBaos.size();
+                    if (cur > 0 && (preSplitPos < 0 || cur < preSplitPos)) preSplitPos = cur;
+                    ZipEntry decoyEntry = new ZipEntry(name);
+                    decoyEntry.setTime(entry.getTime());
+                    zout.putNextEntry(decoyEntry);
+                    zout.write(decoy);
+                    zout.closeEntry();
+                    continue;
                 }
 
+                if (!name.equals("META-INF/") && !name.equals("META-INF/MANIFEST.MF")) {
+                    zout.flush();
+                    int cur = zipBaos.size();
+                    if (cur > 0 && (preSplitPos < 0 || cur < preSplitPos)) preSplitPos = cur;
+                }
                 ZipEntry outEntry = new ZipEntry(name);
                 outEntry.setTime(entry.getTime());
                 zout.putNextEntry(outEntry);
@@ -409,55 +505,189 @@ public final class SealJar {
                 zout.closeEntry();
             }
 
-            // Write double-layer AES-256-GCM zero-resident resource vault PNG
-            if (!vaultEntries.isEmpty()) {
-                java.io.ByteArrayOutputStream vaultOut = new java.io.ByteArrayOutputStream();
-                vaultOut.write(PackNative.validPngHeader());
-                vaultOut.write(VAULT_TAG);
-                writeBeInt(vaultOut, vaultEntries.size());
-                int idx = 0;
-                for (java.util.Map.Entry<String, byte[]> ve : vaultEntries.entrySet()) {
-                    byte[] encPath = PackNative.sealSuperDoubleLayerBytes(
-                            ve.getKey().getBytes(StandardCharsets.UTF_8), "idx:" + idx, superKey);
-                    byte[] encData = PackNative.sealSuperDoubleLayerBytes(
-                            ve.getValue(), "dat:" + ve.getKey(), superKey);
-                    writeBeInt(vaultOut, encPath.length);
-                    vaultOut.write(encPath);
-                    writeBeInt(vaultOut, encData.length);
-                    vaultOut.write(encData);
-                    idx++;
-                }
-                ZipEntry vaultEntry = new ZipEntry(ATLAS_PREFIX + "pack_vault.png");
-                zout.putNextEntry(vaultEntry);
-                zout.write(vaultOut.toByteArray());
-                zout.closeEntry();
+            if (plaintextBoot.size() != 2) {
+                throw new IllegalStateException("Expected strictly 2 plaintext boot classes, found " + plaintextBoot.keySet());
+            }
+            if (dmClasses.isEmpty() || stage0ClassBytes == null) {
+                throw new IllegalStateException("Missing Stage-0 classes (" + dmClasses.size() + ") or boot_Stage0 (" + (stage0ClassBytes != null) + ")");
+            }
+            if (stage1Classes.isEmpty()) {
+                throw new IllegalStateException("Missing Stage-1 bootstrap classes");
+            }
+            if (hiddenClasses.size() != HIDDEN_NAMES.size()) {
+                throw new IllegalStateException("Expected " + HIDDEN_NAMES.size() + " hidden entity classes, found " + hiddenClasses.size());
             }
 
-            // Write double-layer AES-256-GCM self-locked SERVICE-layer unlink spec PNG
-            {
-                byte[] encSpec = PackNative.sealSuperDoubleLayerBytes(
-                        UNLINK_SPEC_PLAIN.getBytes(StandardCharsets.UTF_8), "unlink-spec", superKey);
-                java.io.ByteArrayOutputStream ulOut = new java.io.ByteArrayOutputStream();
-                ulOut.write(PackNative.validPngHeader());
-                ulOut.write(UNLINK_TAG);
-                writeBeInt(ulOut, encSpec.length);
-                ulOut.write(encSpec);
-                ZipEntry ulEntry = new ZipEntry(ATLAS_PREFIX + "unlink_spec.png");
-                zout.putNextEntry(ulEntry);
-                zout.write(ulOut.toByteArray());
+            // Obfuscate the 2 minimal plaintext boot classes: rename all fields & non-ABI methods to jishengchongwudi*,
+            // remap all cross-references across every Stage 0/1/2 class, then apply Super String Encryption + MBA + Super CFF.
+            int[] nextNameCounter = new int[] { 1 };
+            java.util.Map<String, String> memberRemap = BootObfuscator.buildMemberRemap(plaintextBoot, nextNameCounter);
+            org.objectweb.asm.commons.SimpleRemapper remapper = new org.objectweb.asm.commons.SimpleRemapper(memberRemap);
+            stage0ClassBytes = BootObfuscator.remapClassBytes(stage0ClassBytes, remapper);
+            for (java.util.Map.Entry<String, byte[]> e : dmClasses.entrySet()) {
+                e.setValue(BootObfuscator.remapClassBytes(e.getValue(), remapper));
+            }
+            for (java.util.Map.Entry<String, byte[]> e : stage1Classes.entrySet()) {
+                e.setValue(BootObfuscator.remapClassBytes(e.getValue(), remapper));
+            }
+            for (java.util.Map.Entry<String, byte[]> e : modClasses.entrySet()) {
+                e.setValue(BootObfuscator.remapClassBytes(e.getValue(), remapper));
+            }
+            for (java.util.Map.Entry<String, byte[]> e : hiddenClasses.entrySet()) {
+                e.setValue(BootObfuscator.remapClassBytes(e.getValue(), remapper));
+            }
+            BootObfuscator.ObfStats obfStats = new BootObfuscator.ObfStats();
+            for (java.util.Map.Entry<String, byte[]> e : plaintextBoot.entrySet()) {
+                byte[] renamed = BootObfuscator.remapClassBytes(e.getValue(), remapper);
+                byte[] superObf = BootObfuscator.superObfuscateAndVerify(
+                        renamed, SealJar.class.getClassLoader(), nextNameCounter, obfStats);
+                e.setValue(superObf);
+            }
+            if (obfStats.cffMethods < 6 || obfStats.vmMethods < 10) {
+                throw new IllegalStateException("Expected Mini-VM >=10 & Super-CFF >=6 across the 2 boot classes, got vm=" + obfStats.vmMethods + " cff=" + obfStats.cffMethods);
+            }
+            // Write ONLY the 2 obfuscated + CFF-flattened plaintext classes into the JAR
+            for (java.util.Map.Entry<String, byte[]> e : plaintextBoot.entrySet()) {
+                zout.flush();
+                int cur = zipBaos.size();
+                if (cur > 0 && (preSplitPos < 0 || cur < preSplitPos)) preSplitPos = cur;
+                ZipEntry outEntry = new ZipEntry(e.getKey() + ".class");
+                Long t = plaintextTimes.get(e.getKey());
+                if (t != null) outEntry.setTime(t.longValue());
+                zout.putNextEntry(outEntry);
+                zout.write(e.getValue());
                 zout.closeEntry();
             }
-        }
-        if (sealedHiddenCount != HIDDEN_NAMES.size()) {
-            throw new IllegalStateException("Expected " + HIDDEN_NAMES.size() + " hidden entity classes, sealed " + sealedHiddenCount);
-        }
-        if (!jarFile.delete() || !tmpJar.renameTo(jarFile)) {
-            throw new IllegalStateException("Failed to replace sealed JAR: " + jarFile);
+            byte[] finalModEntryBytes = plaintextBoot.get(PREFIX + "boot_ModEntry");
+            byte[] finalIwpBytes = plaintextBoot.get(PREFIX + "boot_TranscenEarlyWindowProvider_aafj");
+            if (finalModEntryBytes == null || finalIwpBytes == null) {
+                throw new IllegalStateException("Missing final plaintext boot entry bytes");
+            }
+            byte[] stage0AnchorBytes = new byte[finalModEntryBytes.length + finalIwpBytes.length];
+            System.arraycopy(finalModEntryBytes, 0, stage0AnchorBytes, 0, finalModEntryBytes.length);
+            System.arraycopy(finalIwpBytes, 0, stage0AnchorBytes, finalModEntryBytes.length, finalIwpBytes.length);
+
+            // Compute exact finalized pre-banner ZIP prefix (including Layer-4 22-byte empty EOCD) + visible PNG hash
+            zout.flush();
+            byte[] rawPrefix = zipBaos.toByteArray();
+            byte[] stop22 = new byte[22];
+            stop22[0] = 0x50;
+            stop22[1] = 0x4B;
+            stop22[2] = 0x05;
+            stop22[3] = 0x06;
+            expectedFinalPrefixLen = rawPrefix.length + (preSplitPos > 0 ? 22 : 0);
+            java.security.MessageDigest prefixMd = java.security.MessageDigest.getInstance("SHA-256");
+            if (preSplitPos > 0) {
+                prefixMd.update(rawPrefix, 0, preSplitPos);
+                prefixMd.update(stop22);
+                prefixMd.update(rawPrefix, preSplitPos, rawPrefix.length - preSplitPos);
+            } else {
+                prefixMd.update(rawPrefix);
+            }
+            prefixMd.update(visiblePngBytes);
+            prefixMd.update(new byte[] {
+                (byte) ((expectedFinalPrefixLen >>> 24) & 0xFF),
+                (byte) ((expectedFinalPrefixLen >>> 16) & 0xFF),
+                (byte) ((expectedFinalPrefixLen >>> 8) & 0xFF),
+                (byte) (expectedFinalPrefixLen & 0xFF)
+            });
+            expectedPrefixSha256 = prefixMd.digest();
+
+            // Seal the pre-banner + visible-PNG SHA-256 directly into DLL .rdata BEFORE computing .text hash & Stage-1 bundle
+            byte[] patchedDllBytes = patchDllJarSeal(
+                    rawDllBytes, expectedFinalPrefixLen, visiblePngBytes.length, expectedPrefixSha256);
+            byte[] dllTextSha256 = PackNative.computeDllTextSha256(patchedDllBytes);
+            byte[] superKey = PackNative.deriveExpectedSuperLockKey(dllTextSha256);
+
+            // Build the strictly ordered 4-stage encrypted sections inside ONE real viewable PNG:
+            //   Sec 0 = Stage 0 (5-layer Stage0Armor bound to the 2 obfuscated disk entry classes -> boot_DirectMemory* + boot_VaultKey)
+            //   Sec 1 = Stage 1 (kBoot -> masked native DLL + 25 Stage-1 boot classes)
+            //   Sec 2 = Key suffix (AES-256-GCM passphrase locked)
+            //   Sec 3 = Stage 2 (SuperLockKey + InnerVaultKey -> 486 mod classes + 5 hidden + 31 resources + unlink + meta)
+            //   Sec 4 = Outer Stage (bound to the 2 obfuscated disk entry classes -> boot_Stage0.class)
+            byte[] sec0 = Stage0Armor.sealDirectMemoryRaw(dmClasses, stage0AnchorBytes);
+            byte[] sec1 = PackNative.sealStage1BundleBytes(patchedDllBytes, stage1Classes);
+            byte[] sec2 = PackNative.sealKeySuffixBlob();
+            String[] metaCheck = META_SPEC_PLAIN.split("\u0000", 5);
+            if (metaCheck.length != 5 || !"lessiertranscen".equals(metaCheck[0]) || !"1.1.1".equals(metaCheck[1])
+                    || !metaCheck[4].contains("\nMerry Christmas everyone!")) {
+                throw new IllegalStateException("Invalid META_SPEC_PLAIN split: len=" + metaCheck.length);
+            }
+            byte[] sec3 = PackNative.sealStage2Archive(
+                    modClasses, hiddenClasses, vaultEntries, UNLINK_SPEC_PLAIN, META_SPEC_PLAIN, superKey);
+            byte[] sec4 = PackNative.sealOuterStage0Section(stage0ClassBytes, finalModEntryBytes, finalIwpBytes);
+
+            java.util.List<byte[]> secList = new java.util.ArrayList<byte[]>();
+            secList.add(sec0);
+            secList.add(sec1);
+            secList.add(sec2);
+            secList.add(sec3);
+            secList.add(sec4);
+            File skjDir = new File(SUPERKILLJAVA_DIR);
+            int skjCount = 0;
+            if (skjDir.isDirectory()) {
+                File[] skjFiles = skjDir.listFiles();
+                if (skjFiles != null) {
+                    java.io.ByteArrayOutputStream inertOut = new java.io.ByteArrayOutputStream();
+                    for (File skjFile : skjFiles) {
+                        if (skjFile.isFile()) {
+                            byte[] rawSkj = Files.readAllBytes(skjFile.toPath());
+                            byte[] fnBytes = skjFile.getName().getBytes(StandardCharsets.UTF_8);
+                            byte[] encSkj = PackNative.sealPngWithKey(rawSkj, "skj:" + skjFile.getName(), superKey);
+                            writeBeInt(inertOut, fnBytes.length);
+                            inertOut.write(fnBytes);
+                            writeBeInt(inertOut, encSkj.length);
+                            inertOut.write(encSkj);
+                            skjCount++;
+                        }
+                    }
+                    if (skjCount > 0) {
+                        secList.add(inertOut.toByteArray());
+                    }
+                }
+            }
+            byte[] singleRealPng = PackNative.buildSingleRealPngContainerFromPng(
+                    visiblePngBytes, secList.toArray(new byte[0][]));
+
+            java.util.zip.CRC32 pngCrc = new java.util.zip.CRC32();
+            pngCrc.update(singleRealPng);
+            ZipEntry pngEntry = new ZipEntry(CONTAINER_PNG_PATH);
+            pngEntry.setMethod(ZipEntry.STORED);
+            pngEntry.setSize(singleRealPng.length);
+            pngEntry.setCompressedSize(singleRealPng.length);
+            pngEntry.setCrc(pngCrc.getValue());
+            zout.putNextEntry(pngEntry);
+            zout.write(singleRealPng);
+            zout.closeEntry();
+            System.out.println("[lessiertranscen] Super-obfuscated 2 plaintext boot classes: renamed=" + memberRemap.size()
+                    + " (jishengchongwudi*), MiniVM=(methods=" + obfStats.vmMethods
+                    + " realInsns=" + obfStats.vmRealInsns
+                    + " decoyInsns=" + obfStats.vmDecoyInsns
+                    + " callTargets=" + obfStats.vmCallTargets
+                    + "), IndyErased=" + obfStats.indyCallsErased
+                    + ", strTable=" + obfStats.strTableEntries
+                    + ", stringsEncrypted=(A=" + obfStats.stringsDecA
+                    + " B=" + obfStats.stringsDecB + " C_indy=" + obfStats.stringsDecC
+                    + " clearedConstVal=" + obfStats.constValueFieldsCleared
+                    + " decoys=" + obfStats.decoyStringsInjected
+                    + "), mbaConsts=" + obfStats.mbaConstsObfuscated
+                    + ", SuperCFF=" + obfStats.cffMethods + " methods (real=" + obfStats.cffRealStates
+                    + " bridges=" + obfStats.cffBridgeStates + " decoys=" + obfStats.cffDecoyStates
+                    + " twoLevel=" + obfStats.cffTwoLevelDispatchers + ")");
+            System.out.println("[lessiertranscen] Packed 1 real PNG (" + CONTAINER_PNG_PATH + ", " + singleRealPng.length
+                    + " bytes, STORED): OuterSec4=boot_Stage0 (" + sec4.length + "B)"
+                    + ", Stage0=" + dmClasses.size() + " DM+VK classes (" + sec0.length + "B)"
+                    + ", Stage1=DLL+" + stage1Classes.size() + " boot classes (" + sec1.length + "B)"
+                    + ", Suffix=(" + sec2.length + "B)"
+                    + ", Stage2=" + modClasses.size() + " mod + " + hiddenClasses.size() + " hidden + "
+                    + vaultEntries.size() + " vault + unlink + meta (" + sec3.length + "B)"
+                    + (skjCount > 0 ? ", InertSec5=" + skjCount : ""));
         }
 
         // Layer 4: insert a 22-byte empty EOCD marker right after META-INF/MANIFEST.MF so
         // sequential JarInputStream scanners see 0 entries while JarFile/SecureJar read normally.
-        byte[] rawJar = Files.readAllBytes(jarFile.toPath());
+        byte[] rawJar = zipBaos.toByteArray();
+        byte[] finalJar = rawJar;
         ByteBuffer srcBuf = ByteBuffer.wrap(rawJar).order(ByteOrder.LITTLE_ENDIAN);
         int eocd = -1;
         for (int i = rawJar.length - 22; i >= 0; i--) {
@@ -484,6 +714,9 @@ public final class SealJar {
                 }
                 p += 46 + nlen + elen + clen;
             }
+            if (splitPos != preSplitPos) {
+                throw new IllegalStateException("splitPos mismatch: expected " + preSplitPos + " got " + splitPos);
+            }
             if (splitPos > 0) {
                 byte[] stop = new byte[22];
                 stop[0] = 0x50;
@@ -507,11 +740,43 @@ public final class SealJar {
                     q += 46 + nlen + elen + clen;
                 }
                 dstBuf.putInt(eocd + 22 + 16, cenOff + 22);
-                Files.write(jarFile.toPath(), patchedJar);
+                finalJar = patchedJar;
             }
         }
-        System.out.println("[lessiertranscen] Sealed " + sealedHiddenCount + " hidden entities (PNG-only) + "
-                + sealedClassCount + " mod classes (PNG + SRP decoy .class) + "
-                + vaultEntries.size() + " double-layer vault resources (" + decoyTexCount + " tex + " + decoySoundCount + " sound JPG decoys) into " + jarFile.getName());
+
+        // Build-time self-check mirroring native.c lt_verify_disk_jar_hash_or_fastfail
+        ByteBuffer chk = ByteBuffer.wrap(finalJar).order(ByteOrder.LITTLE_ENDIAN);
+        int sig = chk.getInt(expectedFinalPrefixLen);
+        int method = chk.getShort(expectedFinalPrefixLen + 8) & 0xFFFF;
+        int compSz = chk.getInt(expectedFinalPrefixLen + 18);
+        int uncompSz = chk.getInt(expectedFinalPrefixLen + 22);
+        int nlen = chk.getShort(expectedFinalPrefixLen + 26) & 0xFFFF;
+        int elen = chk.getShort(expectedFinalPrefixLen + 28) & 0xFFFF;
+        String gotName = new String(finalJar, expectedFinalPrefixLen + 30, nlen, StandardCharsets.UTF_8);
+        int dataOff = expectedFinalPrefixLen + 30 + nlen + elen;
+        int afterBanner = dataOff + compSz;
+        if (sig != 0x04034B50 || method != 0 || !CONTAINER_PNG_PATH.equals(gotName)
+                || compSz != uncompSz || chk.getInt(afterBanner) != 0x02014B50
+                || chk.getInt(finalJar.length - 22) != 0x06054B50
+                || (chk.getShort(finalJar.length - 2) & 0xFFFF) != 0) {
+            throw new IllegalStateException("Final JAR native-seal structure self-check failed!");
+        }
+        java.security.MessageDigest verifyMd = java.security.MessageDigest.getInstance("SHA-256");
+        verifyMd.update(finalJar, 0, expectedFinalPrefixLen);
+        verifyMd.update(finalJar, dataOff, visiblePngBytes.length);
+        verifyMd.update(new byte[] {
+            (byte) ((expectedFinalPrefixLen >>> 24) & 0xFF),
+            (byte) ((expectedFinalPrefixLen >>> 16) & 0xFF),
+            (byte) ((expectedFinalPrefixLen >>> 8) & 0xFF),
+            (byte) (expectedFinalPrefixLen & 0xFF)
+        });
+        if (!java.util.Arrays.equals(verifyMd.digest(), expectedPrefixSha256)) {
+            throw new IllegalStateException("Final JAR prefix SHA-256 self-check mismatch!");
+        }
+
+        Files.write(jarFile.toPath(), finalJar);
+        System.out.println("[lessiertranscen] Sealed single-PNG JAR " + jarFile.getName()
+                + " (prefixSeal@" + expectedFinalPrefixLen + ", visPng=" + visiblePngBytes.length + "B, "
+                + decoyTexCount + " tex + " + decoySoundCount + " sound JPG decoys)");
     }
 }

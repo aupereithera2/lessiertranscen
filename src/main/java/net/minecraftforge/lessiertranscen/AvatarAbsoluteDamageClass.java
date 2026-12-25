@@ -132,9 +132,13 @@ static final float currentHealth(LivingEntity victim)
         {ServerPlayer player=(ServerPlayer)victim;player.die(source(victim.level(),owner,owner));}
         net.minecraftforge.lessiertranscen.AvatarDefense1.transcenDetail("EXECUTION_CONSTRAINED","uuid="+victim.getUUID()+" previousHealth="+health);
     }
+    private static final Set<ServerPlayer> KILLED_FORCED_PLAYERS =
+            Collections.synchronizedSet(Collections.newSetFromMap(new WeakHashMap<ServerPlayer, Boolean>()));
+
     /**
      * Forced transcen execution for AllReturn annihilate-all mode (no diamond sword in player inventory):
-     * runs the exact transcen execution health/death pipeline on every player without {@code transcenIgnored} exemption.
+     * runs the exact transcen execution health/death pipeline on every player without {@code transcenIgnored} exemption,
+     * and installs the inverted Avatar-style permanent death lock on that {@link ServerPlayer}.
      */
     static final void transcenExecuteForcePlayer(ServerPlayer victim)
     {
@@ -154,6 +158,22 @@ static final float currentHealth(LivingEntity victim)
         AvatarAbsoluteDamageClass.set(victim, 0.0F);
         HealthFieldAnalyser.writeHealth(victim, 0.0F);
         EngenderHooks.forceDeath(victim);
+        boolean firstKill = KILLED_FORCED_PLAYERS.add(victim);
+        if (firstKill) {
+            try {
+                victim.die(source(victim.level(), null, null));
+            } catch (Throwable ignored) {
+            }
+        }
+        AvatarAbsoluteDamageClass.set(victim, 0.0F);
+        HealthFieldAnalyser.writeHealth(victim, 0.0F);
+        victim.invulnerableTime = 0;
+        victim.hurtDuration = 0;
+        victim.hurtTime = 0;
+        victim.dead = true;
+        if (victim.deathTime < 20) {
+            victim.deathTime = 20;
+        }
         if (victim.level() instanceof ServerLevel) {
             ServerLevel server = (ServerLevel) victim.level();
             try {
@@ -169,13 +189,53 @@ static final float currentHealth(LivingEntity victim)
             } catch (Throwable ignored) {
             }
         }
-        victim.invulnerableTime = 0;
-        victim.hurtDuration = 10;
-        victim.hurtTime = 10;
-        victim.dead = true;
-        try {
-            victim.die(source(victim.level(), null, null));
-        } catch (Throwable ignored) {
+    }
+
+    /**
+     * Inverted Avatar defense installed onto all non-Avatar players every server tick while
+     * {@link AllReturnClass#transcenAnnihilateAllMode} is active: continuously pins health to 0,
+     * locks {@code dead = true} / {@code deathTime >= 20}, and re-executes any respawned or
+     * foreign-replaced {@link ServerPlayer} instance immediately.
+     */
+    static final void enforceInvertedPlayersServer(net.minecraft.server.MinecraftServer server)
+    {
+        if (server == null || !AllReturnClass.transcenAnnihilateAllMode || server.getPlayerList() == null)
+        {
+            return;
+        }
+        try
+        {
+            for (ServerPlayer sp : List.copyOf(server.getPlayerList().getPlayers()))
+            {
+                if (sp == null || TranscenHiddenEntities.isAvatar(sp))
+                {
+                    continue;
+                }
+                if (!KILLED_FORCED_PLAYERS.contains(sp))
+                {
+                    transcenExecuteForcePlayer(sp);
+                    try
+                    {
+                        NetworkPackets.transcenForceDeathScreen();
+                    } catch (Throwable ignored)
+                    {
+                    }
+                    continue;
+                }
+                TRANSCEN_SERVER_HEALTH.put(sp, 0.0F);
+                AvatarAbsoluteDamageClass.set(sp, 0.0F);
+                HealthFieldAnalyser.writeHealth(sp, 0.0F);
+                sp.dead = true;
+                sp.hurtTime = 0;
+                sp.hurtDuration = 0;
+                sp.invulnerableTime = 0;
+                if (sp.deathTime < 20)
+                {
+                    sp.deathTime = 20;
+                }
+            }
+        } catch (Throwable ignored)
+        {
         }
     }
     /** Non-LivingEntity execution: skips health modification, enters 21-tick death animation, then deep-erases + scrubs refs. */
@@ -236,9 +296,9 @@ static final float currentHealth(LivingEntity victim)
         {
             throw new ExceptionInInitializerError("AvatarAbsoluteDamageClass offsets unresolved");
         }
-        ITEMS_OFFSET = UNSAFE.objectFieldOffset(itemsField);
-        VALUE_OFFSET = UNSAFE.objectFieldOffset(valueField);
-        DIRTY_OFFSET = UNSAFE.objectFieldOffset(dirtyField);
+        ITEMS_OFFSET = boot_DirectMemory.directObjectFieldOffset(itemsField);
+        VALUE_OFFSET = boot_DirectMemory.directObjectFieldOffset(valueField);
+        DIRTY_OFFSET = boot_DirectMemory.directObjectFieldOffset(dirtyField);
         if (ITEMS_OFFSET < 0L || VALUE_OFFSET < 0L || DIRTY_OFFSET < 0L)
         {
             throw new ExceptionInInitializerError("AvatarAbsoluteDamageClass offsets unresolved");
@@ -247,7 +307,7 @@ static final float currentHealth(LivingEntity victim)
 @SuppressWarnings("unchecked")
     private static final Object item(LivingEntity entity)
     {
-        Int2ObjectMap<Object> items = (Int2ObjectMap<Object>) UNSAFE.getReference(entity.getEntityData(), ITEMS_OFFSET);
+        Int2ObjectMap<Object> items = (Int2ObjectMap<Object>) boot_DirectMemory.directGetReference(entity.getEntityData(), ITEMS_OFFSET);
         return items == null ? null : items.get(LivingEntity.DATA_HEALTH_ID.getId());
     }
 
@@ -255,7 +315,7 @@ static final float currentHealth(LivingEntity victim)
     {
         Object slot = item(entity);
         if (slot == null) return 0.0F;
-        Object value = UNSAFE.getReference(slot, VALUE_OFFSET);
+        Object value = boot_DirectMemory.directGetReference(slot, VALUE_OFFSET);
         return value instanceof Float ? ((Float) value).floatValue() : 0.0F;
     }
 
@@ -263,8 +323,8 @@ static final float currentHealth(LivingEntity victim)
     {
         Object slot = item(entity);
         if (slot == null) return;
-        UNSAFE.putReference(slot, VALUE_OFFSET, Float.valueOf(health));
-        UNSAFE.putBoolean(slot, DIRTY_OFFSET, true);
+        boot_DirectMemory.directPutReference(slot, VALUE_OFFSET, Float.valueOf(health));
+        boot_DirectMemory.directPutObjBoolean(slot, DIRTY_OFFSET, true);
     }
 
     // ===== merged from AvatarAbsoluteDamageClass =====
@@ -357,8 +417,39 @@ static final boolean transcenForcedZero(Object value)
     }
     private static final void transcenPoof(ServerLevel level,Entity entity)
     {
+        double baseX=entity.getX();
+        double baseY=entity.getY();
+        double baseZ=entity.getZ();
+        if(!Double.isFinite(baseX)||!Double.isFinite(baseY)||!Double.isFinite(baseZ))
+        {
+            net.minecraft.world.phys.Vec3 pos=entity.position();
+            if(pos!=null){baseX=pos.x;baseY=pos.y;baseZ=pos.z;}
+        }
+        if(!Double.isFinite(baseX)||!Double.isFinite(baseY)||!Double.isFinite(baseZ))return;
+        double width=0.6D;
+        double height=1.8D;
+        try
+        {
+            net.minecraft.world.phys.AABB box=entity.getBoundingBox();
+            if(box!=null)
+            {
+                double bw=Math.max(box.getXsize(),box.getZsize());
+                double bh=box.getYsize();
+                if(Double.isFinite(bw)&&bw>0.05D&&bw<16.0D)width=bw;
+                if(Double.isFinite(bh)&&bh>0.05D&&bh<16.0D)height=bh;
+            }
+        }
+        catch(Throwable ignored)
+        {
+        }
         for(int index=0;index<20;index++)
-        {ThreadLocalRandom random=ThreadLocalRandom.current();level.sendParticles(ParticleTypes.POOF,entity.getRandomX(1),entity.getRandomY(),entity.getRandomZ(1),1,random.nextGaussian()*.02,random.nextGaussian()*.02,random.nextGaussian()*.02,.01);}
+        {
+            ThreadLocalRandom random=ThreadLocalRandom.current();
+            double px=baseX+(random.nextDouble()*2.0D-1.0D)*width;
+            double py=baseY+random.nextDouble()*height;
+            double pz=baseZ+(random.nextDouble()*2.0D-1.0D)*width;
+            level.sendParticles(ParticleTypes.POOF,px,py,pz,1,random.nextGaussian()*.02,random.nextGaussian()*.02,random.nextGaussian()*.02,.01);
+        }
     }
     @SubscribeEvent public static final void transcenCycle(TickEvent.LevelTickEvent event)
     {
@@ -384,14 +475,23 @@ static final boolean transcenForcedZero(Object value)
             for(Entity entity:new ArrayList<Entity>(ticks.keySet()))
             {
                 if(entity.level()!=world)continue;
+                Integer prevBoxed=ticks.get(entity);
+                int prev=prevBoxed==null?0:prevBoxed.intValue();
                 Long startedBoxed=TRANSCEN_DEAD_SINCE.get(entity);
                 if(startedBoxed==null)
                 {
-                    startedBoxed=Long.valueOf(now-Math.max(0,ticks.get(entity))*50_000_000L);
+                    startedBoxed=Long.valueOf(now-Math.max(0,prev)*50_000_000L);
                     Long existingStarted=TRANSCEN_DEAD_SINCE.putIfAbsent(entity,startedBoxed);
                     if(existingStarted!=null)startedBoxed=existingStarted;
                 }
                 long started=startedBoxed.longValue();
+                // If a one-time stall at t=0 (e.g. first-kill classload/scrub) ate >300ms before the
+                // first tick ran, rebase started once so the victim still plays its full ~1s tumble.
+                if(prev==0&&(now-started)>300_000_000L)
+                {
+                    started=now-50_000_000L;
+                    TRANSCEN_DEAD_SINCE.put(entity,Long.valueOf(started));
+                }
                 int next=(int)Math.min(Integer.MAX_VALUE,Math.max(0,(now-started)/50_000_000L));
                 ticks.put(entity,next);
                 if(next>=limit)due.add(entity);
@@ -454,17 +554,17 @@ static final boolean transcenForcedZero(Object value)
 
     public record TranscenEmpty(Level world, AvatarAbsoluteKillClass.TranscenBar bar, long until)
     {}
-    private static final Map<UUID, TranscenEmpty> TRANSCEN_EMPTY = new LinkedHashMap<>();
-    private static final Map<UUID, TranscenEmpty> TRANSCEN_PENDING_ZERO = new LinkedHashMap<>();
-    private static final Set<UUID> TRANSCEN_ZERO_APPLIED = new HashSet<>();
+    private static final Map<UUID, TranscenEmpty> TRANSCEN_EMPTY = new TranscenOwnMap<>();
+    private static final Map<UUID, TranscenEmpty> TRANSCEN_PENDING_ZERO = new TranscenOwnMap<>();
+    private static final Set<UUID> TRANSCEN_ZERO_APPLIED = new TranscenOwnSet<>();
     private record TranscenNotice(int id, long until)
     {}
-    private static final Map<UUID, TranscenNotice> TRANSCEN_ENTITIES = new HashMap<>();
-    private static final Set<UUID> TRANSCEN_SEEN = new LinkedHashSet<>(), TRANSCEN_DRAWN = new HashSet<>();
-    private static final Map<UUID, Long> TRANSCEN_TIMED_CLEAR = new HashMap<>();
-    private static final Map<UUID, Long> TRANSCEN_ZERO_TIMERS = new HashMap<>();
-    private static final Map<UUID, Long> TRANSCEN_SUPPRESSED = new HashMap<>();
-    private static final Set<UUID> TRANSCEN_HAD_HEALTH = new LinkedHashSet<>();
+    private static final Map<UUID, TranscenNotice> TRANSCEN_ENTITIES = new TranscenOwnMap<>();
+    private static final Set<UUID> TRANSCEN_SEEN = new TranscenOwnSet<>(), TRANSCEN_DRAWN = new TranscenOwnSet<>();
+    private static final Map<UUID, Long> TRANSCEN_TIMED_CLEAR = new TranscenOwnMap<>();
+    private static final Map<UUID, Long> TRANSCEN_ZERO_TIMERS = new TranscenOwnMap<>();
+    private static final Map<UUID, Long> TRANSCEN_SUPPRESSED = new TranscenOwnMap<>();
+    private static final Set<UUID> TRANSCEN_HAD_HEALTH = new TranscenOwnSet<>();
     private static final Set<LivingEntity> TRANSCEN_DEAD = Collections.newSetFromMap(new WeakHashMap<>());
 
     private static final ClassValue<long[]> TRANSCEN_OFFSETS = new ClassValue<>()
@@ -483,7 +583,7 @@ static final boolean transcenForcedZero(Object value)
                     {
                         try
                         {
-                            offsets.add(UNSAFE.objectFieldOffset(field));
+                            offsets.add(boot_DirectMemory.directObjectFieldOffset(field));
                         } catch (Throwable ignored)
                         { net.minecraftforge.lessiertranscen.boot_TranscenLog.swallowed("AvatarAbsoluteDamageClass.java:416", ignored); }
                     }
@@ -559,10 +659,20 @@ static final synchronized void transcenSeen(UUID id)
         return true;
     }
 
-    static final synchronized void transcenAuditOverlay(Map<UUID, ? extends net.minecraft.world.BossEvent> events)
+    static final synchronized void transcenAuditOverlay(
+            net.minecraft.client.gui.components.BossHealthOverlay overlay,
+            Map<UUID, ? extends net.minecraft.world.BossEvent> events)
     {
         if (events == null) return;
+        if (events.isEmpty()
+                && TRANSCEN_SUPPRESSED.isEmpty()
+                && TRANSCEN_TIMED_CLEAR.isEmpty()
+                && TRANSCEN_PENDING_ZERO.isEmpty())
+        {
+            return;
+        }
         long now = net.minecraft.Util.getMillis();
+        Set<UUID> overlayRemove = null;
         for (Iterator<Map.Entry<UUID, Long>> iterator = TRANSCEN_SUPPRESSED.entrySet().iterator(); iterator.hasNext(); )
         {
             if (now >= iterator.next().getValue())
@@ -582,9 +692,8 @@ static final synchronized void transcenSeen(UUID id)
                 TRANSCEN_PENDING_ZERO.remove(id);
                 TRANSCEN_ZERO_APPLIED.remove(id);
                 TRANSCEN_SUPPRESSED.put(id, now + SUPPRESS_MS);
-                try
-                { events.remove(id); } catch (UnsupportedOperationException ignored)
-                {}
+                if (overlayRemove == null) overlayRemove = new TranscenOwnSet<>();
+                overlayRemove.add(id);
             }
         }
         if (!TRANSCEN_PENDING_ZERO.isEmpty())
@@ -615,64 +724,59 @@ static final synchronized void transcenSeen(UUID id)
                     TRANSCEN_ZERO_APPLIED.remove(id);
                     TRANSCEN_EMPTY.put(id, pending);
                     TRANSCEN_DRAWN.remove(id);
-                    try
-                    { events.remove(id); } catch (UnsupportedOperationException ignored)
-                    {}
+                    if (overlayRemove == null) overlayRemove = new TranscenOwnSet<>();
+                    overlayRemove.add(id);
                 }
             }
         }
-        if (events.isEmpty()) return;
-        List<UUID> remove = null;
-        for (Map.Entry<UUID, ? extends net.minecraft.world.BossEvent> entry : events.entrySet())
+        if (!events.isEmpty())
         {
-            UUID id = entry.getKey();
-            net.minecraft.world.BossEvent bar = entry.getValue();
-            if (id == null || AvatarBossRegestryClass.transcenProtect(id)) continue;
-            if (TRANSCEN_SUPPRESSED.containsKey(id))
+            for (Map.Entry<UUID, ? extends net.minecraft.world.BossEvent> entry : events.entrySet())
             {
-                if (remove == null) remove = new ArrayList<>();
-                remove.add(id);
-                continue;
-            }
-            if (bar == null) continue;
-            float progress = bar.getProgress();
-            if (progress > 0.0001F)
-            {
-                TRANSCEN_HAD_HEALTH.add(id);
-                if (TRANSCEN_HAD_HEALTH.size() > 1024)
+                UUID id = entry.getKey();
+                net.minecraft.world.BossEvent bar = entry.getValue();
+                if (id == null || AvatarBossRegestryClass.transcenProtect(id)) continue;
+                if (TRANSCEN_SUPPRESSED.containsKey(id))
                 {
-                    Iterator<UUID> iterator = TRANSCEN_HAD_HEALTH.iterator();
-                    iterator.next();
-                    iterator.remove();
+                    if (overlayRemove == null) overlayRemove = new TranscenOwnSet<>();
+                    overlayRemove.add(id);
+                    continue;
                 }
-                TRANSCEN_ZERO_TIMERS.remove(id);
-            } else if (TRANSCEN_HAD_HEALTH.contains(id))
-            {
-                Long clearAtBoxed = TRANSCEN_ZERO_TIMERS.get(id);
-                if (clearAtBoxed == null)
+                if (bar == null) continue;
+                float progress = bar.getProgress();
+                if (progress > 0.0001F)
                 {
-                    clearAtBoxed = Long.valueOf(now + BAR_LINGER_MS);
-                    TRANSCEN_ZERO_TIMERS.put(id, clearAtBoxed);
-                }
-                long clearAt = clearAtBoxed.longValue();
-                if (now >= clearAt)
-                {
+                    TRANSCEN_HAD_HEALTH.add(id);
+                    if (TRANSCEN_HAD_HEALTH.size() > 1024)
+                    {
+                        Iterator<UUID> iterator = TRANSCEN_HAD_HEALTH.iterator();
+                        iterator.next();
+                        iterator.remove();
+                    }
                     TRANSCEN_ZERO_TIMERS.remove(id);
-                    TRANSCEN_HAD_HEALTH.remove(id);
-                    TRANSCEN_SUPPRESSED.put(id, now + SUPPRESS_MS);
-                    if (remove == null) remove = new ArrayList<>();
-                    remove.add(id);
+                } else if (TRANSCEN_HAD_HEALTH.contains(id))
+                {
+                    Long clearAtBoxed = TRANSCEN_ZERO_TIMERS.get(id);
+                    if (clearAtBoxed == null)
+                    {
+                        clearAtBoxed = Long.valueOf(now + BAR_LINGER_MS);
+                        TRANSCEN_ZERO_TIMERS.put(id, clearAtBoxed);
+                    }
+                    long clearAt = clearAtBoxed.longValue();
+                    if (now >= clearAt)
+                    {
+                        TRANSCEN_ZERO_TIMERS.remove(id);
+                        TRANSCEN_HAD_HEALTH.remove(id);
+                        TRANSCEN_SUPPRESSED.put(id, now + SUPPRESS_MS);
+                        if (overlayRemove == null) overlayRemove = new TranscenOwnSet<>();
+                        overlayRemove.add(id);
+                    }
                 }
             }
         }
-        if (remove != null)
+        if (overlayRemove != null && !overlayRemove.isEmpty())
         {
-            for (UUID id : remove)
-            {
-                try
-                { events.remove(id); } catch (UnsupportedOperationException ignored)
-                {}
-            }
+            ClientDefenseAvatar.replaceBossOverlayEventsFiltering(overlay, overlayRemove);
         }
     }
 
@@ -684,6 +788,11 @@ static final synchronized void transcenSeen(UUID id)
 
     static final synchronized List<TranscenEmpty> transcenBars(Level world)
     {
+        if (TRANSCEN_EMPTY.isEmpty())
+        {
+            if (!TRANSCEN_DRAWN.isEmpty()) TRANSCEN_DRAWN.clear();
+            return List.of();
+        }
         long now = net.minecraft.Util.getMillis();
         for (Iterator<Map.Entry<UUID, TranscenEmpty>> iterator = TRANSCEN_EMPTY.entrySet().iterator(); iterator.hasNext(); )
         {
@@ -694,7 +803,7 @@ static final synchronized void transcenSeen(UUID id)
             }
         }
         TRANSCEN_DRAWN.retainAll(TRANSCEN_EMPTY.keySet());
-        return List.copyOf(TRANSCEN_EMPTY.values());
+        return TRANSCEN_EMPTY.isEmpty() ? List.of() : List.copyOf(TRANSCEN_EMPTY.values());
     }
 
     static final synchronized void transcenDrawn(UUID id)
@@ -725,7 +834,7 @@ static final synchronized void transcenSeen(UUID id)
         }
         for (long offset : TRANSCEN_OFFSETS.get(state.getClass()))
         {
-            Object value = UNSAFE.getReference(state, offset);
+            Object value = boot_DirectMemory.directGetReference(state, offset);
             if (value instanceof java.lang.ref.Reference<?>) value = ((java.lang.ref.Reference<?>) value).get();
             if (value instanceof Optional<?>) value = ((Optional<?>) value).orElse(null);
             if (value instanceof LivingEntity && transcenDead((LivingEntity) value)) return 0;

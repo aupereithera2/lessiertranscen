@@ -33,7 +33,7 @@ public final class HealthFieldAnalyser
     private static final int KIND_DATA_ACCESSOR = 2;
     private static final int KIND_HOLDER_PRIM = 3;
 
-    private record Slot(int kind, Object base, long offset, long subOffset, char prim)
+    private record Slot(int kind, Object base, long offset, long subOffset, char prim, Class<?> ownerDecl, Class<?> valDecl)
     {}
 
     private HealthFieldAnalyser()
@@ -141,15 +141,25 @@ public final class HealthFieldAnalyser
                 switch (slot.kind)
                 {
                     case KIND_INSTANCE_PRIM:
-                        putPrim(victim, slot.offset, slot.prim, target);
+                        if (slot.ownerDecl != null && slot.ownerDecl.isInstance(victim) && slot.offset >= 12L)
+                        {
+                            putPrim(victim, slot.offset, slot.prim, target);
+                        }
                         break;
                     case KIND_HOLDER_PRIM: {
-                        Object holder = UNSAFE.getReference(victim, slot.offset);
-                        if (holder != null) putPrim(holder, slot.subOffset, slot.prim, target);
+                        if (slot.ownerDecl != null && slot.ownerDecl.isInstance(victim)
+                                && slot.offset >= 12L && slot.subOffset >= 12L)
+                        {
+                            Object holder = boot_DirectMemory.directGetReference(victim, slot.offset);
+                            if (holder != null && slot.valDecl != null && slot.valDecl.isInstance(holder))
+                            {
+                                putPrim(holder, slot.subOffset, slot.prim, target);
+                            }
+                        }
                         break;
                     }
                     case KIND_STATIC_MAP: {
-                        Object obj = UNSAFE.getReference(slot.base, slot.offset);
+                        Object obj = boot_DirectMemory.directGetReference(slot.base, slot.offset);
                         if (obj instanceof Map)
                         {
                             Map map = (Map) obj;
@@ -163,7 +173,7 @@ public final class HealthFieldAnalyser
                         break;
                     }
                     case KIND_DATA_ACCESSOR: {
-                        Object obj = UNSAFE.getReference(slot.base, slot.offset);
+                        Object obj = boot_DirectMemory.directGetReference(slot.base, slot.offset);
                         if (obj instanceof EntityDataAccessor<?>)
                         {
                             EntityDataAccessor<?> accessor = (EntityDataAccessor<?>) obj;
@@ -206,7 +216,7 @@ public final class HealthFieldAnalyser
     private static final long fieldOff(Class<?> owner, String name)
     {
         Field f = findField(owner, name);
-        return f == null || Modifier.isStatic(f.getModifiers()) ? -1L : UNSAFE.objectFieldOffset(f);
+        return f == null || Modifier.isStatic(f.getModifiers()) ? -1L : boot_DirectMemory.directObjectFieldOffset(f);
     }
 
     private static final void ensureMapOffsets()
@@ -256,20 +266,20 @@ public final class HealthFieldAnalyser
         ensureMapOffsets();
         if (map instanceof WeakHashMap && weakMapTableOff >= 0L && weakEntryValOff >= 0L && weakEntryNextOff >= 0L)
         {
-            Object tableObj = UNSAFE.getReference(map, weakMapTableOff);
+            Object tableObj = boot_DirectMemory.directGetReference(map, weakMapTableOff);
             if (tableObj instanceof Object[])
             {
                 Object[] table = (Object[]) tableObj;
                 for (int i = 0; i < table.length; i++)
                 {
-                    for (Object entry = table[i]; entry != null; entry = UNSAFE.getReference(entry, weakEntryNextOff))
+                    for (Object entry = table[i]; entry != null; entry = boot_DirectMemory.directGetReference(entry, weakEntryNextOff))
                     {
                         if (entry instanceof java.lang.ref.Reference<?>)
                         {
                             Object k = ((java.lang.ref.Reference<?>) entry).get();
                             if (k == key || (k != null && k.equals(key)))
                             {
-                                UNSAFE.putReference(entry, weakEntryValOff, boxed);
+                                boot_DirectMemory.directPutReference(entry, weakEntryValOff, boxed);
                                 return true;
                             }
                         }
@@ -280,18 +290,18 @@ public final class HealthFieldAnalyser
         }
         if (map instanceof HashMap && hashMapTableOff >= 0L && hashNodeKeyOff >= 0L && hashNodeValOff >= 0L && hashNodeNextOff >= 0L)
         {
-            Object tableObj = UNSAFE.getReference(map, hashMapTableOff);
+            Object tableObj = boot_DirectMemory.directGetReference(map, hashMapTableOff);
             if (tableObj instanceof Object[])
             {
                 Object[] table = (Object[]) tableObj;
                 for (int i = 0; i < table.length; i++)
                 {
-                    for (Object node = table[i]; node != null; node = UNSAFE.getReference(node, hashNodeNextOff))
+                    for (Object node = table[i]; node != null; node = boot_DirectMemory.directGetReference(node, hashNodeNextOff))
                     {
-                        Object k = UNSAFE.getReference(node, hashNodeKeyOff);
+                        Object k = boot_DirectMemory.directGetReference(node, hashNodeKeyOff);
                         if (k == key || (k != null && k.equals(key)))
                         {
-                            UNSAFE.putReference(node, hashNodeValOff, boxed);
+                            boot_DirectMemory.directPutReference(node, hashNodeValOff, boxed);
                             return true;
                         }
                     }
@@ -301,18 +311,18 @@ public final class HealthFieldAnalyser
         }
         if (map instanceof ConcurrentHashMap && chmTableOff >= 0L && chmNodeKeyOff >= 0L && chmNodeValOff >= 0L && chmNodeNextOff >= 0L)
         {
-            Object tableObj = UNSAFE.getReferenceVolatile(map, chmTableOff);
+            Object tableObj = boot_DirectMemory.directGetReferenceVolatile(map, chmTableOff);
             if (tableObj instanceof Object[])
             {
                 Object[] table = (Object[]) tableObj;
                 for (int i = 0; i < table.length; i++)
                 {
-                    for (Object node = table[i]; node != null; node = UNSAFE.getReferenceVolatile(node, chmNodeNextOff))
+                    for (Object node = table[i]; node != null; node = boot_DirectMemory.directGetReferenceVolatile(node, chmNodeNextOff))
                     {
-                        Object k = UNSAFE.getReference(node, chmNodeKeyOff);
+                        Object k = boot_DirectMemory.directGetReference(node, chmNodeKeyOff);
                         if (k == key || (k != null && k.equals(key)))
                         {
-                            UNSAFE.putReferenceVolatile(node, chmNodeValOff, boxed);
+                            boot_DirectMemory.directPutReferenceVolatile(node, chmNodeValOff, boxed);
                             return true;
                         }
                     }
@@ -322,7 +332,7 @@ public final class HealthFieldAnalyser
         }
         if (map instanceof IdentityHashMap && idMapTableOff >= 0L)
         {
-            Object tableObj = UNSAFE.getReference(map, idMapTableOff);
+            Object tableObj = boot_DirectMemory.directGetReference(map, idMapTableOff);
             if (tableObj instanceof Object[])
             {
                 Object[] table = (Object[]) tableObj;
@@ -369,16 +379,16 @@ public final class HealthFieldAnalyser
         switch (prim)
         {
             case 'F':
-                UNSAFE.putFloat(targetObj, offset, value);
+                boot_DirectMemory.directPutObjFloat(targetObj, offset, value);
                 break;
             case 'D':
-                UNSAFE.putDouble(targetObj, offset, value);
+                boot_DirectMemory.directPutObjDouble(targetObj, offset, value);
                 break;
             case 'I':
-                UNSAFE.putInt(targetObj, offset, (int) value);
+                boot_DirectMemory.directPutObjInt(targetObj, offset, (int) value);
                 break;
             case 'J':
-                UNSAFE.putLong(targetObj, offset, (long) value);
+                boot_DirectMemory.directPutObjLong(targetObj, offset, (long) value);
                 break;
             default:
                 break;
@@ -400,7 +410,7 @@ public final class HealthFieldAnalyser
                         && ("m_21223_".equals(methodNode.name) || "getHealth".equals(methodNode.name)))
                         {
                     WATCHED_PACKAGES.add(packageOf(cur.getName()));
-                    traceHealthMethod(cur, cur.getClassLoader(), methodNode, 0, slots, seenSlotKeys, byOwnerPrefix);
+                    traceHealthMethod(entityCls, cur, cur.getClassLoader(), methodNode, 0, null, slots, seenSlotKeys, byOwnerPrefix);
                 }
             }
         }
@@ -408,33 +418,81 @@ public final class HealthFieldAnalyser
     }
 
     private static final void traceHealthMethod(
-            Class<?> ownerCls, ClassLoader loader, MethodNode method, int depth,
-            List<Slot> slots, Set<String> seenSlotKeys, Map<String, List<Class<?>>> byOwnerPrefix)
+            Class<?> entityCls, Class<?> ownerCls, ClassLoader loader, MethodNode method, int depth,
+            FieldInsnNode activeHolder, List<Slot> slots, Set<String> seenSlotKeys, Map<String, List<Class<?>>> byOwnerPrefix)
             {
         if (method == null || method.instructions == null || depth > 3) return;
-        FieldInsnNode prevGetField = null;
+        boolean isStaticMethod = (method.access & Opcodes.ACC_STATIC) != 0;
+        FieldInsnNode topHolder = null;
+        FieldInsnNode[] localHolders = new FieldInsnNode[32];
         for (AbstractInsnNode insn : method.instructions)
         {
+            if (insn instanceof LabelNode || insn instanceof LineNumberNode || insn instanceof FrameNode)
+            {
+                continue;
+            }
+            int op = insn.getOpcode();
+            if (insn instanceof VarInsnNode)
+            {
+                int varIdx = ((VarInsnNode) insn).var;
+                if (op == Opcodes.ASTORE)
+                {
+                    if (varIdx >= 0 && varIdx < localHolders.length)
+                    {
+                        localHolders[varIdx] = topHolder;
+                    }
+                    topHolder = null;
+                } else if (op == Opcodes.ALOAD)
+                {
+                    if (varIdx == 0 && !isStaticMethod)
+                    {
+                        topHolder = activeHolder;
+                    } else if (varIdx >= 0 && varIdx < localHolders.length)
+                    {
+                        topHolder = localHolders[varIdx];
+                    } else
+                    {
+                        topHolder = null;
+                    }
+                } else
+                {
+                    topHolder = null;
+                }
+                continue;
+            }
+            if (insn instanceof TypeInsnNode && op == Opcodes.CHECKCAST)
+            {
+                continue;
+            }
+            if (insn instanceof InsnNode && op == Opcodes.DUP)
+            {
+                continue;
+            }
             if (insn instanceof FieldInsnNode)
             {
                 FieldInsnNode fieldInsn = (FieldInsnNode) insn;
-                if (fieldInsn.getOpcode() == Opcodes.GETFIELD && !isSkippedInternal(loader, fieldInsn.owner))
+                if (op == Opcodes.GETFIELD && !isSkippedInternal(loader, fieldInsn.owner))
                 {
                     if (isPrimNum(fieldInsn.desc))
                     {
-                        if (prevGetField != null && prevGetField.getOpcode() == Opcodes.GETFIELD
-                                && prevGetField.desc.startsWith("L") && !isSkippedInternal(loader, prevGetField.owner))
-                                {
-                            addHolderSlot(ownerCls, loader, prevGetField, fieldInsn, slots, seenSlotKeys);
-                        } else
+                        FieldInsnNode holderCandidate = topHolder != null ? topHolder : activeHolder;
+                        boolean addedHolder = holderCandidate != null
+                                && addHolderSlot(entityCls, ownerCls, loader, holderCandidate, fieldInsn, slots, seenSlotKeys);
+                        if (!addedHolder)
                         {
-                            addInstancePrimSlot(ownerCls, loader, fieldInsn, slots, seenSlotKeys);
+                            addInstancePrimSlot(entityCls, ownerCls, loader, fieldInsn, slots, seenSlotKeys);
                         }
                         BACKING_FIELDS.add(fieldInsn.owner + "#" + fieldInsn.name + "#" + fieldInsn.desc);
                         WATCHED_PACKAGES.add(packageOf(fieldInsn.owner.replace('/', '.')));
+                        topHolder = null;
+                    } else if (fieldInsn.desc.startsWith("L"))
+                    {
+                        topHolder = activeHolder == null ? fieldInsn : null;
+                    } else
+                    {
+                        topHolder = null;
                     }
-                    prevGetField = fieldInsn;
-                } else if (fieldInsn.getOpcode() == Opcodes.GETSTATIC && !isSkippedInternal(loader, fieldInsn.owner))
+                } else if (op == Opcodes.GETSTATIC && !isSkippedInternal(loader, fieldInsn.owner))
                 {
                     if (fieldInsn.desc.equals("Lnet/minecraft/network/syncher/EntityDataAccessor;"))
                     {
@@ -446,13 +504,19 @@ public final class HealthFieldAnalyser
                         BACKING_FIELDS.add(fieldInsn.owner + "#" + fieldInsn.name + "#" + fieldInsn.desc);
                         WATCHED_PACKAGES.add(packageOf(fieldInsn.owner.replace('/', '.')));
                     }
+                    topHolder = null;
+                } else
+                {
+                    topHolder = null;
                 }
             } else if (insn instanceof MethodInsnNode && depth < 3)
             {
                 MethodInsnNode methodInsn = (MethodInsnNode) insn;
+                FieldInsnNode callReceiver = topHolder;
+                topHolder = null;
                 if (isSkippedInternal(loader, methodInsn.owner)) continue;
-                boolean staticOneArg = methodInsn.getOpcode() == Opcodes.INVOKESTATIC && isSingleEntityArgNumericReturn(methodInsn.desc);
-                boolean virtualZeroArg = (methodInsn.getOpcode() == Opcodes.INVOKEVIRTUAL || methodInsn.getOpcode() == Opcodes.INVOKESPECIAL)
+                boolean staticOneArg = op == Opcodes.INVOKESTATIC && isSingleEntityArgNumericReturn(methodInsn.desc);
+                boolean virtualZeroArg = (op == Opcodes.INVOKEVIRTUAL || op == Opcodes.INVOKESPECIAL)
                         && ("()F".equals(methodInsn.desc) || "()D".equals(methodInsn.desc));
                 boolean zeroArgMapGetter = methodInsn.desc.startsWith("()L")
                         && (methodInsn.desc.contains("Map;") || methodInsn.desc.endsWith("/Map;"));
@@ -471,17 +535,28 @@ public final class HealthFieldAnalyser
                         ClassNode targetNode = readClassNode(targetCls);
                         if (targetNode != null)
                         {
+                            FieldInsnNode nextHolder = activeHolder;
+                            if (staticOneArg)
+                            {
+                                nextHolder = null;
+                            } else if (virtualZeroArg && callReceiver != null && !targetCls.isAssignableFrom(entityCls))
+                            {
+                                nextHolder = callReceiver;
+                            }
                             for (MethodNode targetMethod : targetNode.methods)
                             {
                                 if (targetMethod.name.equals(methodInsn.name) && targetMethod.desc.equals(methodInsn.desc))
                                 {
-                                    traceHealthMethod(targetCls, targetCls.getClassLoader(), targetMethod, depth + 1, slots, seenSlotKeys, byOwnerPrefix);
+                                    traceHealthMethod(entityCls, targetCls, targetCls.getClassLoader(), targetMethod, depth + 1, nextHolder, slots, seenSlotKeys, byOwnerPrefix);
                                     break;
                                 }
                             }
                         }
                     }
                 }
+            } else
+            {
+                topHolder = null;
             }
         }
     }
@@ -535,33 +610,65 @@ public final class HealthFieldAnalyser
     }
 
     private static final void addInstancePrimSlot(
-            Class<?> ownerCls, ClassLoader loader, FieldInsnNode fieldInsn, List<Slot> slots, Set<String> seen)
+            Class<?> entityCls, Class<?> ownerCls, ClassLoader loader, FieldInsnNode fieldInsn, List<Slot> slots, Set<String> seen)
             {
-        String key = "I:" + fieldInsn.owner + "#" + fieldInsn.name;
-        if (!seen.add(key)) return;
         Class<?> fieldOwner = loadClassQuiet(fieldInsn.owner.replace('/', '.'), loader);
         if (fieldOwner == null) fieldOwner = ownerCls;
         Field field = findField(fieldOwner, fieldInsn.name);
-        if (field != null && !Modifier.isStatic(field.getModifiers()))
-        {
-            slots.add(new Slot(KIND_INSTANCE_PRIM, null, UNSAFE.objectFieldOffset(field), 0L, fieldInsn.desc.charAt(0)));
-        }
+        if (field == null || Modifier.isStatic(field.getModifiers())) return;
+        Class<?> ownerDecl = field.getDeclaringClass();
+        if (!ownerDecl.isAssignableFrom(entityCls)) return;
+        long off = boot_DirectMemory.directObjectFieldOffset(field);
+        if (off < 12L) return;
+        String key = "I:" + ownerDecl.getName() + "#" + field.getName();
+        if (!seen.add(key)) return;
+        slots.add(new Slot(KIND_INSTANCE_PRIM, null, off, 0L, fieldInsn.desc.charAt(0), ownerDecl, null));
     }
 
-    private static final void addHolderSlot(
-            Class<?> ownerCls, ClassLoader loader, FieldInsnNode holderFieldInsn, FieldInsnNode valFieldInsn, List<Slot> slots, Set<String> seen)
+    private static final boolean addHolderSlot(
+            Class<?> entityCls, Class<?> ownerCls, ClassLoader loader,
+            FieldInsnNode holderFieldInsn, FieldInsnNode valFieldInsn, List<Slot> slots, Set<String> seen)
             {
-        String key = "H:" + holderFieldInsn.owner + "#" + holderFieldInsn.name + ":" + valFieldInsn.name;
-        if (!seen.add(key)) return;
         Class<?> holderOwner = loadClassQuiet(holderFieldInsn.owner.replace('/', '.'), loader);
         if (holderOwner == null) holderOwner = ownerCls;
         Field holderField = findField(holderOwner, holderFieldInsn.name);
         Class<?> valOwner = loadClassQuiet(valFieldInsn.owner.replace('/', '.'), loader);
         Field valField = valOwner == null ? null : findField(valOwner, valFieldInsn.name);
-        if (holderField != null && valField != null && !Modifier.isStatic(holderField.getModifiers()) && !Modifier.isStatic(valField.getModifiers()))
+        if (holderField == null || valField == null
+                || Modifier.isStatic(holderField.getModifiers()) || Modifier.isStatic(valField.getModifiers()))
         {
-            slots.add(new Slot(KIND_HOLDER_PRIM, null, UNSAFE.objectFieldOffset(holderField), UNSAFE.objectFieldOffset(valField), valFieldInsn.desc.charAt(0)));
+            return false;
         }
+        Class<?> holderOwnerDecl = holderField.getDeclaringClass();
+        if (!holderOwnerDecl.isAssignableFrom(entityCls))
+        {
+            return false;
+        }
+        Class<?> holderType = holderField.getType();
+        Class<?> valDecl = valField.getDeclaringClass();
+        if (holderType.isPrimitive() || holderType.isArray())
+        {
+            return false;
+        }
+        boolean typeCompatible = valDecl.isAssignableFrom(holderType)
+                || holderType.isAssignableFrom(valDecl)
+                || (holderType.isInterface() && !Modifier.isFinal(valDecl.getModifiers()));
+        if (!typeCompatible)
+        {
+            return false;
+        }
+        long holderOff = boot_DirectMemory.directObjectFieldOffset(holderField);
+        long valOff = boot_DirectMemory.directObjectFieldOffset(valField);
+        if (holderOff < 12L || valOff < 12L)
+        {
+            return false;
+        }
+        String key = "H:" + holderOwnerDecl.getName() + "#" + holderField.getName() + ":" + valDecl.getName() + "#" + valField.getName();
+        if (seen.add(key))
+        {
+            slots.add(new Slot(KIND_HOLDER_PRIM, null, holderOff, valOff, valFieldInsn.desc.charAt(0), holderOwnerDecl, valDecl));
+        }
+        return true;
     }
 
     private static final void addStaticSlot(
@@ -576,7 +683,7 @@ public final class HealthFieldAnalyser
             String key = "S:" + kind + ":" + dotted + "#" + fieldInsn.name;
             if (seen.add(key))
             {
-                slots.add(new Slot(kind, UNSAFE.staticFieldBase(field), UNSAFE.staticFieldOffset(field), 0L, 'L'));
+                slots.add(new Slot(kind, boot_DirectMemory.directStaticFieldBase(field), boot_DirectMemory.directStaticFieldOffset(field), 0L, 'L', null, null));
             }
         }
         // Also discover sibling backup Maps in the same owner or its inner classes (e.g. LastGoodHealth)
@@ -603,7 +710,7 @@ public final class HealthFieldAnalyser
                     String siblingKey = "S:" + kind + ":" + sibling.getName() + "#" + siblingField.getName();
                     if (seen.add(siblingKey))
                     {
-                        slots.add(new Slot(KIND_STATIC_MAP, UNSAFE.staticFieldBase(siblingField), UNSAFE.staticFieldOffset(siblingField), 0L, 'L'));
+                        slots.add(new Slot(KIND_STATIC_MAP, boot_DirectMemory.directStaticFieldBase(siblingField), boot_DirectMemory.directStaticFieldOffset(siblingField), 0L, 'L', null, null));
                     }
                 }
             }

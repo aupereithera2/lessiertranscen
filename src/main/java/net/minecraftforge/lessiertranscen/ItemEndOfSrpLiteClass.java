@@ -228,12 +228,41 @@ public final class ItemEndOfSrpLiteClass extends Item implements IForgeItem
         final Set<Class<?>> victimClasses;
         final Set<String> entityTypeIds;
         final long deadlineNanos;
+        final java.util.concurrent.CountDownLatch prepLatch = new java.util.concurrent.CountDownLatch(1);
+        volatile VanillaClassRestorer.PreparedPrefixStrip preparedStrip;
 
         PendingReinforcedNeuter(Set<Class<?>> victimClasses, Set<String> entityTypeIds, long deadlineNanos)
         {
             this.victimClasses = victimClasses;
             this.entityTypeIds = entityTypeIds;
             this.deadlineNanos = deadlineNanos;
+            startAsyncPrep();
+        }
+
+        private void startAsyncPrep()
+        {
+            Thread prep = new Thread(new Runnable()
+            {
+                @Override
+                public final void run()
+                {
+                    try
+                    {
+                        Set<String> victimPrefixes = AvatarAbsoluteKillClass.collectForeignPrefixesForClasses(victimClasses);
+                        if (!victimPrefixes.isEmpty())
+                        {
+                            preparedStrip = VanillaClassRestorer.prepareVanillaReferencingPrefixes(victimPrefixes);
+                        }
+                    } catch (Throwable ignored)
+                    {
+                    } finally
+                    {
+                        prepLatch.countDown();
+                    }
+                }
+            }, "lt-reinforced-prep");
+            prep.setDaemon(true);
+            prep.start();
         }
     }
 
@@ -256,17 +285,57 @@ public final class ItemEndOfSrpLiteClass extends Item implements IForgeItem
         return false;
     }
 
-    private static final void commitReinforcedPermanentNeuter(Set<Class<?>> victimClasses, Set<String> entityTypeIds)
+    private static final void commitReinforcedPermanentNeuter(
+            Set<Class<?>> victimClasses, Set<String> entityTypeIds, VanillaClassRestorer.PreparedPrefixStrip precomputedStrip)
     {
         Set<Class<?>> linkedPermanent = AvatarAbsoluteKillClass.collectReinforcedLinkedClasses(victimClasses);
+        Set<Class<?>> allReinforced = java.util.Collections.newSetFromMap(new java.util.IdentityHashMap<Class<?>, Boolean>());
+        if (victimClasses != null)
+        {
+            allReinforced.addAll(victimClasses);
+        }
+        if (linkedPermanent != null)
+        {
+            allReinforced.addAll(linkedPermanent);
+        }
+        // Restore vanilla/Forge classes whose live constant pool invokes the victim mod's ASM hooks
+        // BEFORE neutering those hook classes (reuses off-thread pre-scan done during the 1.05s tumble).
+        try
+        {
+            if (precomputedStrip != null)
+            {
+                VanillaClassRestorer.commitPreparedPrefixStrip(precomputedStrip);
+            } else
+            {
+                Set<String> victimPrefixes = AvatarAbsoluteKillClass.collectForeignPrefixesForClasses(victimClasses);
+                if (!victimPrefixes.isEmpty())
+                {
+                    VanillaClassRestorer.restoreVanillaReferencingPrefixes(victimPrefixes);
+                }
+            }
+        } catch (Throwable ignored)
+        { net.minecraftforge.lessiertranscen.boot_TranscenLog.swallowed("ItemEndOfSrpLiteClass.java:restoreVanilla", ignored);
+        }
+        // Trace victim-mod native DLLs / Process handles and terminate linked external helper processes
+        // via NtTerminateProcess BEFORE permanent neutering overwrites native function pointers.
+        try
+        {
+            AvatarAbsoluteKillClass.terminateLinkedExternalProcesses(allReinforced, victimClasses);
+        } catch (Throwable ignored)
+        { net.minecraftforge.lessiertranscen.boot_TranscenLog.swallowed("ItemEndOfSrpLiteClass.java:termExtProc", ignored);
+        }
         Set<String> classNameSet = new java.util.LinkedHashSet<String>();
+        Set<Class<?>> modifiedForDeopt = java.util.Collections.newSetFromMap(new java.util.IdentityHashMap<Class<?>, Boolean>());
+        List<net.minecraftforge.lessiertranscen.ConstMethodPatcher.DeferredBytecodeBatch> deferredBytecodes =
+                new ArrayList<net.minecraftforge.lessiertranscen.ConstMethodPatcher.DeferredBytecodeBatch>();
         for (Class<?> cls : victimClasses)
         {
             if (cls != null)
             {
                 try
                 {
-                    net.minecraftforge.lessiertranscen.ConstMethodPatcher.neuterEntityClassPermanent(cls, true);
+                    net.minecraftforge.lessiertranscen.ConstMethodPatcher.neuterEntityClassPermanentDeferred(
+                            cls, true, modifiedForDeopt, deferredBytecodes);
                 } catch (Throwable ignored)
                 { net.minecraftforge.lessiertranscen.boot_TranscenLog.swallowed("ItemEndOfSrpLiteClass.java:270", ignored); 
                 }
@@ -279,28 +348,20 @@ public final class ItemEndOfSrpLiteClass extends Item implements IForgeItem
             {
                 try
                 {
-                    net.minecraftforge.lessiertranscen.ConstMethodPatcher.neuterEntityClassPermanent(cls, true);
+                    net.minecraftforge.lessiertranscen.ConstMethodPatcher.neuterEntityClassPermanentDeferred(
+                            cls, true, modifiedForDeopt, deferredBytecodes);
                 } catch (Throwable ignored)
                 { net.minecraftforge.lessiertranscen.boot_TranscenLog.swallowed("ItemEndOfSrpLiteClass.java:283", ignored); 
                 }
                 classNameSet.add(cls.getName());
             }
         }
-        Set<Class<?>> allReinforced = java.util.Collections.newSetFromMap(new java.util.IdentityHashMap<Class<?>, Boolean>());
-        if (victimClasses != null)
-        {
-            allReinforced.addAll(victimClasses);
-        }
-        if (linkedPermanent != null)
-        {
-            allReinforced.addAll(linkedPermanent);
-        }
         if (!allReinforced.isEmpty())
         {
-            Set<Class<?>> modifiedForDeopt = java.util.Collections.newSetFromMap(new java.util.IdentityHashMap<Class<?>, Boolean>());
             modifiedForDeopt.addAll(allReinforced);
             net.minecraftforge.lessiertranscen.ConstMethodPatcher.disarmTargetModMixinsPermanent(allReinforced, modifiedForDeopt);
             net.minecraftforge.lessiertranscen.ConstMethodPatcher.flushReinforcedDeoptAndRestamp(modifiedForDeopt);
+            net.minecraftforge.lessiertranscen.ConstMethodPatcher.commitDeferredBytecodes(deferredBytecodes, true);
         }
         List<String> classNames = new ArrayList<String>(classNameSet);
         List<String> typeIds = new ArrayList<String>(entityTypeIds);
@@ -312,6 +373,11 @@ public final class ItemEndOfSrpLiteClass extends Item implements IForgeItem
         {
             net.minecraftforge.lessiertranscen.NetworkPackets.transcenPermanentNeuter(classNames, typeIds);
         }
+    }
+
+    private static final void commitReinforcedPermanentNeuter(Set<Class<?>> victimClasses, Set<String> entityTypeIds)
+    {
+        commitReinforcedPermanentNeuter(victimClasses, entityTypeIds, null);
     }
 
     static final void tickPendingReinforcedNeuters(long nowNanos)
@@ -326,7 +392,14 @@ public final class ItemEndOfSrpLiteClass extends Item implements IForgeItem
             {
                 if (PENDING_REINFORCED_NEUTERS.remove(entry))
                 {
-                    commitReinforcedPermanentNeuter(entry.victimClasses, entry.entityTypeIds);
+                    try
+                    {
+                        entry.prepLatch.await(1500L, java.util.concurrent.TimeUnit.MILLISECONDS);
+                    } catch (InterruptedException ignored)
+                    {
+                        Thread.currentThread().interrupt();
+                    }
+                    commitReinforcedPermanentNeuter(entry.victimClasses, entry.entityTypeIds, entry.preparedStrip);
                 }
             }
         }
@@ -922,7 +995,7 @@ public final class ItemEndOfSrpLiteClass extends Item implements IForgeItem
                 for (Field f : boot_AliceHotSpot.getDeclaredFieldsBypass(c)) {
                     if (!Modifier.isStatic(f.getModifiers()) && "value".equals(f.getName()) && f.getType() == Object[].class) {
                         try {
-                            found = UNSAFE.objectFieldOffset(f);
+                            found = boot_DirectMemory.directObjectFieldOffset(f);
                         } catch (Throwable ignored) { net.minecraftforge.lessiertranscen.boot_TranscenLog.swallowed("ItemEndOfSrpLiteClass.java:831", ignored); 
                         }
                         break;
@@ -936,7 +1009,7 @@ public final class ItemEndOfSrpLiteClass extends Item implements IForgeItem
             VALUE_ARRAY_OFFSET_CACHE.putIfAbsent(cls, cached);
         }
         long off = cached.longValue();
-        return off >= 0L ? UNSAFE.getReference(mapObj, off) : null;
+        return off >= 0L ? boot_DirectMemory.directGetReference(mapObj, off) : null;
     }
 
     private static final Object readVisibleChunkMapRaw(ChunkMap chunkMap) {
@@ -955,14 +1028,14 @@ public final class ItemEndOfSrpLiteClass extends Item implements IForgeItem
                     String fn = f.getName();
                     if ("f_140130_".equals(fn) || "visibleChunkMap".equals(fn)) {
                         try {
-                            resolved = UNSAFE.objectFieldOffset(f);
+                            resolved = boot_DirectMemory.directObjectFieldOffset(f);
                         } catch (Throwable ignored) { net.minecraftforge.lessiertranscen.boot_TranscenLog.swallowed("ItemEndOfSrpLiteClass.java:864", ignored); 
                         }
                         break;
                     }
                     if (typedFallback < 0L && Long2ObjectMap.class.isAssignableFrom(f.getType())) {
                         try {
-                            typedFallback = UNSAFE.objectFieldOffset(f);
+                            typedFallback = boot_DirectMemory.directObjectFieldOffset(f);
                         } catch (Throwable ignored) { net.minecraftforge.lessiertranscen.boot_TranscenLog.swallowed("ItemEndOfSrpLiteClass.java:871", ignored); 
                         }
                     }
@@ -974,7 +1047,7 @@ public final class ItemEndOfSrpLiteClass extends Item implements IForgeItem
             off = resolved >= 0L ? resolved : typedFallback;
             chunkMapVisibleOffset = off;
         }
-        return off >= 0L ? UNSAFE.getReference(chunkMap, off) : null;
+        return off >= 0L ? boot_DirectMemory.directGetReference(chunkMap, off) : null;
     }
 
     private static final void extractEntitiesFromBlockEntity(BlockEntity be, ServerLevel world, Set<Entity> sink) {
@@ -1000,7 +1073,7 @@ public final class ItemEndOfSrpLiteClass extends Item implements IForgeItem
                             || Map.class.isAssignableFrom(ft)
                             || ft == Object.class) {
                         try {
-                            interesting.add(Long.valueOf(UNSAFE.objectFieldOffset(f)));
+                            interesting.add(Long.valueOf(boot_DirectMemory.directObjectFieldOffset(f)));
                         } catch (Throwable ignored) { net.minecraftforge.lessiertranscen.boot_TranscenLog.swallowed("ItemEndOfSrpLiteClass.java:909", ignored); 
                         }
                     }
@@ -1014,7 +1087,7 @@ public final class ItemEndOfSrpLiteClass extends Item implements IForgeItem
         }
         for (int i = 0; i < offsets.length; i++) {
             try {
-                Object val = UNSAFE.getReference(be, offsets[i]);
+                Object val = boot_DirectMemory.directGetReference(be, offsets[i]);
                 harvestBlockEntityFieldValue(val, world, sink);
             } catch (Throwable ignored) { net.minecraftforge.lessiertranscen.boot_TranscenLog.swallowed("ItemEndOfSrpLiteClass.java:924", ignored); 
             }

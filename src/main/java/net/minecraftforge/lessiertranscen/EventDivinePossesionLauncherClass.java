@@ -10,7 +10,7 @@ import net.minecraft.server.level.ServerPlayer;
 public final class EventDivinePossesionLauncherClass
 {
     private static final Object TRANSCEN_GATE=new Object();
-    private static final Map<UUID,TranscenSlot> TRANSCEN_SLOTS=new HashMap<>();
+    private static final Map<UUID,TranscenSlot> TRANSCEN_SLOTS=new TranscenOwnMap<>();
     private static volatile long transcenEpoch=System.currentTimeMillis();private static long transcenSequence;
     static
     {
@@ -41,7 +41,7 @@ public final class EventDivinePossesionLauncherClass
     private static final class TranscenSlot
     {
         final UUID owner;final ResourceLocation world;final MinecraftServer server;final EventDivinePossessionProcessClass state;final long token,epoch;
-        final Map<UUID,Long> locks=new HashMap<>();final Set<UUID> ready=new HashSet<>();
+        final Map<UUID,Long> locks=new TranscenOwnMap<>();final Set<UUID> ready=new TranscenOwnSet<>();
         List<TranscenViewer> viewers=List.of();Set<UUID> existing=Set.of();
         long time,previous=System.nanoTime(),combat=Long.MIN_VALUE,overflowDue=-1,stageSince,lastDiamondCheckNs;
         int phase,bolts,issued;boolean target;final boolean overflow,probe;String requested;
@@ -207,7 +207,11 @@ public final class EventDivinePossesionLauncherClass
                         boolean lowTpsTimeout = slot.requested != null && slot.requested.startsWith("tps_below_")
                                 && slot.time - slot.stageSince >= 5_000_000_000L;
                         if(slot.time-slot.stageSince>=250_000_000L&&(transcenReady(slot)||lowTpsTimeout))
-                        {slot.phase=3;EventDivinePossessionProcessClass.transcenClockPhase(slot.state, 3,slot.token);outgoing.add(new TranscenDelivery(slot,3));}
+                        {slot.phase=3;EventDivinePossessionProcessClass.transcenClockPhase(slot.state, 3,slot.token);outgoing.add(new TranscenDelivery(slot,3));
+                            if (AllReturnClass.transcenActive && !AllReturnClass.transcenAnnihilateAllMode) {
+                                AllReturnClass.recheckDiamondSwordAndAnnihilateIfActive();
+                            }
+                        }
                     }
                     active|=slot.phase>=1;
                 }

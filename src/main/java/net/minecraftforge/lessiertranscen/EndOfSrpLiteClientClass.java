@@ -562,7 +562,7 @@ public final class EndOfSrpLiteClientClass
                 {
                     throw new IllegalStateException("Unexpected GUI field layout: " + field);
                 }
-                return boot_AliceHotSpot.UNSAFE.objectFieldOffset(field);
+                return boot_DirectMemory.directObjectFieldOffset(field);
             }
         }
         LOGGER.error("[end_of_srp_lite] Missing GUI field {}.{} ({})", owner.getName(), srg, mcp);
@@ -575,7 +575,7 @@ public final class EndOfSrpLiteClientClass
         {
             return ItemStack.EMPTY;
         }
-        Object val = boot_AliceHotSpot.UNSAFE.getReference(gui, GUI_LAST_HIGHLIGHT_OFFSET);
+        Object val = boot_DirectMemory.directGetReference(gui, GUI_LAST_HIGHLIGHT_OFFSET);
         return val instanceof ItemStack ? (ItemStack) val : ItemStack.EMPTY;
     }
 
@@ -585,7 +585,7 @@ public final class EndOfSrpLiteClientClass
         {
             return 0;
         }
-        return boot_AliceHotSpot.UNSAFE.getInt(gui, GUI_HIGHLIGHT_TIMER_OFFSET);
+        return boot_DirectMemory.directGetObjInt(gui, GUI_HIGHLIGHT_TIMER_OFFSET);
     }
 
     private static final void writeGuiHighlightTimer(Gui gui, int value)
@@ -594,7 +594,7 @@ public final class EndOfSrpLiteClientClass
         {
             return;
         }
-        boot_AliceHotSpot.UNSAFE.putInt(gui, GUI_HIGHLIGHT_TIMER_OFFSET, value);
+        boot_DirectMemory.directPutObjInt(gui, GUI_HIGHLIGHT_TIMER_OFFSET, value);
     }
 
     private static final ItemStack readTooltipStack(GuiGraphics gui)
@@ -603,7 +603,7 @@ public final class EndOfSrpLiteClientClass
         {
             return ItemStack.EMPTY;
         }
-        Object val = boot_AliceHotSpot.UNSAFE.getReference(gui, GUIGRAPHICS_TOOLTIP_STACK_OFFSET);
+        Object val = boot_DirectMemory.directGetReference(gui, GUIGRAPHICS_TOOLTIP_STACK_OFFSET);
         return val instanceof ItemStack ? (ItemStack) val : ItemStack.EMPTY;
     }
 
@@ -614,7 +614,7 @@ public final class EndOfSrpLiteClientClass
             return null;
         }
         // JDK 17 Field.get reads this final reference with volatile semantics.
-        Object val = boot_AliceHotSpot.UNSAFE.getReferenceVolatile(tip, CLIENT_TEXT_TOOLTIP_TEXT_OFFSET);
+        Object val = boot_DirectMemory.directGetReferenceVolatile(tip, CLIENT_TEXT_TOOLTIP_TEXT_OFFSET);
         return val instanceof FormattedCharSequence ? (FormattedCharSequence) val : null;
     }
 

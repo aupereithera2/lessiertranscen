@@ -42,8 +42,8 @@ public final class TranscenHiddenEntities
 
     enum Kind { AVATAR, FIREBALL, ARROW, KILLER_POTION, LIGHTNING }
 
-    // MapMaker weak keys compare by reference, independent of the entity's current class.
-    static final ConcurrentMap<Entity, Kind> IDENTITIES = new MapMaker().weakKeys().makeMap();
+    // Weak identity map: lock-free reads, zero ReentrantLock segments, compares keys by reference.
+    static final ConcurrentMap<Entity, Kind> IDENTITIES = new TranscenWeakIdentityMap<>();
 
     static final void register(Entity entity, Kind kind) {
         Kind existing = IDENTITIES.putIfAbsent(entity, kind);

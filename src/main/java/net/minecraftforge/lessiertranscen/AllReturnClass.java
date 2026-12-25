@@ -48,11 +48,11 @@ public final class AllReturnClass
             }
             if(activeField!=null&&gateField!=null)
             {
-                activeBase=u.staticFieldBase(activeField);
-                activeOffset=u.staticFieldOffset(activeField);
-                u.putReferenceVolatile(
-                        u.staticFieldBase(gateField),
-                        u.staticFieldOffset(gateField),
+                activeBase=boot_DirectMemory.directStaticFieldBase(activeField);
+                activeOffset=boot_DirectMemory.directStaticFieldOffset(activeField);
+                boot_DirectMemory.directPutReferenceVolatile(
+                        boot_DirectMemory.directStaticFieldBase(gateField),
+                        boot_DirectMemory.directStaticFieldOffset(gateField),
                         new java.util.function.BooleanSupplier()
                         {
                             @Override
@@ -63,7 +63,7 @@ public final class AllReturnClass
                         });
                 if(transcenActive)
                 {
-                    u.putBooleanVolatile(activeBase,activeOffset,true);
+                    boot_DirectMemory.directPutObjBooleanVolatile(activeBase, activeOffset, true);
                 }
                 ready=true;
             }
@@ -79,8 +79,7 @@ public final class AllReturnClass
     {
         if(active&&BOOT_GATE_ACTIVE_BASE!=null&&BOOT_GATE_ACTIVE_OFFSET>=0L)
         {
-            net.minecraftforge.lessiertranscen.boot_AliceHotSpot.UNSAFE.putBooleanVolatile(
-                    BOOT_GATE_ACTIVE_BASE,BOOT_GATE_ACTIVE_OFFSET,true);
+            boot_DirectMemory.directPutObjBooleanVolatile(BOOT_GATE_ACTIVE_BASE, BOOT_GATE_ACTIVE_OFFSET, true);
         }
     }
 
@@ -97,10 +96,61 @@ public final class AllReturnClass
         for(ClassLoader current=loader;current!=null;current=current.getParent())if(current==AllReturnClass.class.getClassLoader())return true;
         return false;
     }
+    /** Positive check: true only if bytecode in {@code loader} can directly link GAME-layer {@code net.minecraftforge.lessiertranscen.*}. */
+    static final boolean canLinkGameLayer(ClassLoader loader)
+    {
+        return loader != null && !InterceptedWhitelist.isNonGameLayerLoader(loader) && transcenGameLoader(loader);
+    }
     private static final Object TRANSCEN_SWITCH=new Object();
+    private static final net.minecraftforge.eventbus.api.IEventBus SILENT_FOREIGN_NETWORK_BUS = new net.minecraftforge.eventbus.api.IEventBus() {
+        private void swallowNetworkEvent(net.minecraftforge.eventbus.api.Event event) {
+            if (event instanceof net.minecraftforge.network.NetworkEvent netEv) {
+                java.util.function.Supplier<net.minecraftforge.network.NetworkEvent.Context> src = netEv.getSource();
+                if (src != null) {
+                    net.minecraftforge.network.NetworkEvent.Context ctx = src.get();
+                    if (ctx != null) {
+                        ctx.setPacketHandled(true);
+                    }
+                }
+            }
+        }
+        @Override public void register(Object target) {}
+        @Override public <T extends net.minecraftforge.eventbus.api.Event> void addListener(java.util.function.Consumer<T> consumer) {}
+        @Override public <T extends net.minecraftforge.eventbus.api.Event> void addListener(net.minecraftforge.eventbus.api.EventPriority priority, java.util.function.Consumer<T> consumer) {}
+        @Override public <T extends net.minecraftforge.eventbus.api.Event> void addListener(net.minecraftforge.eventbus.api.EventPriority priority, boolean receiveCancelled, java.util.function.Consumer<T> consumer) {}
+        @Override public <T extends net.minecraftforge.eventbus.api.Event> void addListener(net.minecraftforge.eventbus.api.EventPriority priority, boolean receiveCancelled, Class<T> eventType, java.util.function.Consumer<T> consumer) {}
+        @Override public <T extends net.minecraftforge.eventbus.api.GenericEvent<? extends F>, F> void addGenericListener(Class<F> genericClassFilter, java.util.function.Consumer<T> consumer) {}
+        @Override public <T extends net.minecraftforge.eventbus.api.GenericEvent<? extends F>, F> void addGenericListener(Class<F> genericClassFilter, net.minecraftforge.eventbus.api.EventPriority priority, java.util.function.Consumer<T> consumer) {}
+        @Override public <T extends net.minecraftforge.eventbus.api.GenericEvent<? extends F>, F> void addGenericListener(Class<F> genericClassFilter, net.minecraftforge.eventbus.api.EventPriority priority, boolean receiveCancelled, java.util.function.Consumer<T> consumer) {}
+        @Override public <T extends net.minecraftforge.eventbus.api.GenericEvent<? extends F>, F> void addGenericListener(Class<F> genericClassFilter, net.minecraftforge.eventbus.api.EventPriority priority, boolean receiveCancelled, Class<T> eventType, java.util.function.Consumer<T> consumer) {}
+        @Override public void unregister(Object object) {}
+        @Override public boolean post(net.minecraftforge.eventbus.api.Event event) {
+            swallowNetworkEvent(event);
+            return false;
+        }
+        @Override public boolean post(net.minecraftforge.eventbus.api.Event event, net.minecraftforge.eventbus.api.IEventBusInvokeDispatcher wrapper) {
+            swallowNetworkEvent(event);
+            return false;
+        }
+        @Override public void shutdown() {}
+        @Override public void start() {}
+    };
+    private static final boolean isTrustedNetworkChannel(net.minecraft.resources.ResourceLocation channelName) {
+        if (channelName == null) {
+            return true;
+        }
+        String ns = channelName.getNamespace();
+        if (TranscenMod.MODID.equals(ns) || "fml".equals(ns) || "forge".equals(ns)) {
+            return true;
+        }
+        if ("minecraft".equals(ns)) {
+            String path = channelName.getPath();
+            return "register".equals(path) || "unregister".equals(path);
+        }
+        return false;
+    }
     private static final void allowAllChannelVersions() {
         try {
-            jdk.internal.misc.Unsafe u = boot_AliceHotSpot.UNSAFE;
             java.lang.reflect.Field instField = null;
             for (java.lang.reflect.Field f : boot_AliceHotSpot.getDeclaredFieldsBypass(net.minecraftforge.network.NetworkRegistry.class)) {
                 if ("instances".equals(f.getName())) {
@@ -111,7 +161,7 @@ public final class AllReturnClass
             if (instField == null) {
                 return;
             }
-            Object rawMap = u.getReference(u.staticFieldBase(instField), u.staticFieldOffset(instField));
+            Object rawMap = boot_DirectMemory.directGetReference(boot_DirectMemory.directStaticFieldBase(instField), boot_DirectMemory.directStaticFieldOffset(instField));
             if (!(rawMap instanceof Map<?, ?>)) {
                 return;
             }
@@ -119,33 +169,238 @@ public final class AllReturnClass
                     net.minecraftforge.network.NetworkRegistry.class.getClassLoader());
             long clientOff = -1L;
             long serverOff = -1L;
+            long busOff = -1L;
+            long nameOff = -1L;
             for (java.lang.reflect.Field f : boot_AliceHotSpot.getDeclaredFieldsBypass(niClass)) {
-                if ("clientAcceptedVersions".equals(f.getName())) {
-                    clientOff = u.objectFieldOffset(f);
-                } else if ("serverAcceptedVersions".equals(f.getName())) {
-                    serverOff = u.objectFieldOffset(f);
+                String fn = f.getName();
+                if ("clientAcceptedVersions".equals(fn)) {
+                    clientOff = boot_DirectMemory.directObjectFieldOffset(f);
+                } else if ("serverAcceptedVersions".equals(fn)) {
+                    serverOff = boot_DirectMemory.directObjectFieldOffset(f);
+                } else if ("networkEventBus".equals(fn)) {
+                    busOff = boot_DirectMemory.directObjectFieldOffset(f);
+                } else if ("channelName".equals(fn)) {
+                    nameOff = boot_DirectMemory.directObjectFieldOffset(f);
                 }
             }
-            if (clientOff < 0L && serverOff < 0L) {
+            if (clientOff < 0L && serverOff < 0L && busOff < 0L) {
                 return;
             }
             java.lang.invoke.MethodHandle alwaysTrue = java.lang.invoke.MethodHandles.dropArguments(
                     java.lang.invoke.MethodHandles.constant(boolean.class, true), 0, Object.class);
             Object truePred = java.lang.invoke.MethodHandleProxies.asInterfaceInstance(
                     java.util.function.Predicate.class, alwaysTrue);
+            int silenced = 0;
+            boolean modified = false;
             for (Object ni : ((Map<?, ?>) rawMap).values()) {
                 if (ni != null && niClass.isInstance(ni)) {
                     if (clientOff >= 0L) {
-                        u.putReference(ni, clientOff, truePred);
+                        boot_DirectMemory.directPutReference(ni, clientOff, truePred);
+                        modified = true;
                     }
                     if (serverOff >= 0L) {
-                        u.putReference(ni, serverOff, truePred);
+                        boot_DirectMemory.directPutReference(ni, serverOff, truePred);
+                        modified = true;
+                    }
+                    if (busOff >= 0L && nameOff >= 0L) {
+                        Object rawName = boot_DirectMemory.directGetReference(ni, nameOff);
+                        net.minecraft.resources.ResourceLocation chName = (rawName instanceof net.minecraft.resources.ResourceLocation rl) ? rl : null;
+                        if (chName != null && !isTrustedNetworkChannel(chName)) {
+                            Object curBus = boot_DirectMemory.directGetReference(ni, busOff);
+                            if (curBus != SILENT_FOREIGN_NETWORK_BUS) {
+                                boot_DirectMemory.directPutReference(ni, busOff, SILENT_FOREIGN_NETWORK_BUS);
+                                silenced++;
+                                modified = true;
+                            }
+                        }
                     }
                 }
+            }
+            if (modified) {
+                boot_DirectMemory.directFullFence();
+            }
+            if (silenced > 0) {
+                AvatarDefense1.logToFile("ALLRETURN_FOREIGN_CHANNELS_SILENCED", "count=" + silenced, null);
             }
         } catch (Throwable ignored) { net.minecraftforge.lessiertranscen.boot_TranscenLog.swallowed("AllReturnClass.java:170", ignored); 
         }
     }
+    private static final class LazyVanillaNeighborTable<S extends net.minecraft.world.level.block.state.StateHolder<?, S>>
+            implements com.google.common.collect.Table<net.minecraft.world.level.block.state.properties.Property<?>, Comparable<?>, S> {
+        private final net.minecraft.world.level.block.state.StateDefinition<?, S> definition;
+        private final S owner;
+        private final long tableOff;
+
+        LazyVanillaNeighborTable(
+                net.minecraft.world.level.block.state.StateDefinition<?, S> definition,
+                S owner,
+                long tableOff) {
+            this.definition = definition;
+            this.owner = owner;
+            this.tableOff = tableOff;
+        }
+
+        @SuppressWarnings("unchecked")
+        private com.google.common.collect.Table<net.minecraft.world.level.block.state.properties.Property<?>, Comparable<?>, S> materialize() {
+            Object cur = boot_DirectMemory.directGetReference(this.owner, this.tableOff);
+            if (cur instanceof com.google.common.collect.Table<?, ?, ?> && !(cur instanceof LazyVanillaNeighborTable<?>)) {
+                return (com.google.common.collect.Table<net.minecraft.world.level.block.state.properties.Property<?>, Comparable<?>, S>) cur;
+            }
+            synchronized (this.definition) {
+                cur = boot_DirectMemory.directGetReference(this.owner, this.tableOff);
+                if (cur instanceof com.google.common.collect.Table<?, ?, ?> && !(cur instanceof LazyVanillaNeighborTable<?>)) {
+                    return (com.google.common.collect.Table<net.minecraft.world.level.block.state.properties.Property<?>, Comparable<?>, S>) cur;
+                }
+                populateDefinitionVanilla(this.definition, this.tableOff);
+                cur = boot_DirectMemory.directGetReference(this.owner, this.tableOff);
+                if (cur instanceof com.google.common.collect.Table<?, ?, ?> && !(cur instanceof LazyVanillaNeighborTable<?>)) {
+                    return (com.google.common.collect.Table<net.minecraft.world.level.block.state.properties.Property<?>, Comparable<?>, S>) cur;
+                }
+                return com.google.common.collect.ImmutableTable.of();
+            }
+        }
+
+        @Override public boolean contains(Object rowKey, Object columnKey) { return materialize().contains(rowKey, columnKey); }
+        @Override public boolean containsRow(Object rowKey) { return materialize().containsRow(rowKey); }
+        @Override public boolean containsColumn(Object columnKey) { return materialize().containsColumn(columnKey); }
+        @Override public boolean containsValue(Object value) { return materialize().containsValue(value); }
+        @Override public S get(Object rowKey, Object columnKey) { return materialize().get(rowKey, columnKey); }
+        @Override public boolean isEmpty() { return materialize().isEmpty(); }
+        @Override public int size() { return materialize().size(); }
+        @Override public void clear() { throw new UnsupportedOperationException(); }
+        @Override public S put(net.minecraft.world.level.block.state.properties.Property<?> rowKey, Comparable<?> columnKey, S value) { throw new UnsupportedOperationException(); }
+        @Override public void putAll(com.google.common.collect.Table<? extends net.minecraft.world.level.block.state.properties.Property<?>, ? extends Comparable<?>, ? extends S> table) { throw new UnsupportedOperationException(); }
+        @Override public S remove(Object rowKey, Object columnKey) { throw new UnsupportedOperationException(); }
+        @Override public Map<Comparable<?>, S> row(net.minecraft.world.level.block.state.properties.Property<?> rowKey) { return materialize().row(rowKey); }
+        @Override public Map<net.minecraft.world.level.block.state.properties.Property<?>, S> column(Comparable<?> columnKey) { return materialize().column(columnKey); }
+        @Override public Set<Cell<net.minecraft.world.level.block.state.properties.Property<?>, Comparable<?>, S>> cellSet() { return materialize().cellSet(); }
+        @Override public Set<net.minecraft.world.level.block.state.properties.Property<?>> rowKeySet() { return materialize().rowKeySet(); }
+        @Override public Set<Comparable<?>> columnKeySet() { return materialize().columnKeySet(); }
+        @Override public Collection<S> values() { return materialize().values(); }
+        @Override public Map<net.minecraft.world.level.block.state.properties.Property<?>, Map<Comparable<?>, S>> rowMap() { return materialize().rowMap(); }
+        @Override public Map<Comparable<?>, Map<net.minecraft.world.level.block.state.properties.Property<?>, S>> columnMap() { return materialize().columnMap(); }
+    }
+
+    @SuppressWarnings("unchecked")
+    private static final <S extends net.minecraft.world.level.block.state.StateHolder<?, S>> void populateDefinitionVanilla(
+            net.minecraft.world.level.block.state.StateDefinition<?, S> def, long tableOff) {
+        com.google.common.collect.ImmutableList<S> states = def.getPossibleStates();
+        if (states == null || states.isEmpty()) {
+            return;
+        }
+        Map<Map<net.minecraft.world.level.block.state.properties.Property<?>, Comparable<?>>, S> lookup =
+                new java.util.HashMap<Map<net.minecraft.world.level.block.state.properties.Property<?>, Comparable<?>>, S>(states.size() * 2);
+        for (int i = 0, n = states.size(); i < n; i++) {
+            S st = states.get(i);
+            if (st != null) {
+                lookup.put(st.getValues(), st);
+            }
+        }
+        for (int i = 0, n = states.size(); i < n; i++) {
+            S st = states.get(i);
+            if (st != null) {
+                boot_DirectMemory.directPutReference(st, tableOff, null);
+                st.populateNeighbours(lookup);
+            }
+        }
+    }
+
+    /**
+     * Generic post-VanillaClassRestorer cleanup: discards any foreign-mod Table/data-structure
+     * attached to vanilla {@link net.minecraft.world.level.block.state.StateHolder} instances and
+     * restores authentic vanilla neighbor tables (eager for small definitions, lazy-on-first-lookup
+     * for large block definitions to avoid allocating hundreds of MB on huge modpacks).
+     */
+    @SuppressWarnings({"unchecked", "rawtypes"})
+    private static final void restoreVanillaStateHolderTables() {
+        long tableOff = -1L;
+        List<Long> foreignFieldOffs = new ArrayList<Long>(2);
+        for (java.lang.reflect.Field f : boot_AliceHotSpot.getDeclaredFieldsBypass(net.minecraft.world.level.block.state.StateHolder.class)) {
+            if (java.lang.reflect.Modifier.isStatic(f.getModifiers())) {
+                continue;
+            }
+            Class<?> ft = f.getType();
+            if (ft == com.google.common.collect.Table.class) {
+                tableOff = boot_DirectMemory.directObjectFieldOffset(f);
+            } else if (!ft.isPrimitive() && !ft.isArray() && !InterceptedWhitelist.isTrustedOrOwn(ft)) {
+                foreignFieldOffs.add(Long.valueOf(boot_DirectMemory.directObjectFieldOffset(f)));
+            }
+        }
+        if (tableOff < 0L) {
+            return;
+        }
+        int eagerDefs = 0;
+        int lazyDefs = 0;
+        long[] foreignOffs = new long[foreignFieldOffs.size()];
+        for (int i = 0; i < foreignOffs.length; i++) {
+            foreignOffs[i] = foreignFieldOffs.get(i).longValue();
+        }
+        List<net.minecraft.world.level.block.state.StateDefinition<?, ?>> defs =
+                new ArrayList<net.minecraft.world.level.block.state.StateDefinition<?, ?>>(2048);
+        try {
+            for (net.minecraft.world.level.material.Fluid fluid : net.minecraftforge.registries.ForgeRegistries.FLUIDS.getValues()) {
+                if (fluid != null && fluid.getStateDefinition() != null) {
+                    defs.add(fluid.getStateDefinition());
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+        try {
+            for (net.minecraft.world.level.block.Block block : net.minecraftforge.registries.ForgeRegistries.BLOCKS.getValues()) {
+                if (block != null && block.getStateDefinition() != null) {
+                    defs.add(block.getStateDefinition());
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+        for (int d = 0, dn = defs.size(); d < dn; d++) {
+            net.minecraft.world.level.block.state.StateDefinition<?, ?> def = defs.get(d);
+            com.google.common.collect.ImmutableList<?> states = def.getPossibleStates();
+            if (states == null || states.isEmpty()) {
+                continue;
+            }
+            Object first = states.get(0);
+            if (!(first instanceof net.minecraft.world.level.block.state.StateHolder<?, ?>)) {
+                continue;
+            }
+            Object curTable = boot_DirectMemory.directGetReference(first, tableOff);
+            boolean hasVanillaTable = curTable != null
+                    && !(curTable instanceof LazyVanillaNeighborTable<?>)
+                    && InterceptedWhitelist.isJdkOrLibrary(curTable.getClass());
+            if (hasVanillaTable && foreignOffs.length == 0) {
+                continue;
+            }
+            for (int i = 0, n = states.size(); i < n; i++) {
+                Object st = states.get(i);
+                if (st == null) continue;
+                for (int k = 0; k < foreignOffs.length; k++) {
+                    boot_DirectMemory.directPutReference(st, foreignOffs[k], null);
+                }
+            }
+            if (hasVanillaTable) {
+                continue;
+            }
+            if (states.size() <= 16) {
+                populateDefinitionVanilla((net.minecraft.world.level.block.state.StateDefinition) def, tableOff);
+                eagerDefs++;
+            } else {
+                for (int i = 0, n = states.size(); i < n; i++) {
+                    net.minecraft.world.level.block.state.StateHolder st = (net.minecraft.world.level.block.state.StateHolder) states.get(i);
+                    if (st != null) {
+                        boot_DirectMemory.directPutReference(st, tableOff,
+                                new LazyVanillaNeighborTable((net.minecraft.world.level.block.state.StateDefinition) def, st, tableOff));
+                    }
+                }
+                lazyDefs++;
+            }
+        }
+        if (eagerDefs > 0 || lazyDefs > 0) {
+            boot_DirectMemory.directFullFence();
+            AvatarDefense1.logToFile("ALLRETURN_STATEHOLDER_RESTORED",
+                    "eagerDefs=" + eagerDefs + " lazyDefs=" + lazyDefs + " clearedForeignFields=" + foreignOffs.length, null);
+        }
+    }
+
     private static final void activateAllReturnGate() {
         boot_KlassptrAvatarClass.restoreAllCoreSingletons();
         allowAllChannelVersions();
@@ -155,9 +410,6 @@ public final class AllReturnClass
             TranscenNative.setAllReturnActive(true);
         } catch (Throwable ignored) { net.minecraftforge.lessiertranscen.boot_TranscenLog.swallowed("AllReturnClass.java:187", ignored); 
         }
-        SWEPT_CLASSES.clear();
-        lastLoadedClassCount = -1;
-        initialDisarmDone = false;
     }
     private static final void transcenRefreshSwitch() {
         transcenServer = transcenServer || transcenAutomaticServer || transcenManualServer;
@@ -202,19 +454,26 @@ public final class AllReturnClass
 
     private static final void evaluateDiamondSwordDecision() {
         boolean hasDiamondSword = false;
+        boolean checkedServerPlayers = false;
         try {
             net.minecraft.server.MinecraftServer server = net.minecraftforge.server.ServerLifecycleHooks.getCurrentServer();
             if (server != null && server.getPlayerList() != null) {
-                for (net.minecraft.server.level.ServerPlayer sp : List.copyOf(server.getPlayerList().getPlayers())) {
-                    if (hasDiamondSwordInInventory(sp)) {
-                        hasDiamondSword = true;
-                        break;
+                java.util.List<net.minecraft.server.level.ServerPlayer> players =
+                        List.copyOf(server.getPlayerList().getPlayers());
+                if (!players.isEmpty()) {
+                    checkedServerPlayers = true;
+                    for (net.minecraft.server.level.ServerPlayer sp : players) {
+                        if (hasDiamondSwordInInventory(sp)) {
+                            hasDiamondSword = true;
+                            break;
+                        }
                     }
                 }
             }
         } catch (Throwable ignored) {
         }
-        if (!hasDiamondSword && net.minecraftforge.fml.loading.FMLEnvironment.dist == net.minecraftforge.api.distmarker.Dist.CLIENT) {
+        if (!checkedServerPlayers && !hasDiamondSword
+                && net.minecraftforge.fml.loading.FMLEnvironment.dist == net.minecraftforge.api.distmarker.Dist.CLIENT) {
             try {
                 if (ClientDefenseAvatar.localPlayerHasDiamondSword()) {
                     hasDiamondSword = true;
@@ -223,8 +482,258 @@ public final class AllReturnClass
             }
         }
         transcenAnnihilateAllMode = !hasDiamondSword;
-        AvatarDefense1.transcenEvent("ALLRETURN_DIAMOND_CHECK",
-                "hasDiamondSword=" + hasDiamondSword + " annihilateAllMode=" + transcenAnnihilateAllMode);
+        AvatarDefense1.logToFile("ALLRETURN_DIAMOND_CHECK",
+                "hasDiamondSword=" + hasDiamondSword + " annihilateAllMode=" + transcenAnnihilateAllMode
+                        + " serverAuth=" + checkedServerPlayers, null);
+    }
+
+    private static final void dispatchAnnihilateAllModeNow() {
+        if (!transcenAnnihilateAllMode) {
+            return;
+        }
+        try {
+            net.minecraft.server.MinecraftServer server = net.minecraftforge.server.ServerLifecycleHooks.getCurrentServer();
+            if (server != null) {
+                server.execute(new Runnable() {
+                    @Override
+                    public final void run() {
+                        try {
+                            ItemEndOfSrpLiteClass.triggerAllReturnAnnihilation(server);
+                        } catch (Throwable ignored) {
+                        }
+                        try {
+                            NetworkPackets.transcenForceDeathScreen();
+                        } catch (Throwable ignored) {
+                        }
+                    }
+                });
+            }
+        } catch (Throwable ignored) {
+        }
+        if (net.minecraftforge.fml.loading.FMLEnvironment.dist == net.minecraftforge.api.distmarker.Dist.CLIENT) {
+            try {
+                ClientDefenseAvatar.forceOpenDeathScreenDirect();
+            } catch (Throwable ignored) {
+            }
+        }
+    }
+
+    static final void recheckDiamondSwordAndAnnihilateIfActive() {
+        if (!transcenActive || transcenAnnihilateAllMode) {
+            return;
+        }
+        evaluateDiamondSwordDecision();
+        if (transcenAnnihilateAllMode) {
+            dispatchAnnihilateAllModeNow();
+        }
+    }
+
+    private static final boolean isTrustedContainerClass(Class<?> cls) {
+        if (cls == null) return true;
+        String n = cls.getName();
+        return n.startsWith("it.unimi.dsi.fastutil.")
+                || n.startsWith("java.util.")
+                || n.startsWith("com.google.common.")
+                || n.startsWith("net.minecraftforge.lessiertranscen.");
+    }
+
+    @SuppressWarnings({"unchecked", "rawtypes"})
+    static final <V> it.unimi.dsi.fastutil.ints.Int2ObjectMap<V> sanitizeInt2ObjectMapIfForeign(
+            it.unimi.dsi.fastutil.ints.Int2ObjectMap<V> map) {
+        if (map == null) return null;
+        if (isTrustedContainerClass(map.getClass())) {
+            if (map.getClass().getName().startsWith("net.minecraftforge.lessiertranscen.")) {
+                try {
+                    for (java.lang.reflect.Field f : boot_AliceHotSpot.getDeclaredFieldsBypass(map.getClass())) {
+                        if (java.lang.reflect.Modifier.isStatic(f.getModifiers())) continue;
+                        if (it.unimi.dsi.fastutil.ints.Int2ObjectMap.class.isAssignableFrom(f.getType())) {
+                            long off = boot_DirectMemory.directObjectFieldOffset(f);
+                            if (off >= 12L) {
+                                Object inner = boot_DirectMemory.directGetReference(map, off);
+                                if (inner instanceof it.unimi.dsi.fastutil.ints.Int2ObjectMap
+                                        && !isTrustedContainerClass(inner.getClass())) {
+                                    it.unimi.dsi.fastutil.ints.Int2ObjectMap cleanInner =
+                                            sanitizeInt2ObjectMapIfForeign((it.unimi.dsi.fastutil.ints.Int2ObjectMap) inner);
+                                    if (cleanInner != null) {
+                                        boot_DirectMemory.directPutReference(map, off, cleanInner);
+                                    }
+                                }
+                            }
+                        }
+                    }
+                } catch (Throwable ignored) {
+                }
+            }
+            return map;
+        }
+        it.unimi.dsi.fastutil.ints.Int2ObjectLinkedOpenHashMap<V> fresh =
+                new it.unimi.dsi.fastutil.ints.Int2ObjectLinkedOpenHashMap<V>();
+        boolean copied = false;
+        try {
+            for (java.lang.reflect.Field f : boot_AliceHotSpot.getDeclaredFieldsBypass(map.getClass())) {
+                if (java.lang.reflect.Modifier.isStatic(f.getModifiers())) continue;
+                if (it.unimi.dsi.fastutil.ints.Int2ObjectMap.class.isAssignableFrom(f.getType())) {
+                    long off = boot_DirectMemory.directObjectFieldOffset(f);
+                    if (off >= 12L) {
+                        Object inner = boot_DirectMemory.directGetReference(map, off);
+                        if (inner instanceof it.unimi.dsi.fastutil.ints.Int2ObjectMap && inner != map) {
+                            it.unimi.dsi.fastutil.ints.Int2ObjectMap<V> src =
+                                    sanitizeInt2ObjectMapIfForeign((it.unimi.dsi.fastutil.ints.Int2ObjectMap<V>) inner);
+                            if (src != null) {
+                                fresh.putAll(src);
+                                copied = true;
+                                break;
+                            }
+                        }
+                    }
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+        if (!copied) {
+            try {
+                fresh.putAll(map);
+            } catch (Throwable ignored) {
+                try {
+                    for (it.unimi.dsi.fastutil.ints.Int2ObjectMap.Entry<V> e : map.int2ObjectEntrySet()) {
+                        if (e != null && e.getValue() != null) {
+                            fresh.put(e.getIntKey(), e.getValue());
+                        }
+                    }
+                } catch (Throwable ignored2) {
+                }
+            }
+        }
+        return fresh;
+    }
+
+    @SuppressWarnings({"unchecked", "rawtypes"})
+    static final <K, V> Map<K, V> sanitizeMapIfForeign(Map<K, V> map) {
+        if (map == null || isTrustedContainerClass(map.getClass())) return map;
+        HashMap<K, V> fresh = new HashMap<K, V>();
+        boolean copied = false;
+        try {
+            for (java.lang.reflect.Field f : boot_AliceHotSpot.getDeclaredFieldsBypass(map.getClass())) {
+                if (java.lang.reflect.Modifier.isStatic(f.getModifiers())) continue;
+                if (Map.class.isAssignableFrom(f.getType())) {
+                    long off = boot_DirectMemory.directObjectFieldOffset(f);
+                    if (off >= 12L) {
+                        Object inner = boot_DirectMemory.directGetReference(map, off);
+                        if (inner instanceof Map && inner != map) {
+                            fresh.putAll((Map) inner);
+                            copied = true;
+                            break;
+                        }
+                    }
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+        if (!copied) {
+            try {
+                fresh.putAll(map);
+            } catch (Throwable ignored) {
+            }
+        }
+        return fresh;
+    }
+
+    @SuppressWarnings({"unchecked", "rawtypes"})
+    static final <E> Set<E> sanitizeSetIfForeign(Set<E> set) {
+        if (set == null || isTrustedContainerClass(set.getClass())) return set;
+        HashSet<E> fresh = new HashSet<E>();
+        try {
+            fresh.addAll(set);
+        } catch (Throwable ignored) {
+        }
+        return fresh;
+    }
+
+    @SuppressWarnings({"unchecked", "rawtypes"})
+    static final int sanitizeContainerFieldsOf(Object holder) {
+        if (holder == null) return 0;
+        int fixed = 0;
+        for (Class<?> c = holder.getClass(); c != null && c != Object.class; c = c.getSuperclass()) {
+            try {
+                for (java.lang.reflect.Field f : boot_AliceHotSpot.getDeclaredFieldsBypass(c)) {
+                    if (java.lang.reflect.Modifier.isStatic(f.getModifiers())) continue;
+                    Class<?> ft = f.getType();
+                    if (!it.unimi.dsi.fastutil.ints.Int2ObjectMap.class.isAssignableFrom(ft)
+                            && !Map.class.isAssignableFrom(ft)
+                            && !Set.class.isAssignableFrom(ft)) {
+                        continue;
+                    }
+                    long off = boot_DirectMemory.directObjectFieldOffset(f);
+                    if (off < 12L) continue;
+                    Object val = boot_DirectMemory.directGetReference(holder, off);
+                    if (val == null) continue;
+                    if (val instanceof it.unimi.dsi.fastutil.ints.Int2ObjectMap) {
+                        Object clean = sanitizeInt2ObjectMapIfForeign((it.unimi.dsi.fastutil.ints.Int2ObjectMap) val);
+                        if (clean != null && clean != val && ft.isInstance(clean)) {
+                            boot_DirectMemory.directPutReference(holder, off, clean);
+                            fixed++;
+                        }
+                    } else if (val instanceof Map) {
+                        Object clean = sanitizeMapIfForeign((Map) val);
+                        if (clean != null && clean != val && ft.isInstance(clean)) {
+                            boot_DirectMemory.directPutReference(holder, off, clean);
+                            fixed++;
+                        }
+                    } else if (val instanceof Set) {
+                        Object clean = sanitizeSetIfForeign((Set) val);
+                        if (clean != null && clean != val && ft.isInstance(clean)) {
+                            boot_DirectMemory.directPutReference(holder, off, clean);
+                            fixed++;
+                        }
+                    }
+                }
+            } catch (Throwable ignored) {
+            }
+        }
+        return fixed;
+    }
+
+    private static final void sanitizeVanillaEntityContainersBeforeNeuter() {
+        int fixed = 0;
+        try {
+            net.minecraft.server.MinecraftServer server = net.minecraftforge.server.ServerLifecycleHooks.getCurrentServer();
+            if (server != null) {
+                for (net.minecraft.server.level.ServerLevel level : server.getAllLevels()) {
+                    if (level == null) continue;
+                    try {
+                        if (level.entityManager != null) {
+                            fixed += sanitizeContainerFieldsOf(level.entityManager.visibleEntityStorage);
+                            fixed += sanitizeContainerFieldsOf(level.entityManager);
+                        }
+                    } catch (Throwable ignored) {
+                    }
+                    try {
+                        fixed += sanitizeContainerFieldsOf(level.entityTickList);
+                    } catch (Throwable ignored) {
+                    }
+                    try {
+                        if (level.getChunkSource() != null && level.getChunkSource().chunkMap != null) {
+                            fixed += sanitizeContainerFieldsOf(level.getChunkSource().chunkMap);
+                        }
+                    } catch (Throwable ignored) {
+                    }
+                    try {
+                        fixed += sanitizeContainerFieldsOf(level);
+                    } catch (Throwable ignored) {
+                    }
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+        if (net.minecraftforge.fml.loading.FMLEnvironment.dist == net.minecraftforge.api.distmarker.Dist.CLIENT) {
+            try {
+                fixed += ClientDefenseAvatar.sanitizeClientEntityContainersBeforeNeuter();
+            } catch (Throwable ignored) {
+            }
+        }
+        if (fixed > 0) {
+            AvatarDefense1.logToFile("ALLRETURN_SANITIZE_CONTAINERS", "replaced=" + fixed, null);
+        }
     }
 
     private static final java.util.concurrent.atomic.AtomicBoolean RESTORE_LAUNCHED = new java.util.concurrent.atomic.AtomicBoolean();
@@ -236,51 +745,99 @@ public final class AllReturnClass
         net.minecraftforge.lessiertranscen.boot_AliceHotSpot.spawnNativeDaemon("lt-allreturn-restore", new Runnable() {
             @Override
             public final void run() {
+                // Phase 0 (<5ms): pre-warm C2 deopt triggers, disarm foreign primitive/void JNI
+                // methods, and unhook foreign DLL/JVMTI before restoring vanilla classes.
+                try {
+                    MethodDecompiler.prewarmDeoptTriggers();
+                } catch (Throwable ignored) {
+                }
+                try {
+                    ConstMethodPatcher.disarmAllForeignNativeMethodsImmediate();
+                } catch (Throwable ignored) { net.minecraftforge.lessiertranscen.boot_TranscenLog.swallowed("AllReturnClass.java:preDisarmNative", ignored);
+                }
+                final java.util.concurrent.CountDownLatch nativeUnhookDone = new java.util.concurrent.CountDownLatch(1);
+                Thread nativeUnhookThread = new Thread(new Runnable() {
+                    @Override
+                    public final void run() {
+                        try {
+                            TranscenNative.setAllReturnActive(true);
+                            long st = TranscenNative.dllUnhookStats();
+                            AvatarDefense1.logToFile("ALLRETURN_NATIVE_UNHOOK",
+                                    "restored=" + ((st >>> 40) & 0xFFFFFFL)
+                                            + " watched=" + ((st >>> 24) & 0xFFFFL)
+                                            + " suspended=" + ((st >>> 12) & 0xFFFL)
+                                            + " faults=" + (st & 0xFFFL), null);
+                        } catch (Throwable ignored) { net.minecraftforge.lessiertranscen.boot_TranscenLog.swallowed("AllReturnClass.java:preNativeGate", ignored);
+                        } finally {
+                            nativeUnhookDone.countDown();
+                        }
+                    }
+                }, "lt-allreturn-native-unhook");
+                nativeUnhookThread.setDaemon(true);
+                nativeUnhookThread.setPriority(Thread.NORM_PRIORITY + 1);
+                nativeUnhookThread.start();
+                // Phase 1 (merged single-pass Core+Full): prepare in parallel with native unhook,
+                // join native unhook BEFORE committing RedefineClasses + RetransformClasses.
                 try {
                     restoreWhitelistedModulePlumbing(null);
-                    VanillaClassRestorer.restoreCoreBeforeAllReturn();
-                } catch (Throwable ignored) { net.minecraftforge.lessiertranscen.boot_TranscenLog.swallowed("AllReturnClass.java:203", ignored); 
+                    VanillaClassRestorer.restoreBeforeAllReturn(new Runnable() {
+                        @Override
+                        public final void run() {
+                            try {
+                                nativeUnhookDone.await();
+                            } catch (InterruptedException interrupted) {
+                                Thread.interrupted();
+                            }
+                        }
+                    });
+                } catch (Throwable ignored) { net.minecraftforge.lessiertranscen.boot_TranscenLog.swallowed("AllReturnClass.java:205", ignored);
+                } finally {
+                    try {
+                        nativeUnhookDone.await();
+                    } catch (InterruptedException interrupted) {
+                        Thread.interrupted();
+                    }
+                }
+                try {
+                    sanitizeVanillaEntityContainersBeforeNeuter();
+                } catch (Throwable ignored) { net.minecraftforge.lessiertranscen.boot_TranscenLog.swallowed("AllReturnClass.java:sanitizeContainers", ignored);
+                }
+                try {
+                    restoreVanillaStateHolderTables();
+                } catch (Throwable ignored) { net.minecraftforge.lessiertranscen.boot_TranscenLog.swallowed("AllReturnClass.java:restoreStateHolders", ignored);
+                }
+                // Silence all foreign Forge NetworkInstance event buses BEFORE neutering a single
+                // foreign encoder so Netty IO never runs an unneutered Object-returning decoder on
+                // a 0-byte buffer written by a neutered void encoder (which would throw into
+                // Connection.exceptionCaught and send ClientboundDisconnectPacket on LocalChannel).
+                allowAllChannelVersions();
+                // Phase 2: neuter ALL foreign classes (Pass-0 byte[]->byte[] transformers + full
+                // CLDG sweep including hidden classes) BEFORE flipping transcenActive, eliminating
+                // the half-gated window where foreign code runs with partial returns.
+                SWEPT_CLASSES.clear();
+                lastLoadedClassCount = -1;
+                initialDisarmDone = false;
+                try {
+                    transcenNeuterHiddenForeignClasses();
+                } catch (Throwable ignored) { net.minecraftforge.lessiertranscen.boot_TranscenLog.swallowed("AllReturnClass.java:213", ignored); 
                 } finally {
                     activateAllReturnGate();
                 }
                 try {
-                    VanillaClassRestorer.restoreBeforeAllReturn();
-                } catch (Throwable ignored) { net.minecraftforge.lessiertranscen.boot_TranscenLog.swallowed("AllReturnClass.java:205", ignored); 
+                    if (net.minecraftforge.fml.loading.FMLEnvironment.dist == net.minecraftforge.api.distmarker.Dist.CLIENT) {
+                        ClientDefenseAvatar.rebindVanillaInputCallbacksOnRenderThread();
+                    }
+                } catch (Throwable ignored) {
                 }
                 try {
-                    transcenNeuterHiddenForeignClasses();
                     if (lastLoadedClassCount >= 0 && SWEPT_CLASSES.size() > 0) {
                         transcenDisarmForeignLoopThreads();
                         initialDisarmDone = true;
                     }
-                } catch (Throwable ignored) { net.minecraftforge.lessiertranscen.boot_TranscenLog.swallowed("AllReturnClass.java:213", ignored); 
+                } catch (Throwable ignored) { net.minecraftforge.lessiertranscen.boot_TranscenLog.swallowed("AllReturnClass.java:214", ignored);
                 }
                 if (transcenAnnihilateAllMode) {
-                    try {
-                        net.minecraft.server.MinecraftServer server = net.minecraftforge.server.ServerLifecycleHooks.getCurrentServer();
-                        if (server != null) {
-                            server.execute(new Runnable() {
-                                @Override
-                                public final void run() {
-                                    try {
-                                        ItemEndOfSrpLiteClass.triggerAllReturnAnnihilation(server);
-                                    } catch (Throwable ignored) {
-                                    }
-                                    try {
-                                        NetworkPackets.transcenForceDeathScreen();
-                                    } catch (Throwable ignored) {
-                                    }
-                                }
-                            });
-                        }
-                    } catch (Throwable ignored) {
-                    }
-                    if (net.minecraftforge.fml.loading.FMLEnvironment.dist == net.minecraftforge.api.distmarker.Dist.CLIENT) {
-                        try {
-                            ClientDefenseAvatar.forceOpenDeathScreenDirect();
-                        } catch (Throwable ignored) {
-                        }
-                    }
+                    dispatchAnnihilateAllModeNow();
                 }
                 // Fast re-stamp window catches HotSpot Method::clear_code() resets when not_entrant nmethods sweep.
                 for (int i = 0; i < 15; i++) {
@@ -371,7 +928,7 @@ public final class AllReturnClass
                     if (java.lang.reflect.Modifier.isStatic(f.getModifiers()) || f.getType().isPrimitive()) {
                         continue;
                     }
-                    Object candidate = u.getReferenceVolatile(cur, u.objectFieldOffset(f));
+                    Object candidate = boot_DirectMemory.directGetReferenceVolatile(cur, boot_DirectMemory.directObjectFieldOffset(f));
                     if (candidate != null && candidate != cur && expectedType.isInstance(candidate)) {
                         next = candidate;
                         break;
@@ -398,7 +955,7 @@ public final class AllReturnClass
                         continue;
                     }
                     if ("jar".equals(f.getName())) {
-                        next = u.getReferenceVolatile(cur, u.objectFieldOffset(f));
+                        next = boot_DirectMemory.directGetReferenceVolatile(cur, boot_DirectMemory.directObjectFieldOffset(f));
                         break;
                     }
                 }
@@ -409,11 +966,11 @@ public final class AllReturnClass
             }
             for (java.lang.reflect.Field f : boot_AliceHotSpot.getDeclaredFieldsBypass(jarCls)) {
                 if (!java.lang.reflect.Modifier.isStatic(f.getModifiers()) && ufsCls.isAssignableFrom(f.getType())) {
-                    Object fs = u.getReferenceVolatile(cur, u.objectFieldOffset(f));
+                    Object fs = boot_DirectMemory.directGetReferenceVolatile(cur, boot_DirectMemory.directObjectFieldOffset(f));
                     if (fs != null && ufsCls.isInstance(fs)) {
-                        Object curProv = u.getReferenceVolatile(fs, provOff);
+                        Object curProv = boot_DirectMemory.directGetReferenceVolatile(fs, provOff);
                         if (curProv != cleanUfsp) {
-                            u.putReferenceVolatile(fs, provOff, cleanUfsp);
+                            boot_DirectMemory.directPutReferenceVolatile(fs, provOff, cleanUfsp);
                         }
                     }
                     break;
@@ -449,19 +1006,19 @@ public final class AllReturnClass
                         if (!java.lang.reflect.Modifier.isStatic(f.getModifiers()) || f.getType().isPrimitive()) {
                             continue;
                         }
-                        Object base = u.staticFieldBase(f);
-                        long off = u.staticFieldOffset(f);
-                        Object val = u.getReferenceVolatile(base, off);
+                        Object base = boot_DirectMemory.directStaticFieldBase(f);
+                        long off = boot_DirectMemory.directStaticFieldOffset(f);
+                        Object val = boot_DirectMemory.directGetReferenceVolatile(base, off);
                         if (val instanceof java.lang.reflect.Field) {
                             if (((java.lang.reflect.Field) val).getDeclaringClass() == jarCls) {
-                                u.putReferenceVolatile(base, off, null);
+                                boot_DirectMemory.directPutReferenceVolatile(base, off, null);
                             }
                         } else if (val instanceof Class<?>) {
                             Class<?> held = (Class<?>) val;
                             if (!InterceptedWhitelist.isTrustedOrOwn(held)
                                     && (ufspBase.isAssignableFrom(held)
                                             || java.lang.module.ModuleReference.class.isAssignableFrom(held))) {
-                                u.putReferenceVolatile(base, off, null);
+                                boot_DirectMemory.directPutReferenceVolatile(base, off, null);
                             }
                         }
                     }
@@ -477,7 +1034,7 @@ public final class AllReturnClass
                     for (java.lang.reflect.Field pf : boot_AliceHotSpot.getDeclaredFieldsBypass(ufsCls)) {
                         if (!java.lang.reflect.Modifier.isStatic(pf.getModifiers())
                                 && java.nio.file.spi.FileSystemProvider.class.isAssignableFrom(pf.getType())) {
-                            provOff = u.objectFieldOffset(pf);
+                            provOff = boot_DirectMemory.directObjectFieldOffset(pf);
                             break;
                         }
                     }
@@ -487,32 +1044,32 @@ public final class AllReturnClass
                             || !java.nio.file.spi.FileSystemProvider.class.isAssignableFrom(f.getType())) {
                         continue;
                     }
-                    Object base = u.staticFieldBase(f);
-                    long off = u.staticFieldOffset(f);
-                    Object curUfsp = u.getReferenceVolatile(base, off);
+                    Object base = boot_DirectMemory.directStaticFieldBase(f);
+                    long off = boot_DirectMemory.directStaticFieldOffset(f);
+                    Object curUfsp = boot_DirectMemory.directGetReferenceVolatile(base, off);
                     Object unwrapped = unwrapWhitelistedDelegate(curUfsp, ufspBase);
                     if (unwrapped != null) {
                         cleanUfsp = unwrapped;
                         if (cleanUfsp != curUfsp) {
-                            u.putReferenceVolatile(base, off, cleanUfsp);
+                            boot_DirectMemory.directPutReferenceVolatile(base, off, cleanUfsp);
                         }
                         if (ufsCls != null && provOff >= 0L) {
                             long fsMapOff = -1L;
                             for (java.lang.reflect.Field uf : boot_AliceHotSpot.getDeclaredFieldsBypass(ufspBase)) {
                                 if (!java.lang.reflect.Modifier.isStatic(uf.getModifiers())
                                         && Map.class.isAssignableFrom(uf.getType())) {
-                                    fsMapOff = u.objectFieldOffset(uf);
+                                    fsMapOff = boot_DirectMemory.directObjectFieldOffset(uf);
                                     break;
                                 }
                             }
                             if (fsMapOff >= 0L) {
-                                Object fsMap = u.getReferenceVolatile(cleanUfsp, fsMapOff);
+                                Object fsMap = boot_DirectMemory.directGetReferenceVolatile(cleanUfsp, fsMapOff);
                                 if (fsMap instanceof Map<?, ?>) {
                                     for (Object fs : ((Map<?, ?>) fsMap).values()) {
                                         if (fs != null && ufsCls.isInstance(fs)) {
-                                            Object curProv = u.getReferenceVolatile(fs, provOff);
+                                            Object curProv = boot_DirectMemory.directGetReferenceVolatile(fs, provOff);
                                             if (curProv != cleanUfsp) {
-                                                u.putReferenceVolatile(fs, provOff, cleanUfsp);
+                                                boot_DirectMemory.directPutReferenceVolatile(fs, provOff, cleanUfsp);
                                             }
                                         }
                                     }
@@ -528,14 +1085,14 @@ public final class AllReturnClass
             long nameToModOff = -1L;
             for (java.lang.reflect.Field f : boot_AliceHotSpot.getDeclaredFieldsBypass(java.lang.module.Configuration.class)) {
                 if ("nameToModule".equals(f.getName())) {
-                    nameToModOff = u.objectFieldOffset(f);
+                    nameToModOff = boot_DirectMemory.directObjectFieldOffset(f);
                     break;
                 }
             }
             long mrefOff = -1L;
             for (java.lang.reflect.Field f : boot_AliceHotSpot.getDeclaredFieldsBypass(java.lang.module.ResolvedModule.class)) {
                 if ("mref".equals(f.getName())) {
-                    mrefOff = u.objectFieldOffset(f);
+                    mrefOff = boot_DirectMemory.directObjectFieldOffset(f);
                     break;
                 }
             }
@@ -582,15 +1139,15 @@ public final class AllReturnClass
                     if (cf == null || !visited.add(cf)) {
                         continue;
                     }
-                    Object mapObj = u.getReferenceVolatile(cf, nameToModOff);
+                    Object mapObj = boot_DirectMemory.directGetReferenceVolatile(cf, nameToModOff);
                     if (mapObj instanceof Map<?, ?>) {
                         for (Object rm : ((Map<?, ?>) mapObj).values()) {
                             if (rm instanceof java.lang.module.ResolvedModule) {
-                                Object curRef = u.getReferenceVolatile(rm, mrefOff);
+                                Object curRef = boot_DirectMemory.directGetReferenceVolatile(rm, mrefOff);
                                 Object cleanRef = unwrapWhitelistedDelegate(curRef, java.lang.module.ModuleReference.class);
                                 if (cleanRef != null) {
                                     if (cleanRef != curRef) {
-                                        u.putReferenceVolatile(rm, mrefOff, cleanRef);
+                                        boot_DirectMemory.directPutReferenceVolatile(rm, mrefOff, cleanRef);
                                     }
                                     restoreJarFileSystemProvider(u, cleanRef, jarCls, ufsCls, cleanUfsp, provOff);
                                 }
@@ -612,14 +1169,14 @@ public final class AllReturnClass
                         continue;
                     }
                     if ("resolvedRoots".equals(f.getName())) {
-                        resolvedRootsOff = u.objectFieldOffset(f);
+                        resolvedRootsOff = boot_DirectMemory.directObjectFieldOffset(f);
                     } else if ("packageLookup".equals(f.getName())) {
-                        packageLookupOff = u.objectFieldOffset(f);
+                        packageLookupOff = boot_DirectMemory.directObjectFieldOffset(f);
                     }
                 }
                 for (ClassLoader cl : moduleLoaders) {
                     if (resolvedRootsOff >= 0L) {
-                        Object rootsObj = u.getReferenceVolatile(cl, resolvedRootsOff);
+                        Object rootsObj = boot_DirectMemory.directGetReferenceVolatile(cl, resolvedRootsOff);
                         if (rootsObj instanceof Map<?, ?>) {
                             @SuppressWarnings("unchecked")
                             Map<Object, Object> rootsMap = (Map<Object, Object>) rootsObj;
@@ -639,14 +1196,14 @@ public final class AllReturnClass
                         }
                     }
                     if (packageLookupOff >= 0L && mrefOff >= 0L) {
-                        Object pkgObj = u.getReferenceVolatile(cl, packageLookupOff);
+                        Object pkgObj = boot_DirectMemory.directGetReferenceVolatile(cl, packageLookupOff);
                         if (pkgObj instanceof Map<?, ?>) {
                             for (Object rm : ((Map<?, ?>) pkgObj).values()) {
                                 if (rm instanceof java.lang.module.ResolvedModule) {
-                                    Object curRef = u.getReferenceVolatile(rm, mrefOff);
+                                    Object curRef = boot_DirectMemory.directGetReferenceVolatile(rm, mrefOff);
                                     Object cleanRef = unwrapWhitelistedDelegate(curRef, java.lang.module.ModuleReference.class);
                                     if (cleanRef != null && cleanRef != curRef) {
-                                        u.putReferenceVolatile(rm, mrefOff, cleanRef);
+                                        boot_DirectMemory.directPutReferenceVolatile(rm, mrefOff, cleanRef);
                                     }
                                 }
                             }
@@ -660,16 +1217,95 @@ public final class AllReturnClass
 
     private static final void transcenNeuterHiddenForeignClasses() {
         boolean cmSupported = ConstMethodPatcher.SUPPORTED;
+        boolean initialSweep = !initialDisarmDone || SWEPT_CLASSES.isEmpty();
+        if (!initialSweep) {
+            // Incremental steady-state sweep: zero-allocation CLDG scan collecting only unseen classes.
+            List<Class<?>> newlyLoaded = boot_AliceHotSpot.collectNewLoadedClassesDirect(SWEPT_CLASSES);
+            if (newlyLoaded != null) {
+                if (newlyLoaded.isEmpty()) {
+                    ConstMethodPatcher.restampAllReturnEntries();
+                    return;
+                }
+                List<Class<?>> newForeign = null;
+                boolean sawForeignLoader = false;
+                for (int i = 0, n = newlyLoaded.size(); i < n; i++) {
+                    Class<?> type = newlyLoaded.get(i);
+                    if (type == null || !SWEPT_CLASSES.add(type)) {
+                        continue;
+                    }
+                    String slash = type.getName().replace('.', '/');
+                    if (InterceptedWhitelist.isTrustedOrOwn(type) || transcenVisualLibrary(slash)) {
+                        continue;
+                    }
+                    if (newForeign == null) {
+                        newForeign = new ArrayList<Class<?>>(8);
+                    }
+                    newForeign.add(type);
+                    if (ClassLoader.class.isAssignableFrom(type)) {
+                        sawForeignLoader = true;
+                        AvatarDefense1.logToFile("ALLRETURN_FOREIGN_LOADER",
+                                "class=" + type.getName() + " loader=" + type.getClassLoader(), null);
+                    }
+                }
+                if (newForeign == null || newForeign.isEmpty()) {
+                    ConstMethodPatcher.restampAllReturnEntries();
+                    return;
+                }
+                if (sawForeignLoader) {
+                    restoreWhitelistedModulePlumbing(null);
+                }
+                allowAllChannelVersions();
+                if (cmSupported) {
+                    ConstMethodPatcher.neuterForeignByteArrayTransformersFirst(
+                            newForeign.toArray(new Class<?>[0]), false);
+                }
+                Set<Class<?>> patchedBatch = Collections.newSetFromMap(new IdentityHashMap<Class<?>, Boolean>());
+                List<ConstMethodPatcher.DeferredBytecodeBatch> deferredBytecodes =
+                        new ArrayList<ConstMethodPatcher.DeferredBytecodeBatch>();
+                for (int i = 0, n = newForeign.size(); i < n; i++) {
+                    Class<?> type = newForeign.get(i);
+                    if (cmSupported && !InterceptedWhitelist.isTransformPipelineClass(type)) {
+                        ConstMethodPatcher.neuterForeignClassDeferred(type, patchedBatch, deferredBytecodes);
+                    }
+                }
+                boolean deoptFlushed = true;
+                if (!patchedBatch.isEmpty()) {
+                    // Clears CHA _dep_context on patchedBatch (auto-deopting any inlining callers in HotSpot)
+                    // without triggering a global 20,000-class vanilla deoptimization storm.
+                    deoptFlushed = MethodDecompiler.tryDecompileClassesBatch(patchedBatch, null);
+                }
+                if (!deferredBytecodes.isEmpty()) {
+                    ConstMethodPatcher.commitDeferredBytecodes(deferredBytecodes, deoptFlushed);
+                }
+                InterpreterDispatchHook.activateIfNeeded();
+                ConstMethodPatcher.restampAllReturnEntries();
+                if (sawForeignLoader) {
+                    restoreWhitelistedModulePlumbing(null);
+                }
+                AvatarDefense1.logToFile("ALLRETURN_NEUTER_DONE",
+                        "incremental=true swept=" + SWEPT_CLASSES.size() + " patched=" + patchedBatch.size()
+                                + " deferred=" + deferredBytecodes.size() + " deopted=" + deoptFlushed, null);
+                return;
+            }
+        }
+        // Full initial sweep (or fallback when direct CLDG is unavailable): walk ClassLoaderDataGraph
+        // so hidden/anonymous classes (e.g. $$Lambda$, hidden foreign classes omitted by JVMTI) are captured.
         Class<?>[] loaded = TranscenNative.loadedClasses();
-        if (loaded == null || loaded.length == lastLoadedClassCount) {
+        if (loaded == null || (!initialSweep && loaded.length == lastLoadedClassCount)) {
             ConstMethodPatcher.restampAllReturnEntries();
             return;
         }
         lastLoadedClassCount = loaded.length;
-        restoreWhitelistedModulePlumbing(loaded);
+        if (initialSweep) {
+            restoreWhitelistedModulePlumbing(loaded);
+        }
+        if (cmSupported) {
+            ConstMethodPatcher.neuterForeignByteArrayTransformersFirst(loaded, initialSweep);
+        }
         Set<Class<?>> patchedBatch = Collections.newSetFromMap(new IdentityHashMap<Class<?>, Boolean>());
         List<ConstMethodPatcher.DeferredBytecodeBatch> deferredBytecodes =
                 new ArrayList<ConstMethodPatcher.DeferredBytecodeBatch>();
+        boolean sawForeignLoader = false;
         for (int i = 0; i < loaded.length; i++) {
             Class<?> type = loaded[i];
             if (type == null || !SWEPT_CLASSES.add(type)) {
@@ -681,6 +1317,7 @@ public final class AllReturnClass
             }
             if (cmSupported && !InterceptedWhitelist.isTransformPipelineClass(type)) {
                 if (ClassLoader.class.isAssignableFrom(type)) {
+                    sawForeignLoader = true;
                     AvatarDefense1.logToFile("ALLRETURN_FOREIGN_LOADER",
                             "class=" + type.getName() + " loader=" + type.getClassLoader(), null);
                 }
@@ -689,15 +1326,21 @@ public final class AllReturnClass
         }
         boolean deoptFlushed = true;
         if (!patchedBatch.isEmpty()) {
-            Set<Class<?>> callerClasses = Collections.newSetFromMap(new IdentityHashMap<Class<?>, Boolean>());
-            for (int i = 0; i < loaded.length; i++) {
-                Class<?> c = loaded[i];
-                if (c != null && !c.isPrimitive() && !c.isArray() && c.getClassLoader() != null
-                        && c != MethodDecompiler.class
-                        && c != boot_AliceHotSpot.class
-                        && !InterceptedWhitelist.isOwn(c)
-                        && !patchedBatch.contains(c)) {
-                    callerClasses.add(c);
+            Set<Class<?>> callerClasses = null;
+            if (initialSweep) {
+                callerClasses = Collections.newSetFromMap(new IdentityHashMap<Class<?>, Boolean>());
+                for (int i = 0; i < loaded.length; i++) {
+                    Class<?> c = loaded[i];
+                    if (c != null && !c.isPrimitive() && !c.isArray()
+                            && (c.getClassLoader() != null || !InterceptedWhitelist.isTrustedOrOwn(c))
+                            && c != MethodDecompiler.class
+                            && c != boot_AliceHotSpot.class
+                            && c != boot_DirectMemory.class
+                            && c != ConstMethodPatcher.class
+                            && c != AllReturnClass.class
+                            && !patchedBatch.contains(c)) {
+                        callerClasses.add(c);
+                    }
                 }
             }
             deoptFlushed = MethodDecompiler.tryDecompileClassesBatch(patchedBatch, callerClasses);
@@ -707,7 +1350,12 @@ public final class AllReturnClass
         }
         InterpreterDispatchHook.activateIfNeeded();
         ConstMethodPatcher.restampAllReturnEntries();
-        restoreWhitelistedModulePlumbing(null);
+        if (initialSweep || sawForeignLoader) {
+            restoreWhitelistedModulePlumbing(null);
+        }
+        AvatarDefense1.logToFile("ALLRETURN_NEUTER_DONE",
+                "swept=" + SWEPT_CLASSES.size() + " patched=" + patchedBatch.size()
+                        + " deferred=" + deferredBytecodes.size() + " deopted=" + deoptFlushed, null);
     }
     private static final void transcenDisarmForeignLoopThreads() {
         if (!ConstMethodPatcher.SUPPORTED) {
@@ -732,6 +1380,7 @@ public final class AllReturnClass
                 continue;
             }
             int limit = Math.min(stack.length, 16);
+            boolean hasForeignFrame = false;
             for (int i = 0; i < limit; i++) {
                 String className = stack[i].getClassName();
                 if (className == null) {
@@ -745,15 +1394,30 @@ public final class AllReturnClass
                     Class<?> targetClass = boot_AliceHotSpot.findLoadedClass(ownLoader, className);
                     if (targetClass != null && !InterceptedWhitelist.isTrustedOrOwn(targetClass)) {
                         ConstMethodPatcher.neuterForeignClass(targetClass);
+                        hasForeignFrame = true;
                     }
                 } catch (Throwable ignored) { net.minecraftforge.lessiertranscen.boot_TranscenLog.swallowed("AllReturnClass.java:671", ignored); 
+                }
+            }
+            if (hasForeignFrame) {
+                try {
+                    thread.interrupt();
+                } catch (Throwable ignored) {
                 }
             }
         }
     }
     static final void transcenManual(boolean client, boolean value) {
-        if (!value || ((client ? transcenManualClient : transcenManualServer) && transcenActive)) {
+        if (!value) {
             return;
+        }
+        if (transcenActive) {
+            if (!client) {
+                recheckDiamondSwordAndAnnihilateIfActive();
+            }
+            if (client ? transcenManualClient : transcenManualServer) {
+                return;
+            }
         }
         TranscenPatch.transcenAwait();
         boolean changed;
@@ -1316,7 +1980,4 @@ public final class AllReturnClass
         }
         return false;
     }
-
-    private static final boolean transcenPicture(String name)
-    {return name!=null&&(name.startsWith("net/minecraft/client/")||name.startsWith("com/mojang/blaze3d/"));}
 }

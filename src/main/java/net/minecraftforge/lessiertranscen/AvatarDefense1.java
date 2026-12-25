@@ -29,6 +29,11 @@ public final class AvatarDefense1
     private AvatarDefense1()
     {}
 
+    static final boolean isDebugEnabled()
+    {
+        return TRANSCEN_DEBUG;
+    }
+
     /** Writes internal warnings/events exclusively to {@code logs/lessiertranscen.log} (never pollutes latest.log). */
     static final void logToFile(String kind,String detail,Throwable failure)
     {
