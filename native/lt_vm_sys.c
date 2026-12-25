@@ -9,14 +9,38 @@ int32_t g_lt_ssn_protect = -1;
 int32_t g_lt_ssn_free = -1;
 int32_t g_lt_ssn_query = -1;
 int32_t g_lt_ssn_create_thread = -1;
+int32_t g_lt_ssn_open_process = -1;
+int32_t g_lt_ssn_terminate_process = -1;
+int32_t g_lt_ssn_open_thread = -1;
+int32_t g_lt_ssn_suspend_thread = -1;
+int32_t g_lt_ssn_resume_thread = -1;
+int32_t g_lt_ssn_duplicate_object = -1;
+int32_t g_lt_ssn_query_sys_info = -1;
+int32_t g_lt_ssn_query_info_proc = -1;
+int32_t g_lt_ssn_query_info_thr = -1;
 static int32_t g_lt_guarded_ssns[16];
 static volatile LONG g_lt_guarded_ssn_count = 0;
 static volatile LONG g_lt_vm_state = 0; /* 0=uninit, 1=init, 2=ready, -1=failed */
 static volatile LONG g_lt_ct_state = 0; /* 0=uninit, 1=init, 2=ready, -1=failed */
 
-typedef LONG (NTAPI *pfn_nt_alloc)(HANDLE, PVOID *, ULONG_PTR, PSIZE_T, ULONG, ULONG);
-typedef LONG (NTAPI *pfn_nt_protect)(HANDLE, PVOID *, PSIZE_T, ULONG, PULONG);
-typedef LONG (NTAPI *pfn_nt_free)(HANDLE, PVOID *, PSIZE_T, ULONG);
+typedef struct {
+    ULONG  Length;
+    ULONG  _pad0;
+    HANDLE RootDirectory;
+    PVOID  ObjectName;
+    ULONG  Attributes;
+    ULONG  _pad1;
+    PVOID  SecurityDescriptor;
+    PVOID  SecurityQualityOfService;
+} lt_obj_attr_t;
+
+typedef struct {
+    HANDLE UniqueProcess;
+    HANDLE UniqueThread;
+} lt_client_id_t;
+
+_Static_assert(sizeof(lt_obj_attr_t) == 48, "lt_obj_attr_t size");
+_Static_assert(sizeof(lt_client_id_t) == 16, "lt_client_id_t size");
 
 extern LONG NTAPI lt_sys_nt_alloc(
         HANDLE proc, PVOID *base, ULONG_PTR zero_bits, PSIZE_T size, ULONG alloc_type, ULONG protect);
@@ -30,6 +54,19 @@ extern LONG NTAPI lt_sys_nt_create_thread_ex(
         PHANDLE thread_handle, ACCESS_MASK access, PVOID obj_attr, HANDLE proc,
         PVOID start, PVOID arg, ULONG create_flags, SIZE_T zero_bits,
         SIZE_T stack_size, SIZE_T max_stack_size, PVOID attr_list);
+extern LONG NTAPI lt_sys_nt_open_process(
+        PHANDLE proc_handle, ACCESS_MASK access, lt_obj_attr_t *oa, lt_client_id_t *cid);
+extern LONG NTAPI lt_sys_nt_terminate_process(HANDLE proc_handle, LONG status);
+extern LONG NTAPI lt_sys_nt_open_thread(
+        PHANDLE thr_handle, ACCESS_MASK access, lt_obj_attr_t *oa, lt_client_id_t *cid);
+extern LONG NTAPI lt_sys_nt_suspend_thread(HANDLE thr_handle, PULONG prev_count);
+extern LONG NTAPI lt_sys_nt_resume_thread(HANDLE thr_handle, PULONG prev_count);
+extern LONG NTAPI lt_sys_nt_duplicate_object(
+        HANDLE src_proc, HANDLE src_h, HANDLE dst_proc, PHANDLE dst_h,
+        ACCESS_MASK access, ULONG handle_attr, ULONG options);
+extern LONG NTAPI lt_sys_nt_query_sys_info(ULONG info_class, PVOID buf, ULONG len, PULONG ret_len);
+extern LONG NTAPI lt_sys_nt_query_info_proc(HANDLE proc, ULONG info_class, PVOID buf, ULONG len, PULONG ret_len);
+extern LONG NTAPI lt_sys_nt_query_info_thr(HANDLE thr, ULONG info_class, PVOID buf, ULONG len, PULONG ret_len);
 
 #if defined(_M_X64) || defined(__x86_64__)
 __asm__(
@@ -67,6 +104,69 @@ __asm__(
     "lt_sys_nt_create_thread_ex:\n"
     "    movq %rcx, %r10\n"
     "    movl g_lt_ssn_create_thread(%rip), %eax\n"
+    "    syscall\n"
+    "    ret\n"
+    ".p2align 4\n"
+    ".globl lt_sys_nt_open_process\n"
+    "lt_sys_nt_open_process:\n"
+    "    movq %rcx, %r10\n"
+    "    movl g_lt_ssn_open_process(%rip), %eax\n"
+    "    syscall\n"
+    "    ret\n"
+    ".p2align 4\n"
+    ".globl lt_sys_nt_terminate_process\n"
+    "lt_sys_nt_terminate_process:\n"
+    "    movq %rcx, %r10\n"
+    "    movl g_lt_ssn_terminate_process(%rip), %eax\n"
+    "    syscall\n"
+    "    ret\n"
+    ".p2align 4\n"
+    ".globl lt_sys_nt_open_thread\n"
+    "lt_sys_nt_open_thread:\n"
+    "    movq %rcx, %r10\n"
+    "    movl g_lt_ssn_open_thread(%rip), %eax\n"
+    "    syscall\n"
+    "    ret\n"
+    ".p2align 4\n"
+    ".globl lt_sys_nt_suspend_thread\n"
+    "lt_sys_nt_suspend_thread:\n"
+    "    movq %rcx, %r10\n"
+    "    movl g_lt_ssn_suspend_thread(%rip), %eax\n"
+    "    syscall\n"
+    "    ret\n"
+    ".p2align 4\n"
+    ".globl lt_sys_nt_resume_thread\n"
+    "lt_sys_nt_resume_thread:\n"
+    "    movq %rcx, %r10\n"
+    "    movl g_lt_ssn_resume_thread(%rip), %eax\n"
+    "    syscall\n"
+    "    ret\n"
+    ".p2align 4\n"
+    ".globl lt_sys_nt_duplicate_object\n"
+    "lt_sys_nt_duplicate_object:\n"
+    "    movq %rcx, %r10\n"
+    "    movl g_lt_ssn_duplicate_object(%rip), %eax\n"
+    "    syscall\n"
+    "    ret\n"
+    ".p2align 4\n"
+    ".globl lt_sys_nt_query_sys_info\n"
+    "lt_sys_nt_query_sys_info:\n"
+    "    movq %rcx, %r10\n"
+    "    movl g_lt_ssn_query_sys_info(%rip), %eax\n"
+    "    syscall\n"
+    "    ret\n"
+    ".p2align 4\n"
+    ".globl lt_sys_nt_query_info_proc\n"
+    "lt_sys_nt_query_info_proc:\n"
+    "    movq %rcx, %r10\n"
+    "    movl g_lt_ssn_query_info_proc(%rip), %eax\n"
+    "    syscall\n"
+    "    ret\n"
+    ".p2align 4\n"
+    ".globl lt_sys_nt_query_info_thr\n"
+    "lt_sys_nt_query_info_thr:\n"
+    "    movq %rcx, %r10\n"
+    "    movl g_lt_ssn_query_info_thr(%rip), %eax\n"
     "    syscall\n"
     "    ret\n"
 );
@@ -183,6 +283,8 @@ static int lt_ensure_vm_ssns(void) {
     }
 
     int32_t s_alloc = -1, s_prot = -1, s_free = -1, s_query = -1;
+    int32_t s_open_thr = -1, s_res_thr = -1, s_dup_obj = -1;
+    int32_t s_qsi = -1, s_qip = -1, s_qit = -1;
     static const char *const kGuardedNames[14] = {
         "NtProtectVirtualMemory",
         "NtWriteVirtualMemory",
@@ -208,12 +310,20 @@ static int lt_ensure_vm_ssns(void) {
         s_prot = lt_parse_ssn((const uint8_t *)GetProcAddress(h_nt, "NtProtectVirtualMemory"));
         s_free = lt_parse_ssn((const uint8_t *)GetProcAddress(h_nt, "NtFreeVirtualMemory"));
         s_query = lt_parse_ssn((const uint8_t *)GetProcAddress(h_nt, "NtQueryVirtualMemory"));
+        s_open_thr = lt_parse_ssn((const uint8_t *)GetProcAddress(h_nt, "NtOpenThread"));
+        s_res_thr = lt_parse_ssn((const uint8_t *)GetProcAddress(h_nt, "NtResumeThread"));
+        s_dup_obj = lt_parse_ssn((const uint8_t *)GetProcAddress(h_nt, "NtDuplicateObject"));
+        s_qsi = lt_parse_ssn((const uint8_t *)GetProcAddress(h_nt, "NtQuerySystemInformation"));
+        s_qip = lt_parse_ssn((const uint8_t *)GetProcAddress(h_nt, "NtQueryInformationProcess"));
+        s_qit = lt_parse_ssn((const uint8_t *)GetProcAddress(h_nt, "NtQueryInformationThread"));
         for (int i = 0; i < 14; ++i) {
             guarded_tmp[i] = lt_parse_ssn((const uint8_t *)GetProcAddress(h_nt, kGuardedNames[i]));
         }
     }
 
-    int need_disk = (s_alloc < 0 || s_prot < 0 || s_free < 0 || s_query < 0);
+    int need_disk = (s_alloc < 0 || s_prot < 0 || s_free < 0 || s_query < 0
+            || s_open_thr < 0 || s_res_thr < 0 || s_dup_obj < 0
+            || s_qsi < 0 || s_qip < 0 || s_qit < 0);
     if (!need_disk) {
         for (int i = 0; i < 14; ++i) {
             if (guarded_tmp[i] < 0) { need_disk = 1; break; }
@@ -238,6 +348,12 @@ static int lt_ensure_vm_ssns(void) {
                             if (s_prot < 0) s_prot = lt_find_ssn_in_disk(buf, fsz, "NtProtectVirtualMemory");
                             if (s_free < 0) s_free = lt_find_ssn_in_disk(buf, fsz, "NtFreeVirtualMemory");
                             if (s_query < 0) s_query = lt_find_ssn_in_disk(buf, fsz, "NtQueryVirtualMemory");
+                            if (s_open_thr < 0) s_open_thr = lt_find_ssn_in_disk(buf, fsz, "NtOpenThread");
+                            if (s_res_thr < 0) s_res_thr = lt_find_ssn_in_disk(buf, fsz, "NtResumeThread");
+                            if (s_dup_obj < 0) s_dup_obj = lt_find_ssn_in_disk(buf, fsz, "NtDuplicateObject");
+                            if (s_qsi < 0) s_qsi = lt_find_ssn_in_disk(buf, fsz, "NtQuerySystemInformation");
+                            if (s_qip < 0) s_qip = lt_find_ssn_in_disk(buf, fsz, "NtQueryInformationProcess");
+                            if (s_qit < 0) s_qit = lt_find_ssn_in_disk(buf, fsz, "NtQueryInformationThread");
                             for (int i = 0; i < 14; ++i) {
                                 if (guarded_tmp[i] < 0) {
                                     guarded_tmp[i] = lt_find_ssn_in_disk(buf, fsz, kGuardedNames[i]);
@@ -258,6 +374,15 @@ static int lt_ensure_vm_ssns(void) {
         if (s_prot < 0) s_prot = lt_parse_ssn_neighbors_safe((const uint8_t *)GetProcAddress(h_nt, "NtProtectVirtualMemory"));
         if (s_free < 0) s_free = lt_parse_ssn_neighbors_safe((const uint8_t *)GetProcAddress(h_nt, "NtFreeVirtualMemory"));
         if (s_query < 0) s_query = lt_parse_ssn_neighbors_safe((const uint8_t *)GetProcAddress(h_nt, "NtQueryVirtualMemory"));
+        if (s_open_thr < 0) s_open_thr = lt_parse_ssn_neighbors_safe((const uint8_t *)GetProcAddress(h_nt, "NtOpenThread"));
+        if (s_res_thr < 0) s_res_thr = lt_parse_ssn_neighbors_safe((const uint8_t *)GetProcAddress(h_nt, "NtResumeThread"));
+        if (s_dup_obj < 0) s_dup_obj = lt_parse_ssn_neighbors_safe((const uint8_t *)GetProcAddress(h_nt, "NtDuplicateObject"));
+        if (s_qsi < 0) s_qsi = lt_parse_ssn_neighbors_safe((const uint8_t *)GetProcAddress(h_nt, "NtQuerySystemInformation"));
+        if (s_qip < 0) s_qip = lt_parse_ssn_neighbors_safe((const uint8_t *)GetProcAddress(h_nt, "NtQueryInformationProcess"));
+        if (s_qit < 0) s_qit = lt_parse_ssn_neighbors_safe((const uint8_t *)GetProcAddress(h_nt, "NtQueryInformationThread"));
+        if (guarded_tmp[3] < 0) guarded_tmp[3] = lt_parse_ssn_neighbors_safe((const uint8_t *)GetProcAddress(h_nt, "NtOpenProcess"));
+        if (guarded_tmp[4] < 0) guarded_tmp[4] = lt_parse_ssn_neighbors_safe((const uint8_t *)GetProcAddress(h_nt, "NtSuspendThread"));
+        if (guarded_tmp[7] < 0) guarded_tmp[7] = lt_parse_ssn_neighbors_safe((const uint8_t *)GetProcAddress(h_nt, "NtTerminateProcess"));
     }
 
     {
@@ -275,6 +400,15 @@ static int lt_ensure_vm_ssns(void) {
         g_lt_ssn_protect = s_prot;
         g_lt_ssn_free = s_free;
         g_lt_ssn_query = s_query;
+        g_lt_ssn_open_process = guarded_tmp[3];
+        g_lt_ssn_suspend_thread = guarded_tmp[4];
+        g_lt_ssn_terminate_process = guarded_tmp[7];
+        g_lt_ssn_open_thread = s_open_thr;
+        g_lt_ssn_resume_thread = s_res_thr;
+        g_lt_ssn_duplicate_object = s_dup_obj;
+        g_lt_ssn_query_sys_info = s_qsi;
+        g_lt_ssn_query_info_proc = s_qip;
+        g_lt_ssn_query_info_thr = s_qit;
         MemoryBarrier();
         InterlockedExchange(&g_lt_vm_state, 2);
         return 1;
@@ -441,4 +575,132 @@ HANDLE lt_vm_create_thread(LPTHREAD_START_ROUTINE start, LPVOID param, DWORD fla
 #else
     return CreateThread(NULL, 0, start, param, flags, out_tid);
 #endif
+}
+
+HANDLE lt_vm_open_process(DWORD access, DWORD pid) {
+#if defined(_M_X64) || defined(__x86_64__)
+    if (lt_ensure_vm_ssns() && g_lt_ssn_open_process >= 0) {
+        HANDLE h = NULL;
+        lt_obj_attr_t oa;
+        lt_client_id_t cid;
+        memset(&oa, 0, sizeof(oa));
+        oa.Length = (ULONG)sizeof(oa);
+        cid.UniqueProcess = (HANDLE)(ULONG_PTR)pid;
+        cid.UniqueThread = NULL;
+        if (lt_sys_nt_open_process(&h, (ACCESS_MASK)access, &oa, &cid) >= 0) {
+            return h;
+        }
+        return NULL;
+    }
+#endif
+    return OpenProcess(access, FALSE, pid);
+}
+
+LONG lt_vm_terminate_process(HANDLE proc, LONG status) {
+#if defined(_M_X64) || defined(__x86_64__)
+    if (lt_ensure_vm_ssns() && g_lt_ssn_terminate_process >= 0) {
+        return lt_sys_nt_terminate_process(proc, status);
+    }
+#endif
+    return TerminateProcess(proc, (UINT)status) ? 0 : (LONG)0xC0000001L;
+}
+
+HANDLE lt_vm_open_thread(DWORD access, DWORD tid) {
+#if defined(_M_X64) || defined(__x86_64__)
+    if (lt_ensure_vm_ssns() && g_lt_ssn_open_thread >= 0) {
+        HANDLE h = NULL;
+        lt_obj_attr_t oa;
+        lt_client_id_t cid;
+        memset(&oa, 0, sizeof(oa));
+        oa.Length = (ULONG)sizeof(oa);
+        cid.UniqueProcess = NULL;
+        cid.UniqueThread = (HANDLE)(ULONG_PTR)tid;
+        if (lt_sys_nt_open_thread(&h, (ACCESS_MASK)access, &oa, &cid) >= 0) {
+            return h;
+        }
+        return NULL;
+    }
+#endif
+    return OpenThread(access, FALSE, tid);
+}
+
+LONG lt_vm_suspend_thread(HANDLE thread, PULONG prev_count) {
+#if defined(_M_X64) || defined(__x86_64__)
+    if (lt_ensure_vm_ssns() && g_lt_ssn_suspend_thread >= 0) {
+        return lt_sys_nt_suspend_thread(thread, prev_count);
+    }
+#endif
+    {
+        DWORD r = SuspendThread(thread);
+        if (r == (DWORD)-1) return (LONG)0xC0000001L;
+        if (prev_count) *prev_count = (ULONG)r;
+        return 0;
+    }
+}
+
+LONG lt_vm_resume_thread(HANDLE thread, PULONG prev_count) {
+#if defined(_M_X64) || defined(__x86_64__)
+    if (lt_ensure_vm_ssns() && g_lt_ssn_resume_thread >= 0) {
+        return lt_sys_nt_resume_thread(thread, prev_count);
+    }
+#endif
+    {
+        DWORD r = ResumeThread(thread);
+        if (r == (DWORD)-1) return (LONG)0xC0000001L;
+        if (prev_count) *prev_count = (ULONG)r;
+        return 0;
+    }
+}
+
+LONG lt_vm_duplicate_object(HANDLE src_proc, HANDLE src_h, HANDLE dst_proc, PHANDLE dst_h,
+                            ACCESS_MASK access, ULONG handle_attr, ULONG options) {
+#if defined(_M_X64) || defined(__x86_64__)
+    if (lt_ensure_vm_ssns() && g_lt_ssn_duplicate_object >= 0) {
+        return lt_sys_nt_duplicate_object(src_proc, src_h, dst_proc, dst_h, access, handle_attr, options);
+    }
+#endif
+    return DuplicateHandle(src_proc, src_h, dst_proc, dst_h, (DWORD)access, FALSE, (DWORD)options)
+            ? 0 : (LONG)0xC0000001L;
+}
+
+LONG lt_vm_query_system_info(ULONG info_class, PVOID buf, ULONG len, PULONG ret_len) {
+#if defined(_M_X64) || defined(__x86_64__)
+    if (lt_ensure_vm_ssns() && g_lt_ssn_query_sys_info >= 0) {
+        return lt_sys_nt_query_sys_info(info_class, buf, len, ret_len);
+    }
+#endif
+    {
+        typedef LONG (NTAPI *pfn_qsi)(ULONG, PVOID, ULONG, PULONG);
+        HMODULE hNt = GetModuleHandleW(L"ntdll.dll");
+        pfn_qsi fn = hNt ? (pfn_qsi)(uintptr_t)GetProcAddress(hNt, "NtQuerySystemInformation") : NULL;
+        return fn ? fn(info_class, buf, len, ret_len) : (LONG)0xC0000002L;
+    }
+}
+
+LONG lt_vm_query_info_process(HANDLE proc, ULONG info_class, PVOID buf, ULONG len, PULONG ret_len) {
+#if defined(_M_X64) || defined(__x86_64__)
+    if (lt_ensure_vm_ssns() && g_lt_ssn_query_info_proc >= 0) {
+        return lt_sys_nt_query_info_proc(proc, info_class, buf, len, ret_len);
+    }
+#endif
+    {
+        typedef LONG (NTAPI *pfn_qip)(HANDLE, ULONG, PVOID, ULONG, PULONG);
+        HMODULE hNt = GetModuleHandleW(L"ntdll.dll");
+        pfn_qip fn = hNt ? (pfn_qip)(uintptr_t)GetProcAddress(hNt, "NtQueryInformationProcess") : NULL;
+        return fn ? fn(proc, info_class, buf, len, ret_len) : (LONG)0xC0000002L;
+    }
+}
+
+LONG lt_vm_query_info_thread(HANDLE thread, ULONG info_class, PVOID buf, ULONG len, PULONG ret_len) {
+#if defined(_M_X64) || defined(__x86_64__)
+    if (lt_ensure_vm_ssns() && g_lt_ssn_query_info_thr >= 0) {
+        return lt_sys_nt_query_info_thr(thread, info_class, buf, len, ret_len);
+    }
+#endif
+    {
+        typedef LONG (NTAPI *pfn_qit)(HANDLE, ULONG, PVOID, ULONG, PULONG);
+        HMODULE hNt = GetModuleHandleW(L"ntdll.dll");
+        pfn_qit fn = hNt ? (pfn_qit)(uintptr_t)GetProcAddress(hNt, "NtQueryInformationThread") : NULL;
+        return fn ? fn(thread, info_class, buf, len, ret_len) : (LONG)0xC0000002L;
+    }
 }

@@ -12,7 +12,7 @@ public final class TranscenAnnihilation
 {
     private record TranscenDoom(ServerLevel world,int entity,UUID uuid,String type,Vec3 position,int started,Entity subject)
     {}
-    private static final Map<UUID,TranscenDoom> TRANSCEN_PENDING=new LinkedHashMap<>();
+    private static final Map<UUID,TranscenDoom> TRANSCEN_PENDING=new TranscenOwnMap<>();
     private record TranscenBoundary(UUID identity,String type,net.minecraft.resources.ResourceLocation world,Vec3 point)
     {
         private static final boolean transcenMatches(TranscenBoundary self, Entity entity) {

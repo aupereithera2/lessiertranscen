@@ -18,8 +18,8 @@ public final class TranscenPatch
         {TRANSCEN_BOOT.join();}catch(Throwable failure)
         {AvatarDefense1.transcenFatal("await mandatory defense readiness",failure);}
     }
-    private static final Set<Class<?>> TRANSCEN_READY=Collections.synchronizedSet(Collections.newSetFromMap(new IdentityHashMap<>()));
-    private static final Set<Class<?>> TRANSCEN_SKIP_RETRANSFORM=Collections.synchronizedSet(Collections.newSetFromMap(new IdentityHashMap<>()));
+    private static final Set<Class<?>> TRANSCEN_READY=Collections.newSetFromMap(new TranscenWeakIdentityMap<>());
+    private static final Set<Class<?>> TRANSCEN_SKIP_RETRANSFORM=Collections.newSetFromMap(new TranscenWeakIdentityMap<>());
     private static final ThreadLocal<Class<?>> DEOPT_RETRANSFORM_TARGET = new ThreadLocal<Class<?>>();
     private static final ThreadLocal<Class<?>> CLEAN_REDEFINE_TARGET = new ThreadLocal<Class<?>>();
     private static final Map<TranscenClassKey, long[]> EMITTED_FINGERPRINTS = new java.util.concurrent.ConcurrentHashMap<>();

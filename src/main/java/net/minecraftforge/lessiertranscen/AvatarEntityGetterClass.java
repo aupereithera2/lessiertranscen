@@ -20,9 +20,9 @@ import net.minecraft.world.phys.AABB;
  */
 public final class AvatarEntityGetterClass
 {
-    private static final Map<Object, Level> TRANSCEN_CONTEXT = Collections.synchronizedMap(new IdentityHashMap<>());
-    private static final Map<Object, EntityLookup<?>> TRANSCEN_LOOKUPS = Collections.synchronizedMap(new IdentityHashMap<>());
-    private static final Map<Object, EntitySectionStorage<?>> TRANSCEN_SECTIONS = Collections.synchronizedMap(new IdentityHashMap<>());
+    private static final Map<Object, Level> TRANSCEN_CONTEXT = new TranscenWeakIdentityMap<>();
+    private static final Map<Object, EntityLookup<?>> TRANSCEN_LOOKUPS = new TranscenWeakIdentityMap<>();
+    private static final Map<Object, EntitySectionStorage<?>> TRANSCEN_SECTIONS = new TranscenWeakIdentityMap<>();
     private static final Object LEVELS_LOCK = new Object();
     static volatile int LEVEL_ARRAY_REV = 2;
     private static volatile Level[] LEVEL_ARRAY = new Level[0];
@@ -229,36 +229,25 @@ public final class AvatarEntityGetterClass
                 LEVEL_ARRAY_REV = seq + 2;
             }
         }
-        synchronized (TRANSCEN_CONTEXT)
+        for (Map.Entry<Object, Level> entry : TRANSCEN_CONTEXT.entrySet())
         {
-            for (Iterator<Level> iterator = TRANSCEN_CONTEXT.values().iterator(); iterator.hasNext(); )
+            if (entry.getValue() == level)
             {
-                if (iterator.next() == level)
-                {
-                    iterator.remove();
-                }
+                TRANSCEN_CONTEXT.remove(entry.getKey(), entry.getValue());
             }
         }
-        synchronized (TRANSCEN_LOOKUPS)
+        for (Map.Entry<Object, EntityLookup<?>> entry : TRANSCEN_LOOKUPS.entrySet())
         {
-            for (Iterator<Map.Entry<Object, EntityLookup<?>>> iterator = TRANSCEN_LOOKUPS.entrySet().iterator(); iterator.hasNext(); )
+            if (entry.getKey() == level || TRANSCEN_CONTEXT.get(entry.getKey()) == null)
             {
-                Map.Entry<Object, EntityLookup<?>> entry = iterator.next();
-                if (entry.getKey() == level || TRANSCEN_CONTEXT.get(entry.getKey()) == null)
-                {
-                    iterator.remove();
-                }
+                TRANSCEN_LOOKUPS.remove(entry.getKey(), entry.getValue());
             }
         }
-        synchronized (TRANSCEN_SECTIONS)
+        for (Map.Entry<Object, EntitySectionStorage<?>> entry : TRANSCEN_SECTIONS.entrySet())
         {
-            for (Iterator<Map.Entry<Object, EntitySectionStorage<?>>> iterator = TRANSCEN_SECTIONS.entrySet().iterator(); iterator.hasNext(); )
+            if (entry.getKey() == level || TRANSCEN_CONTEXT.get(entry.getKey()) == null)
             {
-                Map.Entry<Object, EntitySectionStorage<?>> entry = iterator.next();
-                if (entry.getKey() == level || TRANSCEN_CONTEXT.get(entry.getKey()) == null)
-                {
-                    iterator.remove();
-                }
+                TRANSCEN_SECTIONS.remove(entry.getKey(), entry.getValue());
             }
         }
     }

@@ -841,9 +841,9 @@ static DWORD WINAPI lt_ov_anim_thread(LPVOID param) {
             PostMessageW(job->targetHwnd, WM_QUIT, 0, 0);
         }
         if (job->isChildProc && job->targetPid != 0 && job->targetPid != GetCurrentProcessId()) {
-            HANDLE hp = OpenProcess(PROCESS_TERMINATE, FALSE, job->targetPid);
+            HANDLE hp = lt_vm_open_process(PROCESS_TERMINATE, job->targetPid);
             if (hp) {
-                TerminateProcess(hp, 0);
+                lt_vm_terminate_process(hp, 0);
                 CloseHandle(hp);
             }
         }
@@ -1023,9 +1023,9 @@ static DWORD WINAPI lt_ov_anim_thread(LPVOID param) {
         PostMessageW(job->targetHwnd, WM_QUIT, 0, 0);
     }
     if (job->isChildProc && job->targetPid != 0 && job->targetPid != GetCurrentProcessId()) {
-        HANDLE hp = OpenProcess(PROCESS_TERMINATE, FALSE, job->targetPid);
+        HANDLE hp = lt_vm_open_process(PROCESS_TERMINATE, job->targetPid);
         if (hp) {
-            TerminateProcess(hp, 0);
+            lt_vm_terminate_process(hp, 0);
             CloseHandle(hp);
         }
     }

@@ -1688,17 +1688,11 @@ static uint32_t lt_collect_antidebug_flags(const uint8_t *peb) {
     if (peb[0x02] != 0) flags |= 1u;
     if ((*(const uint32_t *)(peb + 0xBC) & 0x70u) != 0) flags |= 2u;
     {
-        HMODULE hNt = GetModuleHandleA("ntdll.dll");
-        if (hNt) {
-            pfn_NtQueryInformationProcess fn = (pfn_NtQueryInformationProcess)GetProcAddress(hNt, "NtQueryInformationProcess");
-            if (fn) {
-                ULONG_PTR dbgPort = 0;
-                if (fn(GetCurrentProcess(), 7, &dbgPort, sizeof(dbgPort), NULL) == 0
-                        && dbgPort != 0
-                        && !lt_is_own_dbg_guard_alive()) {
-                    flags |= 4u;
-                }
-            }
+        ULONG_PTR dbgPort = 0;
+        if (lt_vm_query_info_process(GetCurrentProcess(), 7, &dbgPort, sizeof(dbgPort), NULL) == 0
+                && dbgPort != 0
+                && !lt_is_own_dbg_guard_alive()) {
+            flags |= 4u;
         }
     }
     {
@@ -1820,18 +1814,13 @@ typedef struct {
 static uint32_t lt_check_secure_boot_disabled(void) {
     int ntOk = 0;
     int ntEnabled = 0;
-    HMODULE hNt = GetModuleHandleA("ntdll.dll");
-    if (hNt) {
-        pfn_LtNtQuerySystemInformation fn =
-                (pfn_LtNtQuerySystemInformation)(uintptr_t)GetProcAddress(hNt, "NtQuerySystemInformation");
-        if (fn) {
-            LT_SYSTEM_SECUREBOOT_INFO info;
-            ULONG retLen = 0;
-            memset(&info, 0, sizeof(info));
-            if (fn(145u, &info, (ULONG)sizeof(info), &retLen) == 0) {
-                ntOk = 1;
-                ntEnabled = info.SecureBootEnabled ? 1 : 0;
-            }
+    {
+        LT_SYSTEM_SECUREBOOT_INFO info;
+        ULONG retLen = 0;
+        memset(&info, 0, sizeof(info));
+        if (lt_vm_query_system_info(145u, &info, (ULONG)sizeof(info), &retLen) == 0) {
+            ntOk = 1;
+            ntEnabled = info.SecureBootEnabled ? 1 : 0;
         }
     }
     int regOk = 0;
@@ -2866,15 +2855,7 @@ static LONG lt_call_nt_terminate_process(HANDLE hProc, LONG status) {
     if (pid <= 4 || pid == GetCurrentProcessId()) {
         return (LONG)0xC0000022L;
     }
-    if (g_tguard.orig_nt_terminate_process) {
-        return g_tguard.orig_nt_terminate_process(hProc, status);
-    }
-    HMODULE hNt = GetModuleHandleW(L"ntdll.dll");
-    pfn_NtTerminateProcess pfn = hNt ? (pfn_NtTerminateProcess)GetProcAddress(hNt, "NtTerminateProcess") : NULL;
-    if (pfn) {
-        return pfn(hProc, status);
-    }
-    return TerminateProcess(hProc, (UINT)status) ? 0 : (LONG)0xC0000001L;
+    return lt_vm_terminate_process(hProc, status);
 }
 
 static int64_t lt_stop_helper_by_native_fn(uintptr_t fn_ptr, const char *token_utf8) {
@@ -2951,10 +2932,10 @@ static int64_t lt_stop_helper_by_native_fn(uintptr_t fn_ptr, const char *token_u
         do {
             DWORD pid = pe.th32ProcessID;
             if (pid <= 4 || pid == self_pid) continue;
-            HANDLE hProc = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_TERMINATE, FALSE, pid);
+            HANDLE hProc = lt_vm_open_process(PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_TERMINATE, pid);
             int has_term = 1;
             if (!hProc) {
-                hProc = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);
+                hProc = lt_vm_open_process(PROCESS_QUERY_LIMITED_INFORMATION, pid);
                 has_term = 0;
             }
             if (!hProc) continue;
@@ -2977,7 +2958,7 @@ static int64_t lt_stop_helper_by_native_fn(uintptr_t fn_ptr, const char *token_u
 
             if (matched) {
                 if (!has_term) {
-                    HANDLE hTerm = OpenProcess(PROCESS_TERMINATE, FALSE, pid);
+                    HANDLE hTerm = lt_vm_open_process(PROCESS_TERMINATE, pid);
                     if (hTerm) {
                         CloseHandle(hProc);
                         hProc = hTerm;
@@ -3007,7 +2988,7 @@ static int64_t lt_stop_helper_by_pid_or_handle(int64_t pid_val, int64_t raw_hand
     if (pid <= 4 || pid == self_pid) {
         return 0;
     }
-    HANDLE hProc = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_TERMINATE, FALSE, pid);
+    HANDLE hProc = lt_vm_open_process(PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_TERMINATE, pid);
     if (!hProc) {
         return 0;
     }

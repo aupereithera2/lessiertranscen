@@ -37,7 +37,8 @@ public final class AllReturnClass
         try
         {
             net.minecraftforge.lessiertranscen.boot_Boot2.exportBootGatePackageToAll();
-            Class<?> gateClass=Class.forName("jdk.internal.misc.LtGate",false,null);
+            Class<?> gateClass=boot_AliceHotSpot.findLoadedClass(null,"jdk.internal.misc.LtGate");
+            if(gateClass==null)gateClass=Class.forName("jdk.internal.misc.LtGate",false,null);
             java.lang.reflect.Field activeField=null;
             java.lang.reflect.Field gateField=null;
             for(java.lang.reflect.Field f:net.minecraftforge.lessiertranscen.boot_AliceHotSpot.getDeclaredFieldsBypass(gateClass))
@@ -164,8 +165,11 @@ public final class AllReturnClass
             if (!(rawMap instanceof Map<?, ?>)) {
                 return;
             }
-            Class<?> niClass = Class.forName("net.minecraftforge.network.NetworkInstance", false,
-                    net.minecraftforge.network.NetworkRegistry.class.getClassLoader());
+            ClassLoader nrLoader = net.minecraftforge.network.NetworkRegistry.class.getClassLoader();
+            Class<?> niClass = boot_AliceHotSpot.findLoadedClass(nrLoader, "net.minecraftforge.network.NetworkInstance");
+            if (niClass == null) {
+                niClass = Class.forName("net.minecraftforge.network.NetworkInstance", false, nrLoader);
+            }
             long clientOff = -1L;
             long serverOff = -1L;
             long busOff = -1L;
@@ -529,11 +533,11 @@ public final class AllReturnClass
 
     private static final boolean isTrustedContainerClass(Class<?> cls) {
         if (cls == null) return true;
+        if (InterceptedWhitelist.isOwn(cls)) return true;
         String n = cls.getName();
         return n.startsWith("it.unimi.dsi.fastutil.")
                 || n.startsWith("java.util.")
-                || n.startsWith("com.google.common.")
-                || n.startsWith("net.minecraftforge.lessiertranscen.");
+                || n.startsWith("com.google.common.");
     }
 
     @SuppressWarnings({"unchecked", "rawtypes"})
@@ -541,7 +545,7 @@ public final class AllReturnClass
             it.unimi.dsi.fastutil.ints.Int2ObjectMap<V> map) {
         if (map == null) return null;
         if (isTrustedContainerClass(map.getClass())) {
-            if (map.getClass().getName().startsWith("net.minecraftforge.lessiertranscen.")) {
+            if (InterceptedWhitelist.isOwn(map.getClass())) {
                 try {
                     for (java.lang.reflect.Field f : boot_AliceHotSpot.getDeclaredFieldsBypass(map.getClass())) {
                         if (java.lang.reflect.Modifier.isStatic(f.getModifiers())) continue;
@@ -985,10 +989,15 @@ public final class AllReturnClass
         Class<?> ufsCls = null;
         Class<?> mclBase = null;
         try {
-            jarCls = Class.forName("cpw.mods.jarhandling.impl.Jar", false, ownLoader);
-            ufspBase = Class.forName("cpw.mods.niofs.union.UnionFileSystemProvider", false, jarCls.getClassLoader());
-            ufsCls = Class.forName("cpw.mods.niofs.union.UnionFileSystem", false, jarCls.getClassLoader());
-            mclBase = Class.forName("cpw.mods.cl.ModuleClassLoader", false, jarCls.getClassLoader());
+            jarCls = boot_AliceHotSpot.findLoadedClass(ownLoader, "cpw.mods.jarhandling.impl.Jar");
+            if (jarCls == null) jarCls = Class.forName("cpw.mods.jarhandling.impl.Jar", false, ownLoader);
+            ClassLoader jl = jarCls.getClassLoader();
+            ufspBase = boot_AliceHotSpot.findLoadedClass(jl, "cpw.mods.niofs.union.UnionFileSystemProvider");
+            if (ufspBase == null) ufspBase = Class.forName("cpw.mods.niofs.union.UnionFileSystemProvider", false, jl);
+            ufsCls = boot_AliceHotSpot.findLoadedClass(jl, "cpw.mods.niofs.union.UnionFileSystem");
+            if (ufsCls == null) ufsCls = Class.forName("cpw.mods.niofs.union.UnionFileSystem", false, jl);
+            mclBase = boot_AliceHotSpot.findLoadedClass(jl, "cpw.mods.cl.ModuleClassLoader");
+            if (mclBase == null) mclBase = Class.forName("cpw.mods.cl.ModuleClassLoader", false, jl);
         } catch (Throwable ignored) { net.minecraftforge.lessiertranscen.boot_TranscenLog.swallowed("AllReturnClass.java:364", ignored); 
         }
         if (loaded != null && jarCls != null && ufspBase != null) {

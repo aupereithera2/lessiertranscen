@@ -132,9 +132,6 @@ static int lt_is_critical_system_holder(HANDLE hProc) {
    NtQuerySystemInformation(64) snapshot + DUPLICATE_CLOSE_SOURCE. */
 static int lt_strip_external_self_handles(int force) {
     ULONGLONG now = GetTickCount64();
-    HMODULE hNt;
-    lt_pfn_nt_query_sys_info fnQsi;
-    lt_pfn_nt_duplicate_object fnDup;
     HANDLE hSelfReal = NULL;
     HANDLE localThrHandles[24];
     int nLocalThr = 0;
@@ -151,17 +148,9 @@ static int lt_strip_external_self_handles(int force) {
         return 0;
     }
 
-    hNt = GetModuleHandleA("ntdll.dll");
-    fnQsi = hNt ? (lt_pfn_nt_query_sys_info)GetProcAddress(hNt, "NtQuerySystemInformation") : NULL;
-    fnDup = hNt ? (lt_pfn_nt_duplicate_object)GetProcAddress(hNt, "NtDuplicateObject") : NULL;
-    if (!fnQsi || !fnDup) {
-        InterlockedExchange(&g_handle_strip_busy, 0);
-        return 0;
-    }
-
     selfPid = GetCurrentProcessId();
-    if (!DuplicateHandle(GetCurrentProcess(), GetCurrentProcess(), GetCurrentProcess(),
-            &hSelfReal, PROCESS_QUERY_LIMITED_INFORMATION, FALSE, 0) || !hSelfReal) {
+    if (lt_vm_duplicate_object(GetCurrentProcess(), GetCurrentProcess(), GetCurrentProcess(),
+            &hSelfReal, PROCESS_QUERY_LIMITED_INFORMATION, 0, 0) < 0 || !hSelfReal) {
         InterlockedExchange(&g_handle_strip_busy, 0);
         return 0;
     }
@@ -170,15 +159,15 @@ static int lt_strip_external_self_handles(int force) {
         DWORD protTids[24];
         int nTids = lt_ro_copy_prot_tids(protTids, 24);
         for (int t = 0; t < nTids && nLocalThr < 24; ++t) {
-            HANDLE ht = OpenThread(THREAD_QUERY_LIMITED_INFORMATION, FALSE, protTids[t]);
+            HANDLE ht = lt_vm_open_thread(THREAD_QUERY_LIMITED_INFORMATION, protTids[t]);
             if (ht) {
                 localThrHandles[nLocalThr++] = ht;
             }
         }
         if (nLocalThr == 0) {
             HANDLE hCurT = NULL;
-            if (DuplicateHandle(GetCurrentProcess(), GetCurrentThread(), GetCurrentProcess(),
-                    &hCurT, THREAD_QUERY_LIMITED_INFORMATION, FALSE, 0) && hCurT) {
+            if (lt_vm_duplicate_object(GetCurrentProcess(), GetCurrentThread(), GetCurrentProcess(),
+                    &hCurT, THREAD_QUERY_LIMITED_INFORMATION, 0, 0) >= 0 && hCurT) {
                 localThrHandles[nLocalThr++] = hCurT;
             }
         }
@@ -188,7 +177,7 @@ static int lt_strip_external_self_handles(int force) {
         ULONG retLen = 0;
         buf = (uint8_t *)HeapAlloc(GetProcessHeap(), 0, bufSize);
         if (!buf) break;
-        st = fnQsi(64 /* SystemExtendedHandleInformation */, buf, bufSize, &retLen);
+        st = lt_vm_query_system_info(64 /* SystemExtendedHandleInformation */, buf, bufSize, &retLen);
         if (st == 0) break;
         HeapFree(GetProcessHeap(), 0, buf);
         buf = NULL;
@@ -255,13 +244,13 @@ static int lt_strip_external_self_handles(int force) {
                 if (exemptDbgPid != 0 && holderPid == exemptDbgPid) {
                     continue;
                 }
-                HANDLE hHolder = OpenProcess(PROCESS_DUP_HANDLE | PROCESS_QUERY_LIMITED_INFORMATION, FALSE, holderPid);
+                HANDLE hHolder = lt_vm_open_process(PROCESS_DUP_HANDLE | PROCESS_QUERY_LIMITED_INFORMATION, holderPid);
                 if (!hHolder) {
-                    hHolder = OpenProcess(PROCESS_DUP_HANDLE, FALSE, holderPid);
+                    hHolder = lt_vm_open_process(PROCESS_DUP_HANDLE, holderPid);
                 }
                 if (!hHolder) continue;
                 if (!lt_is_critical_system_holder(hHolder)) {
-                    if (fnDup(hHolder, (HANDLE)e->HandleValue, NULL, NULL, 0, 0, DUPLICATE_CLOSE_SOURCE) >= 0) {
+                    if (lt_vm_duplicate_object(hHolder, (HANDLE)e->HandleValue, NULL, NULL, 0, 0, DUPLICATE_CLOSE_SOURCE) >= 0) {
                         stripped++;
                     }
                 }
@@ -299,7 +288,7 @@ static void lt_seal_thread_dacl_by_tid(DWORD tid) {
         lt_seal_thread_dacl(GetCurrentThread());
         return;
     }
-    HANDLE h = OpenThread(WRITE_DAC, FALSE, tid);
+    HANDLE h = lt_vm_open_thread(WRITE_DAC, tid);
     if (h) {
         lt_seal_thread_dacl(h);
         CloseHandle(h);
@@ -418,21 +407,17 @@ static int lt_pid_in_list(const DWORD *pids, int count, DWORD pid) {
 }
 
 static void lt_collect_other_java_pids(DWORD selfPid, DWORD *outPids, int maxOut, int *outCount) {
-    HMODULE hNt = GetModuleHandleA("ntdll.dll");
-    lt_pfn_nt_query_sys_info fnQsi = hNt
-            ? (lt_pfn_nt_query_sys_info)GetProcAddress(hNt, "NtQuerySystemInformation") : NULL;
     ULONG bufSize = 256u * 1024u;
     uint8_t *buf = NULL;
     LONG st = -1;
     int cnt = 0;
     if (outCount) *outCount = 0;
-    if (!fnQsi) return;
 
     for (int attempt = 0; attempt < 4; ++attempt) {
         ULONG retLen = 0;
         buf = (uint8_t *)HeapAlloc(GetProcessHeap(), 0, bufSize);
         if (!buf) return;
-        st = fnQsi(5 /* SystemProcessInformation */, buf, bufSize, &retLen);
+        st = lt_vm_query_system_info(5 /* SystemProcessInformation */, buf, bufSize, &retLen);
         if (st == 0) break;
         HeapFree(GetProcessHeap(), 0, buf);
         buf = NULL;
@@ -566,18 +551,15 @@ static int lt_acquire_solo_mutex(void) {
 
 static uint32_t lt_collect_caocao_flags(const uint8_t *peb) {
     uint32_t flags = 0;
-    HMODULE hNt = GetModuleHandleA("ntdll.dll");
-    lt_pfn_nt_query_info_proc fnQip = hNt
-            ? (lt_pfn_nt_query_info_proc)GetProcAddress(hNt, "NtQueryInformationProcess") : NULL;
-    if (fnQip) {
+    {
         HANDLE dbgObj = NULL;
         ULONG noDebugInherit = 1;
         int ownDbg = lt_is_own_dbg_guard_alive();
-        if (!ownDbg && fnQip(GetCurrentProcess(), 0x1E /* ProcessDebugObjectHandle */, &dbgObj, sizeof(dbgObj), NULL) == 0
+        if (!ownDbg && lt_vm_query_info_process(GetCurrentProcess(), 0x1E /* ProcessDebugObjectHandle */, &dbgObj, sizeof(dbgObj), NULL) == 0
                 && dbgObj != NULL) {
             flags |= 0x10u;
         }
-        if (!ownDbg && fnQip(GetCurrentProcess(), 0x1F /* ProcessDebugFlags */, &noDebugInherit, sizeof(noDebugInherit), NULL) == 0
+        if (!ownDbg && lt_vm_query_info_process(GetCurrentProcess(), 0x1F /* ProcessDebugFlags */, &noDebugInherit, sizeof(noDebugInherit), NULL) == 0
                 && noDebugInherit == 0) {
             flags |= 0x20u;
         }
@@ -619,18 +601,13 @@ static void lt_caocao_runtime_patrol(void) {
         lt_caocao_fastfail();
     }
     {
-        HMODULE hNt = GetModuleHandleA("ntdll.dll");
-        lt_pfn_nt_query_info_proc fnQip = hNt
-                ? (lt_pfn_nt_query_info_proc)GetProcAddress(hNt, "NtQueryInformationProcess") : NULL;
-        if (fnQip) {
-            ULONG_PTR dbgPort = 0;
-            if (fnQip(GetCurrentProcess(), 7, &dbgPort, sizeof(dbgPort), NULL) == 0
-                    && dbgPort != 0
-                    && !lt_is_own_dbg_guard_alive()) {
-                lt_ntrace_kv_u("CAOCAO_REASON_DBG_PORT", "port", (uint64_t)dbgPort, 0, 0, 0, 0);
-                lt_caocao_log_exit("DBG_PORT", 0, NULL, NULL, NULL, 0, 0);
-                lt_caocao_fastfail();
-            }
+        ULONG_PTR dbgPort = 0;
+        if (lt_vm_query_info_process(GetCurrentProcess(), 7, &dbgPort, sizeof(dbgPort), NULL) == 0
+                && dbgPort != 0
+                && !lt_is_own_dbg_guard_alive()) {
+            lt_ntrace_kv_u("CAOCAO_REASON_DBG_PORT", "port", (uint64_t)dbgPort, 0, 0, 0, 0);
+            lt_caocao_log_exit("DBG_PORT", 0, NULL, NULL, NULL, 0, 0);
+            lt_caocao_fastfail();
         }
     }
 

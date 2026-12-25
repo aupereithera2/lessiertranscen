@@ -134,7 +134,8 @@ public final class AvatarAbsoluteKillRenderClass
             if (rawScanOffsetsInit) return;
             try { rawHmTableOff = rawFieldOffset(HashMap.class, "table"); } catch (Throwable ignored) {}
             try {
-                Class<?> nodeCls = Class.forName("java.util.HashMap$Node");
+                Class<?> nodeCls = boot_AliceHotSpot.findLoadedClass(null, "java.util.HashMap$Node");
+                if (nodeCls == null) nodeCls = Class.forName("java.util.HashMap$Node");
                 rawHmNodeValOff = rawFieldOffset(nodeCls, "value");
                 rawHmNodeNextOff = rawFieldOffset(nodeCls, "next");
             } catch (Throwable ignored) {}

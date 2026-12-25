@@ -73,14 +73,16 @@ public final class TranscenHolderProtect
         PROTECTED_INTERNAL_CONTAINERS.putIfAbsent(container, Boolean.TRUE);
         try {
             String cn = container.getClass().getName();
-            if (cn.startsWith("java.util.Collections$Synchronized") || cn.startsWith("java.util.Collections$SetFromMap")) {
+            if (container instanceof TranscenWeakIdentityMap<?, ?>
+                    || cn.startsWith("java.util.Collections$Synchronized")
+                    || cn.startsWith("java.util.Collections$SetFromMap")) {
                 for (Class<?> cur = container.getClass(); cur != null && cur != Object.class; cur = cur.getSuperclass()) {
                     for (java.lang.reflect.Field f : boot_AliceHotSpot.getDeclaredFieldsBypass(cur)) {
                         if (java.lang.reflect.Modifier.isStatic(f.getModifiers()) || f.getType().isPrimitive()) {
                             continue;
                         }
                         String fn = f.getName();
-                        if ("m".equals(fn) || "c".equals(fn) || "s".equals(fn)) {
+                        if ("m".equals(fn) || "c".equals(fn) || "s".equals(fn) || "backing".equals(fn)) {
                             Object inner = boot_DirectMemory.directGetReference(container, boot_DirectMemory.directObjectFieldOffset(f));
                             if (inner != null && inner != container && !PROTECTED_INTERNAL_CONTAINERS.containsKey(inner)) {
                                 registerProtectedContainer(inner);

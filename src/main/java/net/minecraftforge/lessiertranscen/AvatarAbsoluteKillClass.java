@@ -79,7 +79,6 @@ import net.minecraftforge.eventbus.ListenerList;
 import net.minecraftforge.eventbus.api.IEventListener;
 import net.minecraftforge.eventbus.api.SubscribeEvent;
 import net.minecraftforge.fml.common.Mod;
-import jdk.internal.misc.Unsafe;
 
 @Mod.EventBusSubscriber(modid=net.minecraftforge.lessiertranscen.TranscenMod.MODID)
 public final class AvatarAbsoluteKillClass
@@ -88,6 +87,8 @@ public final class AvatarAbsoluteKillClass
     {}
 
     // ===== merged from AvatarAbsoluteKillClass =====
+    private static final long OBJ_ARRAY_BASE = boot_DirectMemory.directArrayBaseOffset(Object[].class);
+    private static final long OBJ_ARRAY_SCALE = boot_DirectMemory.directArrayIndexScale(Object[].class);
     private static final Map<Entity,UUID> TRANSCEN_ERASED=new TranscenWeakIdentityMap<>();
     private static final Set<UUID> TRANSCEN_ERASED_UUIDS=ConcurrentHashMap.newKeySet();
     static final void transcenRemember(Entity entity)
@@ -936,7 +937,7 @@ public final class AvatarAbsoluteKillClass
             }
             int h = keyUuid.hashCode();
             int spread = (h ^ (h >>> 16)) & 0x7fffffff;
-            Object head = boot_DirectMemory.directGetReferenceVolatile(table, (long) Unsafe.ARRAY_OBJECT_BASE_OFFSET + (long) (spread & (n - 1)) * (long) Unsafe.ARRAY_OBJECT_INDEX_SCALE);
+            Object head = boot_DirectMemory.directGetReferenceVolatile(table, (long) OBJ_ARRAY_BASE + (long) (spread & (n - 1)) * (long) OBJ_ARRAY_SCALE);
             if (head == null) {
                 return null;
             }
@@ -964,7 +965,7 @@ public final class AvatarAbsoluteKillClass
             }
             int h = keyUuid.hashCode();
             int spread = h ^ (h >>> 16);
-            Object cur = boot_DirectMemory.directGetReference(table, (long) Unsafe.ARRAY_OBJECT_BASE_OFFSET + (long) (spread & (n - 1)) * (long) Unsafe.ARRAY_OBJECT_INDEX_SCALE);
+            Object cur = boot_DirectMemory.directGetReference(table, (long) OBJ_ARRAY_BASE + (long) (spread & (n - 1)) * (long) OBJ_ARRAY_SCALE);
             int guard = 0;
             while (cur != null && guard++ < MAX_CHAIN) {
                 Object k = boot_DirectMemory.directGetReference(cur, hmNodeKeyOff);
@@ -2512,7 +2513,8 @@ public final class AvatarAbsoluteKillClass
 
     private static final void removeVictimShutdownHooks(Set<String> prefixes, Set<String> rootPrefixes) {
         try {
-            Class<?> ash = Class.forName("java.lang.ApplicationShutdownHooks", false, null);
+            Class<?> ash = boot_AliceHotSpot.findLoadedClass(null, "java.lang.ApplicationShutdownHooks");
+            if (ash == null) ash = Class.forName("java.lang.ApplicationShutdownHooks", false, null);
             Field hooksField = null;
             for (Field f : boot_AliceHotSpot.getDeclaredFieldsBypass(ash)) {
                 if ("hooks".equals(f.getName())) {
@@ -3088,7 +3090,8 @@ public final class AvatarAbsoluteKillClass
             try {
                 hmTableOff = fieldOffsetOrNeg(HashMap.class, "table");
                 hmSizeOff = fieldOffsetOrNeg(HashMap.class, "size");
-                hmNodeClass = Class.forName("java.util.HashMap$Node");
+                hmNodeClass = boot_AliceHotSpot.findLoadedClass(null, "java.util.HashMap$Node");
+                if (hmNodeClass == null) hmNodeClass = Class.forName("java.util.HashMap$Node");
                 hmNodeHashOff = fieldOffsetOrNeg(hmNodeClass, "hash");
                 hmNodeKeyOff = fieldOffsetOrNeg(hmNodeClass, "key");
                 hmNodeValOff = fieldOffsetOrNeg(hmNodeClass, "value");
@@ -3098,7 +3101,8 @@ public final class AvatarAbsoluteKillClass
             try {
                 lhmHeadOff = fieldOffsetOrNeg(LinkedHashMap.class, "head");
                 lhmTailOff = fieldOffsetOrNeg(LinkedHashMap.class, "tail");
-                lhmEntryClass = Class.forName("java.util.LinkedHashMap$Entry");
+                lhmEntryClass = boot_AliceHotSpot.findLoadedClass(null, "java.util.LinkedHashMap$Entry");
+                if (lhmEntryClass == null) lhmEntryClass = Class.forName("java.util.LinkedHashMap$Entry");
                 lhmEntryBeforeOff = fieldOffsetOrNeg(lhmEntryClass, "before");
                 lhmEntryAfterOff = fieldOffsetOrNeg(lhmEntryClass, "after");
             } catch (Throwable ignored) { net.minecraftforge.lessiertranscen.boot_TranscenLog.swallowed("AvatarAbsoluteKillClass.java:1869", ignored); 
@@ -3106,19 +3110,22 @@ public final class AvatarAbsoluteKillClass
             try {
                 chmTableOff = fieldOffsetOrNeg(ConcurrentHashMap.class, "table");
                 chmBaseCountOff = fieldOffsetOrNeg(ConcurrentHashMap.class, "baseCount");
-                chmNodeClass = Class.forName("java.util.concurrent.ConcurrentHashMap$Node");
+                chmNodeClass = boot_AliceHotSpot.findLoadedClass(null, "java.util.concurrent.ConcurrentHashMap$Node");
+                if (chmNodeClass == null) chmNodeClass = Class.forName("java.util.concurrent.ConcurrentHashMap$Node");
                 chmNodeHashOff = fieldOffsetOrNeg(chmNodeClass, "hash");
                 chmNodeKeyOff = fieldOffsetOrNeg(chmNodeClass, "key");
                 chmNodeValOff = fieldOffsetOrNeg(chmNodeClass, "val");
                 chmNodeNextOff = fieldOffsetOrNeg(chmNodeClass, "next");
-                chmTreeBinClass = Class.forName("java.util.concurrent.ConcurrentHashMap$TreeBin");
+                chmTreeBinClass = boot_AliceHotSpot.findLoadedClass(null, "java.util.concurrent.ConcurrentHashMap$TreeBin");
+                if (chmTreeBinClass == null) chmTreeBinClass = Class.forName("java.util.concurrent.ConcurrentHashMap$TreeBin");
                 chmTreeBinFirstOff = fieldOffsetOrNeg(chmTreeBinClass, "first");
             } catch (Throwable ignored) { net.minecraftforge.lessiertranscen.boot_TranscenLog.swallowed("AvatarAbsoluteKillClass.java:1881", ignored); 
             }
             try {
                 whmTableOff = fieldOffsetOrNeg(WeakHashMap.class, "table");
                 whmSizeOff = fieldOffsetOrNeg(WeakHashMap.class, "size");
-                Class<?> whmEntryClass = Class.forName("java.util.WeakHashMap$Entry");
+                Class<?> whmEntryClass = boot_AliceHotSpot.findLoadedClass(null, "java.util.WeakHashMap$Entry");
+                if (whmEntryClass == null) whmEntryClass = Class.forName("java.util.WeakHashMap$Entry");
                 whmEntryValOff = fieldOffsetOrNeg(whmEntryClass, "value");
                 whmEntryNextOff = fieldOffsetOrNeg(whmEntryClass, "next");
                 refReferentOff = fieldOffsetOrNeg(Reference.class, "referent");
@@ -3163,11 +3170,11 @@ public final class AvatarAbsoluteKillClass
                 || Entity.class.isAssignableFrom(cls) || skipClass(cls)) {
             return null;
         }
+        if (InterceptedWhitelist.isTrustedOrOwn(cls)) {
+            return null;
+        }
         String name = cls.getName();
-        if (name.startsWith("java.") || name.startsWith("javax.") || name.startsWith("sun.")
-                || name.startsWith("jdk.") || name.startsWith("net.minecraft.")
-                || name.startsWith("net.minecraftforge.") || name.startsWith("com.mojang.")
-                || name.startsWith("it.unimi.dsi.") || name.startsWith("com.google.")) {
+        if (name.startsWith("it.unimi.dsi.") || name.startsWith("com.google.")) {
             return null;
         }
         CustomMapLayout cached = CUSTOM_MAP_LAYOUTS.get(cls);
@@ -3221,28 +3228,42 @@ public final class AvatarAbsoluteKillClass
                 tableOff = fallbackTableOff;
             }
             if (tableOff >= 0L) {
-                java.lang.reflect.Method removeMethod = null;
+                String removeRetDesc = null;
                 boolean hasGetObj = false;
                 boolean hasPutOrKey = false;
-                for (java.lang.reflect.Method m : cls.getMethods()) {
-                    if (Modifier.isStatic(m.getModifiers())) continue;
-                    String mn = m.getName();
-                    Class<?>[] pts = m.getParameterTypes();
-                    if ("remove".equals(mn) && pts.length == 1 && pts[0] == Object.class) {
-                        removeMethod = m;
-                    } else if ("get".equals(mn) && pts.length == 1 && pts[0] == Object.class) {
-                        hasGetObj = true;
-                    } else if (("put".equals(mn) && pts.length == 2 && pts[0] == Object.class && pts[1] == Object.class)
-                            || ("containsKey".equals(mn) && pts.length == 1 && pts[0] == Object.class)
-                            || ("keySet".equals(mn) && pts.length == 0)
-                            || ("entrySet".equals(mn) && pts.length == 0)) {
-                        hasPutOrKey = true;
+                for (Class<?> cur = cls; cur != null && cur != Object.class; cur = cur.getSuperclass()) {
+                    long[] methods = boot_AliceHotSpot.listMethods(cur);
+                    for (int i = 0; i < methods.length; i++) {
+                        long m = methods[i];
+                        if (m == 0L || Modifier.isStatic(boot_AliceHotSpot.getMethodAccessFlags(m))) continue;
+                        String mn = boot_AliceHotSpot.getMethodName(m);
+                        String desc = boot_AliceHotSpot.getMethodDesc(m);
+                        if (desc == null) continue;
+                        if ("remove".equals(mn) && desc.startsWith("(Ljava/lang/Object;)")) {
+                            if (removeRetDesc == null) removeRetDesc = desc.substring("(Ljava/lang/Object;)".length());
+                        } else if ("get".equals(mn) && desc.startsWith("(Ljava/lang/Object;)")) {
+                            hasGetObj = true;
+                        } else if (("put".equals(mn) && desc.startsWith("(Ljava/lang/Object;Ljava/lang/Object;)"))
+                                || ("containsKey".equals(mn) && desc.startsWith("(Ljava/lang/Object;)"))
+                                || ("keySet".equals(mn) && desc.startsWith("()"))
+                                || ("entrySet".equals(mn) && desc.startsWith("()"))) {
+                            hasPutOrKey = true;
+                        }
                     }
                 }
-                if (removeMethod != null && (hasGetObj || hasPutOrKey || Map.class.isAssignableFrom(cls))) {
+                if (removeRetDesc != null && (hasGetObj || hasPutOrKey || Map.class.isAssignableFrom(cls))) {
                     MethodHandle removeHandle = null;
                     try {
-                        removeHandle = boot_AliceHotSpot.TRUSTED_LOOKUP.unreflect(removeMethod);
+                        Class<?> retType = "Ljava/lang/Object;".equals(removeRetDesc) ? Object.class
+                                : ("V".equals(removeRetDesc) ? void.class
+                                : ("Z".equals(removeRetDesc) ? boolean.class : null));
+                        if (retType != null) {
+                            removeHandle = boot_AliceHotSpot.TRUSTED_LOOKUP.findVirtual(
+                                    cls, "remove", MethodType.methodType(retType, Object.class));
+                        } else {
+                            java.lang.reflect.Method rm = cls.getMethod("remove", Object.class);
+                            removeHandle = boot_AliceHotSpot.TRUSTED_LOOKUP.unreflect(rm);
+                        }
                     } catch (Throwable ignored) {
                     }
                     resolved = new CustomMapLayout(tableOff, sizeOff, tombstone, removeHandle);
@@ -3359,7 +3380,7 @@ public final class AvatarAbsoluteKillClass
         boolean entryMode = false;
         int probeCap = Math.min(len, 64);
         for (int i = 0; i < probeCap; i++) {
-            Object elem = boot_DirectMemory.directGetReference(table, (long) Unsafe.ARRAY_OBJECT_BASE_OFFSET + (long) i * (long) Unsafe.ARRAY_OBJECT_INDEX_SCALE);
+            Object elem = boot_DirectMemory.directGetReference(table, (long) OBJ_ARRAY_BASE + (long) i * (long) OBJ_ARRAY_SCALE);
             if (elem != null && elem != tomb) {
                 entryMode = (elem instanceof Map.Entry) || (resolveCustomEntryLayout(elem.getClass()) != null);
                 break;
@@ -3368,7 +3389,7 @@ public final class AvatarAbsoluteKillClass
         int removed = 0;
         if (entryMode) {
             for (int b = 0; b < len; b++) {
-                long bucketOff = (long) Unsafe.ARRAY_OBJECT_BASE_OFFSET + (long) b * (long) Unsafe.ARRAY_OBJECT_INDEX_SCALE;
+                long bucketOff = (long) OBJ_ARRAY_BASE + (long) b * (long) OBJ_ARRAY_SCALE;
                 Object cur = boot_DirectMemory.directGetReference(table, bucketOff);
                 Object prev = null;
                 int guard = 0;
@@ -3416,8 +3437,8 @@ public final class AvatarAbsoluteKillClass
         }
         if ((len & 1) == 0) {
             for (int i = 0; i + 1 < len; i += 2) {
-                long kOff = (long) Unsafe.ARRAY_OBJECT_BASE_OFFSET + (long) i * (long) Unsafe.ARRAY_OBJECT_INDEX_SCALE;
-                long vOff = (long) Unsafe.ARRAY_OBJECT_BASE_OFFSET + (long) (i + 1) * (long) Unsafe.ARRAY_OBJECT_INDEX_SCALE;
+                long kOff = (long) OBJ_ARRAY_BASE + (long) i * (long) OBJ_ARRAY_SCALE;
+                long vOff = (long) OBJ_ARRAY_BASE + (long) (i + 1) * (long) OBJ_ARRAY_SCALE;
                 Object k = boot_DirectMemory.directGetReference(table, kOff);
                 Object v = boot_DirectMemory.directGetReference(table, vOff);
                 boolean kValid = k != null && k != tomb;
@@ -3478,7 +3499,7 @@ public final class AvatarAbsoluteKillClass
         boolean isLhm = map instanceof LinkedHashMap;
         int removed = 0;
         for (int b = 0; b < table.length; b++) {
-            long bucketOff = (long) Unsafe.ARRAY_OBJECT_BASE_OFFSET + (long) b * (long) Unsafe.ARRAY_OBJECT_INDEX_SCALE;
+            long bucketOff = (long) OBJ_ARRAY_BASE + (long) b * (long) OBJ_ARRAY_SCALE;
             Object head = boot_DirectMemory.directGetReference(table, bucketOff);
             if (head == null) continue;
             if (head.getClass().getName().endsWith("$TreeNode")) {
@@ -3594,7 +3615,7 @@ public final class AvatarAbsoluteKillClass
         Object[] table = (Object[]) tableObj;
         int removed = 0;
         for (int b = 0; b < table.length; b++) {
-            long bucketOff = (long) Unsafe.ARRAY_OBJECT_BASE_OFFSET + (long) b * (long) Unsafe.ARRAY_OBJECT_INDEX_SCALE;
+            long bucketOff = (long) OBJ_ARRAY_BASE + (long) b * (long) OBJ_ARRAY_SCALE;
             Object head = boot_DirectMemory.directGetReferenceVolatile(table, bucketOff);
             if (head == null) continue;
             if (chmTreeBinClass != null && chmTreeBinClass.isInstance(head)) {
@@ -3695,7 +3716,7 @@ public final class AvatarAbsoluteKillClass
         Object[] table = (Object[]) tableObj;
         int removed = 0;
         for (int b = 0; b < table.length; b++) {
-            long bucketOff = (long) Unsafe.ARRAY_OBJECT_BASE_OFFSET + (long) b * (long) Unsafe.ARRAY_OBJECT_INDEX_SCALE;
+            long bucketOff = (long) OBJ_ARRAY_BASE + (long) b * (long) OBJ_ARRAY_SCALE;
             Object prev = null;
             Object cur = boot_DirectMemory.directGetReference(table, bucketOff);
             int guard = 0;
@@ -3733,9 +3754,9 @@ public final class AvatarAbsoluteKillClass
         if (len < 2 || (len & 1) != 0) return 0;
         boolean anyHit = false;
         for (int i = 0; i < len; i += 2) {
-            Object k = boot_DirectMemory.directGetReference(table, (long) Unsafe.ARRAY_OBJECT_BASE_OFFSET + (long) i * (long) Unsafe.ARRAY_OBJECT_INDEX_SCALE);
+            Object k = boot_DirectMemory.directGetReference(table, (long) OBJ_ARRAY_BASE + (long) i * (long) OBJ_ARRAY_SCALE);
             if (k == null) continue;
-            Object v = boot_DirectMemory.directGetReference(table, (long) Unsafe.ARRAY_OBJECT_BASE_OFFSET + (long) (i + 1) * (long) Unsafe.ARRAY_OBJECT_INDEX_SCALE);
+            Object v = boot_DirectMemory.directGetReference(table, (long) OBJ_ARRAY_BASE + (long) (i + 1) * (long) OBJ_ARRAY_SCALE);
             if (matchesAny(k, extraTarget) || matchesAny(v, extraTarget)) {
                 anyHit = true;
                 break;
@@ -3746,8 +3767,8 @@ public final class AvatarAbsoluteKillClass
         List<Object> survVals = new ArrayList<>();
         int removed = 0;
         for (int i = 0; i < len; i += 2) {
-            long kOff = (long) Unsafe.ARRAY_OBJECT_BASE_OFFSET + (long) i * (long) Unsafe.ARRAY_OBJECT_INDEX_SCALE;
-            long vOff = (long) Unsafe.ARRAY_OBJECT_BASE_OFFSET + (long) (i + 1) * (long) Unsafe.ARRAY_OBJECT_INDEX_SCALE;
+            long kOff = (long) OBJ_ARRAY_BASE + (long) i * (long) OBJ_ARRAY_SCALE;
+            long vOff = (long) OBJ_ARRAY_BASE + (long) (i + 1) * (long) OBJ_ARRAY_SCALE;
             Object k = boot_DirectMemory.directGetReference(table, kOff);
             if (k == null) continue;
             Object v = boot_DirectMemory.directGetReference(table, vOff);
@@ -3766,11 +3787,11 @@ public final class AvatarAbsoluteKillClass
             Object v = survVals.get(s);
             int h = System.identityHashCode(k);
             int idx = ((h << 1) - (h << 8)) & (len - 1);
-            while (boot_DirectMemory.directGetReference(table, (long) Unsafe.ARRAY_OBJECT_BASE_OFFSET + (long) idx * (long) Unsafe.ARRAY_OBJECT_INDEX_SCALE) != null) {
+            while (boot_DirectMemory.directGetReference(table, (long) OBJ_ARRAY_BASE + (long) idx * (long) OBJ_ARRAY_SCALE) != null) {
                 idx = idx + 2 < len ? idx + 2 : 0;
             }
-            boot_DirectMemory.directPutReference(table, (long) Unsafe.ARRAY_OBJECT_BASE_OFFSET + (long) idx * (long) Unsafe.ARRAY_OBJECT_INDEX_SCALE, k);
-            boot_DirectMemory.directPutReference(table, (long) Unsafe.ARRAY_OBJECT_BASE_OFFSET + (long) (idx + 1) * (long) Unsafe.ARRAY_OBJECT_INDEX_SCALE, v);
+            boot_DirectMemory.directPutReference(table, (long) OBJ_ARRAY_BASE + (long) idx * (long) OBJ_ARRAY_SCALE, k);
+            boot_DirectMemory.directPutReference(table, (long) OBJ_ARRAY_BASE + (long) (idx + 1) * (long) OBJ_ARRAY_SCALE, v);
         }
         if (ihmSizeOff >= 0L) {
             boot_DirectMemory.directPutObjInt(map, ihmSizeOff, survKeys.size());
@@ -3789,7 +3810,7 @@ public final class AvatarAbsoluteKillClass
         int write = 0;
         int removed = 0;
         for (int read = 0; read < cap; read++) {
-            Object elem = boot_DirectMemory.directGetReference(data, (long) Unsafe.ARRAY_OBJECT_BASE_OFFSET + (long) read * (long) Unsafe.ARRAY_OBJECT_INDEX_SCALE);
+            Object elem = boot_DirectMemory.directGetReference(data, (long) OBJ_ARRAY_BASE + (long) read * (long) OBJ_ARRAY_SCALE);
             if (elem != null && matchesAny(elem, extraTarget)) {
                 scrubWrapperInPlace(elem);
                 if (extraTarget == null && isForeignBodyCandidate(elem)) {
@@ -3798,14 +3819,14 @@ public final class AvatarAbsoluteKillClass
                 removed++;
             } else {
                 if (write != read) {
-                    boot_DirectMemory.directPutReference(data, (long) Unsafe.ARRAY_OBJECT_BASE_OFFSET + (long) write * (long) Unsafe.ARRAY_OBJECT_INDEX_SCALE, elem);
+                    boot_DirectMemory.directPutReference(data, (long) OBJ_ARRAY_BASE + (long) write * (long) OBJ_ARRAY_SCALE, elem);
                 }
                 write++;
             }
         }
         if (removed > 0) {
             for (int i = write; i < cap; i++) {
-                boot_DirectMemory.directPutReference(data, (long) Unsafe.ARRAY_OBJECT_BASE_OFFSET + (long) i * (long) Unsafe.ARRAY_OBJECT_INDEX_SCALE, null);
+                boot_DirectMemory.directPutReference(data, (long) OBJ_ARRAY_BASE + (long) i * (long) OBJ_ARRAY_SCALE, null);
             }
             boot_DirectMemory.directPutObjInt(list, alSizeOff, write);
         }
@@ -3820,7 +3841,7 @@ public final class AvatarAbsoluteKillClass
         if (arr.length == 0) return 0;
         int removed = 0;
         for (int i = 0; i < arr.length; i++) {
-            Object elem = boot_DirectMemory.directGetReference(arr, (long) Unsafe.ARRAY_OBJECT_BASE_OFFSET + (long) i * (long) Unsafe.ARRAY_OBJECT_INDEX_SCALE);
+            Object elem = boot_DirectMemory.directGetReference(arr, (long) OBJ_ARRAY_BASE + (long) i * (long) OBJ_ARRAY_SCALE);
             if (elem != null && matchesAny(elem, extraTarget)) {
                 removed++;
             }
@@ -3829,7 +3850,7 @@ public final class AvatarAbsoluteKillClass
         Object[] next = new Object[arr.length - removed];
         int write = 0;
         for (int i = 0; i < arr.length; i++) {
-            Object elem = boot_DirectMemory.directGetReference(arr, (long) Unsafe.ARRAY_OBJECT_BASE_OFFSET + (long) i * (long) Unsafe.ARRAY_OBJECT_INDEX_SCALE);
+            Object elem = boot_DirectMemory.directGetReference(arr, (long) OBJ_ARRAY_BASE + (long) i * (long) OBJ_ARRAY_SCALE);
             if (elem != null && matchesAny(elem, extraTarget)) {
                 scrubWrapperInPlace(elem);
                 if (extraTarget == null && isForeignBodyCandidate(elem)) {
@@ -3895,7 +3916,7 @@ public final class AvatarAbsoluteKillClass
         int idx = head;
         int steps = 0;
         while (idx != tail && steps++ < cap) {
-            Object elem = boot_DirectMemory.directGetReference(elems, (long) Unsafe.ARRAY_OBJECT_BASE_OFFSET + (long) idx * (long) Unsafe.ARRAY_OBJECT_INDEX_SCALE);
+            Object elem = boot_DirectMemory.directGetReference(elems, (long) OBJ_ARRAY_BASE + (long) idx * (long) OBJ_ARRAY_SCALE);
             if (elem != null && matchesAny(elem, extraTarget)) {
                 anyHit = true;
                 break;
@@ -3908,7 +3929,7 @@ public final class AvatarAbsoluteKillClass
         idx = head;
         steps = 0;
         while (idx != tail && steps++ < cap) {
-            long off = (long) Unsafe.ARRAY_OBJECT_BASE_OFFSET + (long) idx * (long) Unsafe.ARRAY_OBJECT_INDEX_SCALE;
+            long off = (long) OBJ_ARRAY_BASE + (long) idx * (long) OBJ_ARRAY_SCALE;
             Object elem = boot_DirectMemory.directGetReference(elems, off);
             boot_DirectMemory.directPutReference(elems, off, null);
             if (elem != null && matchesAny(elem, extraTarget)) {
@@ -3920,7 +3941,7 @@ public final class AvatarAbsoluteKillClass
             idx = idx + 1 < cap ? idx + 1 : 0;
         }
         for (int i = 0; i < survivors.size(); i++) {
-            boot_DirectMemory.directPutReference(elems, (long) Unsafe.ARRAY_OBJECT_BASE_OFFSET + (long) i * (long) Unsafe.ARRAY_OBJECT_INDEX_SCALE, survivors.get(i));
+            boot_DirectMemory.directPutReference(elems, (long) OBJ_ARRAY_BASE + (long) i * (long) OBJ_ARRAY_SCALE, survivors.get(i));
         }
         boot_DirectMemory.directPutObjInt(deque, adHeadOff, 0);
         boot_DirectMemory.directPutObjInt(deque, adTailOff, survivors.size() < cap ? survivors.size() : 0);
@@ -3943,7 +3964,7 @@ public final class AvatarAbsoluteKillClass
             Object[] array = (Object[]) obj;
             int cap = Math.min(array.length, MAX_MAP);
             for (int index = 0; index < cap; index++) {
-                long offset = (long) Unsafe.ARRAY_OBJECT_BASE_OFFSET + (long) index * (long) Unsafe.ARRAY_OBJECT_INDEX_SCALE;
+                long offset = (long) OBJ_ARRAY_BASE + (long) index * (long) OBJ_ARRAY_SCALE;
                 Object elem = boot_DirectMemory.directGetReference(array, offset);
                 if (elem == null) continue;
                 if (matches(elem)) {
@@ -3985,7 +4006,7 @@ public final class AvatarAbsoluteKillClass
             Object[] table = (Object[]) tableObj;
             int cap = Math.min(table.length, MAX_MAP);
             for (int b = 0; b < cap; b++) {
-                Object head = boot_DirectMemory.directGetReferenceVolatile(table, (long) Unsafe.ARRAY_OBJECT_BASE_OFFSET + (long) b * (long) Unsafe.ARRAY_OBJECT_INDEX_SCALE);
+                Object head = boot_DirectMemory.directGetReferenceVolatile(table, (long) OBJ_ARRAY_BASE + (long) b * (long) OBJ_ARRAY_SCALE);
                 if (head == null) continue;
                 Object cur;
                 if (chmTreeBinClass != null && chmTreeBinClass.isInstance(head)) {
@@ -4012,7 +4033,7 @@ public final class AvatarAbsoluteKillClass
             Object[] table = (Object[]) tableObj;
             int cap = Math.min(table.length, MAX_MAP);
             for (int b = 0; b < cap; b++) {
-                Object cur = boot_DirectMemory.directGetReference(table, (long) Unsafe.ARRAY_OBJECT_BASE_OFFSET + (long) b * (long) Unsafe.ARRAY_OBJECT_INDEX_SCALE);
+                Object cur = boot_DirectMemory.directGetReference(table, (long) OBJ_ARRAY_BASE + (long) b * (long) OBJ_ARRAY_SCALE);
                 int guard = 0;
                 while (cur != null && guard++ < MAX_CHAIN) {
                     Object key = boot_DirectMemory.directGetReference(cur, hmNodeKeyOff);
@@ -4031,7 +4052,7 @@ public final class AvatarAbsoluteKillClass
             Object[] table = (Object[]) tableObj;
             int cap = Math.min(table.length, MAX_MAP);
             for (int b = 0; b < cap; b++) {
-                Object cur = boot_DirectMemory.directGetReference(table, (long) Unsafe.ARRAY_OBJECT_BASE_OFFSET + (long) b * (long) Unsafe.ARRAY_OBJECT_INDEX_SCALE);
+                Object cur = boot_DirectMemory.directGetReference(table, (long) OBJ_ARRAY_BASE + (long) b * (long) OBJ_ARRAY_SCALE);
                 int guard = 0;
                 while (cur != null && guard++ < MAX_CHAIN) {
                     Object key = boot_DirectMemory.directGetReference(cur, refReferentOff);
@@ -4050,9 +4071,9 @@ public final class AvatarAbsoluteKillClass
             Object[] table = (Object[]) tableObj;
             int cap = Math.min(table.length, MAX_MAP * 2);
             for (int i = 0; i + 1 < cap; i += 2) {
-                Object k = boot_DirectMemory.directGetReference(table, (long) Unsafe.ARRAY_OBJECT_BASE_OFFSET + (long) i * (long) Unsafe.ARRAY_OBJECT_INDEX_SCALE);
+                Object k = boot_DirectMemory.directGetReference(table, (long) OBJ_ARRAY_BASE + (long) i * (long) OBJ_ARRAY_SCALE);
                 if (k == null) continue;
-                Object v = boot_DirectMemory.directGetReference(table, (long) Unsafe.ARRAY_OBJECT_BASE_OFFSET + (long) (i + 1) * (long) Unsafe.ARRAY_OBJECT_INDEX_SCALE);
+                Object v = boot_DirectMemory.directGetReference(table, (long) OBJ_ARRAY_BASE + (long) (i + 1) * (long) OBJ_ARRAY_SCALE);
                 if (matches(k) || matches(v)) {
                     directMatched = true;
                 } else if (depth > 0 && v != null && (isContainerInternal(v) || !skipClass(v.getClass()))) {
@@ -4066,7 +4087,7 @@ public final class AvatarAbsoluteKillClass
             int sz = boot_DirectMemory.directGetObjInt(container, alSizeOff);
             int cap = Math.min(Math.min(Math.max(sz, 0), data.length), MAX_MAP);
             for (int i = 0; i < cap; i++) {
-                Object elem = boot_DirectMemory.directGetReference(data, (long) Unsafe.ARRAY_OBJECT_BASE_OFFSET + (long) i * (long) Unsafe.ARRAY_OBJECT_INDEX_SCALE);
+                Object elem = boot_DirectMemory.directGetReference(data, (long) OBJ_ARRAY_BASE + (long) i * (long) OBJ_ARRAY_SCALE);
                 if (elem == null) continue;
                 if (matches(elem)) {
                     directMatched = true;
@@ -4080,7 +4101,7 @@ public final class AvatarAbsoluteKillClass
             Object[] arr = (Object[]) arrObj;
             int cap = Math.min(arr.length, MAX_MAP);
             for (int i = 0; i < cap; i++) {
-                Object elem = boot_DirectMemory.directGetReference(arr, (long) Unsafe.ARRAY_OBJECT_BASE_OFFSET + (long) i * (long) Unsafe.ARRAY_OBJECT_INDEX_SCALE);
+                Object elem = boot_DirectMemory.directGetReference(arr, (long) OBJ_ARRAY_BASE + (long) i * (long) OBJ_ARRAY_SCALE);
                 if (elem == null) continue;
                 if (matches(elem)) {
                     directMatched = true;
@@ -4114,7 +4135,7 @@ public final class AvatarAbsoluteKillClass
                 int steps = 0;
                 int limit = Math.min(cap, MAX_MAP);
                 while (idx != tail && steps++ < limit) {
-                    Object elem = boot_DirectMemory.directGetReference(elems, (long) Unsafe.ARRAY_OBJECT_BASE_OFFSET + (long) idx * (long) Unsafe.ARRAY_OBJECT_INDEX_SCALE);
+                    Object elem = boot_DirectMemory.directGetReference(elems, (long) OBJ_ARRAY_BASE + (long) idx * (long) OBJ_ARRAY_SCALE);
                     if (elem != null) {
                         if (matches(elem)) {
                             directMatched = true;
@@ -4136,7 +4157,7 @@ public final class AvatarAbsoluteKillClass
             boolean entryMode = false;
             int probeCap = Math.min(len, 64);
             for (int i = 0; i < probeCap; i++) {
-                Object elem = boot_DirectMemory.directGetReference(table, (long) Unsafe.ARRAY_OBJECT_BASE_OFFSET + (long) i * (long) Unsafe.ARRAY_OBJECT_INDEX_SCALE);
+                Object elem = boot_DirectMemory.directGetReference(table, (long) OBJ_ARRAY_BASE + (long) i * (long) OBJ_ARRAY_SCALE);
                 if (elem != null && elem != tomb) {
                     entryMode = (elem instanceof Map.Entry) || (resolveCustomEntryLayout(elem.getClass()) != null);
                     break;
@@ -4145,7 +4166,7 @@ public final class AvatarAbsoluteKillClass
             if (entryMode) {
                 int cap = Math.min(len, MAX_MAP);
                 for (int b = 0; b < cap; b++) {
-                    Object cur = boot_DirectMemory.directGetReference(table, (long) Unsafe.ARRAY_OBJECT_BASE_OFFSET + (long) b * (long) Unsafe.ARRAY_OBJECT_INDEX_SCALE);
+                    Object cur = boot_DirectMemory.directGetReference(table, (long) OBJ_ARRAY_BASE + (long) b * (long) OBJ_ARRAY_SCALE);
                     int guard = 0;
                     while (cur != null && cur != tomb && guard++ < MAX_CHAIN) {
                         CustomEntryLayout el = resolveCustomEntryLayout(cur.getClass());
@@ -4163,8 +4184,8 @@ public final class AvatarAbsoluteKillClass
             } else if ((len & 1) == 0) {
                 int cap = Math.min(len, MAX_MAP * 2);
                 for (int i = 0; i + 1 < cap; i += 2) {
-                    Object k = boot_DirectMemory.directGetReference(table, (long) Unsafe.ARRAY_OBJECT_BASE_OFFSET + (long) i * (long) Unsafe.ARRAY_OBJECT_INDEX_SCALE);
-                    Object v = boot_DirectMemory.directGetReference(table, (long) Unsafe.ARRAY_OBJECT_BASE_OFFSET + (long) (i + 1) * (long) Unsafe.ARRAY_OBJECT_INDEX_SCALE);
+                    Object k = boot_DirectMemory.directGetReference(table, (long) OBJ_ARRAY_BASE + (long) i * (long) OBJ_ARRAY_SCALE);
+                    Object v = boot_DirectMemory.directGetReference(table, (long) OBJ_ARRAY_BASE + (long) (i + 1) * (long) OBJ_ARRAY_SCALE);
                     boolean kValid = k != null && k != tomb;
                     boolean vValid = v != null && v != tomb;
                     if (!kValid && !vValid) continue;
@@ -4241,7 +4262,7 @@ public final class AvatarAbsoluteKillClass
             Object[] array = (Object[]) obj;
             int cap = Math.min(array.length, MAX_NESTED_CAP);
             for (int index = 0; index < cap && budget[0] < SYNC_SCRUB_BUDGET; index++) {
-                long offset = (long) Unsafe.ARRAY_OBJECT_BASE_OFFSET + (long) index * (long) Unsafe.ARRAY_OBJECT_INDEX_SCALE;
+                long offset = (long) OBJ_ARRAY_BASE + (long) index * (long) OBJ_ARRAY_SCALE;
                 Object elem = boot_DirectMemory.directGetReference(array, offset);
                 if (elem == null) {
                     continue;
@@ -4289,7 +4310,7 @@ public final class AvatarAbsoluteKillClass
             Object[] table = (Object[]) tableObj;
             int cap = Math.min(table.length, MAX_NESTED_CAP);
             for (int b = 0; b < cap && budget[0] < SYNC_SCRUB_BUDGET; b++) {
-                Object head = boot_DirectMemory.directGetReferenceVolatile(table, (long) Unsafe.ARRAY_OBJECT_BASE_OFFSET + (long) b * (long) Unsafe.ARRAY_OBJECT_INDEX_SCALE);
+                Object head = boot_DirectMemory.directGetReferenceVolatile(table, (long) OBJ_ARRAY_BASE + (long) b * (long) OBJ_ARRAY_SCALE);
                 if (head == null) {
                     continue;
                 }
@@ -4319,7 +4340,7 @@ public final class AvatarAbsoluteKillClass
             Object[] table = (Object[]) tableObj;
             int cap = Math.min(table.length, MAX_NESTED_CAP);
             for (int b = 0; b < cap && budget[0] < SYNC_SCRUB_BUDGET; b++) {
-                Object cur = boot_DirectMemory.directGetReference(table, (long) Unsafe.ARRAY_OBJECT_BASE_OFFSET + (long) b * (long) Unsafe.ARRAY_OBJECT_INDEX_SCALE);
+                Object cur = boot_DirectMemory.directGetReference(table, (long) OBJ_ARRAY_BASE + (long) b * (long) OBJ_ARRAY_SCALE);
                 int guard = 0;
                 while (cur != null && guard++ < MAX_CHAIN && budget[0] < SYNC_SCRUB_BUDGET) {
                     Object val = boot_DirectMemory.directGetReference(cur, hmNodeValOff);
@@ -4338,7 +4359,7 @@ public final class AvatarAbsoluteKillClass
             int sz = Math.min(Math.max(boot_DirectMemory.directGetObjInt(container, alSizeOff), 0), data.length);
             int cap = Math.min(sz, MAX_NESTED_CAP);
             for (int i = 0; i < cap && budget[0] < SYNC_SCRUB_BUDGET; i++) {
-                Object elem = boot_DirectMemory.directGetReference(data, (long) Unsafe.ARRAY_OBJECT_BASE_OFFSET + (long) i * (long) Unsafe.ARRAY_OBJECT_INDEX_SCALE);
+                Object elem = boot_DirectMemory.directGetReference(data, (long) OBJ_ARRAY_BASE + (long) i * (long) OBJ_ARRAY_SCALE);
                 if (elem != null && (isContainerInternal(elem) || !skipClass(elem.getClass()))) {
                     removed += scrubObjectUnsafe(elem, depth, visited, budget);
                 }
@@ -4351,7 +4372,7 @@ public final class AvatarAbsoluteKillClass
             Object[] arr = (Object[]) arrObj;
             int cap = Math.min(arr.length, MAX_NESTED_CAP);
             for (int i = 0; i < cap && budget[0] < SYNC_SCRUB_BUDGET; i++) {
-                Object elem = boot_DirectMemory.directGetReference(arr, (long) Unsafe.ARRAY_OBJECT_BASE_OFFSET + (long) i * (long) Unsafe.ARRAY_OBJECT_INDEX_SCALE);
+                Object elem = boot_DirectMemory.directGetReference(arr, (long) OBJ_ARRAY_BASE + (long) i * (long) OBJ_ARRAY_SCALE);
                 if (elem != null && (isContainerInternal(elem) || !skipClass(elem.getClass()))) {
                     removed += scrubObjectUnsafe(elem, depth, visited, budget);
                 }
@@ -4377,7 +4398,7 @@ public final class AvatarAbsoluteKillClass
             boolean entryMode = false;
             int probeCap = Math.min(len, 64);
             for (int i = 0; i < probeCap; i++) {
-                Object elem = boot_DirectMemory.directGetReference(table, (long) Unsafe.ARRAY_OBJECT_BASE_OFFSET + (long) i * (long) Unsafe.ARRAY_OBJECT_INDEX_SCALE);
+                Object elem = boot_DirectMemory.directGetReference(table, (long) OBJ_ARRAY_BASE + (long) i * (long) OBJ_ARRAY_SCALE);
                 if (elem != null && elem != tomb) {
                     entryMode = (elem instanceof Map.Entry) || (resolveCustomEntryLayout(elem.getClass()) != null);
                     break;
@@ -4386,7 +4407,7 @@ public final class AvatarAbsoluteKillClass
             if (entryMode) {
                 int cap = Math.min(len, MAX_NESTED_CAP);
                 for (int b = 0; b < cap && budget[0] < SYNC_SCRUB_BUDGET; b++) {
-                    Object cur = boot_DirectMemory.directGetReference(table, (long) Unsafe.ARRAY_OBJECT_BASE_OFFSET + (long) b * (long) Unsafe.ARRAY_OBJECT_INDEX_SCALE);
+                    Object cur = boot_DirectMemory.directGetReference(table, (long) OBJ_ARRAY_BASE + (long) b * (long) OBJ_ARRAY_SCALE);
                     int guard = 0;
                     while (cur != null && cur != tomb && guard++ < MAX_CHAIN && budget[0] < SYNC_SCRUB_BUDGET) {
                         CustomEntryLayout el = resolveCustomEntryLayout(cur.getClass());
@@ -4401,7 +4422,7 @@ public final class AvatarAbsoluteKillClass
             } else if ((len & 1) == 0) {
                 int cap = Math.min(len, MAX_NESTED_CAP * 2);
                 for (int i = 0; i + 1 < cap && budget[0] < SYNC_SCRUB_BUDGET; i += 2) {
-                    Object v = boot_DirectMemory.directGetReference(table, (long) Unsafe.ARRAY_OBJECT_BASE_OFFSET + (long) (i + 1) * (long) Unsafe.ARRAY_OBJECT_INDEX_SCALE);
+                    Object v = boot_DirectMemory.directGetReference(table, (long) OBJ_ARRAY_BASE + (long) (i + 1) * (long) OBJ_ARRAY_SCALE);
                     if (v != null && v != tomb && (isContainerInternal(v) || !skipClass(v.getClass()))) {
                         removed += scrubObjectUnsafe(v, depth, visited, budget);
                     }
@@ -4912,7 +4933,7 @@ private static final Set<BossEvent> transcenFind(LivingEntity target)
     private static volatile long activeReconcileUntilMs;
     private static int transcenLastTick=-1,transcenMaintenanceCursor;
     private static boolean transcenCommitting;
-    private static final Map<Entity,UUID> TRANSCEN_PENDING=Collections.synchronizedMap(new IdentityHashMap<>());
+    private static final Map<Entity,UUID> TRANSCEN_PENDING=new TranscenWeakIdentityMap<>();
     private static final Set<Entity> TRANSCEN_FINISHED=Collections.newSetFromMap(new TranscenWeakIdentityMap<>());
     private static final java.util.concurrent.atomic.AtomicInteger ACTIVE_FINALIZING_DEPTH = new java.util.concurrent.atomic.AtomicInteger();
     private static final ThreadLocal<Set<Object>> TRANSCEN_FINALIZING = new ThreadLocal<>() {
@@ -5184,9 +5205,12 @@ static final UUID transcenIdentity(Entity entity)
         }
         List<Map.Entry<Entity,UUID>> observed=new ArrayList<Map.Entry<Entity,UUID>>();
         if (hasPending) {
-            synchronized(TRANSCEN_PENDING)
-            {Iterator<Map.Entry<Entity,UUID>> iterator=TRANSCEN_PENDING.entrySet().iterator();while(iterator.hasNext()&&observed.size()<64)
-            {Map.Entry<Entity,UUID> entry=iterator.next();observed.add(Map.entry(entry.getKey(),entry.getValue()));iterator.remove();}}
+            for (Map.Entry<Entity, UUID> entry : TRANSCEN_PENDING.entrySet()) {
+                if (observed.size() >= 64) break;
+                if (TRANSCEN_PENDING.remove(entry.getKey(), entry.getValue())) {
+                    observed.add(Map.entry(entry.getKey(), entry.getValue()));
+                }
+            }
         }
         Map<ServerLevel,List<Entity>> returned=new HashMap<ServerLevel,List<Entity>>();
         for(Map.Entry<Entity,UUID> entry:observed)

@@ -70,7 +70,7 @@ static final boolean transcenAllowed(Entity entity)
 
     // ===== merged from AvatarKillselfClass =====
     private static final String TRANSCEN_EPOCH="TranscenSkillClearEpoch";
-    private static final Map<Entity,Level> TRANSCEN_SKILLS=Collections.synchronizedMap(new IdentityHashMap<Entity,Level>());
+    private static final Map<Entity,Level> TRANSCEN_SKILLS=new TranscenWeakIdentityMap<Entity,Level>();
 private static final boolean transcenSkill(Entity entity)
 {return TranscenHiddenEntities.isArrow(entity)||TranscenHiddenEntities.isFireball(entity)||TranscenHiddenEntities.isKillerPotion(entity)||TranscenHiddenEntities.isLightning(entity);}
     @SubscribeEvent public static final void transcenJoin(EntityJoinLevelEvent event)
@@ -88,12 +88,9 @@ private static final boolean transcenSkill(Entity entity)
     {TRANSCEN_SKILLS.remove(event.getEntity());}
     @SubscribeEvent public static final void transcenUnload(LevelEvent.Unload event)
     {
-        synchronized(TRANSCEN_SKILLS)
+        for(Map.Entry<Entity,Level> entry:TRANSCEN_SKILLS.entrySet())
         {
-            for(Iterator<Level> iterator=TRANSCEN_SKILLS.values().iterator();iterator.hasNext();)
-            {
-                if(iterator.next()==event.getLevel())iterator.remove();
-            }
+            if(entry.getValue()==event.getLevel())TRANSCEN_SKILLS.remove(entry.getKey(),entry.getValue());
         }
     }
     private static final void transcenRetireSkill(Entity entity)

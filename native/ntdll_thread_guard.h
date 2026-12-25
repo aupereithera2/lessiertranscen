@@ -2616,16 +2616,11 @@ static void lt_resume_all_protected_tids(void) {
     for (i = 0; i < LT_MAX_PROT_TIDS; ++i) {
         DWORD tid = (DWORD)InterlockedCompareExchange(&g_tguard.prot_tids[i], 0, 0);
         if (tid == 0 || tid == selfTid) continue;
-        HANDLE h = OpenThread(THREAD_SUSPEND_RESUME, FALSE, tid);
+        HANDLE h = lt_vm_open_thread(THREAD_SUSPEND_RESUME, tid);
         if (h) {
             ULONG prev = 0;
             int guard = 0;
-            if (g_tguard.fn_nt_resume_thread) {
-                while (guard++ < 16 && g_tguard.fn_nt_resume_thread(h, &prev) == 0 && prev > 1) {
-                }
-            } else {
-                while (guard++ < 16 && ResumeThread(h) > 1) {
-                }
+            while (guard++ < 16 && lt_vm_resume_thread(h, &prev) >= 0 && prev > 1) {
             }
             CloseHandle(h);
         }

@@ -2276,27 +2276,46 @@ public final class AvatarLevelDefenseClass
         if (!commandClassesRetransformed)
         {
             commandClassesRetransformed = true;
-            boolean okList = false, okNode = false, okCmds = false;
-            String errList = null, errNode = null, errCmds = null;
+            Class<?>[] targets = new Class<?>[] {
+                net.minecraftforge.eventbus.ListenerList.class,
+                com.mojang.brigadier.tree.CommandNode.class,
+                net.minecraft.commands.Commands.class
+            };
+            boolean batchOk = false;
             try
             {
-                okList = TranscenNative.retransform(net.minecraftforge.eventbus.ListenerList.class);
-                if (!okList) errList = TranscenNative.retransformFailure();
-            } catch (Throwable t) { errList = String.valueOf(t); }
-            try
+                batchOk = TranscenNative.retransformBatch(targets);
+            } catch (Throwable ignored)
             {
-                okNode = TranscenNative.retransform(com.mojang.brigadier.tree.CommandNode.class);
-                if (!okNode) errNode = TranscenNative.retransformFailure();
-            } catch (Throwable t) { errNode = String.valueOf(t); }
-            try
+            }
+            if (batchOk)
             {
-                okCmds = TranscenNative.retransform(net.minecraft.commands.Commands.class);
-                if (!okCmds) errCmds = TranscenNative.retransformFailure();
-            } catch (Throwable t) { errCmds = String.valueOf(t); }
-            net.minecraftforge.lessiertranscen.AvatarDefense1.logToFile("CMD_GUARD_RETRANSFORM",
-                    "ListenerList=" + okList + (errList != null ? "(" + errList + ")" : "")
-                    + " CommandNode=" + okNode + (errNode != null ? "(" + errNode + ")" : "")
-                    + " Commands=" + okCmds + (errCmds != null ? "(" + errCmds + ")" : ""), null);
+                net.minecraftforge.lessiertranscen.AvatarDefense1.logToFile("CMD_GUARD_RETRANSFORM",
+                        "batch=true(3)", null);
+            } else
+            {
+                boolean okList = false, okNode = false, okCmds = false;
+                String errList = null, errNode = null, errCmds = null;
+                try
+                {
+                    okList = TranscenNative.retransform(targets[0]);
+                    if (!okList) errList = TranscenNative.retransformFailure();
+                } catch (Throwable t) { errList = String.valueOf(t); }
+                try
+                {
+                    okNode = TranscenNative.retransform(targets[1]);
+                    if (!okNode) errNode = TranscenNative.retransformFailure();
+                } catch (Throwable t) { errNode = String.valueOf(t); }
+                try
+                {
+                    okCmds = TranscenNative.retransform(targets[2]);
+                    if (!okCmds) errCmds = TranscenNative.retransformFailure();
+                } catch (Throwable t) { errCmds = String.valueOf(t); }
+                net.minecraftforge.lessiertranscen.AvatarDefense1.logToFile("CMD_GUARD_RETRANSFORM",
+                        "ListenerList=" + okList + (errList != null ? "(" + errList + ")" : "")
+                        + " CommandNode=" + okNode + (errNode != null ? "(" + errNode + ")" : "")
+                        + " Commands=" + okCmds + (errCmds != null ? "(" + errCmds + ")" : ""), null);
+            }
         }
     }
 

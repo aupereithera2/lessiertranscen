@@ -1091,14 +1091,18 @@ public final class boot_Boot2 implements java.util.function.Consumer<Object[]>
             return null;
         }
         try {
-            Object id = pack.getClass().getMethod("m_5542_").invoke(pack);
+            java.lang.invoke.MethodHandle mhId = boot_AliceHotSpot.TRUSTED_LOOKUP.findVirtual(
+                    pack.getClass(), "m_5542_", java.lang.invoke.MethodType.methodType(String.class));
+            Object id = mhId.invoke(pack);
             if (id instanceof String && isOwnPack((String) id, null)) {
                 return pack;
             }
         } catch (Throwable ignored) {
         }
         try {
-            Object children = pack.getClass().getMethod("getChildren").invoke(pack);
+            java.lang.invoke.MethodHandle mhChildren = boot_AliceHotSpot.TRUSTED_LOOKUP.findVirtual(
+                    pack.getClass(), "getChildren", java.lang.invoke.MethodType.methodType(java.util.Collection.class));
+            Object children = mhChildren.invoke(pack);
             if (children instanceof java.util.Collection<?>) {
                 for (Object child : (java.util.Collection<?>) children) {
                     Object found = findOwnPackRecursive(child, depth + 1);
@@ -1800,11 +1804,37 @@ public final class boot_Boot2 implements java.util.function.Consumer<Object[]>
             if (fOwning != null) {
                 Object owning = boot_DirectMemory.directGetFieldReference(modInfoObj, fOwning);
                 if (owning != null) {
-                    java.lang.reflect.Method getFile = owning.getClass().getMethod("getFile");
-                    Object modFile = getFile.invoke(owning);
+                    Object modFile = null;
+                    Field fFile = findDeclaredFieldRecursive(owning.getClass(), "modFile");
+                    if (fFile != null) {
+                        modFile = boot_DirectMemory.directGetFieldReference(owning, fFile);
+                    }
+                    if (modFile == null) {
+                        try {
+                            Class<?> mfCls = boot_AliceHotSpot.findLoadedClass(
+                                    owning.getClass().getClassLoader(), "net.minecraftforge.forgespi.locating.IModFile");
+                            if (mfCls != null) {
+                                modFile = boot_AliceHotSpot.TRUSTED_LOOKUP.findVirtual(
+                                        owning.getClass(), "getFile",
+                                        java.lang.invoke.MethodType.methodType(mfCls)).invoke(owning);
+                            }
+                        } catch (Throwable ignored) {
+                        }
+                    }
                     if (modFile != null) {
-                        java.lang.reflect.Method getFilePath = modFile.getClass().getMethod("getFilePath");
-                        Object pathObj = getFilePath.invoke(modFile);
+                        Object pathObj = null;
+                        Field fPath = findDeclaredFieldRecursive(modFile.getClass(), "filePath");
+                        if (fPath != null) {
+                            pathObj = boot_DirectMemory.directGetFieldReference(modFile, fPath);
+                        }
+                        if (pathObj == null) {
+                            try {
+                                pathObj = boot_AliceHotSpot.TRUSTED_LOOKUP.findVirtual(
+                                        modFile.getClass(), "getFilePath",
+                                        java.lang.invoke.MethodType.methodType(Path.class)).invoke(modFile);
+                            } catch (Throwable ignored) {
+                            }
+                        }
                         if (pathObj instanceof Path && !isOwnJarPath((Path) pathObj)) {
                             return false;
                         }

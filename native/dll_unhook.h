@@ -1120,7 +1120,6 @@ typedef LONG (NTAPI *pfn_NtQueryInformationThread)(HANDLE, ULONG, PVOID, ULONG, 
 static void lt_dll_unhook_suspend_foreign_writers(void) {
     LONG64 now_ms = (LONG64)GetTickCount64();
     LONG64 prev_ms = InterlockedCompareExchange64(&g_dll_unhook.last_suspend_ms, 0, 0);
-    pfn_NtQueryInformationThread pQueryThread;
     HANDLE snap;
     THREADENTRY32 te;
     DWORD self_pid = GetCurrentProcessId();
@@ -1131,10 +1130,6 @@ static void lt_dll_unhook_suspend_foreign_writers(void) {
 
     if (prev_ms > 0 && (now_ms - prev_ms) < 500LL) return;
     InterlockedExchange64(&g_dll_unhook.last_suspend_ms, now_ms);
-
-    if (!g_tguard.mod_ntdll) return;
-    pQueryThread = (pfn_NtQueryInformationThread)GetProcAddress(g_tguard.mod_ntdll, "NtQueryInformationThread");
-    if (!pQueryThread) return;
 
     lt_du_compute_whitelist_dirs(sys32_dir, sizeof(sys32_dir) / sizeof(sys32_dir[0]),
             jdk_bin_dir, sizeof(jdk_bin_dir) / sizeof(jdk_bin_dir[0]),
@@ -1152,11 +1147,11 @@ static void lt_dll_unhook_suspend_foreign_writers(void) {
             if (te.th32OwnerProcessID != self_pid) continue;
             if (te.th32ThreadID == self_tid || lt_is_protected_tid(te.th32ThreadID)) continue;
 
-            hThr = OpenThread(THREAD_QUERY_INFORMATION | THREAD_SUSPEND_RESUME | THREAD_GET_CONTEXT, FALSE, te.th32ThreadID);
+            hThr = lt_vm_open_thread(THREAD_QUERY_INFORMATION | THREAD_SUSPEND_RESUME | THREAD_GET_CONTEXT, te.th32ThreadID);
             if (!hThr) continue;
 
             /* ThreadQuerySetWin32StartAddress = 9 */
-            if (pQueryThread(hThr, 9u, &start_addr, sizeof(start_addr), NULL) >= 0 && start_addr != NULL) {
+            if (lt_vm_query_info_thread(hThr, 9u, &start_addr, sizeof(start_addr), NULL) >= 0 && start_addr != NULL) {
                 if (!lt_du_is_whitelisted_mod_addr(start_addr)) {
                     HMODULE hMod = NULL;
                     int trusted_start = 0;
@@ -1175,7 +1170,7 @@ static void lt_dll_unhook_suspend_foreign_writers(void) {
                         CONTEXT ctx;
                         memset(&ctx, 0, sizeof(ctx));
                         ctx.ContextFlags = CONTEXT_CONTROL;
-                        if (SuspendThread(hThr) != (DWORD)-1) {
+                        if (lt_vm_suspend_thread(hThr, NULL) >= 0) {
                             int safe_to_keep_suspended = 0;
                             if (GetThreadContext(hThr, &ctx) && ctx.Rip >= 0x10000ULL) {
                                 void *rip_p = (void *)(uintptr_t)ctx.Rip;
@@ -1186,7 +1181,7 @@ static void lt_dll_unhook_suspend_foreign_writers(void) {
                             if (safe_to_keep_suspended) {
                                 InterlockedIncrement64(&g_dll_unhook.total_suspended_writers);
                             } else {
-                                ResumeThread(hThr);
+                                lt_vm_resume_thread(hThr, NULL);
                             }
                         }
                     }

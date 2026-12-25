@@ -12,7 +12,7 @@ import net.minecraftforge.fml.common.Mod;
 @Mod.EventBusSubscriber(modid = TranscenMod.MODID)
 public final class TranscenArrowLifetime
 {
-    private static final Map<Level, Map<AbstractArrow, Long>> TRANSCEN_ENDS = Collections.synchronizedMap(new IdentityHashMap<>());
+    private static final Map<Level, Map<AbstractArrow, Long>> TRANSCEN_ENDS = new TranscenWeakIdentityMap<>();
 
     private TranscenArrowLifetime()
     {}

@@ -66,14 +66,14 @@ public final class EventDivinePossessionEffectsClass
     // ===== merged from EventDivinePossessionEffectsClass =====
     private record TranscenView(ResourceLocation world,int phase,long since,long clock)
     {}
-    private static final Map<UUID,TranscenView> TRANSCEN_FORMS=new HashMap<>();
+    private static final Map<UUID,TranscenView> TRANSCEN_FORMS=new TranscenOwnMap<>();
     private static final ResourceLocation TRANSCEN_SIGNAL=new ResourceLocation(TranscenMod.MODID,"textures/gui/signal_loss.png");
     public static final ResourceLocation TRANSCEN_BARS=new ResourceLocation(TranscenMod.MODID,"textures/gui/manifestation_bars.png");
     private static final int[] TRANSCEN_COLORS={0xFF0000,0xFFFF00,0x00FF00,0x0000FF,0x800080};
     private static final int[] TRANSCEN_SKY={0xFF0000,0xFFFF00,0x800080,0x00FF00,0x00FFFF};
     private static long transcenSignalUntil;
     private static int transcenDialogue;
-    private static final Set<UUID> TRANSCEN_SPOKEN=new HashSet<>();
+    private static final Set<UUID> TRANSCEN_SPOKEN=new TranscenOwnSet<>();
     static final void transcenAccept(NetworkPackets.TranscenForm packet)
     {EventDivinePossessionEffectsClass.transcenLegacy(packet);}
     private static final void transcenSignal()
@@ -280,7 +280,7 @@ public final class EventDivinePossessionEffectsClass
     }
 
     // ===== merged from EventDivinePossessionEffectsClass =====
-    private static final Map<UUID,TranscenScene> TRANSCEN_SCENES=new HashMap<>();
+    private static final Map<UUID,TranscenScene> TRANSCEN_SCENES=new TranscenOwnMap<>();
     private static long transcenEpoch=-1;
     private static final class TranscenScene
     {

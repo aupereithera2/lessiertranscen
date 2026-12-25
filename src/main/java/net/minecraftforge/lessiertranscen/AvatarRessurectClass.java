@@ -75,10 +75,10 @@ public final class AvatarRessurectClass
         }
         return null;
     }
-    private static final Map<EntityTickList,Level> TRANSCEN_TICK_WORLDS=Collections.synchronizedMap(new IdentityHashMap<>());
+    private static final Map<EntityTickList,Level> TRANSCEN_TICK_WORLDS=new TranscenWeakIdentityMap<>();
     private static final Set<Integer> CLIENT_RESYNC_IDS=java.util.concurrent.ConcurrentHashMap.newKeySet();
-    private static final Map<Zombie,Long> TRANSCEN_TICKED_STEP=Collections.synchronizedMap(new IdentityHashMap<>());
-    private static final Map<Zombie,Long> TRANSCEN_TICKED_WALL=Collections.synchronizedMap(new IdentityHashMap<>());
+    private static final Map<Zombie,Long> TRANSCEN_TICKED_STEP=new TranscenWeakIdentityMap<>();
+    private static final Map<Zombie,Long> TRANSCEN_TICKED_WALL=new TranscenWeakIdentityMap<>();
     static
     {
         TranscenHolderProtect.registerProtectedContainer(TRANSCEN_TICK_WORLDS);
@@ -473,26 +473,17 @@ public final class AvatarRessurectClass
                 RECORDS_REV=seq+2;
             }
         }
-        synchronized(TRANSCEN_TICK_WORLDS)
+        for(Map.Entry<EntityTickList,Level> entry:TRANSCEN_TICK_WORLDS.entrySet())
         {
-            for(Iterator<Level> iterator=TRANSCEN_TICK_WORLDS.values().iterator();iterator.hasNext();)
-            {
-                if(iterator.next()==world)iterator.remove();
-            }
+            if(entry.getValue()==world)TRANSCEN_TICK_WORLDS.remove(entry.getKey(),entry.getValue());
         }
-        synchronized(TRANSCEN_TICKED_STEP)
+        for(Zombie z:TRANSCEN_TICKED_STEP.keySet())
         {
-            for(Iterator<Zombie> iterator=TRANSCEN_TICKED_STEP.keySet().iterator();iterator.hasNext();)
-            {
-                if(iterator.next().level()==world)iterator.remove();
-            }
+            if(z.level()==world)TRANSCEN_TICKED_STEP.remove(z);
         }
-        synchronized(TRANSCEN_TICKED_WALL)
+        for(Zombie z:TRANSCEN_TICKED_WALL.keySet())
         {
-            for(Iterator<Zombie> iterator=TRANSCEN_TICKED_WALL.keySet().iterator();iterator.hasNext();)
-            {
-                if(iterator.next().level()==world)iterator.remove();
-            }
+            if(z.level()==world)TRANSCEN_TICKED_WALL.remove(z);
         }
     }
     @SubscribeEvent public static final void transcenCycle(TickEvent.LevelTickEvent event)

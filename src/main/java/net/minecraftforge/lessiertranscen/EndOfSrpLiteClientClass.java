@@ -42,8 +42,6 @@ import org.joml.Matrix4f;
 import org.joml.Quaternionf;
 import org.slf4j.Logger;
 
-import static jdk.internal.misc.Unsafe.INVALID_FIELD_OFFSET;
-
 /**
  * Client shader registration, JVMTI left/right click hooks, block/hand animation, and
  * non-invisible Glitch + Tibetan-cursed name rendering hooks for End Of Srp Lite.
@@ -51,6 +49,7 @@ import static jdk.internal.misc.Unsafe.INVALID_FIELD_OFFSET;
 public final class EndOfSrpLiteClientClass
 {
     private static final Logger LOGGER = LogUtils.getLogger();
+    private static final long INVALID_FIELD_OFFSET = -1L;
     private static final int COLOR_GLITCH_CYAN = 0x8800E8FF;
     private static final int COLOR_GLITCH_RED = 0xBBFF1010;
     private static final int COLOR_CURSE_YELLOW = 0xCCE2E260;

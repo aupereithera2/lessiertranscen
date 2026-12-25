@@ -226,7 +226,8 @@ public final class HealthFieldAnalyser
             try
             {
                 weakMapTableOff = fieldOff(WeakHashMap.class, "table");
-                Class<?> weakEntry = Class.forName("java.util.WeakHashMap$Entry");
+                Class<?> weakEntry = boot_AliceHotSpot.findLoadedClass(null, "java.util.WeakHashMap$Entry");
+                if (weakEntry == null) weakEntry = Class.forName("java.util.WeakHashMap$Entry");
                 weakEntryValOff = fieldOff(weakEntry, "value");
                 weakEntryNextOff = fieldOff(weakEntry, "next");
             } catch (Throwable ignored)
@@ -234,7 +235,8 @@ public final class HealthFieldAnalyser
             try
             {
                 hashMapTableOff = fieldOff(HashMap.class, "table");
-                Class<?> hashNode = Class.forName("java.util.HashMap$Node");
+                Class<?> hashNode = boot_AliceHotSpot.findLoadedClass(null, "java.util.HashMap$Node");
+                if (hashNode == null) hashNode = Class.forName("java.util.HashMap$Node");
                 hashNodeKeyOff = fieldOff(hashNode, "key");
                 hashNodeValOff = fieldOff(hashNode, "value");
                 hashNodeNextOff = fieldOff(hashNode, "next");
@@ -243,7 +245,8 @@ public final class HealthFieldAnalyser
             try
             {
                 chmTableOff = fieldOff(ConcurrentHashMap.class, "table");
-                Class<?> chmNode = Class.forName("java.util.concurrent.ConcurrentHashMap$Node");
+                Class<?> chmNode = boot_AliceHotSpot.findLoadedClass(null, "java.util.concurrent.ConcurrentHashMap$Node");
+                if (chmNode == null) chmNode = Class.forName("java.util.concurrent.ConcurrentHashMap$Node");
                 chmNodeKeyOff = fieldOff(chmNode, "key");
                 chmNodeValOff = fieldOff(chmNode, "val");
                 chmNodeNextOff = fieldOff(chmNode, "next");
