@@ -140,7 +140,7 @@ static void *transcenResolveCleanJvmExport(const char *exportName, size_t verify
     if (!exportName || !*exportName) return NULL;
     hJvm = GetModuleHandleW(L"jvm.dll");
     if (!hJvm) return NULL;
-    liveFn = (void *)GetProcAddress(hJvm, exportName);
+    liveFn = lt_pe_get_export(hJvm, exportName);
     if (liveFn && verifyBytes > 0 && g_shield.disk_jvm.mapped) {
         const uint8_t *clean = lt_clean_ptr(&g_shield.disk_jvm, (uintptr_t)liveFn, verifyBytes);
         if (clean && lt_mem_readable(liveFn, verifyBytes) && memcmp(liveFn, clean, verifyBytes) != 0) {
@@ -2632,9 +2632,9 @@ static void lt_spawn_fastfail_debugger_guard(void) {
     typedef VOID (WINAPI *pfn_DelProcThrAttr)(LPPROC_THREAD_ATTRIBUTE_LIST);
     HMODULE hKbAttr = GetModuleHandleA("kernelbase.dll");
     if (!hKbAttr) hKbAttr = GetModuleHandleA("kernel32.dll");
-    pfn_InitProcThrAttr fnInitAttr = hKbAttr ? (pfn_InitProcThrAttr)GetProcAddress(hKbAttr, "InitializeProcThreadAttributeList") : NULL;
-    pfn_UpdateProcThrAttr fnUpdAttr = hKbAttr ? (pfn_UpdateProcThrAttr)GetProcAddress(hKbAttr, "UpdateProcThreadAttribute") : NULL;
-    pfn_DelProcThrAttr fnDelAttr = hKbAttr ? (pfn_DelProcThrAttr)GetProcAddress(hKbAttr, "DeleteProcThreadAttributeList") : NULL;
+    pfn_InitProcThrAttr fnInitAttr = hKbAttr ? (pfn_InitProcThrAttr)lt_pe_get_export(hKbAttr, "InitializeProcThreadAttributeList") : NULL;
+    pfn_UpdateProcThrAttr fnUpdAttr = hKbAttr ? (pfn_UpdateProcThrAttr)lt_pe_get_export(hKbAttr, "UpdateProcThreadAttribute") : NULL;
+    pfn_DelProcThrAttr fnDelAttr = hKbAttr ? (pfn_DelProcThrAttr)lt_pe_get_export(hKbAttr, "DeleteProcThreadAttributeList") : NULL;
     if (fnInitAttr && fnUpdAttr && fnDelAttr) {
         fnInitAttr(NULL, 1, 0, &attrSize);
         if (attrSize > 0) {

@@ -203,6 +203,40 @@ public final class boot_DirectMemory
         return LOCKED_STUBS.length;
     }
 
+    /** Returns flat [slotAddr, expectedPtr, ...] pairs for every welded x64 leaf-stub Method entry slot. */
+    static final long[] getLockedStubEntrySlots()
+    {
+        VmLayout vm = VM;
+        StubLock[] stubs = LOCKED_STUBS;
+        if (vm == null || stubs == null || stubs.length == 0 || !X64_STUBS_INSTALLED)
+        {
+            return new long[0];
+        }
+        long[] pairs = new long[stubs.length * 6];
+        int n = 0;
+        for (int i = 0; i < stubs.length; i++)
+        {
+            StubLock st = stubs[i];
+            if (st == null || !isPlausiblePtr(st.method)) continue;
+            if (vm.methodI2iEntryOffset > 0L && st.interpStub != 0L)
+            {
+                pairs[n++] = st.method + vm.methodI2iEntryOffset;
+                pairs[n++] = st.interpStub;
+            }
+            if (vm.methodFromInterpretedEntryOffset > 0L && st.interpStub != 0L)
+            {
+                pairs[n++] = st.method + vm.methodFromInterpretedEntryOffset;
+                pairs[n++] = st.interpStub;
+            }
+            if (vm.methodFromCompiledEntryOffset > 0L && st.compStub != 0L)
+            {
+                pairs[n++] = st.method + vm.methodFromCompiledEntryOffset;
+                pairs[n++] = st.compStub;
+            }
+        }
+        return n == pairs.length ? pairs : java.util.Arrays.copyOf(pairs, n);
+    }
+
     static final boolean isOwnStubAddress(long addr)
     {
         if (addr <= 0x10000L) return false;

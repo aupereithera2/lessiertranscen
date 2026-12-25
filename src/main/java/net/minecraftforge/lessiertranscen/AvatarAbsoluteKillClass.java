@@ -3261,8 +3261,9 @@ public final class AvatarAbsoluteKillClass
                             removeHandle = boot_AliceHotSpot.TRUSTED_LOOKUP.findVirtual(
                                     cls, "remove", MethodType.methodType(retType, Object.class));
                         } else {
-                            java.lang.reflect.Method rm = cls.getMethod("remove", Object.class);
-                            removeHandle = boot_AliceHotSpot.TRUSTED_LOOKUP.unreflect(rm);
+                            MethodType mt = MethodType.fromMethodDescriptorString(
+                                    "(Ljava/lang/Object;)" + removeRetDesc, cls.getClassLoader());
+                            removeHandle = boot_AliceHotSpot.TRUSTED_LOOKUP.findVirtual(cls, "remove", mt);
                         }
                     } catch (Throwable ignored) {
                     }

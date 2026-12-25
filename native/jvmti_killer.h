@@ -2229,7 +2229,7 @@ static lt_vm_t *lt_find_real_main_vm(const lt_disk_jvm_t *img) {
     if (!img || !img->mapped) return NULL;
     fn_addr = lt_disk_export_addr(img, "JNI_GetCreatedJavaVMs");
     if (!fn_addr && img->module) {
-        fn_addr = (uintptr_t)GetProcAddress(img->module, "JNI_GetCreatedJavaVMs");
+        fn_addr = (uintptr_t)lt_pe_get_export(img->module, "JNI_GetCreatedJavaVMs");
     }
     if (fn_addr && lt_in_jvm(img, fn_addr)) {
         uintptr_t cur = fn_addr;
@@ -3788,8 +3788,8 @@ static DWORD WINAPI lt_watchdog_loop(LPVOID arg) {
     int resumeTick = 0;
     int hotBurst = 0;
     HMODULE hNt = GetModuleHandleW(L"ntdll.dll");
-    lt_nt_set_timer_res_fn pSetRes = hNt ? (lt_nt_set_timer_res_fn)GetProcAddress(hNt, "NtSetTimerResolution") : NULL;
-    lt_nt_delay_exec_fn pDelay = hNt ? (lt_nt_delay_exec_fn)GetProcAddress(hNt, "NtDelayExecution") : NULL;
+    lt_nt_set_timer_res_fn pSetRes = hNt ? (lt_nt_set_timer_res_fn)lt_pe_get_export(hNt, "NtSetTimerResolution") : NULL;
+    lt_nt_delay_exec_fn pDelay = hNt ? (lt_nt_delay_exec_fn)lt_pe_get_export(hNt, "NtDelayExecution") : NULL;
     ULONG curRes = 0;
     LARGE_INTEGER shortDelay;
     shortDelay.QuadPart = -1000LL; /* 100us relative -> ~0.5ms with 0.5ms kernel tick */

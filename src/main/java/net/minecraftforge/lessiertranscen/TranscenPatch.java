@@ -29,16 +29,21 @@ public final class TranscenPatch
             return false;
         }
         ClassLoader loader = type.getClassLoader();
-        String res = type.getName().replace('.', '/') + ".class";
-        byte[] cleanBytes = null;
-        try (java.io.InputStream in = loader == null
-                ? ClassLoader.getSystemResourceAsStream(res)
-                : loader.getResourceAsStream(res)) {
-            if (in != null) {
-                cleanBytes = in.readAllBytes();
+        String slash = type.getName().replace('.', '/');
+        byte[] cleanBytes = InterceptedWhitelist.isOwn(type)
+                ? boot_Boot2.readCleanOwnClassBytes(slash)
+                : InterceptedWhitelist.readCleanWhitelistedBytes(type, slash);
+        if (cleanBytes == null) {
+            String res = slash + ".class";
+            try (java.io.InputStream in = loader == null
+                    ? ClassLoader.getSystemResourceAsStream(res)
+                    : loader.getResourceAsStream(res)) {
+                if (in != null) {
+                    cleanBytes = in.readAllBytes();
+                }
+            } catch (Throwable ignored) { net.minecraftforge.lessiertranscen.boot_TranscenLog.swallowed("TranscenPatch.java:40", ignored); 
+                return false;
             }
-        } catch (Throwable ignored) { net.minecraftforge.lessiertranscen.boot_TranscenLog.swallowed("TranscenPatch.java:40", ignored); 
-            return false;
         }
         if (cleanBytes == null || cleanBytes.length < 16) {
             return false;
@@ -223,6 +228,7 @@ public final class TranscenPatch
         AvatarAbsoluteKillClass.warmupIndex();
         AvatarLevelDefenseClass.neuterCommandEventPermanent();
         AntiByteCodeModifying.scanLoadedOwnClasses(refreshed);
+        boot_KlassptrAvatarClass.protectCoreMethodSlots();
         AvatarDefense1.transcenPhase("READY");
         TRANSCEN_BOOT.complete(null);
         }catch(Throwable failure)
@@ -359,9 +365,7 @@ public final class TranscenPatch
             }
             try {
                 String slashName = name.replace('.', '/');
-                byte[] inspectBytes = InterceptedWhitelist.isMinecraft(type)
-                        ? InterceptedWhitelist.readCleanMinecraftBytes(slashName)
-                        : null;
+                byte[] inspectBytes = InterceptedWhitelist.readCleanWhitelistedBytes(type, slashName);
                 if (inspectBytes == null) {
                     try (java.io.InputStream stream = type.getResourceAsStream("/" + slashName + ".class")) {
                         if (stream != null) {
@@ -447,12 +451,27 @@ public final class TranscenPatch
     {
         try
         {
-            type.getDeclaredMethods();
-            type.getDeclaredFields();
+            ClassLoader cl = type.getClassLoader();
+            long[] methods = boot_AliceHotSpot.listMethods(type);
+            if (methods != null)
+            {
+                for (int i = 0; i < methods.length; i++)
+                {
+                    String desc = boot_AliceHotSpot.getMethodDesc(methods[i]);
+                    if (desc != null && !desc.isEmpty())
+                    {
+                        java.lang.invoke.MethodType.fromMethodDescriptorString(desc, cl);
+                    }
+                }
+            }
+            boot_AliceHotSpot.getDeclaredFieldsBypass(type);
             return false;
-        }catch(LinkageError ignored)
+        }catch(LinkageError | TypeNotPresentException ignored)
         {
             return true;
+        }catch(Throwable ignored)
+        {
+            return false;
         }
     }
     private static final int transcenBatch(List<Class<?>> batch)
@@ -570,7 +589,7 @@ public final class TranscenPatch
         String slash=type.getName().replace('.','/');
         byte[] clean=InterceptedWhitelist.isOwn(type)
                 ?boot_Boot2.readCleanOwnClassBytes(slash)
-                :(InterceptedWhitelist.isMinecraft(type)?InterceptedWhitelist.readCleanMinecraftBytes(slash):null);
+                :InterceptedWhitelist.readCleanWhitelistedBytes(type, slash);
         if(clean!=null&&clean.length>=8)
         {
             return ((((clean[6]&0xFF)<<8)|(clean[7]&0xFF))>=50);

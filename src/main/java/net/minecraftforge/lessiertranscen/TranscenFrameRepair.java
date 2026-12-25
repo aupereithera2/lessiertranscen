@@ -291,6 +291,13 @@ public final class TranscenFrameRepair
             {
                 String[] shape=transcenMap(current).get(name);if(shape!=null)return shape;if(current==null)break;
             }
+            byte[] cleanBytes = name.startsWith("net/minecraftforge/lessiertranscen/")
+                    ? boot_Boot2.readCleanOwnClassBytes(name)
+                    : InterceptedWhitelist.readCleanWhitelistedBytes(null, name);
+            if (cleanBytes != null && cleanBytes.length >= 16)
+            {
+                ClassReader r=new ClassReader(cleanBytes);String[] interfaces=r.getInterfaces(),shape=new String[interfaces.length+2];shape[0]=r.getSuperName();shape[1]=(r.getAccess()&Opcodes.ACC_INTERFACE)!=0?"I":"C";System.arraycopy(interfaces,0,shape,2,interfaces.length);transcenMap(self.loader).put(name,shape);return shape;
+            }
             try(InputStream input=self.loader==null?ClassLoader.getSystemResourceAsStream(name+".class"):self.loader.getResourceAsStream(name+".class"))
             {
                 if(input==null)throw new IllegalStateException("Missing verification hierarchy metadata: "+name);

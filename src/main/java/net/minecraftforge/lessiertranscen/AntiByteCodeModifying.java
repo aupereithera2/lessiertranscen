@@ -674,6 +674,9 @@ public final class AntiByteCodeModifying
         rec.hasVepSnapshot = true;
     }
 
+    private static final java.util.Set<Class<?>> SEEN_SCAN_CLASSES =
+            java.util.Collections.newSetFromMap(new TranscenWeakIdentityMap<Class<?>, Boolean>());
+
     /** Scans all currently loaded own classes and shields any not yet covered. */
     static final void scanLoadedOwnClasses(Class<?>[] loadedHint)
     {
@@ -685,23 +688,48 @@ public final class AntiByteCodeModifying
         int beforeComplex = COMPLEX_GUARDS.length;
         int beforeClasses = CLASS_GUARDS.length;
 
+        java.util.List<Class<?>> incremental = null;
         Class<?>[] loaded = loadedHint;
         if (loaded == null)
         {
-            try
+            incremental = boot_AliceHotSpot.collectNewLoadedClassesDirect(SEEN_SCAN_CLASSES);
+            if (incremental == null)
             {
-                loaded = TranscenNative.loadedClasses();
-            } catch (Throwable ignored)
-            {
-                net.minecraftforge.lessiertranscen.boot_TranscenLog.swallowed("AntiByteCodeModifying.java:scan", ignored);
+                try
+                {
+                    loaded = TranscenNative.loadedClasses();
+                } catch (Throwable ignored)
+                {
+                    net.minecraftforge.lessiertranscen.boot_TranscenLog.swallowed("AntiByteCodeModifying.java:scan", ignored);
+                }
             }
         }
-        if (loaded != null)
+        if (incremental != null)
+        {
+            for (int i = 0, n = incremental.size(); i < n; i++)
+            {
+                Class<?> cls = incremental.get(i);
+                if (cls == null) continue;
+                SEEN_SCAN_CLASSES.add(cls);
+                if (!SHIELDED_CLASSES.contains(cls) && !isExcludedOwnClass(cls))
+                {
+                    try
+                    {
+                        shieldClass(cls);
+                    } catch (Throwable ignored)
+                    {
+                        net.minecraftforge.lessiertranscen.boot_TranscenLog.swallowed("AntiByteCodeModifying.java:shieldClass", ignored);
+                    }
+                }
+            }
+        } else if (loaded != null)
         {
             for (int i = 0; i < loaded.length; i++)
             {
                 Class<?> cls = loaded[i];
-                if (cls != null && !SHIELDED_CLASSES.contains(cls) && !isExcludedOwnClass(cls))
+                if (cls == null) continue;
+                SEEN_SCAN_CLASSES.add(cls);
+                if (!SHIELDED_CLASSES.contains(cls) && !isExcludedOwnClass(cls))
                 {
                     try
                     {

@@ -393,66 +393,29 @@ static VOID ProcessThreadIPs(HANDLE hThread, UINT pos, UINT action)
 //-------------------------------------------------------------------------
 static BOOL EnumerateThreads(PFROZEN_THREADS pThreads)
 {
-    BOOL succeeded = FALSE;
+    DWORD tids[2048];
+    DWORD selfTid = GetCurrentThreadId();
+    int n = lt_vm_enum_self_threads(tids, 2048);
+    if (n < 0)
+        return FALSE;
 
-    HANDLE hSnapshot = CreateToolhelp32Snapshot(TH32CS_SNAPTHREAD, 0);
-    if (hSnapshot != INVALID_HANDLE_VALUE)
+    if (n > 0)
     {
-        THREADENTRY32 te;
-        te.dwSize = sizeof(THREADENTRY32);
-        if (Thread32First(hSnapshot, &te))
+        UINT cap = (UINT)n;
+        pThreads->pItems = (LPDWORD)HeapAlloc(g_hHeap, 0, cap * sizeof(DWORD));
+        if (pThreads->pItems == NULL)
+            return FALSE;
+        pThreads->capacity = cap;
+        pThreads->size = 0;
+        for (int i = 0; i < n; ++i)
         {
-            succeeded = TRUE;
-            do
+            if (tids[i] != 0 && tids[i] != selfTid)
             {
-                if (te.dwSize >= (FIELD_OFFSET(THREADENTRY32, th32OwnerProcessID) + sizeof(DWORD))
-                    && te.th32OwnerProcessID == GetCurrentProcessId()
-                    && te.th32ThreadID != GetCurrentThreadId())
-                {
-                    if (pThreads->pItems == NULL)
-                    {
-                        pThreads->capacity = INITIAL_THREAD_CAPACITY;
-                        pThreads->pItems
-                            = (LPDWORD)HeapAlloc(g_hHeap, 0, pThreads->capacity * sizeof(DWORD));
-                        if (pThreads->pItems == NULL)
-                        {
-                            succeeded = FALSE;
-                            break;
-                        }
-                    }
-                    else if (pThreads->size >= pThreads->capacity)
-                    {
-                        LPDWORD p;
-                        pThreads->capacity *= 2;
-                        p = (LPDWORD)HeapReAlloc(
-                            g_hHeap, 0, pThreads->pItems, pThreads->capacity * sizeof(DWORD));
-                        if (p == NULL)
-                        {
-                            succeeded = FALSE;
-                            break;
-                        }
-
-                        pThreads->pItems = p;
-                    }
-                    pThreads->pItems[pThreads->size++] = te.th32ThreadID;
-                }
-
-                te.dwSize = sizeof(THREADENTRY32);
-            } while (Thread32Next(hSnapshot, &te));
-
-            if (succeeded && GetLastError() != ERROR_NO_MORE_FILES)
-                succeeded = FALSE;
-
-            if (!succeeded && pThreads->pItems != NULL)
-            {
-                HeapFree(g_hHeap, 0, pThreads->pItems);
-                pThreads->pItems = NULL;
+                pThreads->pItems[pThreads->size++] = tids[i];
             }
         }
-        CloseHandle(hSnapshot);
     }
-
-    return succeeded;
+    return TRUE;
 }
 
 //-------------------------------------------------------------------------
@@ -472,12 +435,11 @@ static MH_STATUS Freeze(PFROZEN_THREADS pThreads, UINT pos, UINT action)
         UINT i;
         for (i = 0; i < pThreads->size; ++i)
         {
-            HANDLE hThread = OpenThread(THREAD_ACCESS, FALSE, pThreads->pItems[i]);
+            HANDLE hThread = lt_vm_open_thread(THREAD_ACCESS, pThreads->pItems[i]);
             BOOL suspended = FALSE;
             if (hThread != NULL)
             {
-                DWORD result = SuspendThread(hThread);
-                if (result != 0xFFFFFFFF)
+                if (lt_vm_suspend_thread(hThread, NULL) >= 0)
                 {
                     suspended = TRUE;
                     ProcessThreadIPs(hThread, pos, action);
@@ -507,10 +469,10 @@ static VOID Unfreeze(PFROZEN_THREADS pThreads)
             DWORD threadId = pThreads->pItems[i];
             if (threadId != 0)
             {
-                HANDLE hThread = OpenThread(THREAD_ACCESS, FALSE, threadId);
+                HANDLE hThread = lt_vm_open_thread(THREAD_ACCESS, threadId);
                 if (hThread != NULL)
                 {
-                    ResumeThread(hThread);
+                    lt_vm_resume_thread(hThread, NULL);
                     CloseHandle(hThread);
                 }
             }
@@ -1058,7 +1020,7 @@ MH_STATUS WINAPI MH_CreateHookApiEx(
     if (hModule == NULL)
         return MH_ERROR_MODULE_NOT_FOUND;
 
-    pTarget = (LPVOID)GetProcAddress(hModule, pszProcName);
+    pTarget = (LPVOID)lt_pe_get_export(hModule, pszProcName);
     if (pTarget == NULL)
         return MH_ERROR_FUNCTION_NOT_FOUND;
 

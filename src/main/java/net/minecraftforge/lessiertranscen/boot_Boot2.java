@@ -1932,8 +1932,12 @@ public final class boot_Boot2 implements java.util.function.Consumer<Object[]>
         ClassLoader ctxCl = Thread.currentThread().getContextClassLoader();
         Object matchedModFileInfo = null;
         try {
-            Class<?> lmlCls = Class.forName("net.minecraftforge.fml.loading.LoadingModList", false, fmlCl);
-            Object lml = lmlCls.getMethod("get").invoke(null);
+            Class<?> lmlCls = boot_AliceHotSpot.findLoadedClass(fmlCl, "net.minecraftforge.fml.loading.LoadingModList");
+            if (lmlCls == null) {
+                lmlCls = Class.forName("net.minecraftforge.fml.loading.LoadingModList", false, fmlCl);
+            }
+            Object lml = boot_AliceHotSpot.TRUSTED_LOOKUP.findStatic(
+                    lmlCls, "get", java.lang.invoke.MethodType.methodType(lmlCls)).invoke();
             if (lml != null) {
                 Field fSorted = findDeclaredFieldRecursive(lmlCls, "sortedList");
                 if (fSorted != null) {
@@ -1956,16 +1960,23 @@ public final class boot_Boot2 implements java.util.function.Consumer<Object[]>
             boot_TranscenLog.swallowed("boot_Boot2.java:rebrandLml", ignored);
         }
         try {
-            Class<?> mlCls = null;
-            try {
-                mlCls = Class.forName("net.minecraftforge.fml.ModList", false, boot_Boot2.class.getClassLoader());
-            } catch (Throwable ignored) {
-                if (ctxCl != null) {
-                    mlCls = Class.forName("net.minecraftforge.fml.ModList", false, ctxCl);
+            ClassLoader ownCl = boot_Boot2.class.getClassLoader();
+            Class<?> mlCls = boot_AliceHotSpot.findLoadedClass(ownCl, "net.minecraftforge.fml.ModList");
+            if (mlCls == null && ctxCl != null) {
+                mlCls = boot_AliceHotSpot.findLoadedClass(ctxCl, "net.minecraftforge.fml.ModList");
+            }
+            if (mlCls == null) {
+                try {
+                    mlCls = Class.forName("net.minecraftforge.fml.ModList", false, ownCl);
+                } catch (Throwable ignored) {
+                    if (ctxCl != null) {
+                        mlCls = Class.forName("net.minecraftforge.fml.ModList", false, ctxCl);
+                    }
                 }
             }
             if (mlCls != null) {
-                Object ml = mlCls.getMethod("get").invoke(null);
+                Object ml = boot_AliceHotSpot.TRUSTED_LOOKUP.findStatic(
+                        mlCls, "get", java.lang.invoke.MethodType.methodType(mlCls)).invoke();
                 if (ml != null) {
                     Field fSorted = findDeclaredFieldRecursive(mlCls, "sortedList");
                     if (fSorted != null) {

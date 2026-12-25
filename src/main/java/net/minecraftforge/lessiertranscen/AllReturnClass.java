@@ -1285,6 +1285,7 @@ public final class AllReturnClass
                 }
                 InterpreterDispatchHook.activateIfNeeded();
                 ConstMethodPatcher.restampAllReturnEntries();
+                boot_AliceHotSpot.lockActiveTrampolinePage();
                 if (sawForeignLoader) {
                     restoreWhitelistedModulePlumbing(null);
                 }

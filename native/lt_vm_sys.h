@@ -22,5 +22,9 @@ LONG   lt_vm_query_system_info(ULONG info_class, PVOID buf, ULONG len, PULONG re
 LONG   lt_vm_query_info_process(HANDLE proc, ULONG info_class, PVOID buf, ULONG len, PULONG ret_len);
 LONG   lt_vm_query_info_thread(HANDLE thread, ULONG info_class, PVOID buf, ULONG len, PULONG ret_len);
 int    lt_vm_get_guarded_ssns(int32_t *out, int max_count);
+void  *lt_pe_get_export(HMODULE mod, const char *name);
+int    lt_vm_enum_self_threads(DWORD *out_tids, int max_count);
+typedef int (*lt_vm_proc_cb_t)(DWORD pid, DWORD ppid, const wchar_t *image_name, size_t name_chars, void *ctx);
+int    lt_vm_enum_processes(lt_vm_proc_cb_t cb, void *ctx);
 
 #endif

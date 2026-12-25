@@ -1835,7 +1835,9 @@ public final class boot_AliceHotSpot
     private static final java.util.Map<Long, long[]> PASSTHROUGH_STUBS = new HashMap<>();
     private static final java.util.Map<String, long[]> CONSTANT_RETURN_STUBS = new HashMap<>();
     private static final int TRAMPOLINE_SLAB_BYTES = 65536;
+    private static final int TRAMPOLINE_PAGE_BYTES = 4096;
     private static long currentTrampolineSlabBase;
+    private static int currentTrampolinePageOff;
     private static int currentTrampolineSlabUsed;
     private static volatile long[] OWN_STUB_RANGES = new long[0];
 
@@ -2091,37 +2093,69 @@ public final class boot_AliceHotSpot
     {
         if (currentTrampolineSlabBase != 0L)
         {
-            protectMemory(currentTrampolineSlabBase, TRAMPOLINE_SLAB_BYTES, PAGE_EXECUTE_READ);
+            protectMemory(currentTrampolineSlabBase + currentTrampolinePageOff, TRAMPOLINE_PAGE_BYTES, PAGE_EXECUTE_READ);
+        }
+    }
+
+    /**
+     * Retires the active 4KB trampoline sub-page, seals it RX, and registers it with the native
+     * memory-protection watchdog so live stubs are immediately guarded without risking a mid-write race.
+     */
+    static final void lockActiveTrampolinePage()
+    {
+        synchronized (TRAMPOLINE_SLAB_LOCK)
+        {
+            if (currentTrampolineSlabBase != 0L && currentTrampolineSlabUsed > 0)
+            {
+                long pageAddr = currentTrampolineSlabBase + currentTrampolinePageOff;
+                protectMemory(pageAddr, TRAMPOLINE_PAGE_BYTES, PAGE_EXECUTE_READ);
+                registerNativeProtectedRange(pageAddr, TRAMPOLINE_PAGE_BYTES, PAGE_EXECUTE_READ);
+                currentTrampolinePageOff += TRAMPOLINE_PAGE_BYTES;
+                currentTrampolineSlabUsed = 0;
+                if (currentTrampolinePageOff >= TRAMPOLINE_SLAB_BYTES)
+                {
+                    currentTrampolineSlabBase = 0L;
+                    currentTrampolinePageOff = 0;
+                }
+            }
         }
     }
 
     private static final long allocateTrampolineBytes(int byteCount)
     {
-        if (currentTrampolineSlabBase == 0L || currentTrampolineSlabUsed + byteCount > TRAMPOLINE_SLAB_BYTES)
+        if (byteCount <= 0 || byteCount > TRAMPOLINE_PAGE_BYTES) return 0L;
+        if (currentTrampolineSlabBase != 0L && currentTrampolineSlabUsed + byteCount > TRAMPOLINE_PAGE_BYTES)
         {
-            if (currentTrampolineSlabBase != 0L)
+            // Current 4KB sub-page is full: retire, seal RX, and register with native watchdog immediately.
+            long fullPage = currentTrampolineSlabBase + currentTrampolinePageOff;
+            protectMemory(fullPage, TRAMPOLINE_PAGE_BYTES, PAGE_EXECUTE_READ);
+            registerNativeProtectedRange(fullPage, TRAMPOLINE_PAGE_BYTES, PAGE_EXECUTE_READ);
+            currentTrampolinePageOff += TRAMPOLINE_PAGE_BYTES;
+            currentTrampolineSlabUsed = 0;
+            if (currentTrampolinePageOff >= TRAMPOLINE_SLAB_BYTES)
             {
-                // Retired slab will never be written again; seal RX and register with native watchdog.
-                protectMemory(currentTrampolineSlabBase, TRAMPOLINE_SLAB_BYTES, PAGE_EXECUTE_READ);
-                registerNativeProtectedRange(currentTrampolineSlabBase, TRAMPOLINE_SLAB_BYTES, PAGE_EXECUTE_READ);
                 currentTrampolineSlabBase = 0L;
-                currentTrampolineSlabUsed = 0;
+                currentTrampolinePageOff = 0;
             }
+        }
+        if (currentTrampolineSlabBase == 0L)
+        {
             long base = boot_DirectMemory.allocateMemoryProt(TRAMPOLINE_SLAB_BYTES, PAGE_READWRITE);
             if (base == 0L) return 0L;
             for (int i = 0; i < TRAMPOLINE_SLAB_BYTES; i++)
             {
                 boot_DirectMemory.directPutByte(base + i, (byte) 0xCC);
             }
+            protectMemory(base, TRAMPOLINE_SLAB_BYTES, PAGE_EXECUTE_READ);
             recordOwnStubRange(base, TRAMPOLINE_SLAB_BYTES);
             currentTrampolineSlabBase = base;
+            currentTrampolinePageOff = 0;
             currentTrampolineSlabUsed = 0;
-        } else
-        {
-            // Temporarily unseal active slab (keeping X for concurrent callers) while under TRAMPOLINE_SLAB_LOCK.
-            protectMemory(currentTrampolineSlabBase, TRAMPOLINE_SLAB_BYTES, PAGE_EXECUTE_READWRITE);
         }
-        long addr = currentTrampolineSlabBase + currentTrampolineSlabUsed;
+        // Temporarily unseal ONLY the active 4KB sub-page (keeping X for concurrent callers) under TRAMPOLINE_SLAB_LOCK.
+        long activePage = currentTrampolineSlabBase + currentTrampolinePageOff;
+        protectMemory(activePage, TRAMPOLINE_PAGE_BYTES, PAGE_EXECUTE_READWRITE);
+        long addr = activePage + currentTrampolineSlabUsed;
         currentTrampolineSlabUsed += byteCount;
         return addr;
     }

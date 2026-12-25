@@ -1,5 +1,6 @@
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
+#include <tlhelp32.h>
 #include <stdint.h>
 #include <string.h>
 #include "lt_vm_sys.h"
@@ -18,7 +19,7 @@ int32_t g_lt_ssn_duplicate_object = -1;
 int32_t g_lt_ssn_query_sys_info = -1;
 int32_t g_lt_ssn_query_info_proc = -1;
 int32_t g_lt_ssn_query_info_thr = -1;
-static int32_t g_lt_guarded_ssns[16];
+static int32_t g_lt_guarded_ssns[32];
 static volatile LONG g_lt_guarded_ssn_count = 0;
 static volatile LONG g_lt_vm_state = 0; /* 0=uninit, 1=init, 2=ready, -1=failed */
 static volatile LONG g_lt_ct_state = 0; /* 0=uninit, 1=init, 2=ready, -1=failed */
@@ -271,6 +272,82 @@ static int32_t lt_find_ssn_in_disk(const uint8_t *pe, uint32_t pe_len, const cha
     return -1;
 }
 
+void *lt_pe_get_export(HMODULE mod, const char *name) {
+    if (!mod || !name) return NULL;
+    const uint8_t *base = (const uint8_t *)mod;
+    if (!lt_vm_readable(base, sizeof(IMAGE_DOS_HEADER))) {
+        return (void *)(uintptr_t)GetProcAddress(mod, name);
+    }
+    const IMAGE_DOS_HEADER *dos = (const IMAGE_DOS_HEADER *)base;
+    if (dos->e_magic != IMAGE_DOS_SIGNATURE || dos->e_lfanew <= 0 || dos->e_lfanew > 0x10000) {
+        return (void *)(uintptr_t)GetProcAddress(mod, name);
+    }
+    const IMAGE_NT_HEADERS *nt = (const IMAGE_NT_HEADERS *)(base + dos->e_lfanew);
+    if (!lt_vm_readable(nt, sizeof(IMAGE_NT_HEADERS)) || nt->Signature != IMAGE_NT_SIGNATURE) {
+        return (void *)(uintptr_t)GetProcAddress(mod, name);
+    }
+    uint32_t img_sz = nt->OptionalHeader.SizeOfImage;
+    if (img_sz < 0x1000u) {
+        return (void *)(uintptr_t)GetProcAddress(mod, name);
+    }
+    const IMAGE_DATA_DIRECTORY *dir = &nt->OptionalHeader.DataDirectory[IMAGE_DIRECTORY_ENTRY_EXPORT];
+    uint32_t exp_rva = dir->VirtualAddress;
+    uint32_t exp_sz = dir->Size;
+    if (!exp_rva || !exp_sz || exp_rva >= img_sz || exp_rva + sizeof(IMAGE_EXPORT_DIRECTORY) > img_sz) {
+        return NULL;
+    }
+    const IMAGE_EXPORT_DIRECTORY *exp = (const IMAGE_EXPORT_DIRECTORY *)(base + exp_rva);
+    if (!lt_vm_readable(exp, sizeof(IMAGE_EXPORT_DIRECTORY))) {
+        return (void *)(uintptr_t)GetProcAddress(mod, name);
+    }
+    if (!exp->AddressOfFunctions || exp->AddressOfFunctions >= img_sz) {
+        return NULL;
+    }
+    const uint32_t *funcs = (const uint32_t *)(base + exp->AddressOfFunctions);
+    uint32_t fn_rva = 0;
+
+    if (((uintptr_t)name) <= 0xFFFFu) {
+        uint32_t ord = (uint32_t)(uintptr_t)name;
+        if (ord < exp->Base) return NULL;
+        uint32_t idx = ord - exp->Base;
+        if (idx >= exp->NumberOfFunctions) return NULL;
+        if (exp->AddressOfFunctions + (idx + 1u) * 4u > img_sz) return NULL;
+        fn_rva = funcs[idx];
+    } else {
+        if (!exp->AddressOfNames || !exp->AddressOfNameOrdinals || exp->NumberOfNames == 0) {
+            return NULL;
+        }
+        if (exp->AddressOfNames >= img_sz || exp->AddressOfNameOrdinals >= img_sz) {
+            return NULL;
+        }
+        const uint32_t *names = (const uint32_t *)(base + exp->AddressOfNames);
+        const uint16_t *ords = (const uint16_t *)(base + exp->AddressOfNameOrdinals);
+        int found = 0;
+        for (uint32_t i = 0; i < exp->NumberOfNames; ++i) {
+            if (exp->AddressOfNames + (i + 1u) * 4u > img_sz) break;
+            uint32_t nrva = names[i];
+            if (!nrva || nrva >= img_sz) continue;
+            if (strcmp((const char *)(base + nrva), name) == 0) {
+                if (exp->AddressOfNameOrdinals + (i + 1u) * 2u > img_sz) return NULL;
+                uint16_t oidx = ords[i];
+                if (oidx >= exp->NumberOfFunctions) return NULL;
+                if (exp->AddressOfFunctions + ((uint32_t)oidx + 1u) * 4u > img_sz) return NULL;
+                fn_rva = funcs[oidx];
+                found = 1;
+                break;
+            }
+        }
+        if (!found) return NULL;
+    }
+
+    if (!fn_rva || fn_rva >= img_sz) return NULL;
+    /* Forwarded export (RVA lies inside export directory): resolve via OS loader. */
+    if (fn_rva >= exp_rva && fn_rva < exp_rva + exp_sz) {
+        return (void *)(uintptr_t)GetProcAddress(mod, name);
+    }
+    return (void *)(base + fn_rva);
+}
+
 static int lt_ensure_vm_ssns(void) {
     LONG st = InterlockedCompareExchange(&g_lt_vm_state, 0, 0);
     if (st == 2) return 1;
@@ -285,7 +362,7 @@ static int lt_ensure_vm_ssns(void) {
     int32_t s_alloc = -1, s_prot = -1, s_free = -1, s_query = -1;
     int32_t s_open_thr = -1, s_res_thr = -1, s_dup_obj = -1;
     int32_t s_qsi = -1, s_qip = -1, s_qit = -1;
-    static const char *const kGuardedNames[14] = {
+    static const char *const kGuardedNames[21] = {
         "NtProtectVirtualMemory",
         "NtWriteVirtualMemory",
         "NtFreeVirtualMemory",
@@ -299,25 +376,32 @@ static int lt_ensure_vm_ssns(void) {
         "NtSetInformationThread",
         "NtSetInformationProcess",
         "NtContinue",
-        "NtOpenFile"
+        "NtOpenFile",
+        "NtOpenThread",
+        "NtDuplicateObject",
+        "NtTerminateJobObject",
+        "NtQueueApcThread",
+        "NtQueueApcThreadEx",
+        "NtCreateThreadEx",
+        "NtUnmapViewOfSection"
     };
-    int32_t guarded_tmp[14];
-    for (int i = 0; i < 14; ++i) guarded_tmp[i] = -1;
+    int32_t guarded_tmp[21];
+    for (int i = 0; i < 21; ++i) guarded_tmp[i] = -1;
 
     HMODULE h_nt = GetModuleHandleW(L"ntdll.dll");
     if (h_nt) {
-        s_alloc = lt_parse_ssn((const uint8_t *)GetProcAddress(h_nt, "NtAllocateVirtualMemory"));
-        s_prot = lt_parse_ssn((const uint8_t *)GetProcAddress(h_nt, "NtProtectVirtualMemory"));
-        s_free = lt_parse_ssn((const uint8_t *)GetProcAddress(h_nt, "NtFreeVirtualMemory"));
-        s_query = lt_parse_ssn((const uint8_t *)GetProcAddress(h_nt, "NtQueryVirtualMemory"));
-        s_open_thr = lt_parse_ssn((const uint8_t *)GetProcAddress(h_nt, "NtOpenThread"));
-        s_res_thr = lt_parse_ssn((const uint8_t *)GetProcAddress(h_nt, "NtResumeThread"));
-        s_dup_obj = lt_parse_ssn((const uint8_t *)GetProcAddress(h_nt, "NtDuplicateObject"));
-        s_qsi = lt_parse_ssn((const uint8_t *)GetProcAddress(h_nt, "NtQuerySystemInformation"));
-        s_qip = lt_parse_ssn((const uint8_t *)GetProcAddress(h_nt, "NtQueryInformationProcess"));
-        s_qit = lt_parse_ssn((const uint8_t *)GetProcAddress(h_nt, "NtQueryInformationThread"));
-        for (int i = 0; i < 14; ++i) {
-            guarded_tmp[i] = lt_parse_ssn((const uint8_t *)GetProcAddress(h_nt, kGuardedNames[i]));
+        s_alloc = lt_parse_ssn((const uint8_t *)lt_pe_get_export(h_nt, "NtAllocateVirtualMemory"));
+        s_prot = lt_parse_ssn((const uint8_t *)lt_pe_get_export(h_nt, "NtProtectVirtualMemory"));
+        s_free = lt_parse_ssn((const uint8_t *)lt_pe_get_export(h_nt, "NtFreeVirtualMemory"));
+        s_query = lt_parse_ssn((const uint8_t *)lt_pe_get_export(h_nt, "NtQueryVirtualMemory"));
+        s_open_thr = lt_parse_ssn((const uint8_t *)lt_pe_get_export(h_nt, "NtOpenThread"));
+        s_res_thr = lt_parse_ssn((const uint8_t *)lt_pe_get_export(h_nt, "NtResumeThread"));
+        s_dup_obj = lt_parse_ssn((const uint8_t *)lt_pe_get_export(h_nt, "NtDuplicateObject"));
+        s_qsi = lt_parse_ssn((const uint8_t *)lt_pe_get_export(h_nt, "NtQuerySystemInformation"));
+        s_qip = lt_parse_ssn((const uint8_t *)lt_pe_get_export(h_nt, "NtQueryInformationProcess"));
+        s_qit = lt_parse_ssn((const uint8_t *)lt_pe_get_export(h_nt, "NtQueryInformationThread"));
+        for (int i = 0; i < 21; ++i) {
+            guarded_tmp[i] = lt_parse_ssn((const uint8_t *)lt_pe_get_export(h_nt, kGuardedNames[i]));
         }
     }
 
@@ -325,7 +409,7 @@ static int lt_ensure_vm_ssns(void) {
             || s_open_thr < 0 || s_res_thr < 0 || s_dup_obj < 0
             || s_qsi < 0 || s_qip < 0 || s_qit < 0);
     if (!need_disk) {
-        for (int i = 0; i < 14; ++i) {
+        for (int i = 0; i < 21; ++i) {
             if (guarded_tmp[i] < 0) { need_disk = 1; break; }
         }
     }
@@ -354,7 +438,7 @@ static int lt_ensure_vm_ssns(void) {
                             if (s_qsi < 0) s_qsi = lt_find_ssn_in_disk(buf, fsz, "NtQuerySystemInformation");
                             if (s_qip < 0) s_qip = lt_find_ssn_in_disk(buf, fsz, "NtQueryInformationProcess");
                             if (s_qit < 0) s_qit = lt_find_ssn_in_disk(buf, fsz, "NtQueryInformationThread");
-                            for (int i = 0; i < 14; ++i) {
+                            for (int i = 0; i < 21; ++i) {
                                 if (guarded_tmp[i] < 0) {
                                     guarded_tmp[i] = lt_find_ssn_in_disk(buf, fsz, kGuardedNames[i]);
                                 }
@@ -370,25 +454,25 @@ static int lt_ensure_vm_ssns(void) {
 
     /* Last-resort readable-bounds-checked neighbor fallback only if disk ntdll.dll was unavailable. */
     if (h_nt) {
-        if (s_alloc < 0) s_alloc = lt_parse_ssn_neighbors_safe((const uint8_t *)GetProcAddress(h_nt, "NtAllocateVirtualMemory"));
-        if (s_prot < 0) s_prot = lt_parse_ssn_neighbors_safe((const uint8_t *)GetProcAddress(h_nt, "NtProtectVirtualMemory"));
-        if (s_free < 0) s_free = lt_parse_ssn_neighbors_safe((const uint8_t *)GetProcAddress(h_nt, "NtFreeVirtualMemory"));
-        if (s_query < 0) s_query = lt_parse_ssn_neighbors_safe((const uint8_t *)GetProcAddress(h_nt, "NtQueryVirtualMemory"));
-        if (s_open_thr < 0) s_open_thr = lt_parse_ssn_neighbors_safe((const uint8_t *)GetProcAddress(h_nt, "NtOpenThread"));
-        if (s_res_thr < 0) s_res_thr = lt_parse_ssn_neighbors_safe((const uint8_t *)GetProcAddress(h_nt, "NtResumeThread"));
-        if (s_dup_obj < 0) s_dup_obj = lt_parse_ssn_neighbors_safe((const uint8_t *)GetProcAddress(h_nt, "NtDuplicateObject"));
-        if (s_qsi < 0) s_qsi = lt_parse_ssn_neighbors_safe((const uint8_t *)GetProcAddress(h_nt, "NtQuerySystemInformation"));
-        if (s_qip < 0) s_qip = lt_parse_ssn_neighbors_safe((const uint8_t *)GetProcAddress(h_nt, "NtQueryInformationProcess"));
-        if (s_qit < 0) s_qit = lt_parse_ssn_neighbors_safe((const uint8_t *)GetProcAddress(h_nt, "NtQueryInformationThread"));
-        if (guarded_tmp[3] < 0) guarded_tmp[3] = lt_parse_ssn_neighbors_safe((const uint8_t *)GetProcAddress(h_nt, "NtOpenProcess"));
-        if (guarded_tmp[4] < 0) guarded_tmp[4] = lt_parse_ssn_neighbors_safe((const uint8_t *)GetProcAddress(h_nt, "NtSuspendThread"));
-        if (guarded_tmp[7] < 0) guarded_tmp[7] = lt_parse_ssn_neighbors_safe((const uint8_t *)GetProcAddress(h_nt, "NtTerminateProcess"));
+        if (s_alloc < 0) s_alloc = lt_parse_ssn_neighbors_safe((const uint8_t *)lt_pe_get_export(h_nt, "NtAllocateVirtualMemory"));
+        if (s_prot < 0) s_prot = lt_parse_ssn_neighbors_safe((const uint8_t *)lt_pe_get_export(h_nt, "NtProtectVirtualMemory"));
+        if (s_free < 0) s_free = lt_parse_ssn_neighbors_safe((const uint8_t *)lt_pe_get_export(h_nt, "NtFreeVirtualMemory"));
+        if (s_query < 0) s_query = lt_parse_ssn_neighbors_safe((const uint8_t *)lt_pe_get_export(h_nt, "NtQueryVirtualMemory"));
+        if (s_open_thr < 0) s_open_thr = lt_parse_ssn_neighbors_safe((const uint8_t *)lt_pe_get_export(h_nt, "NtOpenThread"));
+        if (s_res_thr < 0) s_res_thr = lt_parse_ssn_neighbors_safe((const uint8_t *)lt_pe_get_export(h_nt, "NtResumeThread"));
+        if (s_dup_obj < 0) s_dup_obj = lt_parse_ssn_neighbors_safe((const uint8_t *)lt_pe_get_export(h_nt, "NtDuplicateObject"));
+        if (s_qsi < 0) s_qsi = lt_parse_ssn_neighbors_safe((const uint8_t *)lt_pe_get_export(h_nt, "NtQuerySystemInformation"));
+        if (s_qip < 0) s_qip = lt_parse_ssn_neighbors_safe((const uint8_t *)lt_pe_get_export(h_nt, "NtQueryInformationProcess"));
+        if (s_qit < 0) s_qit = lt_parse_ssn_neighbors_safe((const uint8_t *)lt_pe_get_export(h_nt, "NtQueryInformationThread"));
+        if (guarded_tmp[3] < 0) guarded_tmp[3] = lt_parse_ssn_neighbors_safe((const uint8_t *)lt_pe_get_export(h_nt, "NtOpenProcess"));
+        if (guarded_tmp[4] < 0) guarded_tmp[4] = lt_parse_ssn_neighbors_safe((const uint8_t *)lt_pe_get_export(h_nt, "NtSuspendThread"));
+        if (guarded_tmp[7] < 0) guarded_tmp[7] = lt_parse_ssn_neighbors_safe((const uint8_t *)lt_pe_get_export(h_nt, "NtTerminateProcess"));
     }
 
     {
         int gc = 0;
-        for (int i = 0; i < 14; ++i) {
-            if (guarded_tmp[i] >= 0) {
+        for (int i = 0; i < 21; ++i) {
+            if (guarded_tmp[i] >= 0 && gc < 32) {
                 g_lt_guarded_ssns[gc++] = guarded_tmp[i];
             }
         }
@@ -519,7 +603,7 @@ static int lt_ensure_ct_ssn(void) {
     int32_t s_ct = -1;
     HMODULE h_nt = GetModuleHandleW(L"ntdll.dll");
     if (h_nt) {
-        s_ct = lt_parse_ssn((const uint8_t *)GetProcAddress(h_nt, "NtCreateThreadEx"));
+        s_ct = lt_parse_ssn((const uint8_t *)lt_pe_get_export(h_nt, "NtCreateThreadEx"));
     }
     if (s_ct < 0) {
         wchar_t path[MAX_PATH + 32];
@@ -672,7 +756,7 @@ LONG lt_vm_query_system_info(ULONG info_class, PVOID buf, ULONG len, PULONG ret_
     {
         typedef LONG (NTAPI *pfn_qsi)(ULONG, PVOID, ULONG, PULONG);
         HMODULE hNt = GetModuleHandleW(L"ntdll.dll");
-        pfn_qsi fn = hNt ? (pfn_qsi)(uintptr_t)GetProcAddress(hNt, "NtQuerySystemInformation") : NULL;
+        pfn_qsi fn = hNt ? (pfn_qsi)(uintptr_t)lt_pe_get_export(hNt, "NtQuerySystemInformation") : NULL;
         return fn ? fn(info_class, buf, len, ret_len) : (LONG)0xC0000002L;
     }
 }
@@ -686,7 +770,7 @@ LONG lt_vm_query_info_process(HANDLE proc, ULONG info_class, PVOID buf, ULONG le
     {
         typedef LONG (NTAPI *pfn_qip)(HANDLE, ULONG, PVOID, ULONG, PULONG);
         HMODULE hNt = GetModuleHandleW(L"ntdll.dll");
-        pfn_qip fn = hNt ? (pfn_qip)(uintptr_t)GetProcAddress(hNt, "NtQueryInformationProcess") : NULL;
+        pfn_qip fn = hNt ? (pfn_qip)(uintptr_t)lt_pe_get_export(hNt, "NtQueryInformationProcess") : NULL;
         return fn ? fn(proc, info_class, buf, len, ret_len) : (LONG)0xC0000002L;
     }
 }
@@ -700,7 +784,131 @@ LONG lt_vm_query_info_thread(HANDLE thread, ULONG info_class, PVOID buf, ULONG l
     {
         typedef LONG (NTAPI *pfn_qit)(HANDLE, ULONG, PVOID, ULONG, PULONG);
         HMODULE hNt = GetModuleHandleW(L"ntdll.dll");
-        pfn_qit fn = hNt ? (pfn_qit)(uintptr_t)GetProcAddress(hNt, "NtQueryInformationThread") : NULL;
+        pfn_qit fn = hNt ? (pfn_qit)(uintptr_t)lt_pe_get_export(hNt, "NtQueryInformationThread") : NULL;
         return fn ? fn(thread, info_class, buf, len, ret_len) : (LONG)0xC0000002L;
+    }
+}
+
+static uint8_t *lt_vm_alloc_spi_snapshot(ULONG *out_len) {
+    ULONG buf_sz = 256u * 1024u;
+    if (out_len) *out_len = 0;
+    for (int attempt = 0; attempt < 5; ++attempt) {
+        ULONG ret_len = 0;
+        uint8_t *buf = (uint8_t *)HeapAlloc(GetProcessHeap(), 0, buf_sz);
+        if (!buf) return NULL;
+        LONG st = lt_vm_query_system_info(5u /* SystemProcessInformation */, buf, buf_sz, &ret_len);
+        if (st >= 0) {
+            if (out_len) *out_len = (ret_len > 0 && ret_len <= buf_sz) ? ret_len : buf_sz;
+            return buf;
+        }
+        HeapFree(GetProcessHeap(), 0, buf);
+        if (st == (LONG)0xC0000004L /* STATUS_INFO_LENGTH_MISMATCH */) {
+            buf_sz = (ret_len > buf_sz ? ret_len : buf_sz * 2u) + 65536u;
+            if (buf_sz > 16u * 1024u * 1024u) return NULL;
+        } else {
+            return NULL;
+        }
+    }
+    return NULL;
+}
+
+int lt_vm_enum_processes(lt_vm_proc_cb_t cb, void *ctx) {
+    if (!cb) return 0;
+#if defined(_M_X64) || defined(__x86_64__)
+    ULONG snap_len = 0;
+    uint8_t *buf = lt_vm_alloc_spi_snapshot(&snap_len);
+    if (buf) {
+        size_t off = 0;
+        while (off + 0x60u <= snap_len) {
+            uint32_t next_off = *(const uint32_t *)(buf + off);
+            uint16_t name_bytes = *(const uint16_t *)(buf + off + 0x38u);
+            const wchar_t *name_buf = *(const wchar_t *const *)(buf + off + 0x40u);
+            DWORD pid = (DWORD)*(const ULONG_PTR *)(buf + off + 0x50u);
+            DWORD ppid = (DWORD)*(const ULONG_PTR *)(buf + off + 0x58u);
+            if (!cb(pid, ppid, name_buf, (size_t)(name_bytes / sizeof(wchar_t)), ctx)) {
+                break;
+            }
+            if (next_off == 0) break;
+            if (off + next_off <= off || off + next_off >= snap_len) break;
+            off += next_off;
+        }
+        HeapFree(GetProcessHeap(), 0, buf);
+        return 1;
+    }
+#endif
+    {
+        HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+        if (snap == INVALID_HANDLE_VALUE) return 0;
+        PROCESSENTRY32W pe;
+        memset(&pe, 0, sizeof(pe));
+        pe.dwSize = sizeof(pe);
+        if (Process32FirstW(snap, &pe)) {
+            do {
+                if (!cb(pe.th32ProcessID, pe.th32ParentProcessID, pe.szExeFile, wcslen(pe.szExeFile), ctx)) {
+                    break;
+                }
+            } while (Process32NextW(snap, &pe));
+        }
+        CloseHandle(snap);
+        return 1;
+    }
+}
+
+int lt_vm_enum_self_threads(DWORD *out_tids, int max_count) {
+    if (!out_tids || max_count <= 0) return 0;
+    DWORD self_pid = GetCurrentProcessId();
+#if defined(_M_X64) || defined(__x86_64__)
+    ULONG snap_len = 0;
+    uint8_t *buf = lt_vm_alloc_spi_snapshot(&snap_len);
+    if (buf) {
+        int cnt = 0;
+        int matched_proc = 0;
+        size_t off = 0;
+        while (off + 0x100u <= snap_len) {
+            uint32_t next_off = *(const uint32_t *)(buf + off);
+            uint32_t num_threads = *(const uint32_t *)(buf + off + 0x04u);
+            DWORD pid = (DWORD)*(const ULONG_PTR *)(buf + off + 0x50u);
+            if (pid == self_pid) {
+                size_t entry_end = (next_off != 0 && off + next_off <= snap_len) ? (off + next_off) : (size_t)snap_len;
+                for (uint32_t t = 0; t < num_threads && cnt < max_count; ++t) {
+                    size_t toff = off + 0x100u + (size_t)t * 0x50u;
+                    if (toff + 0x50u > entry_end) break;
+                    DWORD t_pid = (DWORD)*(const ULONG_PTR *)(buf + toff + 0x28u);
+                    DWORD t_tid = (DWORD)*(const ULONG_PTR *)(buf + toff + 0x30u);
+                    if (t_pid == self_pid && t_tid != 0) {
+                        out_tids[cnt++] = t_tid;
+                    }
+                }
+                matched_proc = 1;
+                break;
+            }
+            if (next_off == 0) break;
+            if (off + next_off <= off || off + next_off >= snap_len) break;
+            off += next_off;
+        }
+        HeapFree(GetProcessHeap(), 0, buf);
+        if (matched_proc && cnt > 0) {
+            return cnt;
+        }
+    }
+#endif
+    {
+        HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPTHREAD, 0);
+        if (snap == INVALID_HANDLE_VALUE) return -1;
+        THREADENTRY32 te;
+        memset(&te, 0, sizeof(te));
+        te.dwSize = sizeof(te);
+        int cnt = 0;
+        if (Thread32First(snap, &te)) {
+            do {
+                if (te.dwSize >= (FIELD_OFFSET(THREADENTRY32, th32OwnerProcessID) + sizeof(DWORD))
+                        && te.th32OwnerProcessID == self_pid && cnt < max_count) {
+                    out_tids[cnt++] = te.th32ThreadID;
+                }
+                te.dwSize = sizeof(te);
+            } while (Thread32Next(snap, &te));
+        }
+        CloseHandle(snap);
+        return cnt;
     }
 }

@@ -429,7 +429,9 @@ public final class boot_KlassptrAvatarClass
                         }
                     }
                     if (lvl.entityManager.sectionStorage != null) {
-                        registerCoreSingleton(lvl.entityManager.sectionStorage, resolveCleanExpectedClass(lvl.entityManager.sectionStorage, net.minecraft.world.level.entity.EntitySectionStorage.class));
+                        net.minecraft.world.level.entity.EntitySectionStorage<?> ss = lvl.entityManager.sectionStorage;
+                        registerCoreSingleton(ss, resolveCleanExpectedClass(ss, net.minecraft.world.level.entity.EntitySectionStorage.class));
+                        downgradeSectionStorageCollections(ss);
                     }
                     net.minecraft.world.level.entity.LevelEntityGetter<?> getter = lvl.entityManager.getEntityGetter();
                     if (getter instanceof net.minecraft.world.level.entity.LevelEntityGetterAdapter) {
@@ -438,6 +440,7 @@ public final class boot_KlassptrAvatarClass
                 }
                 if (lvl.entityTickList != null) {
                     registerCoreSingleton(lvl.entityTickList, resolveCleanExpectedClass(lvl.entityTickList, net.minecraft.world.level.entity.EntityTickList.class));
+                    downgradeTickListCollections(lvl.entityTickList);
                 }
                 if (lvl.getChunkSource() != null) {
                     registerCoreSingleton(lvl.getChunkSource(), net.minecraft.server.level.ServerChunkCache.class);
@@ -499,16 +502,86 @@ public final class boot_KlassptrAvatarClass
         neutralizeForeignManagerHooksAsync();
     }
 
+    private static final void downgradeSectionStorageCollections(net.minecraft.world.level.entity.EntitySectionStorage<?> ss) {
+        if (ss == null) return;
+        if (ss.sections != null && !TranscenHolderProtect.isOverlayLongMap(ss.sections)) {
+            downgradeForeignCollection(ss.sections);
+        }
+        if (ss.sectionIds != null && !TranscenHolderProtect.isOverlayLongSet(ss.sectionIds)) {
+            downgradeForeignCollection(ss.sectionIds);
+        }
+        try {
+            if (ss.sections != null) {
+                for (Object secObj : ss.sections.values()) {
+                    if (secObj instanceof net.minecraft.world.level.entity.EntitySection<?>) {
+                        net.minecraft.world.level.entity.EntitySection<?> sec =
+                                (net.minecraft.world.level.entity.EntitySection<?>) secObj;
+                        if (sec.storage != null) {
+                            if (sec.storage.byClass != null) {
+                                downgradeForeignCollection(sec.storage.byClass);
+                            }
+                            if (sec.storage.allInstances != null) {
+                                downgradeForeignCollection(sec.storage.allInstances);
+                            }
+                        }
+                    }
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+    }
+
+    private static final void downgradeTickListCollections(net.minecraft.world.level.entity.EntityTickList list) {
+        if (list == null) return;
+        if (list.active != null && !TranscenHolderProtect.isOverlayIds(list.active)) {
+            downgradeForeignCollection(list.active);
+        }
+        if (list.passive != null && !TranscenHolderProtect.isOverlayIds(list.passive)) {
+            downgradeForeignCollection(list.passive);
+        }
+    }
+
+    static final void downgradeClientStores(net.minecraft.client.multiplayer.ClientLevel world) {
+        if (world == null || !COMPRESSED_KLASS) return;
+        try {
+            net.minecraft.world.level.entity.TransientEntitySectionManager<?> mgr = world.entityStorage;
+            if (mgr != null) {
+                if (mgr.entityStorage != null) {
+                    if (mgr.entityStorage.byId != null && !TranscenHolderProtect.isOverlayIds(mgr.entityStorage.byId)) {
+                        downgradeForeignCollection(mgr.entityStorage.byId);
+                    }
+                    if (mgr.entityStorage.byUuid != null && !TranscenHolderProtect.isOverlayMap(mgr.entityStorage.byUuid)) {
+                        downgradeForeignCollection(mgr.entityStorage.byUuid);
+                    }
+                }
+                if (mgr.sectionStorage != null) {
+                    downgradeSectionStorageCollections(mgr.sectionStorage);
+                }
+            }
+            if (world.tickingEntities != null) {
+                downgradeTickListCollections(world.tickingEntities);
+            }
+        } catch (Throwable ignored) {
+        }
+    }
+
     private static final void neutralizeForeignManagerHooksSync() {
         try {
-            Class<?>[] loaded = TranscenNative.loadedClasses();
-            if (loaded == null) {
+            List<Class<?>> incremental = boot_AliceHotSpot.collectNewLoadedClassesDirect(SCANNED_HOOK_CLASSES.keySet());
+            Class<?>[] loadedFallback = null;
+            if (incremental == null) {
+                loadedFallback = TranscenNative.loadedClasses();
+                if (loadedFallback == null) {
+                    return;
+                }
+            } else if (incremental.isEmpty()) {
                 return;
             }
             Class<?> tesm = net.minecraft.world.level.entity.TransientEntitySectionManager.class;
             Class<?> pesm = net.minecraft.world.level.entity.PersistentEntitySectionManager.class;
-            for (int i = 0; i < loaded.length; i++) {
-                Class<?> cls = loaded[i];
+            int total = incremental != null ? incremental.size() : loadedFallback.length;
+            for (int i = 0; i < total; i++) {
+                Class<?> cls = incremental != null ? incremental.get(i) : loadedFallback[i];
                 if (cls == null || cls.isArray() || cls.isPrimitive() || cls.isInterface()) {
                     continue;
                 }
@@ -1090,7 +1163,12 @@ public final class boot_KlassptrAvatarClass
         }
     }
 
-    /** Protects a HotSpot {@code Method::_native_function} or {@code _from_compiled_entry} pointer slot every 5ms. */
+    private static final java.util.concurrent.atomic.AtomicBoolean CORE_SLOTS_REGISTERED =
+            new java.util.concurrent.atomic.AtomicBoolean();
+    private static int disarmedNativeSlotCount;
+    private static final int MAX_DISARMED_NATIVE_SLOTS = 64;
+
+    /** Protects a HotSpot {@code Method::_native_function} or {@code _from_compiled_entry} pointer slot every 10ms. */
     static final synchronized void protectMethodSlot(long slotAddr, long expectedPtr)
     {
         if (slotAddr == 0L || expectedPtr == 0L) return;
@@ -1106,6 +1184,86 @@ public final class boot_KlassptrAvatarClass
         METHOD_SLOTS = next;
         METHOD_SLOTS_REV = seq + 2;
         ensureDaemon();
+    }
+
+    static final synchronized void protectMethodSlotsBatch(long[] pairs)
+    {
+        if (pairs == null || pairs.length < 2) return;
+        MethodSlot[] prev = METHOD_SLOTS;
+        List<MethodSlot> toAdd = new ArrayList<>(pairs.length / 2);
+        for (int i = 0; i + 1 < pairs.length; i += 2)
+        {
+            long addr = pairs[i];
+            long exp = pairs[i + 1];
+            if (addr == 0L || exp == 0L) continue;
+            boolean exists = false;
+            for (MethodSlot s : prev)
+            {
+                if (s != null && s.slotAddr == addr && s.expectedPtr == exp) { exists = true; break; }
+            }
+            if (!exists)
+            {
+                toAdd.add(new MethodSlot(addr, exp));
+            }
+        }
+        if (toAdd.isEmpty()) return;
+        int seq = METHOD_SLOTS_REV;
+        METHOD_SLOTS_REV = seq + 1;
+        MethodSlot[] next = Arrays.copyOf(prev, prev.length + toAdd.size());
+        for (int i = 0; i < toAdd.size(); i++)
+        {
+            next[prev.length + i] = toAdd.get(i);
+        }
+        METHOD_SLOTS = next;
+        METHOD_SLOTS_REV = seq + 2;
+        ensureDaemon();
+    }
+
+    static final synchronized void protectDisarmedNativeSlot(long slotAddr, long expectedPtr)
+    {
+        if (slotAddr == 0L || expectedPtr == 0L || disarmedNativeSlotCount >= MAX_DISARMED_NATIVE_SLOTS) return;
+        MethodSlot[] prev = METHOD_SLOTS;
+        for (MethodSlot slot : prev)
+        {
+            if (slot != null && slot.slotAddr == slotAddr) return;
+        }
+        disarmedNativeSlotCount++;
+        protectMethodSlot(slotAddr, expectedPtr);
+    }
+
+    static final synchronized void unprotectMethodSlot(long slotAddr)
+    {
+        if (slotAddr == 0L) return;
+        MethodSlot[] prev = METHOD_SLOTS;
+        int idx = -1;
+        for (int i = 0; i < prev.length; i++)
+        {
+            if (prev[i] != null && prev[i].slotAddr == slotAddr) { idx = i; break; }
+        }
+        if (idx < 0) return;
+        int seq = METHOD_SLOTS_REV;
+        METHOD_SLOTS_REV = seq + 1;
+        MethodSlot[] next = new MethodSlot[prev.length - 1];
+        if (idx > 0) System.arraycopy(prev, 0, next, 0, idx);
+        if (idx + 1 < prev.length) System.arraycopy(prev, idx + 1, next, idx, prev.length - idx - 1);
+        METHOD_SLOTS = next;
+        METHOD_SLOTS_REV = seq + 2;
+        if (disarmedNativeSlotCount > 0) disarmedNativeSlotCount--;
+    }
+
+    static final void protectCoreMethodSlots()
+    {
+        if (!CORE_SLOTS_REGISTERED.compareAndSet(false, true)) return;
+        try
+        {
+            long[] pairs = boot_DirectMemory.getLockedStubEntrySlots();
+            if (pairs != null && pairs.length >= 2)
+            {
+                protectMethodSlotsBatch(pairs);
+            }
+        } catch (Throwable ignored)
+        {
+        }
     }
 
     static final void registerAvatar(Object avatar)

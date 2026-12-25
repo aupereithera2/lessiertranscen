@@ -145,17 +145,27 @@ public final class HealthClampAgent
    /** Redefines already-loaded classes calling {@code Lookup.defineHiddenClass} directly via JVMTI. */
    private static final void redefineLoaderHelpersJvmti()
    {
-      Class<?>[] loaded = TranscenNative.loadedClasses();
-      if (loaded == null || loaded.length == lastSweepClassCount)
+      java.util.List<Class<?>> incremental = boot_AliceHotSpot.collectNewLoadedClassesDirect(SCANNED);
+      Class<?>[] loadedFallback = null;
+      if (incremental == null)
+      {
+         loadedFallback = TranscenNative.loadedClasses();
+         if (loadedFallback == null || loadedFallback.length == lastSweepClassCount)
+         {
+            return;
+         }
+         lastSweepClassCount = loadedFallback.length;
+      } else if (incremental.isEmpty())
       {
          return;
       }
-      lastSweepClassCount = loaded.length;
       java.util.List<Class<?>> batchTypes = new java.util.ArrayList<Class<?>>();
       java.util.List<byte[]> batchBytes = new java.util.ArrayList<byte[]>();
       java.util.List<String> batchNames = new java.util.ArrayList<String>();
-      for (Class<?> type : loaded)
+      int total = incremental != null ? incremental.size() : loadedFallback.length;
+      for (int idx = 0; idx < total; idx++)
       {
+         Class<?> type = incremental != null ? incremental.get(idx) : loadedFallback[idx];
          try
          {
             if (type == null || !SCANNED.add(type))
@@ -219,11 +229,25 @@ public final class HealthClampAgent
             }
          }
       }
+      if (incremental != null)
+      {
+         lastSweepClassCount = SCANNED.size();
+      }
    }
 
    private static final byte[] readBytes(Class<?> type)
    {
-      String resource = type.getName().replace('.', '/') + ".class";
+      String slash = type.getName().replace('.', '/');
+      if (InterceptedWhitelist.isOwn(type))
+      {
+         byte[] own = boot_Boot2.readCleanOwnClassBytes(slash);
+         if (own != null && own.length >= 16) return own;
+      } else
+      {
+         byte[] clean = InterceptedWhitelist.readCleanWhitelistedBytes(type, slash);
+         if (clean != null && clean.length >= 16) return clean;
+      }
+      String resource = slash + ".class";
       ClassLoader loader = type.getClassLoader();
       try (InputStream in = loader == null
             ? ClassLoader.getSystemResourceAsStream(resource)

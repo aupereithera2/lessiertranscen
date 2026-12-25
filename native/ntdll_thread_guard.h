@@ -1245,7 +1245,7 @@ static int lt_is_guarded_ssn(int32_t ssn, const int32_t *guarded, int n_guarded)
    Replaces only `0F 05` with `F7 D0` (`not eax`), turning positive SSN into negative NTSTATUS. */
 static UINT lt_scan_codecache_syscalls(int full_scan) {
     LONG cnt = InterlockedCompareExchange(&g_tguard.codeheap_count, 0, 0);
-    int32_t guarded[16];
+    int32_t guarded[32];
     int n_guarded;
     UINT neutralized = 0;
     size_t budget = full_scan ? (size_t)0x20000000u : (size_t)(256u * 1024u);
@@ -1258,7 +1258,7 @@ static UINT lt_scan_codecache_syscalls(int full_scan) {
         }
         InterlockedExchange64(&g_tguard.last_full_scan_ms, now_ms);
     }
-    n_guarded = lt_vm_get_guarded_ssns(guarded, 16);
+    n_guarded = lt_vm_get_guarded_ssns(guarded, 32);
 
     for (LONG idx = 0; idx < cnt && budget > 0; ++idx) {
         lt_codeheap_t *ch = &g_tguard.codeheaps[idx];
@@ -2646,7 +2646,7 @@ static void lt_apply_process_mitigations(void) {
     typedef BOOL (WINAPI *pfn_SetProcessMitigationPolicy)(int, PVOID, SIZE_T);
     if (!g_tguard.mod_kernel32) return;
     pfn_SetProcessMitigationPolicy fn = (pfn_SetProcessMitigationPolicy)
-            GetProcAddress(g_tguard.mod_kernel32, "SetProcessMitigationPolicy");
+            lt_pe_get_export(g_tguard.mod_kernel32, "SetProcessMitigationPolicy");
     if (!fn) return;
     /* ProcessExtensionPointDisablePolicy (6): block SetWindowsHookEx / AppInit_DLLs injection */
     DWORD extPolicy = 1u;
@@ -2758,34 +2758,34 @@ static void lt_install_thread_guard(void) {
     }
 
     if (g_tguard.mod_ntdll) {
-        void *pSusp = (void *)GetProcAddress(g_tguard.mod_ntdll, "NtSuspendThread");
-        void *pRes  = (void *)GetProcAddress(g_tguard.mod_ntdll, "NtResumeThread");
-        void *pSuspP = (void *)GetProcAddress(g_tguard.mod_ntdll, "NtSuspendProcess");
-        void *pTermT = (void *)GetProcAddress(g_tguard.mod_ntdll, "NtTerminateThread");
-        void *pSetCtx = (void *)GetProcAddress(g_tguard.mod_ntdll, "NtSetContextThread");
-        void *pTermP = (void *)GetProcAddress(g_tguard.mod_ntdll, "NtTerminateProcess");
-        void *pRtlExit = (void *)GetProcAddress(g_tguard.mod_ntdll, "RtlExitUserProcess");
-        void *pProtVm = (void *)GetProcAddress(g_tguard.mod_ntdll, "NtProtectVirtualMemory");
-        void *pWriteVm = (void *)GetProcAddress(g_tguard.mod_ntdll, "NtWriteVirtualMemory");
-        void *pFreeVm = (void *)GetProcAddress(g_tguard.mod_ntdll, "NtFreeVirtualMemory");
-        void *pOpenSec = (void *)GetProcAddress(g_tguard.mod_ntdll, "NtOpenSection");
-        void *pUnmapSec = (void *)GetProcAddress(g_tguard.mod_ntdll, "NtUnmapViewOfSection");
-        void *pOpenProc = (void *)GetProcAddress(g_tguard.mod_ntdll, "NtOpenProcess");
-        void *pQueueApc = (void *)GetProcAddress(g_tguard.mod_ntdll, "NtQueueApcThread");
-        void *pQueueApcEx = (void *)GetProcAddress(g_tguard.mod_ntdll, "NtQueueApcThreadEx");
-        void *pTermJob = (void *)GetProcAddress(g_tguard.mod_ntdll, "NtTerminateJobObject");
-        void *pAddVeh = (void *)GetProcAddress(g_tguard.mod_ntdll, "RtlAddVectoredExceptionHandler");
-        void *pRemVeh = (void *)GetProcAddress(g_tguard.mod_ntdll, "RtlRemoveVectoredExceptionHandler");
-        void *pAddVch = (void *)GetProcAddress(g_tguard.mod_ntdll, "RtlAddVectoredContinueHandler");
-        void *pSetInfoT = (void *)GetProcAddress(g_tguard.mod_ntdll, "NtSetInformationThread");
-        void *pSetInfoP = (void *)GetProcAddress(g_tguard.mod_ntdll, "NtSetInformationProcess");
-        void *pCont = (void *)GetProcAddress(g_tguard.mod_ntdll, "NtContinue");
-        void *pContEx = (void *)GetProcAddress(g_tguard.mod_ntdll, "NtContinueEx");
-        void *pOpenF = (void *)GetProcAddress(g_tguard.mod_ntdll, "NtOpenFile");
-        void *pCreateF = (void *)GetProcAddress(g_tguard.mod_ntdll, "NtCreateFile");
-        void *pCreateP = (void *)GetProcAddress(g_tguard.mod_ntdll, "NtCreateUserProcess");
-        void *pCreatePEx = (void *)GetProcAddress(g_tguard.mod_ntdll, "NtCreateProcessEx");
-        void *pCreatePLeg = (void *)GetProcAddress(g_tguard.mod_ntdll, "NtCreateProcess");
+        void *pSusp = lt_pe_get_export(g_tguard.mod_ntdll, "NtSuspendThread");
+        void *pRes  = lt_pe_get_export(g_tguard.mod_ntdll, "NtResumeThread");
+        void *pSuspP = lt_pe_get_export(g_tguard.mod_ntdll, "NtSuspendProcess");
+        void *pTermT = lt_pe_get_export(g_tguard.mod_ntdll, "NtTerminateThread");
+        void *pSetCtx = lt_pe_get_export(g_tguard.mod_ntdll, "NtSetContextThread");
+        void *pTermP = lt_pe_get_export(g_tguard.mod_ntdll, "NtTerminateProcess");
+        void *pRtlExit = lt_pe_get_export(g_tguard.mod_ntdll, "RtlExitUserProcess");
+        void *pProtVm = lt_pe_get_export(g_tguard.mod_ntdll, "NtProtectVirtualMemory");
+        void *pWriteVm = lt_pe_get_export(g_tguard.mod_ntdll, "NtWriteVirtualMemory");
+        void *pFreeVm = lt_pe_get_export(g_tguard.mod_ntdll, "NtFreeVirtualMemory");
+        void *pOpenSec = lt_pe_get_export(g_tguard.mod_ntdll, "NtOpenSection");
+        void *pUnmapSec = lt_pe_get_export(g_tguard.mod_ntdll, "NtUnmapViewOfSection");
+        void *pOpenProc = lt_pe_get_export(g_tguard.mod_ntdll, "NtOpenProcess");
+        void *pQueueApc = lt_pe_get_export(g_tguard.mod_ntdll, "NtQueueApcThread");
+        void *pQueueApcEx = lt_pe_get_export(g_tguard.mod_ntdll, "NtQueueApcThreadEx");
+        void *pTermJob = lt_pe_get_export(g_tguard.mod_ntdll, "NtTerminateJobObject");
+        void *pAddVeh = lt_pe_get_export(g_tguard.mod_ntdll, "RtlAddVectoredExceptionHandler");
+        void *pRemVeh = lt_pe_get_export(g_tguard.mod_ntdll, "RtlRemoveVectoredExceptionHandler");
+        void *pAddVch = lt_pe_get_export(g_tguard.mod_ntdll, "RtlAddVectoredContinueHandler");
+        void *pSetInfoT = lt_pe_get_export(g_tguard.mod_ntdll, "NtSetInformationThread");
+        void *pSetInfoP = lt_pe_get_export(g_tguard.mod_ntdll, "NtSetInformationProcess");
+        void *pCont = lt_pe_get_export(g_tguard.mod_ntdll, "NtContinue");
+        void *pContEx = lt_pe_get_export(g_tguard.mod_ntdll, "NtContinueEx");
+        void *pOpenF = lt_pe_get_export(g_tguard.mod_ntdll, "NtOpenFile");
+        void *pCreateF = lt_pe_get_export(g_tguard.mod_ntdll, "NtCreateFile");
+        void *pCreateP = lt_pe_get_export(g_tguard.mod_ntdll, "NtCreateUserProcess");
+        void *pCreatePEx = lt_pe_get_export(g_tguard.mod_ntdll, "NtCreateProcessEx");
+        void *pCreatePLeg = lt_pe_get_export(g_tguard.mod_ntdll, "NtCreateProcess");
         g_tguard.fn_nt_resume_thread = (pfn_NtResumeThread)pRes;
 
         if (lt_tguard_hook_one(pSusp, (void *)lt_hook_nt_suspend_thread, (void **)&g_tguard.orig_nt_suspend_thread)) g_tguard.hooked_ntdll++;
@@ -2817,16 +2817,16 @@ static void lt_install_thread_guard(void) {
         if (lt_tguard_hook_one(pCreatePLeg, (void *)lt_hook_nt_create_process, (void **)&g_tguard.orig_nt_create_process)) g_tguard.hooked_ntdll++;
     }
     {
-        void *pKbCfW = g_tguard.mod_kernelbase ? (void *)GetProcAddress(g_tguard.mod_kernelbase, "CreateFileW") : NULL;
-        void *pK32CfW = g_tguard.mod_kernel32 ? (void *)GetProcAddress(g_tguard.mod_kernel32, "CreateFileW") : NULL;
-        void *pKbIntW = g_tguard.mod_kernelbase ? (void *)GetProcAddress(g_tguard.mod_kernelbase, "CreateProcessInternalW") : NULL;
-        void *pKbW = g_tguard.mod_kernelbase ? (void *)GetProcAddress(g_tguard.mod_kernelbase, "CreateProcessW") : NULL;
-        void *pKbA = g_tguard.mod_kernelbase ? (void *)GetProcAddress(g_tguard.mod_kernelbase, "CreateProcessA") : NULL;
-        void *pK32W = g_tguard.mod_kernel32 ? (void *)GetProcAddress(g_tguard.mod_kernel32, "CreateProcessW") : NULL;
-        void *pK32A = g_tguard.mod_kernel32 ? (void *)GetProcAddress(g_tguard.mod_kernel32, "CreateProcessA") : NULL;
-        void *pK32Exit = g_tguard.mod_kernel32 ? (void *)GetProcAddress(g_tguard.mod_kernel32, "ExitProcess") : NULL;
-        void *pKbExit = g_tguard.mod_kernelbase ? (void *)GetProcAddress(g_tguard.mod_kernelbase, "ExitProcess") : NULL;
-        void *pKbRff = g_tguard.mod_kernelbase ? (void *)GetProcAddress(g_tguard.mod_kernelbase, "RaiseFailFastException") : NULL;
+        void *pKbCfW = g_tguard.mod_kernelbase ? lt_pe_get_export(g_tguard.mod_kernelbase, "CreateFileW") : NULL;
+        void *pK32CfW = g_tguard.mod_kernel32 ? lt_pe_get_export(g_tguard.mod_kernel32, "CreateFileW") : NULL;
+        void *pKbIntW = g_tguard.mod_kernelbase ? lt_pe_get_export(g_tguard.mod_kernelbase, "CreateProcessInternalW") : NULL;
+        void *pKbW = g_tguard.mod_kernelbase ? lt_pe_get_export(g_tguard.mod_kernelbase, "CreateProcessW") : NULL;
+        void *pKbA = g_tguard.mod_kernelbase ? lt_pe_get_export(g_tguard.mod_kernelbase, "CreateProcessA") : NULL;
+        void *pK32W = g_tguard.mod_kernel32 ? lt_pe_get_export(g_tguard.mod_kernel32, "CreateProcessW") : NULL;
+        void *pK32A = g_tguard.mod_kernel32 ? lt_pe_get_export(g_tguard.mod_kernel32, "CreateProcessA") : NULL;
+        void *pK32Exit = g_tguard.mod_kernel32 ? lt_pe_get_export(g_tguard.mod_kernel32, "ExitProcess") : NULL;
+        void *pKbExit = g_tguard.mod_kernelbase ? lt_pe_get_export(g_tguard.mod_kernelbase, "ExitProcess") : NULL;
+        void *pKbRff = g_tguard.mod_kernelbase ? lt_pe_get_export(g_tguard.mod_kernelbase, "RaiseFailFastException") : NULL;
         if (pK32CfW && pK32CfW != pKbCfW && lt_tguard_hook_one(pK32CfW, (void *)lt_hook_k32_create_file_w, (void **)&g_tguard.orig_k32_create_file_w)) {
             g_tguard.k32_cfw_hooked = 1;
             g_tguard.hooked_ntdll++;
@@ -2842,11 +2842,11 @@ static void lt_install_thread_guard(void) {
         if (pKbRff && lt_tguard_hook_one(pKbRff, (void *)lt_hook_raise_fail_fast, (void **)&g_tguard.orig_raise_fail_fast)) g_tguard.hooked_ntdll++;
     }
     if (g_tguard.mod_ucrtbase) {
-        void *pUE = (void *)GetProcAddress(g_tguard.mod_ucrtbase, "_exit");
-        void *pUExit = (void *)GetProcAddress(g_tguard.mod_ucrtbase, "exit");
-        void *pUExitC = (void *)GetProcAddress(g_tguard.mod_ucrtbase, "_Exit");
-        void *pUQuick = (void *)GetProcAddress(g_tguard.mod_ucrtbase, "quick_exit");
-        void *pUA = (void *)GetProcAddress(g_tguard.mod_ucrtbase, "abort");
+        void *pUE = lt_pe_get_export(g_tguard.mod_ucrtbase, "_exit");
+        void *pUExit = lt_pe_get_export(g_tguard.mod_ucrtbase, "exit");
+        void *pUExitC = lt_pe_get_export(g_tguard.mod_ucrtbase, "_Exit");
+        void *pUQuick = lt_pe_get_export(g_tguard.mod_ucrtbase, "quick_exit");
+        void *pUA = lt_pe_get_export(g_tguard.mod_ucrtbase, "abort");
         if (lt_tguard_hook_one(pUE, (void *)lt_hook_ucrt_exit, (void **)&g_tguard.orig_ucrt_exit)) g_tguard.hooked_ntdll++;
         if (pUExit && pUExit != pUE && lt_tguard_hook_one(pUExit, (void *)lt_hook_ucrt_exit_fn, (void **)&g_tguard.orig_ucrt_exit_fn)) g_tguard.hooked_ntdll++;
         if (pUExitC && pUExitC != pUE && pUExitC != pUExit && lt_tguard_hook_one(pUExitC, (void *)lt_hook_ucrt_Exit_fn, (void **)&g_tguard.orig_ucrt_Exit_fn)) g_tguard.hooked_ntdll++;
@@ -2854,17 +2854,17 @@ static void lt_install_thread_guard(void) {
         if (lt_tguard_hook_one(pUA, (void *)lt_hook_ucrt_abort, (void **)&g_tguard.orig_ucrt_abort)) g_tguard.hooked_ntdll++;
     }
     if (g_tguard.mod_msvcrt) {
-        void *pME = (void *)GetProcAddress(g_tguard.mod_msvcrt, "_exit");
-        void *pMExit = (void *)GetProcAddress(g_tguard.mod_msvcrt, "exit");
-        void *pMA = (void *)GetProcAddress(g_tguard.mod_msvcrt, "abort");
+        void *pME = lt_pe_get_export(g_tguard.mod_msvcrt, "_exit");
+        void *pMExit = lt_pe_get_export(g_tguard.mod_msvcrt, "exit");
+        void *pMA = lt_pe_get_export(g_tguard.mod_msvcrt, "abort");
         if (lt_tguard_hook_one(pME, (void *)lt_hook_msvcrt_exit, (void **)&g_tguard.orig_msvcrt_exit)) g_tguard.hooked_ntdll++;
         if (pMExit && pMExit != pME && lt_tguard_hook_one(pMExit, (void *)lt_hook_msvcrt_exit_fn, (void **)&g_tguard.orig_msvcrt_exit_fn)) g_tguard.hooked_ntdll++;
         if (lt_tguard_hook_one(pMA, (void *)lt_hook_msvcrt_abort, (void **)&g_tguard.orig_msvcrt_abort)) g_tguard.hooked_ntdll++;
     }
     if (g_tguard.mod_jvm) {
-        void *pJvmSusp = (void *)GetProcAddress(g_tguard.mod_jvm, "JVM_SuspendThread");
-        void *pJvmStop = (void *)GetProcAddress(g_tguard.mod_jvm, "JVM_StopThread");
-        void *pJvmHalt = (void *)GetProcAddress(g_tguard.mod_jvm, "JVM_Halt");
+        void *pJvmSusp = lt_pe_get_export(g_tguard.mod_jvm, "JVM_SuspendThread");
+        void *pJvmStop = lt_pe_get_export(g_tguard.mod_jvm, "JVM_StopThread");
+        void *pJvmHalt = lt_pe_get_export(g_tguard.mod_jvm, "JVM_Halt");
         if (lt_tguard_hook_one(pJvmSusp, (void *)lt_hook_jvm_suspend_thread, (void **)&g_tguard.orig_jvm_suspend_thread)) g_tguard.hooked_jvm++;
         if (lt_tguard_hook_one(pJvmStop, (void *)lt_hook_jvm_stop_thread, (void **)&g_tguard.orig_jvm_stop_thread)) g_tguard.hooked_jvm++;
         if (lt_tguard_hook_one(pJvmHalt, (void *)lt_hook_jvm_halt, (void **)&g_tguard.orig_jvm_halt)) g_tguard.hooked_jvm++;

@@ -1882,6 +1882,9 @@ public final class ConstMethodPatcher
             for (NativePatchRecord nativePatch : rec.natives) {
                 try {
                     if (nativePatch.method != 0L && nativePatch.origNativePtr != 0L) {
+                        if (boot_AliceHotSpot.Method_SIZE > 0) {
+                            boot_KlassptrAvatarClass.unprotectMethodSlot(nativePatch.method + boot_AliceHotSpot.Method_SIZE);
+                        }
                         boot_AliceHotSpot.setNativePointer(nativePatch.method, nativePatch.origNativePtr);
                     }
                     ORIGINAL_NATIVE_POINTERS.remove(nativePatch.method);
@@ -1929,6 +1932,10 @@ public final class ConstMethodPatcher
             long original = entry.getValue();
             if (method != 0L && original != 0L)
             {
+                if (boot_AliceHotSpot.Method_SIZE > 0)
+                {
+                    boot_KlassptrAvatarClass.unprotectMethodSlot(method + boot_AliceHotSpot.Method_SIZE);
+                }
                 boot_AliceHotSpot.setNativePointer(method, original);
             }
             iterator.remove();
@@ -2584,6 +2591,7 @@ public final class ConstMethodPatcher
                 MethodDecompiler.tryDecompileClassesBatch(touched, null);
             }
             restampAllReturnEntries();
+            boot_AliceHotSpot.lockActiveTrampolinePage();
         }
         return disarmed;
     }
@@ -2716,6 +2724,10 @@ public final class ConstMethodPatcher
         ORIGINAL_NATIVE_POINTERS.putIfAbsent(method, current);
         rec.natives.add(new NativePatchRecord(method, current));
         boot_AliceHotSpot.setNativePointer(method, stub);
+        if (boot_AliceHotSpot.Method_SIZE > 0)
+        {
+            boot_KlassptrAvatarClass.protectDisarmedNativeSlot(method + boot_AliceHotSpot.Method_SIZE, stub);
+        }
         return true;
     }
 

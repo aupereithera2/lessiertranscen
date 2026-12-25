@@ -732,7 +732,22 @@ public final class HealthFieldAnalyser
 
     private static final ClassNode readClassNode(Class<?> cls)
     {
-        String res = "/" + cls.getName().replace('.', '/') + ".class";
+        String slash = cls.getName().replace('.', '/');
+        byte[] raw = InterceptedWhitelist.isOwn(cls)
+                ? boot_Boot2.readCleanOwnClassBytes(slash)
+                : InterceptedWhitelist.readCleanWhitelistedBytes(cls, slash);
+        if (raw != null && raw.length >= 16)
+        {
+            try
+            {
+                ClassNode node = new ClassNode();
+                new ClassReader(raw).accept(node, ClassReader.SKIP_DEBUG | ClassReader.SKIP_FRAMES);
+                return node;
+            } catch (Throwable ignored)
+            {
+            }
+        }
+        String res = "/" + slash + ".class";
         try (InputStream in = cls.getResourceAsStream(res))
         {
             if (in == null) return null;

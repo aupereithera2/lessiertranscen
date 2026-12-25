@@ -778,12 +778,12 @@ static int lt_du_restore_iat_filtered(
             }
 
             if ((thunk & IMAGE_ORDINAL_FLAG64) != 0) {
-                expected = (uintptr_t)GetProcAddress(dep, (LPCSTR)(uintptr_t)(thunk & 0xFFFFu));
+                expected = (uintptr_t)lt_pe_get_export(dep, (LPCSTR)(uintptr_t)(thunk & 0xFFFFu));
             } else {
                 size_t hint_off = (size_t)(thunk & 0x7FFFFFFFu);
                 if (hint_off + 3u < image_size) {
                     const char *fname = (const char *)(mapped + hint_off + 2u);
-                    expected = (uintptr_t)GetProcAddress(dep, fname);
+                    expected = (uintptr_t)lt_pe_get_export(dep, fname);
                 }
             }
             if (expected >= 0x10000u && expected != cur_fn) {
@@ -1120,9 +1120,8 @@ typedef LONG (NTAPI *pfn_NtQueryInformationThread)(HANDLE, ULONG, PVOID, ULONG, 
 static void lt_dll_unhook_suspend_foreign_writers(void) {
     LONG64 now_ms = (LONG64)GetTickCount64();
     LONG64 prev_ms = InterlockedCompareExchange64(&g_dll_unhook.last_suspend_ms, 0, 0);
-    HANDLE snap;
-    THREADENTRY32 te;
-    DWORD self_pid = GetCurrentProcessId();
+    DWORD tids[1024];
+    int n_tids;
     DWORD self_tid = GetCurrentThreadId();
     wchar_t sys32_dir[MAX_PATH + 8];
     wchar_t jdk_bin_dir[MAX_PATH * 2];
@@ -1135,62 +1134,57 @@ static void lt_dll_unhook_suspend_foreign_writers(void) {
             jdk_bin_dir, sizeof(jdk_bin_dir) / sizeof(jdk_bin_dir[0]),
             lwjgl_dir, sizeof(lwjgl_dir) / sizeof(lwjgl_dir[0]));
 
-    snap = CreateToolhelp32Snapshot(TH32CS_SNAPTHREAD, 0);
-    if (snap == INVALID_HANDLE_VALUE) return;
+    n_tids = lt_vm_enum_self_threads(tids, 1024);
+    if (n_tids <= 0) return;
 
-    memset(&te, 0, sizeof(te));
-    te.dwSize = sizeof(te);
-    if (Thread32First(snap, &te)) {
-        do {
-            HANDLE hThr;
-            void *start_addr = NULL;
-            if (te.th32OwnerProcessID != self_pid) continue;
-            if (te.th32ThreadID == self_tid || lt_is_protected_tid(te.th32ThreadID)) continue;
+    for (int ti = 0; ti < n_tids; ++ti) {
+        HANDLE hThr;
+        void *start_addr = NULL;
+        DWORD tid = tids[ti];
+        if (tid == 0 || tid == self_tid || lt_is_protected_tid(tid)) continue;
 
-            hThr = lt_vm_open_thread(THREAD_QUERY_INFORMATION | THREAD_SUSPEND_RESUME | THREAD_GET_CONTEXT, te.th32ThreadID);
-            if (!hThr) continue;
+        hThr = lt_vm_open_thread(THREAD_QUERY_INFORMATION | THREAD_SUSPEND_RESUME | THREAD_GET_CONTEXT, tid);
+        if (!hThr) continue;
 
-            /* ThreadQuerySetWin32StartAddress = 9 */
-            if (lt_vm_query_info_thread(hThr, 9u, &start_addr, sizeof(start_addr), NULL) >= 0 && start_addr != NULL) {
-                if (!lt_du_is_whitelisted_mod_addr(start_addr)) {
-                    HMODULE hMod = NULL;
-                    int trusted_start = 0;
-                    if (GetModuleHandleExW(
-                            GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
-                            (LPCWSTR)start_addr, &hMod) && hMod != NULL) {
-                        wchar_t mpath[MAX_PATH * 2];
-                        if (GetModuleFileNameW(hMod, mpath, sizeof(mpath) / sizeof(mpath[0])) > 0) {
-                            if (lt_du_is_whitelisted_dll_path(mpath, sys32_dir, jdk_bin_dir, lwjgl_dir)) {
-                                trusted_start = 1;
-                            }
+        /* ThreadQuerySetWin32StartAddress = 9 */
+        if (lt_vm_query_info_thread(hThr, 9u, &start_addr, sizeof(start_addr), NULL) >= 0 && start_addr != NULL) {
+            if (!lt_du_is_whitelisted_mod_addr(start_addr)) {
+                HMODULE hMod = NULL;
+                int trusted_start = 0;
+                if (GetModuleHandleExW(
+                        GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+                        (LPCWSTR)start_addr, &hMod) && hMod != NULL) {
+                    wchar_t mpath[MAX_PATH * 2];
+                    if (GetModuleFileNameW(hMod, mpath, sizeof(mpath) / sizeof(mpath[0])) > 0) {
+                        if (lt_du_is_whitelisted_dll_path(mpath, sys32_dir, jdk_bin_dir, lwjgl_dir)) {
+                            trusted_start = 1;
                         }
                     }
-                    if (!trusted_start) {
-                        /* Only suspend if thread is not currently inside System32/JDK (avoids loader lock). */
-                        CONTEXT ctx;
-                        memset(&ctx, 0, sizeof(ctx));
-                        ctx.ContextFlags = CONTEXT_CONTROL;
-                        if (lt_vm_suspend_thread(hThr, NULL) >= 0) {
-                            int safe_to_keep_suspended = 0;
-                            if (GetThreadContext(hThr, &ctx) && ctx.Rip >= 0x10000ULL) {
-                                void *rip_p = (void *)(uintptr_t)ctx.Rip;
-                                if (!lt_du_is_whitelisted_mod_addr(rip_p) && !lt_du_is_win32_wrapper_addr(rip_p)) {
-                                    safe_to_keep_suspended = 1;
-                                }
+                }
+                if (!trusted_start) {
+                    /* Only suspend if thread is not currently inside System32/JDK (avoids loader lock). */
+                    CONTEXT ctx;
+                    memset(&ctx, 0, sizeof(ctx));
+                    ctx.ContextFlags = CONTEXT_CONTROL;
+                    if (lt_vm_suspend_thread(hThr, NULL) >= 0) {
+                        int safe_to_keep_suspended = 0;
+                        if (GetThreadContext(hThr, &ctx) && ctx.Rip >= 0x10000ULL) {
+                            void *rip_p = (void *)(uintptr_t)ctx.Rip;
+                            if (!lt_du_is_whitelisted_mod_addr(rip_p) && !lt_du_is_win32_wrapper_addr(rip_p)) {
+                                safe_to_keep_suspended = 1;
                             }
-                            if (safe_to_keep_suspended) {
-                                InterlockedIncrement64(&g_dll_unhook.total_suspended_writers);
-                            } else {
-                                lt_vm_resume_thread(hThr, NULL);
-                            }
+                        }
+                        if (safe_to_keep_suspended) {
+                            InterlockedIncrement64(&g_dll_unhook.total_suspended_writers);
+                        } else {
+                            lt_vm_resume_thread(hThr, NULL);
                         }
                     }
                 }
             }
-            CloseHandle(hThr);
-        } while (Thread32Next(snap, &te));
+        }
+        CloseHandle(hThr);
     }
-    CloseHandle(snap);
 }
 
 /*

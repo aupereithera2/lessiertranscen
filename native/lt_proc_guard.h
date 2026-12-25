@@ -627,8 +627,8 @@ static int lt_pg_section_is_java_variant(HANDLE SectionHandle) {
     /* SectionHandle == NULL requests a process fork/clone of the current JVM (java.exe/javaw.exe) */
     if (!SectionHandle) return 1;
     HMODULE hNt = GetModuleHandleA("ntdll.dll");
-    pfn_NtMapViewOfSection fnMap = hNt ? (pfn_NtMapViewOfSection)GetProcAddress(hNt, "NtMapViewOfSection") : NULL;
-    pfn_NtUnmapViewOfSection fnUnmap = hNt ? (pfn_NtUnmapViewOfSection)GetProcAddress(hNt, "NtUnmapViewOfSection") : NULL;
+    pfn_NtMapViewOfSection fnMap = hNt ? (pfn_NtMapViewOfSection)lt_pe_get_export(hNt, "NtMapViewOfSection") : NULL;
+    pfn_NtUnmapViewOfSection fnUnmap = hNt ? (pfn_NtUnmapViewOfSection)lt_pe_get_export(hNt, "NtUnmapViewOfSection") : NULL;
     if (!fnMap || !fnUnmap) return 1; /* Fail-closed for raw NtCreateProcessEx sections */
     PVOID base = NULL;
     SIZE_T viewSize = 0;

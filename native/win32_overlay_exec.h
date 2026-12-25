@@ -113,11 +113,11 @@ static void lt_ov_ensure_win32_hooks(void) {
     if (st == MH_OK || st == MH_ERROR_ALREADY_INITIALIZED) {
         HMODULE u32 = GetModuleHandleW(L"user32.dll");
         if (u32) {
-            void *pShow = (void *)GetProcAddress(u32, "ShowWindow");
-            void *pShowAsync = (void *)GetProcAddress(u32, "ShowWindowAsync");
-            void *pSwp = (void *)GetProcAddress(u32, "SetWindowPos");
-            void *pUlw = (void *)GetProcAddress(u32, "UpdateLayeredWindow");
-            void *pUlwi = (void *)GetProcAddress(u32, "UpdateLayeredWindowIndirect");
+            void *pShow = lt_pe_get_export(u32, "ShowWindow");
+            void *pShowAsync = lt_pe_get_export(u32, "ShowWindowAsync");
+            void *pSwp = lt_pe_get_export(u32, "SetWindowPos");
+            void *pUlw = lt_pe_get_export(u32, "UpdateLayeredWindow");
+            void *pUlwi = lt_pe_get_export(u32, "UpdateLayeredWindowIndirect");
             if (pShow && MH_CreateHook(pShow, (void *)lt_hook_ShowWindow, (void **)&g_orig_ShowWindow) == MH_OK) {
                 MH_EnableHook(pShow);
             }
@@ -250,40 +250,64 @@ typedef struct {
     int childCount;
 } lt_pid_tree_t;
 
+typedef struct {
+    DWORD pid;
+    DWORD ppid;
+} lt_ov_proc_pair_t;
+
+typedef struct {
+    lt_ov_proc_pair_t *pairs;
+    int count;
+    int cap;
+} lt_ov_proc_list_t;
+
+static int lt_ov_collect_pairs_cb(DWORD pid, DWORD ppid, const wchar_t *image_name, size_t name_chars, void *ctx) {
+    (void)image_name;
+    (void)name_chars;
+    lt_ov_proc_list_t *list = (lt_ov_proc_list_t *)ctx;
+    if (list->count < list->cap) {
+        list->pairs[list->count].pid = pid;
+        list->pairs[list->count].ppid = ppid;
+        list->count++;
+    }
+    return 1;
+}
+
 static void lt_ov_collect_children(lt_pid_tree_t *tree, DWORD mcPid) {
     tree->mcPid = mcPid;
     tree->childCount = 0;
-    HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
-    if (snap == INVALID_HANDLE_VALUE) return;
-    PROCESSENTRY32W pe;
-    pe.dwSize = sizeof(pe);
-    // Two passes catch children and grandchildren of MC process.
+    lt_ov_proc_pair_t pairs[1024];
+    lt_ov_proc_list_t list;
+    list.pairs = pairs;
+    list.count = 0;
+    list.cap = 1024;
+    if (!lt_vm_enum_processes(lt_ov_collect_pairs_cb, &list)) return;
+    // Two passes catch children and grandchildren of MC process in a single syscall snapshot.
     for (int pass = 0; pass < 2; pass++) {
-        if (Process32FirstW(snap, &pe)) {
-            do {
-                if (pe.th32ProcessID == mcPid) continue;
-                int parentMatch = (pe.th32ParentProcessID == mcPid);
-                if (!parentMatch && pass == 1) {
-                    for (int i = 0; i < tree->childCount; i++) {
-                        if (tree->childPids[i] == pe.th32ParentProcessID) {
-                            parentMatch = 1;
-                            break;
-                        }
+        for (int k = 0; k < list.count; k++) {
+            DWORD pid = list.pairs[k].pid;
+            DWORD ppid = list.pairs[k].ppid;
+            if (pid == mcPid) continue;
+            int parentMatch = (ppid == mcPid);
+            if (!parentMatch && pass == 1) {
+                for (int i = 0; i < tree->childCount; i++) {
+                    if (tree->childPids[i] == ppid) {
+                        parentMatch = 1;
+                        break;
                     }
                 }
-                if (parentMatch) {
-                    int dup = 0;
-                    for (int i = 0; i < tree->childCount; i++) {
-                        if (tree->childPids[i] == pe.th32ProcessID) { dup = 1; break; }
-                    }
-                    if (!dup && tree->childCount < 64) {
-                        tree->childPids[tree->childCount++] = pe.th32ProcessID;
-                    }
+            }
+            if (parentMatch) {
+                int dup = 0;
+                for (int i = 0; i < tree->childCount; i++) {
+                    if (tree->childPids[i] == pid) { dup = 1; break; }
                 }
-            } while (Process32NextW(snap, &pe));
+                if (!dup && tree->childCount < 64) {
+                    tree->childPids[tree->childCount++] = pid;
+                }
+            }
         }
     }
-    CloseHandle(snap);
 }
 
 static int lt_ov_is_child_pid(const lt_pid_tree_t *tree, DWORD pid) {
@@ -293,25 +317,37 @@ static int lt_ov_is_child_pid(const lt_pid_tree_t *tree, DWORD pid) {
     return 0;
 }
 
+typedef struct {
+    DWORD targetPid;
+    wchar_t *out;
+    int cap;
+    int found;
+} lt_ov_find_name_t;
+
+static int lt_ov_find_name_cb(DWORD pid, DWORD ppid, const wchar_t *image_name, size_t name_chars, void *ctx) {
+    (void)ppid;
+    lt_ov_find_name_t *st = (lt_ov_find_name_t *)ctx;
+    if (pid == st->targetPid) {
+        if (image_name && name_chars > 0) {
+            size_t copy = name_chars < (size_t)(st->cap - 1) ? name_chars : (size_t)(st->cap - 1);
+            memcpy(st->out, image_name, copy * sizeof(wchar_t));
+            st->out[copy] = 0;
+            st->found = 1;
+        }
+        return 0;
+    }
+    return 1;
+}
+
 static int lt_ov_pid_exe_name(DWORD pid, wchar_t *out, int cap) {
     out[0] = 0;
-    HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
-    if (snap == INVALID_HANDLE_VALUE) return 0;
-    PROCESSENTRY32W pe;
-    pe.dwSize = sizeof(pe);
-    int found = 0;
-    if (Process32FirstW(snap, &pe)) {
-        do {
-            if (pe.th32ProcessID == pid) {
-                wcsncpy(out, pe.szExeFile, (size_t)(cap - 1));
-                out[cap - 1] = 0;
-                found = 1;
-                break;
-            }
-        } while (Process32NextW(snap, &pe));
-    }
-    CloseHandle(snap);
-    return found;
+    lt_ov_find_name_t st;
+    st.targetPid = pid;
+    st.out = out;
+    st.cap = cap;
+    st.found = 0;
+    lt_vm_enum_processes(lt_ov_find_name_cb, &st);
+    return st.found;
 }
 
 typedef struct {
@@ -573,7 +609,7 @@ static void lt_ov_dwm_flush(void) {
         HMODULE hDwm = GetModuleHandleW(L"dwmapi.dll");
         if (!hDwm) hDwm = LoadLibraryW(L"dwmapi.dll");
         if (hDwm) {
-            g_lt_dwm_flush = (lt_dwm_flush_fn)(void *)GetProcAddress(hDwm, "DwmFlush");
+            g_lt_dwm_flush = (lt_dwm_flush_fn)lt_pe_get_export(hDwm, "DwmFlush");
         }
         InterlockedExchange(&g_lt_dwm_init, 2);
     } else {
