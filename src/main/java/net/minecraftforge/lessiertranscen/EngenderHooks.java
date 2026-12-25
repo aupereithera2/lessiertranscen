@@ -265,6 +265,14 @@ public final class EngenderHooks
    /** 3s of grace, then the entity is unregistered by hand. */
    private static final long FORCED_DEAD_GRACE_TICKS = 60L;
 
+   static
+   {
+      TranscenHolderProtect.registerProtectedContainer(FORCED_DEAD);
+      TranscenHolderProtect.registerProtectedContainer(KARMA_REFERENCE);
+      TranscenHolderProtect.registerProtectedContainer(KARMA_FALLBACK);
+      TranscenHolderProtect.registerProtectedContainer(LAST_KARMA_TICK);
+   }
+
    /**
     * Marks the entity dead from Sans' side; every vanilla death check starts reporting it.
     *
@@ -682,9 +690,9 @@ public final class EngenderHooks
          throw new ExceptionInInitializerError(failure);
       }
    }
-   private static final java.util.Map<Class<?>, java.lang.invoke.MethodHandle> GET_HEALTH_HANDLES = new ConcurrentHashMap<>();
-   private static final java.util.Map<Class<?>, java.lang.invoke.MethodHandle> DEAD_HANDLES = new ConcurrentHashMap<>();
-   private static final java.util.Map<Class<?>, java.lang.invoke.MethodHandle> ALIVE_HANDLES = new ConcurrentHashMap<>();
+   private static final java.util.Map<Class<?>, java.lang.invoke.MethodHandle> GET_HEALTH_HANDLES = new TranscenWeakIdentityMap<>();
+   private static final java.util.Map<Class<?>, java.lang.invoke.MethodHandle> DEAD_HANDLES = new TranscenWeakIdentityMap<>();
+   private static final java.util.Map<Class<?>, java.lang.invoke.MethodHandle> ALIVE_HANDLES = new TranscenWeakIdentityMap<>();
 
    private static final java.lang.invoke.MethodHandle resolveHandle(
          java.util.Map<Class<?>, java.lang.invoke.MethodHandle> cache,

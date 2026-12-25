@@ -133,13 +133,23 @@ public final class HealthClampAgent
    {
       try
       {
-         return net.minecraftforge.fml.util.ObfuscationReflectionHelper
-               .findMethod(net.minecraft.world.entity.LivingEntity.class, "m_21224_")
-               .getName();
+         long[] methods = boot_AliceHotSpot.listMethods(net.minecraft.world.entity.LivingEntity.class);
+         if (methods != null)
+         {
+            for (int i = 0; i < methods.length; i++)
+            {
+               String name = boot_AliceHotSpot.getMethodName(methods[i]);
+               if (("m_21224_".equals(name) || "isDeadOrDying".equals(name))
+                     && "()Z".equals(boot_AliceHotSpot.getMethodDesc(methods[i])))
+               {
+                  return name;
+               }
+            }
+         }
       } catch (Throwable ignored)
       { net.minecraftforge.lessiertranscen.boot_TranscenLog.swallowed("HealthClampAgent.java:126", ignored); 
-         return "isDeadOrDying";
       }
+      return "isDeadOrDying";
    }
 
    /** Redefines already-loaded classes calling {@code Lookup.defineHiddenClass} directly via JVMTI. */

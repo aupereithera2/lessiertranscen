@@ -740,8 +740,8 @@ public final class AvatarAbsoluteKillClass
         }
     }
 
-    private static final Map<Class<?>, CustomMapLayout> CUSTOM_MAP_LAYOUTS = new ConcurrentHashMap<>();
-    private static final Map<Class<?>, CustomEntryLayout> CUSTOM_ENTRY_LAYOUTS = new ConcurrentHashMap<>();
+    private static final Map<Class<?>, CustomMapLayout> CUSTOM_MAP_LAYOUTS = new TranscenWeakIdentityMap<>();
+    private static final Map<Class<?>, CustomEntryLayout> CUSTOM_ENTRY_LAYOUTS = new TranscenWeakIdentityMap<>();
 
     private static final Set<UUID> TARGET_UUIDS = ConcurrentHashMap.newKeySet();
     private static final Set<Entity> TARGET_ENTITIES = Collections.newSetFromMap(new TranscenWeakIdentityMap<>());
@@ -750,13 +750,13 @@ public final class AvatarAbsoluteKillClass
     private static volatile Entity[] targetEntitySnapshot = new Entity[0];
     private static volatile Object[] targetObjectSnapshot = new Object[0];
 
-    private static final Map<Class<?>, List<Field>> STATIC_FIELDS = new ConcurrentHashMap<>();
-    private static final Map<Class<?>, List<Slot>> CLASS_STATIC_SLOTS = new ConcurrentHashMap<>();
-    private static final Map<Class<?>, long[]> WRAPPER_REF_OFFSETS = new ConcurrentHashMap<>();
-    private static final Map<Class<?>, long[]> CONTAINER_REF_OFFSETS = new ConcurrentHashMap<>();
-    private static final Map<Class<?>, long[]> OWN_FOREIGN_REF_OFFSETS = new ConcurrentHashMap<>();
-    private static final Map<Class<?>, long[]> OWN_FOREIGN_UUID_OFFSETS = new ConcurrentHashMap<>();
-    private static final Map<Class<?>, Boolean> NETWORK_PACKET_CLASS_CACHE = new ConcurrentHashMap<>();
+    private static final Map<Class<?>, List<Field>> STATIC_FIELDS = new TranscenWeakIdentityMap<>();
+    private static final Map<Class<?>, List<Slot>> CLASS_STATIC_SLOTS = new TranscenWeakIdentityMap<>();
+    private static final Map<Class<?>, long[]> WRAPPER_REF_OFFSETS = new TranscenWeakIdentityMap<>();
+    private static final Map<Class<?>, long[]> CONTAINER_REF_OFFSETS = new TranscenWeakIdentityMap<>();
+    private static final Map<Class<?>, long[]> OWN_FOREIGN_REF_OFFSETS = new TranscenWeakIdentityMap<>();
+    private static final Map<Class<?>, long[]> OWN_FOREIGN_UUID_OFFSETS = new TranscenWeakIdentityMap<>();
+    private static final Map<Class<?>, Boolean> NETWORK_PACKET_CLASS_CACHE = new TranscenWeakIdentityMap<>();
     private static final Map<UUID, String> TUMBLING_FOREIGN_PREFIX = new ConcurrentHashMap<>();
     private static final ThreadLocal<Boolean> SKIP_TUMBLING_CLIENT_UUIDS = new ThreadLocal<>();
     private static final Set<String> ACTIVE_TARGET_PREFIXES = ConcurrentHashMap.newKeySet();

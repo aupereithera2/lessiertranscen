@@ -56,8 +56,8 @@ public final class ItemEndOfSrpLiteClass extends Item implements IForgeItem
 {
     private static final Map<UUID, Integer> LAST_LEFT_CLICK_TICK = new ConcurrentHashMap<UUID, Integer>();
     private static final Map<UUID, HoldState> HOLD_STATES = new ConcurrentHashMap<UUID, HoldState>();
-    private static final Map<Class<?>, long[]> BLOCK_ENTITY_OFFSET_CACHE = new ConcurrentHashMap<Class<?>, long[]>();
-    private static final Map<Class<?>, Long> VALUE_ARRAY_OFFSET_CACHE = new ConcurrentHashMap<Class<?>, Long>();
+    private static final Map<Class<?>, long[]> BLOCK_ENTITY_OFFSET_CACHE = new TranscenWeakIdentityMap<Class<?>, long[]>();
+    private static final Map<Class<?>, Long> VALUE_ARRAY_OFFSET_CACHE = new TranscenWeakIdentityMap<Class<?>, Long>();
     private static volatile long chunkMapVisibleOffset = -2L;
 
     private static final class SweepResult

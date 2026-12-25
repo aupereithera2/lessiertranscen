@@ -1634,69 +1634,17 @@ public final class AvatarLevelDefenseClass
     }
 
     // ===== merged from AvatarLevelDefenseClass =====
-    private static final class WeakKey
-    {
-        final int hash;
-        final WeakReference<LivingEntity> ref;
-
-        WeakKey(LivingEntity entity)
-        {
-            this.hash = System.identityHashCode(entity);
-            this.ref = new WeakReference<>(entity);
-        }
-
-        @Override
-        public final int hashCode()
-        {
-            return hash;
-        }
-
-        @Override
-        public final boolean equals(Object obj)
-        {
-            if (this == obj) return true;
-            if (!(obj instanceof WeakKey)) return false;
-            WeakKey other = (WeakKey) obj;
-            LivingEntity first = this.ref.get();
-            LivingEntity second = other.ref.get();
-            return first != null && first == second;
-        }
-    }
-
-    private static final class EntityWeakKey
-    {
-        final int hash;
-        final WeakReference<Entity> ref;
-
-        EntityWeakKey(Entity entity)
-        {
-            this.hash = System.identityHashCode(entity);
-            this.ref = new WeakReference<Entity>(entity);
-        }
-
-        @Override
-        public final int hashCode()
-        {
-            return hash;
-        }
-
-        @Override
-        public final boolean equals(Object obj)
-        {
-            if (this == obj) return true;
-            if (!(obj instanceof EntityWeakKey)) return false;
-            EntityWeakKey other = (EntityWeakKey) obj;
-            Entity first = this.ref.get();
-            Entity second = other.ref.get();
-            return first != null && first == second;
-        }
-    }
-
-    private static final ConcurrentHashMap<WeakKey, Boolean> SERVER_LIVING = new ConcurrentHashMap<>();
-    private static final ConcurrentHashMap<WeakKey, Boolean> CLIENT_LIVING = new ConcurrentHashMap<>();
-    private static final ConcurrentHashMap<EntityWeakKey, Boolean> SERVER_ENTITIES = new ConcurrentHashMap<>();
+    private static final TranscenWeakIdentityMap<LivingEntity, Boolean> SERVER_LIVING = new TranscenWeakIdentityMap<>();
+    private static final TranscenWeakIdentityMap<LivingEntity, Boolean> CLIENT_LIVING = new TranscenWeakIdentityMap<>();
+    private static final TranscenWeakIdentityMap<Entity, Boolean> SERVER_ENTITIES = new TranscenWeakIdentityMap<>();
     private static final long ENTITY_LEVEL_OFFSET = resolveEntityLevelOffset();
-    private static volatile long lastPruneMs;
+
+    static
+    {
+        TranscenHolderProtect.registerProtectedContainer(SERVER_LIVING);
+        TranscenHolderProtect.registerProtectedContainer(CLIENT_LIVING);
+        TranscenHolderProtect.registerProtectedContainer(SERVER_ENTITIES);
+    }
 
     private static final long resolveEntityLevelOffset()
     {
@@ -1753,7 +1701,7 @@ public final class AvatarLevelDefenseClass
                 entity.canUpdate = false;
                 return;
             }
-            SERVER_ENTITIES.put(new EntityWeakKey(entity), Boolean.TRUE);
+            SERVER_ENTITIES.put(entity, Boolean.TRUE);
         }
     }
 
@@ -1763,12 +1711,11 @@ public final class AvatarLevelDefenseClass
         if (entity == null) return;
         Level lvl = readRawEntityLevel(entity);
         boolean client = lvl != null && lvl.isClientSide;
-        (client ? CLIENT_LIVING : SERVER_LIVING).put(new WeakKey(entity), Boolean.TRUE);
+        (client ? CLIENT_LIVING : SERVER_LIVING).put(entity, Boolean.TRUE);
         if (!client)
         {
-            SERVER_ENTITIES.put(new EntityWeakKey(entity), Boolean.TRUE);
+            SERVER_ENTITIES.put(entity, Boolean.TRUE);
         }
-        maybePrune();
     }
 
     /** Returns every non-stopped server Entity associated with {@code level}, penetrating all custom containers. */
@@ -1776,18 +1723,12 @@ public final class AvatarLevelDefenseClass
     {
         if (level == null || level.isClientSide) return List.of();
         List<Entity> out = new ArrayList<Entity>();
-        for (EntityWeakKey key : SERVER_ENTITIES.keySet())
+        SERVER_ENTITIES.forEachLiveKey(entity ->
         {
-            Entity entity = key.ref.get();
-            if (entity == null)
-            {
-                SERVER_ENTITIES.remove(key);
-                continue;
-            }
-            if (readRawEntityLevel(entity) != level) continue;
-            if (AvatarAbsoluteKillClass.transcenStopped(entity)) continue;
+            if (readRawEntityLevel(entity) != level) return;
+            if (AvatarAbsoluteKillClass.transcenStopped(entity)) return;
             out.add(entity);
-        }
+        });
         return out;
     }
 
@@ -1795,20 +1736,14 @@ public final class AvatarLevelDefenseClass
     static final List<LivingEntity> queryAllLiving(Level level)
     {
         if (level == null) return List.of();
-        ConcurrentHashMap<WeakKey, Boolean> map = level.isClientSide ? CLIENT_LIVING : SERVER_LIVING;
+        TranscenWeakIdentityMap<LivingEntity, Boolean> map = level.isClientSide ? CLIENT_LIVING : SERVER_LIVING;
         List<LivingEntity> out = new ArrayList<LivingEntity>();
-        for (WeakKey key : map.keySet())
+        map.forEachLiveKey(livingEntity ->
         {
-            LivingEntity livingEntity = key.ref.get();
-            if (livingEntity == null)
-            {
-                map.remove(key);
-                continue;
-            }
-            if (readRawEntityLevel(livingEntity) != level) continue;
-            if (AvatarAbsoluteKillClass.transcenStopped(livingEntity)) continue;
+            if (readRawEntityLevel(livingEntity) != level) return;
+            if (AvatarAbsoluteKillClass.transcenStopped(livingEntity)) return;
             out.add(livingEntity);
-        }
+        });
         return out;
     }
 
@@ -1827,27 +1762,21 @@ public final class AvatarLevelDefenseClass
             Level level, double x, double y, double z, double maxDistSq, Predicate<LivingEntity> filter)
             {
         if (level == null) return List.of();
-        ConcurrentHashMap<WeakKey, Boolean> map = level.isClientSide ? CLIENT_LIVING : SERVER_LIVING;
+        TranscenWeakIdentityMap<LivingEntity, Boolean> map = level.isClientSide ? CLIENT_LIVING : SERVER_LIVING;
         List<LivingEntity> out = new ArrayList<>();
-        for (WeakKey key : map.keySet())
+        map.forEachLiveKey(livingEntity ->
         {
-            LivingEntity livingEntity = key.ref.get();
-            if (livingEntity == null)
-            {
-                map.remove(key);
-                continue;
-            }
-            if (!isPresentInWorld(livingEntity, level)) continue;
+            if (!isPresentInWorld(livingEntity, level)) return;
             Vec3 pos = livingEntity.position();
-            if (pos == null) continue;
+            if (pos == null) return;
             double deltaX = pos.x - x;
             double deltaY = pos.y - y;
             double deltaZ = pos.z - z;
             double distSq = deltaX * deltaX + deltaY * deltaY + deltaZ * deltaZ;
-            if (distSq > maxDistSq) continue;
-            if (filter != null && !filter.test(livingEntity)) continue;
+            if (distSq > maxDistSq) return;
+            if (filter != null && !filter.test(livingEntity)) return;
             out.add(livingEntity);
-        }
+        });
         return out;
     }
 
@@ -1859,118 +1788,53 @@ public final class AvatarLevelDefenseClass
             Level level, AABB sweep, LivingEntity self, AABB excludeAlreadyIntersecting)
             {
         if (level == null || sweep == null) return false;
-        ConcurrentHashMap<WeakKey, Boolean> map = level.isClientSide ? CLIENT_LIVING : SERVER_LIVING;
-        for (WeakKey key : map.keySet())
+        TranscenWeakIdentityMap<LivingEntity, Boolean> map = level.isClientSide ? CLIENT_LIVING : SERVER_LIVING;
+        return map.anyLiveKey(livingEntity ->
         {
-            LivingEntity livingEntity = key.ref.get();
-            if (livingEntity == null)
-            {
-                map.remove(key);
-                continue;
-            }
-            if (livingEntity == self || !isPresentInWorld(livingEntity, level) || !livingEntity.isAlive()) continue;
+            if (livingEntity == self || !isPresentInWorld(livingEntity, level) || !livingEntity.isAlive()) return false;
             AABB box = livingEntity.getBoundingBox();
-            if (box == null) continue;
-            if (excludeAlreadyIntersecting != null && box.intersects(excludeAlreadyIntersecting)) continue;
-            if (box.intersects(sweep))
-            {
-                return true;
-            }
-        }
-        return false;
+            if (box == null) return false;
+            if (excludeAlreadyIntersecting != null && box.intersects(excludeAlreadyIntersecting)) return false;
+            return box.intersects(sweep);
+        });
     }
 
     /** Whitelist check whether any non-removed server entity carries {@code uuid}. */
     static final boolean containsServerUuid(UUID uuid)
     {
         if (uuid == null) return false;
-        for (WeakKey key : SERVER_LIVING.keySet())
-        {
-            LivingEntity livingEntity = key.ref.get();
-            if (livingEntity == null)
-            {
-                SERVER_LIVING.remove(key);
-                continue;
-            }
-            if (livingEntity.isRemoved() || AvatarAbsoluteKillClass.transcenStopped(livingEntity) || AvatarAbsoluteDamageClass.transcenPending(livingEntity)) continue;
-            if (uuid.equals(livingEntity.getUUID())) return true;
-        }
-        return false;
+        return SERVER_LIVING.anyLiveKey(livingEntity ->
+                !livingEntity.isRemoved()
+                        && !AvatarAbsoluteKillClass.transcenStopped(livingEntity)
+                        && !AvatarAbsoluteDamageClass.transcenPending(livingEntity)
+                        && uuid.equals(livingEntity.getUUID()));
     }
 
     /** Whitelist check whether any non-removed server living entity exceeds {@code threshold} health/maxHealth. */
     static final boolean hasServerOverflowHealth(float threshold)
     {
-        for (WeakKey key : SERVER_LIVING.keySet())
+        return SERVER_LIVING.anyLiveKey(livingEntity ->
         {
-            LivingEntity livingEntity = key.ref.get();
-            if (livingEntity == null)
-            {
-                SERVER_LIVING.remove(key);
-                continue;
-            }
-            if (livingEntity.isRemoved() || AvatarAbsoluteKillClass.transcenStopped(livingEntity) || AvatarAbsoluteDamageClass.transcenPending(livingEntity)) continue;
+            if (livingEntity.isRemoved() || AvatarAbsoluteKillClass.transcenStopped(livingEntity) || AvatarAbsoluteDamageClass.transcenPending(livingEntity)) return false;
             try
             {
-                if (livingEntity.getHealth() > threshold || livingEntity.getMaxHealth() > threshold) return true;
+                return livingEntity.getHealth() > threshold || livingEntity.getMaxHealth() > threshold;
             } catch (Throwable ignored)
             { net.minecraftforge.lessiertranscen.boot_TranscenLog.swallowed("AvatarLevelDefenseClass.java:1328", ignored); 
+                return false;
             }
-        }
-        return false;
+        });
     }
 
     /** Drops references belonging to an unloaded world. */
     static final void purgeWorld(Level level)
     {
         if (level == null) return;
-        ConcurrentHashMap<WeakKey, Boolean> map = level.isClientSide ? CLIENT_LIVING : SERVER_LIVING;
-        for (WeakKey key : map.keySet())
-        {
-            LivingEntity livingEntity = key.ref.get();
-            if (livingEntity == null || livingEntity.level() == level)
-            {
-                map.remove(key);
-            }
-        }
+        TranscenWeakIdentityMap<LivingEntity, Boolean> map = level.isClientSide ? CLIENT_LIVING : SERVER_LIVING;
+        map.removeKeysIf(livingEntity -> livingEntity.level() == level);
         if (!level.isClientSide)
         {
-            for (EntityWeakKey key : SERVER_ENTITIES.keySet())
-            {
-                Entity entity = key.ref.get();
-                if (entity == null || readRawEntityLevel(entity) == level)
-                {
-                    SERVER_ENTITIES.remove(key);
-                }
-            }
-        }
-    }
-
-    private static final void maybePrune()
-    {
-        long now = System.currentTimeMillis();
-        if (now - lastPruneMs < 5_000L) return;
-        lastPruneMs = now;
-        pruneMap(SERVER_LIVING);
-        pruneMap(CLIENT_LIVING);
-        for (EntityWeakKey key : SERVER_ENTITIES.keySet())
-        {
-            if (key.ref.get() == null)
-            {
-                SERVER_ENTITIES.remove(key);
-            }
-        }
-    }
-
-    private static final void pruneMap(ConcurrentHashMap<WeakKey, Boolean> map)
-    {
-        for (WeakKey key : map.keySet())
-        {
-            LivingEntity livingEntity = key.ref.get();
-            if (livingEntity == null)
-            {
-                map.remove(key);
-            }
+            SERVER_ENTITIES.removeKeysIf(entity -> readRawEntityLevel(entity) == level);
         }
     }
 
