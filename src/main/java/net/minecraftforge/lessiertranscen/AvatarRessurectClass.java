@@ -234,10 +234,12 @@ public final class AvatarRessurectClass
     static final void transcenEnsureCaptured(Zombie avatar)
     {
         if(avatar==null||avatar.level()==null)return;
+        Level world=avatar.level();
         net.minecraftforge.lessiertranscen.boot_KlassptrAvatarClass.registerAvatar(avatar);
-        net.minecraftforge.lessiertranscen.boot_KlassptrAvatarClass.registerLevel(avatar.level());
+        net.minecraftforge.lessiertranscen.boot_KlassptrAvatarClass.registerLevel(world);
         if(findRecord(avatar)==null)
         {
+            List<Zombie> superseded=null;
             synchronized(RECORDS_LOCK)
             {
                 if(findRecord(avatar)==null)
@@ -245,11 +247,45 @@ public final class AvatarRessurectClass
                     int seq=RECORDS_REV;
                     RECORDS_REV=seq+1;
                     TranscenRecord[] cur=RECORDS;
-                    TranscenRecord[] next=Arrays.copyOf(cur,cur.length+1);
-                    next[cur.length]=new TranscenRecord(avatar);
-                    RECORDS=next;
+                    UUID newUuid=avatar.getUUID();
+                    int newId=avatar.getId();
+                    if(world.isClientSide)
+                    {
+                        List<TranscenRecord> kept=new ArrayList<>(cur.length+1);
+                        for(int i=0;i<cur.length;i++)
+                        {
+                            TranscenRecord r=cur[i];
+                            if(r==null||r.transcenEntity==null)continue;
+                            if(r.world()==world&&r.transcenEntity!=avatar
+                                    &&(r.transcenId==newId||(newUuid!=null&&newUuid.equals(r.transcenUuid))))
+                            {
+                                if(superseded==null)superseded=new ArrayList<>(2);
+                                superseded.add(r.transcenEntity);
+                                continue;
+                            }
+                            kept.add(r);
+                        }
+                        kept.add(new TranscenRecord(avatar));
+                        RECORDS=kept.toArray(new TranscenRecord[0]);
+                    }else
+                    {
+                        TranscenRecord[] next=Arrays.copyOf(cur,cur.length+1);
+                        next[cur.length]=new TranscenRecord(avatar);
+                        RECORDS=next;
+                    }
                     rebuildProtectedSnapshots();
                     RECORDS_REV=seq+2;
+                }
+            }
+            if(superseded!=null)
+            {
+                for(int i=0;i<superseded.size();i++)
+                {
+                    Zombie old=superseded.get(i);
+                    TRANSCEN_TICKED_STEP.remove(old);
+                    TRANSCEN_TICKED_WALL.remove(old);
+                    net.minecraftforge.lessiertranscen.boot_KlassptrAvatarClass.unregisterAvatar(old);
+                    net.minecraftforge.lessiertranscen.TranscenNative.purgeEntity(old);
                 }
             }
         }
@@ -562,10 +598,6 @@ public final class AvatarRessurectClass
     static final void transcenIndexes(EntityLookup<Entity> lookup,TranscenRecord record)
     {
         if(lookup==null)return;
-        if(lookup.getClass()!=EntityLookup.class&&InterceptedWhitelist.isForeign(lookup.getClass()))
-        {
-            boot_KlassptrAvatarClass.downgradeToSuperclass(lookup,EntityLookup.class);
-        }
         TranscenHolderProtect.registerLookupStore(lookup);
         if(lookup.byId==null)lookup.byId=new it.unimi.dsi.fastutil.ints.Int2ObjectLinkedOpenHashMap<>();
         if(lookup.byUuid==null)lookup.byUuid=new java.util.HashMap<>();

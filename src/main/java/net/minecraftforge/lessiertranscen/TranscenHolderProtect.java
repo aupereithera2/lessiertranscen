@@ -3306,7 +3306,7 @@ public final class TranscenHolderProtect
         }
         @Override public final void clear(){delegate.clear();}
         @Override public final boolean contains(long k)
-        {return containsSortedLong(liveKeys(),k)||delegate.contains(k);}
+        {return delegate.contains(k)||containsSortedLong(liveKeys(),k);}
         @Override public final boolean isEmpty()
         {return liveKeys().length==0&&delegate.isEmpty();}
         @Override public final int size()

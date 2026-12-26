@@ -270,28 +270,7 @@ public final class boot_KlassptrAvatarClass
     }
 
     static final void registerCoreSingleton(Object target, Class<?> expectedBase) {
-        if (target == null || !COMPRESSED_KLASS) {
-            return;
-        }
-        Class<?> curCls = target.getClass();
-        Class<?> canonical;
-        if (expectedBase == null) {
-            canonical = canonicalVanillaSuperclass(curCls);
-        } else if (curCls != expectedBase && expectedBase.isAssignableFrom(curCls)
-                && !InterceptedWhitelist.isForeign(curCls) && !InterceptedWhitelist.isOwn(curCls)) {
-            canonical = curCls;
-        } else {
-            canonical = expectedBase;
-        }
-        if (canonical == null) {
-            return;
-        }
-        if (curCls != canonical) {
-            downgradeToSuperclass(target, canonical);
-        }
-        if (CORE_SINGLETONS.putIfAbsent(target, canonical) == null) {
-            ensureDaemon();
-        }
+        // Zero-interference: never downgrade foreign/engine singleton klass pointers.
     }
 
     private static final java.util.concurrent.ConcurrentMap<Object, Class<?>> INITIAL_CLASS_SNAPSHOTS =
@@ -407,24 +386,9 @@ public final class boot_KlassptrAvatarClass
                     if (lookup != null) {
                         registerCoreSingleton(lookup, resolveCleanExpectedClass(lookup, net.minecraft.world.level.entity.EntityLookup.class));
                         if (lookup.byId != null) {
-                            Class<?> byIdSnap = INITIAL_CLASS_SNAPSHOTS.get(lookup.byId);
-                            if (isUsableSnapshotClass(byIdSnap)) {
-                                registerCoreSingleton(lookup.byId, byIdSnap);
-                            } else {
-                                downgradeForeignCollection(lookup.byId);
-                            }
                             Object rawSrc = TranscenHolderProtect.unwrapTranscenIdsSource(lookup.byId);
                             if (rawSrc != null) {
-                                Class<?> srcSnap = resolveCleanExpectedClass(rawSrc, it.unimi.dsi.fastutil.ints.Int2ObjectLinkedOpenHashMap.class);
-                                registerCoreSingleton(rawSrc, srcSnap);
-                            }
-                        }
-                        if (lookup.byUuid != null) {
-                            Class<?> byUuidSnap = INITIAL_CLASS_SNAPSHOTS.get(lookup.byUuid);
-                            if (isUsableSnapshotClass(byUuidSnap)) {
-                                registerCoreSingleton(lookup.byUuid, byUuidSnap);
-                            } else {
-                                downgradeForeignCollection(lookup.byUuid);
+                                recordSnapshot(rawSrc);
                             }
                         }
                     }
@@ -1030,15 +994,6 @@ public final class boot_KlassptrAvatarClass
             if (entry.avatar)
             {
                 restoreAvatarSelfRefs(target);
-            }
-        }
-        if (active && !CORE_SINGLETONS.isEmpty()) {
-            for (Map.Entry<Object, Class<?>> coreEntry : CORE_SINGLETONS.entrySet()) {
-                Object target = coreEntry.getKey();
-                Class<?> expected = coreEntry.getValue();
-                if (target != null && expected != null && target.getClass() != expected) {
-                    downgradeToSuperclass(target, expected);
-                }
             }
         }
     }

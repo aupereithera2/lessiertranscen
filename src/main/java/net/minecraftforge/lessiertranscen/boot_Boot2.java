@@ -166,7 +166,10 @@ public final class boot_Boot2 implements java.util.function.Consumer<Object[]>
             boot_DirectMemory.directPutLong(chAddr + 24L, j1);
             boot_DirectMemory.directPutLong(chAddr + 32L, 0L);
             boot_DirectMemory.directPutIntVolatile(chAddr + 0L, 1);
-            boot_AliceHotSpot.invokeNative(ctl, 42L, chIdx, 0L, 0L);
+            boot_DirectMemory.directFullFence();
+            if (boot_DirectMemory.directGetIntVolatile(chAddr + 56L) != 0) {
+                boot_AliceHotSpot.invokeNative(ctl, 42L, chIdx, 0L, 0L);
+            }
             int spins = 0;
             long spinStartNs = 0L;
             while (boot_DirectMemory.directGetIntVolatile(chAddr + 0L) != 2) {
@@ -203,6 +206,18 @@ public final class boot_Boot2 implements java.util.function.Consumer<Object[]>
     }
 
     static final long directNativeJ(int op, Object a0, Object a1, long j0, long j1) {
+        long ctl = FN_CTL != 0L ? FN_CTL : boot_AliceHotSpot.LAST_CTL_FN;
+        if (ctl != 0L) {
+            if (op == 37) {
+                return boot_AliceHotSpot.invokeNative(ctl, 76L, 0L, 0L, 0L);
+            }
+            if (op == 44) {
+                return boot_AliceHotSpot.invokeNative(ctl, 78L, j0, j1, 0L);
+            }
+            if (op == 45) {
+                return boot_AliceHotSpot.invokeNative(ctl, 79L, j0, j1, 0L);
+            }
+        }
         return invokeDirectBridge(1, op, a0, a1, null, j0, j1, null);
     }
 

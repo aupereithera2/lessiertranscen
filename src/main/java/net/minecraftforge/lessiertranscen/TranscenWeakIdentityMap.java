@@ -21,8 +21,8 @@ import java.util.concurrent.atomic.AtomicInteger;
  * deadlocks when foreign agents/redefinitions interact with lock segments or read-path cleanup.
  */
 public final class TranscenWeakIdentityMap<K, V> implements ConcurrentMap<K, V> {
-    private static final int EXPUNGE_BATCH = 32;
-    private static final int EXPUNGE_MASK = 63;
+    private static final int EXPUNGE_BATCH = 512;
+    private static final int EXPUNGE_MASK = 15;
 
     private final ConcurrentHashMap<Object, V> backing = new ConcurrentHashMap<>();
     private final ReferenceQueue<Object> queue = new ReferenceQueue<>();
@@ -226,7 +226,9 @@ public final class TranscenWeakIdentityMap<K, V> implements ConcurrentMap<K, V> 
         for (Object wk : backing.keySet()) {
             if (wk instanceof WeakKey) {
                 Object ref = ((WeakKey) wk).get();
-                if (ref != null) {
+                if (ref == null) {
+                    backing.remove(wk);
+                } else {
                     out.add((K) ref);
                 }
             }
@@ -254,7 +256,9 @@ public final class TranscenWeakIdentityMap<K, V> implements ConcurrentMap<K, V> 
             Object wk = e.getKey();
             if (wk instanceof WeakKey) {
                 Object ref = ((WeakKey) wk).get();
-                if (ref != null) {
+                if (ref == null) {
+                    backing.remove(wk);
+                } else {
                     out.add(new AbstractMap.SimpleEntry<>((K) ref, e.getValue()));
                 }
             }

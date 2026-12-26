@@ -2057,6 +2057,31 @@ public final class AvatarAbsoluteKillRenderClass
         if (AvatarAbsoluteKillClass.transcenClosureGate(entity) || TranscenAnnihilation.transcenRefuse(entity)) {
             return;
         }
+        if (TranscenHiddenEntities.isAvatar(entity)
+                && level.entityStorage != null
+                && level.entityStorage.entityStorage != null) {
+            Entity existing = null;
+            java.util.UUID incomingUuid = entity.getUUID();
+            if (incomingUuid != null && level.entityStorage.entityStorage.byUuid != null) {
+                existing = level.entityStorage.entityStorage.byUuid.get(incomingUuid);
+            }
+            if (existing == null && level.entityStorage.entityStorage.byId != null) {
+                existing = level.entityStorage.entityStorage.byId.get(id);
+            }
+            if (existing != null && existing != entity
+                    && TranscenHiddenEntities.isAvatar(existing)
+                    && TranscenHolderProtect.transcenProtected(existing)) {
+                existing.setId(id);
+                TranscenHiddenEntities.transcenRelocate(
+                        (net.minecraft.world.entity.monster.Zombie) existing,
+                        entity.getX(), entity.getY(), entity.getZ());
+                TranscenHiddenEntities.transcenOrientation(
+                        (net.minecraft.world.entity.monster.Zombie) existing,
+                        entity.getYRot(), entity.getXRot(), entity.getYHeadRot(),
+                        ((net.minecraft.world.entity.LivingEntity) existing).yBodyRot);
+                return;
+            }
+        }
         pruneCompletedProxiesForNewEntity(entity);
         ensureClientHandles();
         java.lang.invoke.MethodHandle mh = mhClientAddEntity;

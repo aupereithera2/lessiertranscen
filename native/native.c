@@ -2369,7 +2369,8 @@ typedef struct {
     int64_t       ret_j;    /* +32 */
     HANDLE        ev_work;  /* +40 */
     HANDLE        thread;   /* +48 */
-    int64_t       _pad;     /* +56 */
+    volatile LONG sleeping; /* +56: 1 when parked in WaitForSingleObject */
+    int32_t       _pad2;    /* +60 */
 } lt_bridge_chan_t;
 
 typedef struct {
@@ -2451,12 +2452,17 @@ static DWORD WINAPI lt_bridge_worker(LPVOID arg) {
     for (;;) {
         if (InterlockedCompareExchange(&ch->state, 1, 1) != 1) {
             int spin = 0;
-            while (spin < 256 && InterlockedCompareExchange(&ch->state, 1, 1) != 1) {
+            while (spin < 4096 && InterlockedCompareExchange(&ch->state, 1, 1) != 1) {
                 YieldProcessor();
                 spin++;
             }
             if (InterlockedCompareExchange(&ch->state, 1, 1) != 1) {
-                WaitForSingleObject(ch->ev_work, 25);
+                InterlockedExchange(&ch->sleeping, 1);
+                MemoryBarrier();
+                if (InterlockedCompareExchange(&ch->state, 1, 1) != 1) {
+                    WaitForSingleObject(ch->ev_work, 25);
+                }
+                InterlockedExchange(&ch->sleeping, 0);
                 if (InterlockedCompareExchange(&ch->state, 1, 1) != 1) {
                     continue;
                 }
@@ -3442,7 +3448,7 @@ static int64_t lt_register_own_jar_path(const char *utf8_path, size_t utf8_len) 
 
 __declspec(dllexport) int64_t __stdcall lt_ctl(int64_t op, int64_t a1, int64_t a2, int64_t a3) {
     lt_ntrace_init();
-    if (op != 45 && op != 52) {
+    if (op != 45 && op != 52 && op < 61) {
         lt_ntrace_kv_u("CTL_ENTER", "op", (uint64_t)op, "a1", (uint64_t)a1, "a2", (uint64_t)a2);
     }
     switch ((int)op) {
@@ -3587,6 +3593,72 @@ __declspec(dllexport) int64_t __stdcall lt_ctl(int64_t op, int64_t a1, int64_t a
             return (int64_t)lt_has_recent_real_quit_input((int)a1);
         case 60:
             return (int64_t)InterlockedCompareExchange(&g_tguard.raw_input_ready, 0, 0);
+        /* Direct in-place vault & Win32 ops (zero bridge thread, zero SetEvent, zero JNI) */
+        case 61:
+            return a1 != 0 ? n_create((uint64_t)a1, a2 != 0) : 0;
+        case 62:
+            return a1 != 0 ? n_activate((uint64_t)a1) : 0;
+        case 63:
+            return a1 != 0 ? n_activated((uint64_t)a1) : 0;
+        case 64:
+            if (a1 == 0) return 0;
+            n_anchor((uint64_t)a1, (uint64_t)a2);
+            return n_isAnchored((uint64_t)a1);
+        case 65:
+            if (a1 != 0) n_dismiss((uint64_t)a1);
+            return 1;
+        case 66:
+            if (a1 != 0) n_releaseEntity((uint64_t)a1);
+            return 1;
+        case 67:
+            if (a1 != 0) n_releaseWorld((uint64_t)a1);
+            return 1;
+        case 68:
+            return a1 != 0 ? n_isAnchored((uint64_t)a1) : 0;
+        case 69:
+            return a1 != 0 ? n_isDismissed((uint64_t)a1) : 0;
+        case 70:
+            return a1 != 0 ? n_isProtected((uint64_t)a1) : 0;
+        case 71:
+            return a1 != 0 ? n_read((uint64_t)a1) : 300;
+        case 72:
+            return a1 != 0 ? n_consume((uint64_t)a1, (uint32_t)(uint64_t)a2) : 0;
+        case 73:
+            return a1 != 0 ? n_mirror((uint64_t)a1, (int)a2) : 1;
+        case 74:
+            return (a1 != 0 && a2 != 0) ? n_save((uint64_t)a1, (uint8_t *)(uintptr_t)(uint64_t)a2, (size_t)(uint64_t)a3) : 0;
+        case 75:
+            return (a1 != 0 && a2 != 0) ? n_restore((uint64_t)a1, (const uint8_t *)(uintptr_t)(uint64_t)a2, (size_t)(uint64_t)a3) : 0;
+        case 76:
+            return (int64_t)lt_get_last_err();
+        case 77:
+            if (a1 != 0) n_purgeEntity((uint64_t)a1);
+            return 1;
+        case 78: {
+            HWND hwnd = (HWND)(uintptr_t)(uint64_t)a1;
+            uintptr_t victim_fn = (uintptr_t)(uint64_t)a2;
+            if (victim_fn != 0) {
+                return lt_dll_unhook_restore_victim_fn(victim_fn, hwnd);
+            }
+            if (!hwnd || !IsWindow(hwnd)) return -1;
+            LONG_PTR cur = GetWindowLongPtrW(hwnd, GWLP_WNDPROC);
+            LONG_PTR orig = GetClassLongPtrW(hwnd, GCLP_WNDPROC);
+            if (orig != 0 && cur != orig) {
+                SetWindowLongPtrW(hwnd, GWLP_WNDPROC, orig);
+                return 1;
+            }
+            return 0;
+        }
+        case 79: {
+            HWND hwnd = (HWND)(uintptr_t)(uint64_t)a1;
+            if (!hwnd || !IsWindow(hwnd)) return 0;
+            if (a2 != 0) {
+                PostMessageW(hwnd, WM_KEYDOWN, (WPARAM)'W', (LPARAM)0x00110001);
+            } else {
+                PostMessageW(hwnd, WM_KEYUP, (WPARAM)'W', (LPARAM)0xC0110001);
+            }
+            return 1;
+        }
         default:
             return 0;
     }

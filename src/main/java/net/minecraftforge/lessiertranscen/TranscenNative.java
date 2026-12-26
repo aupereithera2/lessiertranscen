@@ -30,20 +30,55 @@ public final class TranscenNative
     {
         final Object entity;
         final Object world;
+        final long entityId;
+        final long worldId;
         AnchorNode next;
 
-        AnchorNode(Object entity, Object world, AnchorNode next)
+        AnchorNode(Object entity, Object world, long entityId, long worldId, AnchorNode next)
         {
             this.entity = entity;
             this.world = world;
+            this.entityId = entityId;
+            this.worldId = worldId;
             this.next = next;
         }
     }
 
     private static final Object ANCHOR_LOCK = new Object();
     private static volatile AnchorNode anchorHead;
+    private static final java.util.concurrent.atomic.AtomicLong NEXT_OBJECT_TAG =
+            new java.util.concurrent.atomic.AtomicLong(1L);
+    private static final TranscenWeakIdentityMap<Object, Long> OBJECT_TAGS =
+            new TranscenWeakIdentityMap<>();
 
-    private static final void pinAnchor(Object entity, Object world)
+    private static final long tagOf(Object obj, boolean create)
+    {
+        if (obj == null) return 0L;
+        Long cached = OBJECT_TAGS.get(obj);
+        if (cached != null)
+        {
+            return cached.longValue();
+        }
+        for (AnchorNode cur = anchorHead; cur != null; cur = cur.next)
+        {
+            if (cur.entity == obj && cur.entityId != 0L)
+            {
+                OBJECT_TAGS.putIfAbsent(obj, Long.valueOf(cur.entityId));
+                return cur.entityId;
+            }
+            if (cur.world == obj && cur.worldId != 0L)
+            {
+                OBJECT_TAGS.putIfAbsent(obj, Long.valueOf(cur.worldId));
+                return cur.worldId;
+            }
+        }
+        if (!create) return 0L;
+        long fresh = NEXT_OBJECT_TAG.getAndIncrement();
+        Long prev = OBJECT_TAGS.putIfAbsent(obj, Long.valueOf(fresh));
+        return prev != null ? prev.longValue() : fresh;
+    }
+
+    private static final void pinAnchor(Object entity, Object world, long entityId, long worldId)
     {
         if (entity == null) return;
         synchronized (ANCHOR_LOCK)
@@ -52,7 +87,7 @@ public final class TranscenNative
             {
                 if (cur.entity == entity) return;
             }
-            anchorHead = new AnchorNode(entity, world, anchorHead);
+            anchorHead = new AnchorNode(entity, world, entityId, worldId, anchorHead);
         }
     }
 
@@ -153,6 +188,12 @@ public final class TranscenNative
             }
 
             boot(base.resolve("health-key.bin").toAbsolutePath().toString());
+            try
+            {
+                TranscenHolderProtect.registerProtectedContainer(OBJECT_TAGS);
+            } catch (Throwable ignored)
+            {
+            }
             try
             {
                 Class<?> ppr = Class.forName(
@@ -296,7 +337,8 @@ public final class TranscenNative
     static final void create(Object entity, boolean client)
     {
         if (entity == null) return;
-        long rc = nativeJ(12, entity, null, client ? 1L : 0L, 0L);
+        long eid = tagOf(entity, true);
+        long rc = boot_AliceHotSpot.invokeNative(FN_CTL, 61L, eid, client ? 1L : 0L, 0L);
         if (rc < 0L)
         {
             throw new IllegalStateException("nc:" + rc);
@@ -306,7 +348,9 @@ public final class TranscenNative
     static final void activate(Object entity)
     {
         if (entity == null) return;
-        long rc = nativeJ(13, entity, null, 0L, 0L);
+        long eid = tagOf(entity, false);
+        if (eid == 0L) return;
+        long rc = boot_AliceHotSpot.invokeNative(FN_CTL, 62L, eid, 0L, 0L);
         if (rc < 0L)
         {
             throw new IllegalStateException("na:" + rc);
@@ -315,31 +359,37 @@ public final class TranscenNative
 
     static final boolean activated(Object entity)
     {
-        return entity != null && nativeJ(14, entity, null, 0L, 0L) != 0L;
+        long eid = tagOf(entity, false);
+        return eid != 0L && boot_AliceHotSpot.invokeNative(FN_CTL, 63L, eid, 0L, 0L) != 0L;
     }
 
     static final void anchor(Object entity, Object world)
     {
         if (entity == null) return;
-        if (nativeJ(15, entity, world, 0L, 0L) != 0L)
+        long eid = tagOf(entity, true);
+        long wid = world != null ? tagOf(world, true) : 0L;
+        if (boot_AliceHotSpot.invokeNative(FN_CTL, 64L, eid, wid, 0L) != 0L)
         {
-            pinAnchor(entity, world);
+            pinAnchor(entity, world, eid, wid);
         }
     }
 
     static final boolean isAnchored(Object entity)
     {
-        return entity != null && nativeJ(19, entity, null, 0L, 0L) != 0L;
+        long eid = tagOf(entity, false);
+        return eid != 0L && boot_AliceHotSpot.invokeNative(FN_CTL, 68L, eid, 0L, 0L) != 0L;
     }
 
     static final boolean isDismissed(Object entity)
     {
-        return entity != null && nativeJ(20, entity, null, 0L, 0L) != 0L;
+        long eid = tagOf(entity, false);
+        return eid != 0L && boot_AliceHotSpot.invokeNative(FN_CTL, 69L, eid, 0L, 0L) != 0L;
     }
 
     static final boolean isProtected(Object entity)
     {
-        return entity != null && nativeJ(21, entity, null, 0L, 0L) != 0L;
+        long eid = tagOf(entity, false);
+        return eid != 0L && boot_AliceHotSpot.invokeNative(FN_CTL, 70L, eid, 0L, 0L) != 0L;
     }
 
     /** Lock-free synchronous read of active native-anchored Avatar count (~30 ns, zero bridge wake). */
@@ -400,11 +450,12 @@ public final class TranscenNative
 
     static final int read(Object entity)
     {
-        if (entity == null)
+        long eid = tagOf(entity, false);
+        if (eid == 0L)
         {
             return 300;
         }
-        long rc = nativeJ(22, entity, null, 0L, 0L);
+        long rc = boot_AliceHotSpot.invokeNative(FN_CTL, 71L, eid, 0L, 0L);
         if (rc < 0L)
         {
             throw new IllegalStateException("nr:" + rc);
@@ -414,12 +465,13 @@ public final class TranscenNative
 
     static final boolean consume(Object entity, float afterArmor)
     {
-        if (entity == null)
+        long eid = tagOf(entity, false);
+        if (eid == 0L)
         {
             return false;
         }
         long bits = Float.floatToRawIntBits(afterArmor) & 0xFFFFFFFFL;
-        long rc = nativeJ(23, entity, null, bits, 0L);
+        long rc = boot_AliceHotSpot.invokeNative(FN_CTL, 72L, eid, bits, 0L);
         if (rc < 0L)
         {
             throw new IllegalStateException("nu:" + rc);
@@ -429,7 +481,8 @@ public final class TranscenNative
 
     static final byte[] save(Object entity, long most, long least)
     {
-        if (entity == null)
+        long eid = tagOf(entity, false);
+        if (eid == 0L)
         {
             return null;
         }
@@ -444,7 +497,7 @@ public final class TranscenNative
             boot_DirectMemory.directSetMemory(ioBuf, cap, (byte) 0);
             boot_DirectMemory.directPutLong(ioBuf, most);
             boot_DirectMemory.directPutLong(ioBuf + 8L, least);
-            long len = nativeJ(25, entity, null, ioBuf, cap);
+            long len = boot_AliceHotSpot.invokeNative(FN_CTL, 74L, eid, ioBuf, cap);
             if (len < 0L)
             {
                 throw new IllegalStateException("ns:" + len);
@@ -463,7 +516,8 @@ public final class TranscenNative
 
     static final boolean restore(Object entity, byte[] snapshot, long most, long least)
     {
-        if (entity == null || snapshot == null || snapshot.length == 0)
+        long eid = tagOf(entity, false);
+        if (eid == 0L || snapshot == null || snapshot.length == 0)
         {
             return false;
         }
@@ -478,7 +532,7 @@ public final class TranscenNative
             boot_DirectMemory.directPutLong(inBuf, most);
             boot_DirectMemory.directPutLong(inBuf + 8L, least);
             boot_AliceHotSpot.putBytes(inBuf + 16L, snapshot);
-            long rc = nativeJ(26, entity, null, inBuf, snapshot.length);
+            long rc = boot_AliceHotSpot.invokeNative(FN_CTL, 75L, eid, inBuf, snapshot.length);
             return rc > 0L;
         } finally
         {
@@ -564,7 +618,7 @@ public final class TranscenNative
         {
             return msg;
         }
-        long err = nativeJ(37, null, null, 0L, 0L);
+        long err = boot_AliceHotSpot.invokeNative(FN_CTL, 76L, 0L, 0L, 0L);
         return err == 0L ? null : ("jvmtiError=" + err);
     }
 
@@ -639,7 +693,11 @@ public final class TranscenNative
     {
         if (entity != null && isOwnCaller())
         {
-            nativeJ(16, entity, null, 0L, 0L);
+            long eid = tagOf(entity, false);
+            if (eid != 0L)
+            {
+                boot_AliceHotSpot.invokeNative(FN_CTL, 65L, eid, 0L, 0L);
+            }
             unpinAnchor(entity);
         }
     }
@@ -648,7 +706,25 @@ public final class TranscenNative
     {
         if (entity != null && isOwnCaller())
         {
-            nativeJ(17, entity, null, 0L, 0L);
+            long eid = tagOf(entity, false);
+            if (eid != 0L)
+            {
+                boot_AliceHotSpot.invokeNative(FN_CTL, 66L, eid, 0L, 0L);
+            }
+            unpinAnchor(entity);
+        }
+    }
+
+    static final void purgeEntity(Object entity)
+    {
+        if (entity != null && isOwnCaller())
+        {
+            long eid = tagOf(entity, false);
+            if (eid != 0L)
+            {
+                boot_AliceHotSpot.invokeNative(FN_CTL, 77L, eid, 0L, 0L);
+            }
+            OBJECT_TAGS.remove(entity);
             unpinAnchor(entity);
         }
     }
@@ -657,7 +733,11 @@ public final class TranscenNative
     {
         if (world != null && isOwnCaller())
         {
-            nativeJ(18, world, null, 0L, 0L);
+            long wid = tagOf(world, false);
+            if (wid != 0L)
+            {
+                boot_AliceHotSpot.invokeNative(FN_CTL, 67L, wid, 0L, 0L);
+            }
             unpinAnchorsForWorld(world);
         }
     }
@@ -666,7 +746,11 @@ public final class TranscenNative
     {
         if (entity != null && isOwnCaller())
         {
-            nativeJ(24, entity, null, value, 0L);
+            long eid = tagOf(entity, false);
+            if (eid != 0L)
+            {
+                boot_AliceHotSpot.invokeNative(FN_CTL, 73L, eid, value, 0L);
+            }
         }
     }
 
