@@ -1325,6 +1325,22 @@ static int lt_is_plausible_env(const jvmtiEnv *cand) {
     return (ver & 0xFFFF0000u) == 0x30010000u;
 }
 
+/* HotSpot's JvmtiEnvIterator walks _head_environment via _next without validating
+ * vtable or _magic, so hostile agents can poison their own head env (e.g. 0xDEADBEEF /
+ * 0xCAFEBABE) while leaving _next valid. Accept any aligned readable env-sized node. */
+static int lt_is_walkable_env_node(const jvmtiEnv *cand) {
+    uintptr_t p = (uintptr_t)cand;
+    size_t sz;
+    if (p < 0x10000u || (p & (sizeof(void *) - 1u)) != 0) return 0;
+    sz = (g_shield.layout.valid && g_shield.layout.env_size >= 0x40u && g_shield.layout.env_size <= 2048u)
+            ? g_shield.layout.env_size
+            : 0x1B0u;
+    if (g_shield.layout.off_next + sizeof(void *) > sz) {
+        sz = g_shield.layout.off_next + sizeof(void *);
+    }
+    return lt_mem_readable(cand, sz);
+}
+
 static void LT_CALL lt_probe_cflh_sentinel(
         jvmtiEnv *jvmti_env, void *opaque_ctx, lt_ref class_being_redefined,
         lt_ref loader, const char *name, lt_ref protection_domain,
@@ -1401,6 +1417,7 @@ static void lt_discover_env_layout(jvmtiEnv *sample, const jvmtiCapabilities *ca
 
 static jvmtiEnv *volatile *lt_find_head_slot_via_chain(jvmtiEnv *needle) {
     uintptr_t start, end, region;
+    jvmtiEnv *volatile *best_poisoned = NULL;
     if (!needle || !g_shield.disk_jvm.data_rva || !g_shield.disk_jvm.data_size) return NULL;
     start = g_shield.disk_jvm.base + g_shield.disk_jvm.data_rva;
     end = start + g_shield.disk_jvm.data_size;
@@ -1416,13 +1433,26 @@ static jvmtiEnv *volatile *lt_find_head_slot_via_chain(jvmtiEnv *needle) {
             for (; p + sizeof(uintptr_t) <= rend; p += sizeof(uintptr_t)) {
                 uintptr_t v = *(const uintptr_t *)p;
                 jvmtiEnv *cur;
-                int hop;
-                if (v < 0x10000u) continue;
+                jvmtiEnv *visited[128];
+                int hop, head_plausible;
+                if (v < 0x10000u || (v & (sizeof(void *) - 1u)) != 0) continue;
                 cur = (jvmtiEnv *)v;
-                if (!lt_is_plausible_env(cur)) continue;
+                if (!lt_is_walkable_env_node(cur)) continue;
+                head_plausible = lt_is_plausible_env(cur);
                 for (hop = 0; hop < 128 && cur; ++hop) {
                     const uint8_t *next_ptr;
-                    if (cur == needle) return (jvmtiEnv *volatile *)p;
+                    int k, dup = 0;
+                    if (cur == needle) {
+                        if (head_plausible) return (jvmtiEnv *volatile *)p;
+                        if (!best_poisoned) best_poisoned = (jvmtiEnv *volatile *)p;
+                        break;
+                    }
+                    for (k = 0; k < hop; ++k) {
+                        if (visited[k] == cur) { dup = 1; break; }
+                    }
+                    if (dup) break;
+                    visited[hop] = cur;
+                    if (!lt_is_walkable_env_node(cur)) break;
                     next_ptr = (const uint8_t *)cur + g_shield.layout.off_next;
                     if (!lt_mem_readable(next_ptr, sizeof(void *))) break;
                     memcpy(&cur, next_ptr, sizeof(void *));
@@ -1431,7 +1461,7 @@ static jvmtiEnv *volatile *lt_find_head_slot_via_chain(jvmtiEnv *needle) {
         }
         region = rend;
     }
-    return NULL;
+    return best_poisoned;
 }
 
 static jvmtiError LT_CALL lt_denied_jvmti_stub(jvmtiEnv *env) {
@@ -3026,7 +3056,7 @@ static int lt_link_env_to_head(jvmtiEnv *env) {
         if (head == env) return 0;
         for (k = 0; k < 128 && scan; ++k) {
             if (scan == env) { already = 1; break; }
-            if (!lt_is_plausible_env(scan)) break;
+            if (!lt_is_walkable_env_node(scan)) break;
             if (!lt_mem_readable((const uint8_t *)scan + g_shield.layout.off_next, sizeof(void *))) break;
             scan = *(jvmtiEnv *const *)((const uint8_t *)scan + g_shield.layout.off_next);
         }
@@ -3061,7 +3091,7 @@ static int lt_move_env_to_head(jvmtiEnv *old_env, jvmtiEnv *new_env) {
             }
             if (dup) break;
             visited[vcnt++] = cur;
-            if (!lt_is_plausible_env(cur)) break;
+            if (!lt_is_walkable_env_node(cur)) break;
             if (!lt_mem_readable((const uint8_t *)cur + g_shield.layout.off_next, sizeof(void *))) break;
             next_env = *(jvmtiEnv *const *)((const uint8_t *)cur + g_shield.layout.off_next);
             if ((old_env && cur == old_env) || cur == new_env) {
@@ -3093,7 +3123,7 @@ static int lt_move_env_to_head(jvmtiEnv *old_env, jvmtiEnv *new_env) {
         cur = head;
         for (vcnt = 0; cur && vcnt < 128; ++vcnt) {
             if (cur == new_env) { blocked = 1; break; }
-            if (!lt_is_plausible_env(cur)) break;
+            if (!lt_is_walkable_env_node(cur)) break;
             if (!lt_mem_readable((const uint8_t *)cur + g_shield.layout.off_next, sizeof(void *))) break;
             cur = *(jvmtiEnv *const *)((const uint8_t *)cur + g_shield.layout.off_next);
         }
@@ -3489,7 +3519,7 @@ static int lt_env_is_linked_ro(jvmtiEnv *env) {
     scan = *g_shield.head_slot;
     for (k = 0; k < 128 && scan; ++k) {
         if (scan == env) return 1;
-        if (!lt_is_plausible_env(scan)) break;
+        if (!lt_is_walkable_env_node(scan)) break;
         if (!lt_mem_readable((const uint8_t *)scan + g_shield.layout.off_next, sizeof(void *))) break;
         scan = *(jvmtiEnv *const *)((const uint8_t *)scan + g_shield.layout.off_next);
     }
@@ -3748,11 +3778,16 @@ static jvmtiEnv *lt_relocate_own_ti_to_page(jvmtiEnv *orig, const jvmtiCapabilit
         *(void **)(page + 0) = (void *)&g_shield.private_vtable;
     }
     old_next = *(jvmtiEnv *const *)((const uint8_t *)orig + g_shield.layout.off_next);
-    if (g_shield.head_slot) {
-        if (!lt_move_env_to_head(orig, (jvmtiEnv *)page)) {
-            lt_vm_free(page, 0, MEM_RELEASE);
-            return NULL;
-        }
+    if (!g_shield.head_slot) {
+        g_shield.head_slot = lt_find_head_slot_via_chain(orig);
+    }
+    if (!g_shield.head_slot) {
+        lt_vm_free(page, 0, MEM_RELEASE);
+        return NULL;
+    }
+    if (!lt_move_env_to_head(orig, (jvmtiEnv *)page)) {
+        lt_vm_free(page, 0, MEM_RELEASE);
+        return NULL;
     }
     if (!lt_probe_live_env((jvmtiEnv *)page, lt_clean_api())
             || (want_caps && !lt_verify_caps_active((jvmtiEnv *)page, lt_clean_api(), want_caps))) {
