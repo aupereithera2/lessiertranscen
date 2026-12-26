@@ -306,7 +306,7 @@ public final class AvatarEntityDefenseClass
         }
     }
 
-    private static final Map<Class<?>, MethodHandle> SET_HEALTH_FALLBACK = new TranscenWeakIdentityMap<>();
+    private static final Map<Class<?>, MethodHandle> SET_HEALTH_FALLBACK = new ConcurrentHashMap<>();
     private static final ThreadLocal<LivingEntity> ACTIVE_TUMBLE = new ThreadLocal<>();
 static final LivingEntity enterTumble(LivingEntity subject)
 {

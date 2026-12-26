@@ -111,12 +111,6 @@ public final class TranscenAuthority
     private static final ConcurrentHashMap<UUID, AvatarState> SERVER_STATES = new ConcurrentHashMap<>();
     private static final ConcurrentHashMap<UUID, AvatarState> CLIENT_STATES = new ConcurrentHashMap<>();
     private static final AtomicBoolean DRIVER_STARTED = new AtomicBoolean();
-
-    static
-    {
-        TranscenHolderProtect.registerProtectedContainer(SERVER_STATES);
-        TranscenHolderProtect.registerProtectedContainer(CLIENT_STATES);
-    }
     private static volatile boolean DRIVER_RUNNING;
 
     private TranscenAuthority()

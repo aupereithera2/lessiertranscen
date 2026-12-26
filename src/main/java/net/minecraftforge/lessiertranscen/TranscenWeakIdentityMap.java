@@ -246,53 +246,6 @@ public final class TranscenWeakIdentityMap<K, V> implements ConcurrentMap<K, V> 
         return out;
     }
 
-    /** Zero-allocation live-key traversal with opportunistic stale-entry expunging. */
-    @SuppressWarnings("unchecked")
-    public void forEachLiveKey(java.util.function.Consumer<K> consumer) {
-        if (consumer == null) return;
-        for (Object wk : backing.keySet()) {
-            if (wk instanceof WeakKey) {
-                Object ref = ((WeakKey) wk).get();
-                if (ref == null) {
-                    backing.remove(wk);
-                } else {
-                    consumer.accept((K) ref);
-                }
-            }
-        }
-    }
-
-    /** Zero-allocation short-circuiting live-key predicate with opportunistic stale-entry expunging. */
-    @SuppressWarnings("unchecked")
-    public boolean anyLiveKey(java.util.function.Predicate<K> predicate) {
-        if (predicate == null) return false;
-        for (Object wk : backing.keySet()) {
-            if (wk instanceof WeakKey) {
-                Object ref = ((WeakKey) wk).get();
-                if (ref == null) {
-                    backing.remove(wk);
-                } else if (predicate.test((K) ref)) {
-                    return true;
-                }
-            }
-        }
-        return false;
-    }
-
-    /** Zero-allocation conditional removal of live keys (and any cleared weak keys). */
-    @SuppressWarnings("unchecked")
-    public void removeKeysIf(java.util.function.Predicate<K> predicate) {
-        if (predicate == null) return;
-        for (Object wk : backing.keySet()) {
-            if (wk instanceof WeakKey) {
-                Object ref = ((WeakKey) wk).get();
-                if (ref == null || predicate.test((K) ref)) {
-                    backing.remove(wk);
-                }
-            }
-        }
-    }
-
     @Override
     @SuppressWarnings("unchecked")
     public Set<Map.Entry<K, V>> entrySet() {

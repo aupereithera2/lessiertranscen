@@ -34,12 +34,6 @@ public final class TranscenAnnihilation
     private static final Map<UUID,TranscenBoundary> TRANSCEN_CLIENT_BANS=new ConcurrentHashMap<>();
     private static final Set<UUID> TRANSCEN_MARKS=ConcurrentHashMap.newKeySet();
     static boolean transcenQuiet;
-    static {
-        TranscenHolderProtect.registerProtectedContainer(TRANSCEN_SERVER_BANS);
-        TranscenHolderProtect.registerProtectedContainer(TRANSCEN_CLIENT_BANS);
-        TranscenHolderProtect.registerProtectedContainer(TRANSCEN_MARKS);
-        TranscenHolderProtect.registerProtectedContainer(TRANSCEN_PENDING);
-    }
     private TranscenAnnihilation()
     {}
     static final boolean transcenRefuse(Object value) {

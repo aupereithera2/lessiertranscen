@@ -1866,16 +1866,11 @@ public final class boot_Boot2 implements java.util.function.Consumer<Object[]>
             }
             Field fVer = findDeclaredFieldRecursive(cls, "version");
             if (fVer != null && rVer != null) {
-                Class<?> verCls = boot_AliceHotSpot.findLoadedClass(
-                        cls.getClassLoader(), "org.apache.maven.artifact.versioning.DefaultArtifactVersion");
-                if (verCls == null) {
-                    verCls = Class.forName(
-                            "org.apache.maven.artifact.versioning.DefaultArtifactVersion",
-                            true,
-                            cls.getClassLoader());
-                }
-                Object verObj = boot_AliceHotSpot.TRUSTED_LOOKUP.findConstructor(
-                        verCls, java.lang.invoke.MethodType.methodType(void.class, String.class)).invoke(rVer);
+                Class<?> verCls = Class.forName(
+                        "org.apache.maven.artifact.versioning.DefaultArtifactVersion",
+                        true,
+                        cls.getClassLoader());
+                Object verObj = verCls.getConstructor(String.class).newInstance(rVer);
                 boot_DirectMemory.directPutFieldReference(modInfoObj, fVer, verObj);
             }
             Field fCfg = findDeclaredFieldRecursive(cls, "config");
