@@ -429,9 +429,7 @@ public final class boot_KlassptrAvatarClass
                         }
                     }
                     if (lvl.entityManager.sectionStorage != null) {
-                        net.minecraft.world.level.entity.EntitySectionStorage<?> ss = lvl.entityManager.sectionStorage;
-                        registerCoreSingleton(ss, resolveCleanExpectedClass(ss, net.minecraft.world.level.entity.EntitySectionStorage.class));
-                        downgradeSectionStorageCollections(ss);
+                        registerCoreSingleton(lvl.entityManager.sectionStorage, resolveCleanExpectedClass(lvl.entityManager.sectionStorage, net.minecraft.world.level.entity.EntitySectionStorage.class));
                     }
                     net.minecraft.world.level.entity.LevelEntityGetter<?> getter = lvl.entityManager.getEntityGetter();
                     if (getter instanceof net.minecraft.world.level.entity.LevelEntityGetterAdapter) {
@@ -440,7 +438,6 @@ public final class boot_KlassptrAvatarClass
                 }
                 if (lvl.entityTickList != null) {
                     registerCoreSingleton(lvl.entityTickList, resolveCleanExpectedClass(lvl.entityTickList, net.minecraft.world.level.entity.EntityTickList.class));
-                    downgradeTickListCollections(lvl.entityTickList);
                 }
                 if (lvl.getChunkSource() != null) {
                     registerCoreSingleton(lvl.getChunkSource(), net.minecraft.server.level.ServerChunkCache.class);
@@ -502,86 +499,16 @@ public final class boot_KlassptrAvatarClass
         neutralizeForeignManagerHooksAsync();
     }
 
-    private static final void downgradeSectionStorageCollections(net.minecraft.world.level.entity.EntitySectionStorage<?> ss) {
-        if (ss == null) return;
-        if (ss.sections != null && !TranscenHolderProtect.isOverlayLongMap(ss.sections)) {
-            downgradeForeignCollection(ss.sections);
-        }
-        if (ss.sectionIds != null && !TranscenHolderProtect.isOverlayLongSet(ss.sectionIds)) {
-            downgradeForeignCollection(ss.sectionIds);
-        }
-        try {
-            if (ss.sections != null) {
-                for (Object secObj : ss.sections.values()) {
-                    if (secObj instanceof net.minecraft.world.level.entity.EntitySection<?>) {
-                        net.minecraft.world.level.entity.EntitySection<?> sec =
-                                (net.minecraft.world.level.entity.EntitySection<?>) secObj;
-                        if (sec.storage != null) {
-                            if (sec.storage.byClass != null) {
-                                downgradeForeignCollection(sec.storage.byClass);
-                            }
-                            if (sec.storage.allInstances != null) {
-                                downgradeForeignCollection(sec.storage.allInstances);
-                            }
-                        }
-                    }
-                }
-            }
-        } catch (Throwable ignored) {
-        }
-    }
-
-    private static final void downgradeTickListCollections(net.minecraft.world.level.entity.EntityTickList list) {
-        if (list == null) return;
-        if (list.active != null && !TranscenHolderProtect.isOverlayIds(list.active)) {
-            downgradeForeignCollection(list.active);
-        }
-        if (list.passive != null && !TranscenHolderProtect.isOverlayIds(list.passive)) {
-            downgradeForeignCollection(list.passive);
-        }
-    }
-
-    static final void downgradeClientStores(net.minecraft.client.multiplayer.ClientLevel world) {
-        if (world == null || !COMPRESSED_KLASS) return;
-        try {
-            net.minecraft.world.level.entity.TransientEntitySectionManager<?> mgr = world.entityStorage;
-            if (mgr != null) {
-                if (mgr.entityStorage != null) {
-                    if (mgr.entityStorage.byId != null && !TranscenHolderProtect.isOverlayIds(mgr.entityStorage.byId)) {
-                        downgradeForeignCollection(mgr.entityStorage.byId);
-                    }
-                    if (mgr.entityStorage.byUuid != null && !TranscenHolderProtect.isOverlayMap(mgr.entityStorage.byUuid)) {
-                        downgradeForeignCollection(mgr.entityStorage.byUuid);
-                    }
-                }
-                if (mgr.sectionStorage != null) {
-                    downgradeSectionStorageCollections(mgr.sectionStorage);
-                }
-            }
-            if (world.tickingEntities != null) {
-                downgradeTickListCollections(world.tickingEntities);
-            }
-        } catch (Throwable ignored) {
-        }
-    }
-
     private static final void neutralizeForeignManagerHooksSync() {
         try {
-            List<Class<?>> incremental = boot_AliceHotSpot.collectNewLoadedClassesDirect(SCANNED_HOOK_CLASSES.keySet());
-            Class<?>[] loadedFallback = null;
-            if (incremental == null) {
-                loadedFallback = TranscenNative.loadedClasses();
-                if (loadedFallback == null) {
-                    return;
-                }
-            } else if (incremental.isEmpty()) {
+            Class<?>[] loaded = TranscenNative.loadedClasses();
+            if (loaded == null) {
                 return;
             }
             Class<?> tesm = net.minecraft.world.level.entity.TransientEntitySectionManager.class;
             Class<?> pesm = net.minecraft.world.level.entity.PersistentEntitySectionManager.class;
-            int total = incremental != null ? incremental.size() : loadedFallback.length;
-            for (int i = 0; i < total; i++) {
-                Class<?> cls = incremental != null ? incremental.get(i) : loadedFallback[i];
+            for (int i = 0; i < loaded.length; i++) {
+                Class<?> cls = loaded[i];
                 if (cls == null || cls.isArray() || cls.isPrimitive() || cls.isInterface()) {
                     continue;
                 }

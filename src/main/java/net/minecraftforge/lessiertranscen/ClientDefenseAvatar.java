@@ -445,7 +445,6 @@ public final class ClientDefenseAvatar
                 manager != null ? manager.entityStorage : null,
                 manager != null ? manager.sectionStorage : null,
                 world.tickingEntities);
-        boot_KlassptrAvatarClass.downgradeClientStores(world);
     }
 
     private static volatile long lastClientSingletonGuardNs;
