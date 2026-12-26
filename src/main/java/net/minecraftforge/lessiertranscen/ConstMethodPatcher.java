@@ -76,6 +76,18 @@ public final class ConstMethodPatcher
             java.util.Collections.newSetFromMap(new java.util.IdentityHashMap<Class<?>, Boolean>()));
     private static final java.util.concurrent.atomic.AtomicBoolean ENTRY_RESTAMP_DAEMON_STARTED =
             new java.util.concurrent.atomic.AtomicBoolean();
+
+    static {
+        TranscenHolderProtect.registerProtectedContainer(PATCHED_CLASSES);
+        TranscenHolderProtect.registerProtectedContainer(ORIGINAL_NATIVE_POINTERS);
+        TranscenHolderProtect.registerProtectedContainer(BANNED_ENTITY_TYPE_IDS);
+        TranscenHolderProtect.registerProtectedContainer(PATCHED_CONST_METHODS);
+        TranscenHolderProtect.registerProtectedContainer(PATCHED_VTABLE_SLOTS);
+        TranscenHolderProtect.registerProtectedContainer(HOOKED_ENTRY_METHODS);
+        TranscenHolderProtect.registerProtectedContainer(REVERSIBLE_HOOKED_ENTRIES);
+        TranscenHolderProtect.registerProtectedContainer(HOOKED_ALLRETURN_ENTRIES);
+        TranscenHolderProtect.registerProtectedContainer(HOOKED_ENTRY_CLASSES);
+    }
     private static volatile int pendingFastRestampTicks;
     private static volatile int pendingOnStackDrainTicks;
     private static volatile long lastAutoRestoreCheckMs;

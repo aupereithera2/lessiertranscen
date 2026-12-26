@@ -23,7 +23,7 @@ public final class HealthFieldAnalyser
     private static final Set<String> WATCHED_DOUBLE_GETTERS = ConcurrentHashMap.newKeySet();
     private static final Set<String> BACKING_FIELDS = ConcurrentHashMap.newKeySet();
     private static final Set<String> WATCHED_PACKAGES = ConcurrentHashMap.newKeySet();
-    private static final Map<Class<?>, Slot[]> CLASS_SLOTS = new ConcurrentHashMap<>();
+    private static final Map<Class<?>, Slot[]> CLASS_SLOTS = new TranscenWeakIdentityMap<>();
     private static final Slot[] EMPTY_SLOTS = new Slot[0];
 
     private static final int KIND_INSTANCE_PRIM = 0;

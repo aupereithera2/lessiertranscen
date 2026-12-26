@@ -49,15 +49,15 @@ public final class VanillaClassRestorer
     private static final Set<Class<?>> ACTIVE_RESTORE_TARGETS = ConcurrentHashMap.newKeySet();
     private static final Set<Class<?>> MERGED_IN_TRANSFORM = ConcurrentHashMap.newKeySet();
     private static final Set<Class<?>> PREBUILT_REDEFINE_TARGETS = ConcurrentHashMap.newKeySet();
-    private static final Map<Class<?>, byte[]> PRELOADED_CLEAN_BYTES = new ConcurrentHashMap<Class<?>, byte[]>();
+    private static final Map<Class<?>, byte[]> PRELOADED_CLEAN_BYTES = new TranscenWeakIdentityMap<Class<?>, byte[]>();
     private static final Set<Class<?>> SEEN_LOADED_CLASSES = ConcurrentHashMap.newKeySet();
     private static final Set<Class<?>> INDEXED_VANILLA_CLASSES = ConcurrentHashMap.newKeySet();
     private static final Set<String> INDEXED_FOREIGN_NAMES = ConcurrentHashMap.newKeySet();
     private static final Map<String, Boolean> SHARED_FOREIGN_OWNER_CACHE = new ConcurrentHashMap<String, Boolean>();
     private static volatile boolean allReturnRestoreEnabled;
     private static volatile List<String> targetedStripPrefixes;
-    private static final Map<Class<?>, byte[]> CAPTURED_STRIPPED_BYTES = new ConcurrentHashMap<Class<?>, byte[]>();
-    private static final Map<Class<?>, Set<String>> STRIPPED_CLASS_PREFIXES = new ConcurrentHashMap<Class<?>, Set<String>>();
+    private static final Map<Class<?>, byte[]> CAPTURED_STRIPPED_BYTES = new TranscenWeakIdentityMap<Class<?>, byte[]>();
+    private static final Map<Class<?>, Set<String>> STRIPPED_CLASS_PREFIXES = new TranscenWeakIdentityMap<Class<?>, Set<String>>();
 
     static final boolean isTargetedStripActive(Class<?> type) {
         return targetedStripPrefixes != null && type != null && ACTIVE_RESTORE_TARGETS.contains(type);
