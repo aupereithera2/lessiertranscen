@@ -795,16 +795,25 @@ static void *lt_find_internal_jvmti_method(const lt_disk_jvm_t *img,
     uintptr_t exit_helper;
     size_t i;
 
-    if (n < 4 || n_shared < 3) return NULL;
-    exit_helper = shared_helpers[n_shared - 3];
-    for (i = n; i-- > 1; ) {
-        if (sites[i].target == exit_helper && !lt_contains_uptr(shared_helpers, n_shared, sites[i - 1].target)) {
-            return (void *)sites[i - 1].target;
+    if (n == 0) return NULL;
+    if (n >= 4 && n_shared >= 3) {
+        exit_helper = shared_helpers[n_shared - 3];
+        for (i = n; i-- > 1; ) {
+            if (sites[i].target == exit_helper && !lt_contains_uptr(shared_helpers, n_shared, sites[i - 1].target)) {
+                return (void *)sites[i - 1].target;
+            }
         }
     }
     for (i = n; i-- > 0; ) {
         if (!sites[i].is_jmp && !lt_contains_uptr(shared_helpers, n_shared, sites[i].target)) {
             return (void *)sites[i].target;
+        }
+    }
+    if (n <= 2) {
+        for (i = n; i-- > 0; ) {
+            if (sites[i].is_jmp && !lt_contains_uptr(shared_helpers, n_shared, sites[i].target)) {
+                return (void *)sites[i].target;
+            }
         }
     }
     return NULL;
@@ -1114,7 +1123,7 @@ static void lt_veh_register_ro_range(uintptr_t base, size_t size, volatile LONG 
 #include <stdlib.h>
 
 #define LT_JVMTI_ENV_MAGIC 0x71EEu
-#define LT_SLAB_SIZE (512u * 1024u)
+#define LT_SLAB_SIZE (1024u * 1024u)
 
 typedef struct {
     uintptr_t from;
@@ -2896,6 +2905,10 @@ static int lt_init_private_vtable(jvmtiEnv *sample_ti) {
                 ? c_i_retrans_direct
                 : (i_retrans ? lt_clone_fn(&g_shield.disk_jvm, i_retrans) : NULL);
 
+        void *orig_internals[160];
+        void *cloned_internals[160];
+        size_t n_cloned_internals = 0;
+
         priv = (void **)&g_shield.raw_private_vtable;
         for (i = 0; i < nslots; ++i) {
             if (priv[i] && lt_in_jvm_ptr(&g_shield.disk_jvm, priv[i])) {
@@ -2910,6 +2923,47 @@ static int lt_init_private_vtable(jvmtiEnv *sample_ti) {
                     cloned = lt_clone_fn_redirect(&g_shield.disk_jvm, priv[i], i_retrans, c_i_retrans);
                 } else if (priv[i] == w_loaded && c_i_loaded) {
                     cloned = lt_clone_fn_redirect(&g_shield.disk_jvm, priv[i], i_loaded, c_i_loaded);
+                } else {
+                    void *internal_fn = lt_find_internal_jvmti_method(&g_shield.disk_jvm, priv[i], sh_helpers, n_sh);
+                    if (internal_fn && internal_fn != priv[i] && lt_in_jvm_ptr(&g_shield.disk_jvm, internal_fn)) {
+                        void *c_internal = NULL;
+                        size_t k;
+                        int cached = 0;
+                        for (k = 0; k < n_cloned_internals; ++k) {
+                            if (orig_internals[k] == internal_fn) {
+                                c_internal = cloned_internals[k];
+                                cached = 1;
+                                break;
+                            }
+                        }
+                        if (!cached) {
+                            c_internal = lt_clone_fn_multi(&g_shield.disk_jvm, internal_fn, 1, NULL, 0);
+                            if (n_cloned_internals < 160) {
+                                orig_internals[n_cloned_internals] = internal_fn;
+                                cloned_internals[n_cloned_internals] = c_internal;
+                                n_cloned_internals++;
+                            }
+                        }
+                        if (c_internal) {
+                            cloned = lt_clone_fn_redirect(&g_shield.disk_jvm, priv[i], internal_fn, c_internal);
+                        } else if (priv[i] == (void *)g_shield.true_vtable.SetEventCallbacks
+                                || priv[i] == (void *)g_shield.true_vtable.SetEventNotificationMode
+                                || priv[i] == (void *)g_shield.true_vtable.AddCapabilities
+                                || priv[i] == (void *)g_shield.true_vtable.IsModifiableClass
+                                || priv[i] == (void *)g_shield.true_vtable.GetAllThreads
+                                || priv[i] == (void *)g_shield.true_vtable.GetThreadInfo
+                                || priv[i] == (void *)g_shield.true_vtable.GetClassSignature
+                                || priv[i] == (void *)g_shield.true_vtable.Allocate
+                                || priv[i] == (void *)g_shield.true_vtable.Deallocate
+                                || priv[i] == (void *)g_shield.true_vtable.GetCapabilities
+                                || priv[i] == (void *)g_shield.true_vtable.GetPotentialCapabilities
+                                || priv[i] == (void *)g_shield.true_vtable.GetPhase
+                                || priv[i] == (void *)g_shield.true_vtable.GetTag
+                                || priv[i] == (void *)g_shield.true_vtable.SetTag
+                                || priv[i] == (void *)g_shield.true_vtable.GetObjectsWithTags) {
+                            lt_heal_direct_callees_from_disk(&g_shield.disk_jvm, priv[i], 4);
+                        }
+                    }
                 }
                 if (!cloned) {
                     cloned = lt_clone_fn(&g_shield.disk_jvm, priv[i]);
@@ -3745,7 +3799,21 @@ static int lt_acquire_jvmti_resilient(lt_vm_t *vm, jvmtiEnv **out_ti, const jvmt
         deep_get = lt_find_get_jvmti_interface(&g_shield.disk_jvm, pristine_get_env);
         g_shield.fn_get_jvmti_interface = deep_get;
         if (!g_shield.clean_get_env) {
-            cloned_deep = deep_get ? lt_clone_fn(&g_shield.disk_jvm, deep_get) : NULL;
+            void *create_fn = NULL;
+            void *cloned_create = NULL;
+            if (deep_get && g_shield.true_vtable_ready) {
+                uintptr_t sh_ge[64];
+                size_t n_sh_ge = lt_collect_shared_wrapper_helpers(&g_shield.disk_jvm, &g_shield.true_vtable, sh_ge, 64);
+                create_fn = lt_find_create_a_jvmti(&g_shield.disk_jvm, deep_get, sh_ge, n_sh_ge);
+                if (create_fn && lt_in_jvm_ptr(&g_shield.disk_jvm, create_fn)) {
+                    cloned_create = lt_clone_fn_multi(&g_shield.disk_jvm, create_fn, 1, NULL, 0);
+                }
+            }
+            cloned_deep = deep_get
+                    ? (cloned_create
+                            ? lt_clone_fn_redirect(&g_shield.disk_jvm, deep_get, create_fn, cloned_create)
+                            : lt_clone_fn(&g_shield.disk_jvm, deep_get))
+                    : NULL;
             cloned_ge = lt_clone_fn_redirect(&g_shield.disk_jvm, pristine_get_env, deep_get, cloned_deep);
             if (cloned_ge) {
                 g_shield.clean_get_env = (lt_i32 (LT_CALL *)(lt_vm_t *, void **, lt_i32))cloned_ge;
